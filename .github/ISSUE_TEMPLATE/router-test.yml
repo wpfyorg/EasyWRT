@@ -1,0 +1,53 @@
+name: Router test report
+description: Share a successful test, a partial result, or a bug with EasyWRT.
+title: "[Test] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Remove passwords, SSIDs, serial numbers, addresses, keys, cookies and tokens. Do not attach configuration backups, unredacted logs or private security reports.
+  - type: input
+    id: hardware
+    attributes:
+      label: Router model and hardware revision
+      placeholder: Jio AX6000 JIDU6J01
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: OpenWrt and EasyWRT versions
+      placeholder: OpenWrt 25.12.6, EasyWRT 1.0.0-r1
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Overall result
+      options:
+        - Worked as expected
+        - Partially working
+        - Install failed
+        - Had to roll back
+    validations:
+      required: true
+  - type: checkboxes
+    id: features
+    attributes:
+      label: What worked?
+      options:
+        - label: Installation and login
+        - label: Dashboard and status
+        - label: Navigation and search
+        - label: Mobile layout
+        - label: Wi-Fi, network and firewall views
+        - label: Software (APK) management
+        - label: Reboot persistence
+        - label: Uninstall and Bootstrap recovery
+  - type: textarea
+    id: details
+    attributes:
+      label: Observations or steps to reproduce
+      description: Include browser and OS, expected vs actual behavior, and any sanitized errors. A short success report is welcome.
+    validations:
+      required: true

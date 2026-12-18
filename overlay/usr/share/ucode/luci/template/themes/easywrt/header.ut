@@ -1,0 +1,93 @@
+{#
+ Copyright 2008 Steven Barth <steven@midlink.org>
+ Copyright 2012 David Menting <david@nut-bolt.nl>
+ Copyright 2008-2022 Jo-Philipp Wich <jo@mein.io>
+ Modified for EasyWRT: layout, login, navigation and asset loading.
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+{%
+	import { getuid, getspnam } from 'luci.core';
+
+	const boardinfo = ubus.call('system', 'board');
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}">
+	<head>
+		<meta charset="utf-8">
+		<title>EasyWRT | {{ entityencode(boardinfo.hostname ?? '?', true) }}</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="darkreader-lock">
+		<link rel="stylesheet" href="{{ media }}/cascade.css?v={{ pkgs_update_time }}">
+		<link rel="stylesheet" href="{{ media }}/shell.css?v={{ pkgs_update_time }}">
+		<script>
+			(function() {
+			const scheme = matchMedia('(prefers-color-scheme: dark)');
+			function syncTheme() { document.documentElement.dataset.darkmode = String(scheme.matches); }
+			syncTheme();
+			if (scheme.addEventListener) scheme.addEventListener('change', syncTheme);
+			})();
+		</script>
+		{% if (node?.css): %}
+		<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">
+		{% endif %}
+		{% if (css): %}
+		<style title="text/css">{{ css }}</style>
+		{% endif %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script src="{{ resource }}/cbi.js?v={{ pkgs_update_time }}"></script>
+	</head>
+
+	<body class="{{ easywrt_login ? 'easywrt-login' : 'u-k-set' }} lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
+		{% if (!blank_page): %}
+		{% if (easywrt_login): %}
+		<main style="max-width:32rem;margin:5vh auto;padding:1rem">
+		{% else %}
+		<header id="u-header">
+			<a class="u-brand" href="{{ dispatcher.build_url('admin') }}" aria-label="EasyWRT"><strong>EW</strong></a>
+			<span class="u-appname"><span class="u-appname-t">EasyWRT · {{ entityencode(boardinfo.hostname ?? '?', true) }}</span></span>
+			<div id="indicators"></div>
+		</header>
+		<nav id="u-rail"><ul id="u-railtop"></ul><ul id="u-railbot"></ul></nav>
+		<aside id="u-side" class="u-snav">
+			<label class="u-search"><input type="search" id="u-snav-q" aria-label="{{ entityencode(_('Search'), true) }}" placeholder="{{ entityencode(_('Search'), true) }}"></label>
+			<ul class="u-snav-list" id="u-snav-list"></ul>
+		</aside>
+		<div id="u-scrim"></div>
+		<main id="u-main">
+		<button type="button" class="u-setbar" aria-controls="u-side" aria-expanded="false" aria-label="{{ entityencode(_('Menu'), true) }}"><span aria-hidden="true">☰</span></button>
+		{% endif %}
+		<div id="maincontent" class="container">
+			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+				<div class="alert-message warning">
+					<h4>{{ _('No password set!') }}</h4>
+					<p>{{ _('There is no password set on this router. Please configure a root password to protect the web interface.') }}</p>
+					{% if (dispatcher.lookup("admin/system/admin")): %}
+					  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Go to password configuration...') }}</a></div>
+					{% endif %}
+				</div>
+			{% endif %}
+
+			{% if (boardinfo.rootfs_type == "initramfs"): %}
+				<div class="alert-message warning">
+					<h4>{{ _('System running in recovery (initramfs) mode.') }}</h4>
+					<p>{{ _('No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade') }}</p>
+					{% if (dispatcher.lookup("admin/system/flash")): %}
+					  <div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/flash") }}">{{ _('Go to firmware upgrade...') }}</a></div>
+					{% endif %}
+				</div>
+			{% endif %}
+
+			<noscript>
+				<div class="alert-message warning">
+					<h4>{{ _('JavaScript required!') }}</h4>
+					<p>{{ _('You must enable JavaScript in your browser or LuCI will not work properly.') }}</p>
+				</div>
+			</noscript>
+
+			{% if (!easywrt_login): %}
+			<div id="tabmenu" style="display:none"></div>
+			{% endif %}
+		{% endif %}

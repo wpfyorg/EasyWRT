@@ -1,0 +1,22 @@
+{#
+ Copyright 2008 Steven Barth <steven@midlink.org>
+ Copyright 2008-2012 Jo-Philipp Wich <jow@openwrt.org>
+ Licensed to the public under the Apache License 2.0.
+ Adapted from LuCI sysauth for EasyWRT: native form without a menu or modal.
+-#}
+
+{% include('header', { easywrt_login: true }) %}
+<form method="post" class="cbi-map">
+	<h2>EasyWRT · {{ _('Authorization Required') }}</h2>
+	{% if (fuser): %}
+		<p role="alert" class="alert-message error">{{ _('Invalid username and/or password! Please try again.') }}</p>
+	{% endif %}
+	<div class="cbi-section">
+		<label for="luci_username">{{ _('Username') }}</label>
+		<input class="cbi-input-text" style="display:block;width:100%;margin-bottom:1rem" id="luci_username" name="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
+		<label for="luci_password">{{ _('Password') }}</label>
+		<input class="cbi-input-text" style="display:block;width:100%;margin-bottom:1rem" id="luci_password" name="luci_password" type="password" autocomplete="current-password" autofocus>
+		<button type="submit" class="btn cbi-button cbi-button-apply">{{ _('Log in') }}</button>
+	</div>
+</form>
+{% include('footer', { easywrt_login: true }) %}

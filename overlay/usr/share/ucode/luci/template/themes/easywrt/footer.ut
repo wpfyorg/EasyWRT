@@ -1,0 +1,19 @@
+{% if (!blank_page): %}
+		</div>
+		{% if (!easywrt_login): %}
+		<ul id="modemenu" class="breadcrumb" style="display:none"></ul>
+		{% endif %}
+		</main>
+		{% if (!easywrt_login && ctx.authsession): %}
+			<script>
+				L.require('menu-easywrt').catch(function() {
+					const warning = document.createElement('p');
+					warning.className = 'alert-message error';
+					warning.textContent = _('Navigation failed to load. Reload the page or restore the Bootstrap theme via SSH.');
+					document.getElementById('maincontent').prepend(warning);
+				});
+			</script>
+		{% endif %}
+{% endif %}
+</body>
+</html>

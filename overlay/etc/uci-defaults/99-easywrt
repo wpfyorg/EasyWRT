@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs after 30_luci-theme-bootstrap. Keep Bootstrap registered for recovery.
+static=/www/luci-static
+templates=/usr/share/ucode/luci/template/themes
+media=/luci-static/easywrt
+current=$(uci -q get luci.main.mediaurlbase) || exit 1
+
+[ -s "$static/bootstrap/cascade.css" ] &&
+[ -s "$static/resources/menu-bootstrap.js" ] &&
+[ -s "$templates/bootstrap/header.ut" ] &&
+[ -s "$templates/bootstrap/footer.ut" ] &&
+[ "$(uci -q get luci.themes.Bootstrap)" = /luci-static/bootstrap ] || exit 1
+
+ready() {
+	for asset in easywrt/cascade.css easywrt/icons.svg resources/menu-easywrt.js resources/luci.js; do
+		[ -s "$static/$asset" ] || return 1
+	done
+	for page in header footer sysauth; do
+		[ -s "$templates/easywrt/$page.ut" ] || return 1
+	done
+	ucode -e 'for (let page in ["header", "footer", "sysauth"]) {
+		loadfile(`/usr/share/ucode/luci/template/themes/easywrt/${page}.ut`, { raw_mode: false });
+	}'
+}
+
+if ! ready; then
+	# A preserved selection may point at an incomplete overlay after upgrade.
+	if [ "$current" = "$media" ]; then
+		uci set luci.main.mediaurlbase='/luci-static/bootstrap' && uci commit luci
+	fi
+	exit 1
+fi
+
+uci set "luci.themes.EasyWRT=$media" &&
+uci set "luci.main.mediaurlbase=$media" &&
+uci commit luci
