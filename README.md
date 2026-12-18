@@ -10,6 +10,16 @@ EasyWRT replaces the visible LuCI shell and login with a Cortex-based interface.
 
 Both successful tests and bugs are useful. The package has passed VM tests, **not physical router validation**. Use a spare device, not your only internet connection. This is an independent project, not an official Jio, Nokia or OpenWrt release. Never share passwords, keys, session cookies, configuration backups or unredacted screenshots in public issues.
 
+## One-command install
+
+On a **Jio AX6000 JIDU6J01 running OpenWrt 25.12.6 with Bootstrap**, back up settings and run this as root over wired SSH. This downloads and executes the [installer](install.sh) from this repository. It checks the board, release, dependencies and APK checksum before installing the unsigned package. No firmware flash or reboot is needed.
+
+```sh
+wget -O- https://raw.githubusercontent.com/wpfyorg/EasyWRT/main/install.sh | sh
+```
+
+Sign out of the router UI and reload. To undo: `apk del luci-theme-easywrt`. If you prefer not to execute a downloaded script, use the manual steps below.
+
 ## Install the test package
 
 1. On a spare router, confirm **JIDU6J01** (not JIDU6101), OpenWrt **25.12.6**, persistent storage, and working wired SSH. Back up configuration and keep the SSH session open. Review `ubus call system board`, `df -h /overlay` and `uci get luci.main.mediaurlbase`. The tested starting theme is Bootstrap. Finish pending LuCI configuration changes before installing.
