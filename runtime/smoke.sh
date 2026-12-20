@@ -43,10 +43,11 @@ gzip -dc "$base-rootfs.cpio.gz" > ram
     fi
     if [[ ${1:-} == apk || ${1:-} == opkg ]]; then
         mkdir etc
+        version=${VERSION:-$(sh "$root/install.sh" --version)}
         if [[ $1 == opkg ]]; then
-            cp "$root/dist/luci-theme-easywrt_${VERSION:-1.1.0-r6}_all.ipk" easywrt.ipk
+            cp "$root/dist/luci-theme-easywrt_${version}_all.ipk" easywrt.ipk
         else
-            cp "$root/dist/luci-theme-easywrt-${VERSION:-1.1.0-r6}.apk" easywrt.apk
+            cp "$root/dist/luci-theme-easywrt-$version.apk" easywrt.apk
         fi
         cp "$root/verification/apk-guest.sh" etc/rc.local
         cp "$root/install.sh" install.sh

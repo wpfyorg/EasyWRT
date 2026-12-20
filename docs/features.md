@@ -1,0 +1,46 @@
+# Feature setup and troubleshooting
+
+Check **Settings → Management → EasyWRT feature dependencies** first. Install only the optional services you need. See [installation](../README.md#install-or-upgrade) for the core package.
+
+## Missing readings or controls
+
+- **Dashboard:** light/dark/system appearance, reorderable widgets, live traffic and resource usage. `ucode-mod-uloop` enables the live stream. Polling is the fallback. Historical charts need `rrdtool1`, `luci-app-statistics`, collectd interface and RRD plugins. Enable collection for the appropriate devices under Advanced; the chart reads `/tmp/rrd/<hostname>/interface-<device>/if_octets.rrd`. Allow several samples to accumulate.
+- **Topology, devices, clients and ports:** live OpenWrt network state, filters, client aliases, link and VLAN information where available. Passive client identification needs `ucode-mod-socket`, `ucode-mod-uloop`, `ucode-mod-rtnl` and `ucode-mod-digest`. No bundled IEEE OUI database. Third-party client images are opt-in.
+- **Insights and logs:** connection flows require LuCI conntrack support. Traffic activity, protocol totals and CSV export need `nlbwmon` and `luci-app-nlbwmon`. Configure the monitored subnets and check that the service is running. Protocol/port classification is not deep packet inspection.
+- **WiFi and Channel AI:** radio, channel and spectrum controls depend on driver capabilities. Channel AI needs `ucode-mod-nl80211`, `ucode-mod-uloop` and compatible radios. Monitoring, nightly optimization and automatic switching start off. Unsupported hostapd channel switches are excluded.
+- **Internet:** WAN settings, speed tests with history/scheduling, latency targets and optional ISP identification. Measurements need `curl`, CA certificates and `ucode-mod-socket`. Tests consume bandwidth; schedules need cron. Latency probes, ISP lookup and scheduling are off by default. Manual `/usr/libexec/cortex-health` probes Cloudflare 1.1.1.1 for the WAN health line; no hourly job is installed automatically.
+- **Settings:** networks, zones, objects, firewall policies, routes, password, backups, management and native applications. Changing network, VLAN or firewall settings can disconnect you. No Nokia kernel, GPON, phone, vendor updater or firmware image is included. This is not a port of every upstream package.
+
+After manually installing modules, reboot or run `/usr/libexec/easywrt-services start && /etc/init.d/rpcd reload`. Missing hardware or a stopped collector can still prevent readings even if the files are installed.
+
+## Access points
+
+**No Lookout, usteer, agent or additional web service is required for adoption.** Use a trusted HTTPS or SSH-forwarded LuCI session. On the controller only, install `openssh-client openssh-keygen` with APK or OPKG. This can switch the system's default SSH/SCP clients; EasyWRT never does this automatically.
+
+1. In **Settings → Access Points**, choose **Adopt** beside a known LAN device or enter the AP's management MAC, stable private IPv4 address, SSH port and name. LAN hints are suggestions, not proof a device is an AP.
+2. Run the generated command over an already trusted root SSH session **on that AP**. It requires stock OpenWrt Dropbear with a nonblank root password or locked password field. It appends one restricted reporting key, not an unrestricted admin key.
+3. Paste the AP's printed **public host key** into EasyWRT. Once pinned, the controller polls for Wi-Fi associations about every 10 seconds plus collection time, four APs at a time (32 maximum). Refresh the list or open **Topology**. Only current, unambiguous associations are shown. For APs paired before r4, use **Update reporting** to add Ethernet port and uplink data. This does not provision SSIDs, steer clients, or identify wired clients behind an AP.
+4. **Remove** shows a revocation command. Run it on the AP before forgetting the controller entry or uninstalling. If the host key or address changes, verify the AP independently and pair again. Key mismatches fail closed. Protect the controller's root-only `/etc/easywrt-aps/` directory and any backups containing it; package removal stops polling but does not erase pairing state.
+
+Already configured usteer radios can also report independently. No scanning or steering is enabled by EasyWRT.
+
+## DNS activity
+
+**Settings → DNS Activity** enables EasyWRT's local, network-wide counters. No Lookout install, snapshot, cloud classification or external domain lookup is used. Collection is off by default. Choose an already configured source:
+
+- **AdGuard Home**: consumes the existing OpenWrt RAM query log at `/tmp/lib/adguardhome/data/querylog.json`. AdGuard must already log to this file. Batching can delay updates; the UI reports the last write. The first read is capped at the last 4 MiB. Reset skips already-written entries. Disabling or clearing EasyWRT does not change AdGuard's log.
+- **dnsmasq**: reads new A, AAAA and HTTPS queries for private/local clients from the system log. Enable query logging separately in DHCP and DNS if appropriate. That setting exposes addresses and names to system log readers and any configured remote log server. EasyWRT never enables it automatically.
+
+**Top Apps** groups service domains. **Top Websites** uses registrable domains under Public Suffix List rules. Both exclude recognized ads and shared infrastructure. **Top Domains** includes individual queried hosts. These are DNS requests, not proof of visits, time spent or bytes. Background services can dominate. DNS caches and clients bypassing the router's resolver can hide activity. Unrecognized domains still appear by name. Protocol accounting stays separate.
+
+Open DNS Activity for up to 50 entries per ranking. Counters and source offsets live in private RAM by default. Counters reset after 24 hours, on source changes or manually. After reboot AdGuard may replay its current file. New names beyond 2,000 distinct hosts are dropped and flagged.
+
+Grant `easywrt-activity` read access only to users trusted with aggregate domain names. Reserve write access to `easywrt-activity` and `easywrt-aps` for administrators.
+
+- [DNS protection](adguard.md): AdGuard Home can use a router-managed account. Confirmed changes take effect directly.
+- [DNS and steering](profiles.md): stage compatible settings for review.
+- [Log Storage](storage.md): keep hourly copies on flash or USB, or set up [Cloudflare](../cloudflare/README.md) with explicit consent. Upload totals only or include domain names.
+- [Latency and DNS](latency.md): how router probes affect counts.
+- [Device recognition](identity.md) and [updates](device-updates.md).
+
+For catalog changes and coverage checks, see the [catalog notes](../catalog/README.md) and [test guide](testing.md).

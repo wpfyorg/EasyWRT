@@ -12,10 +12,10 @@ async function topology(snapshot) {
 	];
 	const data = {
 		load: () => ({ clients, ports: [ { device: 'lan1', up: true, clients } ], radios: [ radio ] }),
-		isp: () => null, useStyles() {}, devImage() {}, ispLogo() {}
+		kindName: kind => kind, isp: () => null, useStyles() {}, devImage() {}, ispLogo() {}
 	};
-	const view = new Function('view', 'data', 'accesspoints', 'vui', 'L', '_', source)(
-		{ extend: v => v }, data, { snapshot }, { fromSnap() {} }, { url: x => x }, x => x);
+	const view = new Function('view', 'data', 'accesspoints', 'vui', 'L', '_', 'recognition', source)(
+		{ extend: v => v }, data, { snapshot }, { fromSnap() {} }, { url: x => x }, x => x, { glyph: c => c.kind || 'generic', device: () => null });
 	view.snap = await view.load();
 	view.opts = { clients: true, ip: true, signal: true, ssid: true, channel: true };
 	return view;
@@ -23,6 +23,40 @@ async function topology(snapshot) {
 
 const branches = view => Object.fromEntries(view.tree().children[0].children.map(n => [ n.id, n ]));
 const ids = node => node.children.map(c => c.id);
+
+test('host hints preserve names, do not assign brands and keep IP separate from signal', async () => {
+	const view = await topology();
+	const c = view.snap.clients[2];
+	Object.assign(c, { ip: '192.168.100.111', signal: -55 });
+	c.wireless.iface.ssid = 'Very long network name';
+	for (const [host, kind, hint] of [
+		['Mac', 'generic', 'Computer'], ['MacBookPro', 'laptop', 'laptop'], ['milink-abc', 'generic', 'MiLink device'],
+		['garage-poe-switch', 'router', 'Network switch'], ['RedmiNote7Pro', 'generic', 'phone'],
+		['Arnab-s-A15', 'generic', 'phone'], ['Kishore-Kumar-s-S21', 'generic', 'phone']
+	]) {
+		Object.assign(c, { name: host, display: host, kind });
+		const node = branches(view)['radio:local'].children[0];
+		assert.equal(node.label, host);
+		assert.deepEqual(node.rows, [hint, c.ip, 'Very long network name · -55 dBm · Ch. ?']);
+	}
+	Object.assign(c, { name: 'inverter', display: 'inverter' });
+	assert.equal(branches(view)['radio:local'].children[0].glyph, 'd-iot');
+	c.ident = { class_conflict: true };
+	assert.equal(branches(view)['radio:local'].children[0].glyph, 'd-generic');
+});
+
+test('unknown placement is logical and a saved address cannot claim a live IP', async () => {
+	const view = await topology();
+	const live = { mac: '02:00:00:00:AB:CD', online: true, display: 'client-abcd', ip: '192.168.1.8' };
+	view.snap.clients = [...view.snap.clients, live, { mac: 'old', stale: true, online: false, ip: live.ip }];
+	const node = branches(view)[live.mac];
+	assert.equal(node.logical, true);
+	assert.equal(node.label, 'Unknown device · ABCD');
+	assert.deepEqual(node.rows, [live.ip, 'Location unknown']);
+	assert.equal(branches(view).old, undefined);
+	view.opts.offline = true;
+	assert.deepEqual(branches(view).old.rows, ['Offline · Saved device']);
+});
 
 test('live associations override bridge placement but not local radio evidence', async () => {
 	const view = await topology(() => ({ aps: [

@@ -1,7 +1,10 @@
 {
 	"easywrt-storage": {
-		"description": "Manage local EasyWRT activity storage",
+		"description": "Manage EasyWRT DNS history and optional cloud storage",
 		"read": { "ubus": { "easywrt.storage": [ "status" ] } },
-		"write": { "ubus": { "easywrt.storage": [ "save", "attach", "disconnect", "download" ] } }
+		"write": {
+			"ubus": { "easywrt.storage": [ "save", "checkpoint", "usbOptions", "usbApply", "attach", "disconnect", "download", "cloudStatus", "cloudScope", "connect", "cloudDisconnect", "history" ] },
+			"file": { "/usr/libexec/easywrt-usb-prepare *": [ "exec" ] }
+		}
 	}
 }

@@ -4,6 +4,17 @@
  */
 
 .u-set { max-width: 1120px; padding: 0 16px; }
+
+.ew-protection-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.u-set .ew-protection-grid .u-sbox { margin: 0; overflow-wrap: anywhere; }
+.ew-protection-row { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; align-items: center; gap: 8px; padding-block: 4px; }
+.ew-protection-mark { display: grid; place-items: center; }
+.ew-protection-mark > * { width: 20px; height: 20px; object-fit: contain; }
+.ew-protection-count { font-size: 1.65em; }
+.ew-protection-grid strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 540px) {
+	.ew-protection-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
 /* boxes and the tab strip reach the 16 px gutter; rows, notes and links stay inset */
 .u-set .u-sbox { margin-inline: -16px; }
 .u-set h2 { margin: 0; color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 24px; }
@@ -20,6 +31,13 @@
 .u-sbox.shut .u-sbox-b { grid-template-rows: 0fr; }
 .u-sbox-inner { min-height: 0; overflow: hidden; }
 .u-stbl-wrap { overflow-x: auto; }
+.ew-activity-name { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: center; gap: 10px; white-space: normal; overflow-wrap: anywhere; min-width: 150px; }
+.ew-activity-icon { width: 26px; height: 26px; display: grid; place-items: center; line-height: 1; }
+.ew-activity-icon .ew-mark { display: grid; place-items: center; object-fit: contain; border-radius: 5px; }
+.ew-activity-icon span.ew-mark { box-sizing: border-box; width: 26px; height: 26px; }
+.ew-activity-icon .u-dapp { color: var(--u-t2); font-size: 11px; font-weight: 500; }
+.ew-activity .u-stbl :is(td, th):nth-last-child(-n+2) { text-align: right; font-variant-numeric: tabular-nums; }
+.ew-activity .u-stbl td { height: 38px; vertical-align: middle; }
 .u-stbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .u-stbl th { height: 32px; padding: 0 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t1); font-weight: 600; line-height: 16px; text-align: left; white-space: nowrap; }
 .u-stbl td { height: 32px; padding: 2px 8px; border-bottom: 1px solid var(--u-div); color: var(--u-t2); white-space: nowrap; }

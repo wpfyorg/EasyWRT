@@ -17,6 +17,12 @@ start_one() {
 }
 case "${1:-}" in
     start)
+        if [ -x /etc/init.d/easywrt-cloud ]; then
+            /etc/init.d/easywrt-cloud enable
+            if [ -s /etc/easywrt-cloud/config.json ]; then
+                /etc/init.d/easywrt-cloud restart 2>/dev/null || echo "EasyWRT: cloud sync not started" >&2
+            fi
+        fi
         if [ -x /etc/init.d/easywrt-activity ]; then
             /etc/init.d/easywrt-activity enable
             /etc/init.d/easywrt-activity restart || echo 'EasyWRT: DNS activity not started' >&2
@@ -34,6 +40,10 @@ case "${1:-}" in
         start_one chanai uloop nl80211
         ;;
     stop)
+        if [ -x /etc/init.d/easywrt-cloud ]; then
+            /etc/init.d/easywrt-cloud stop || :
+            /etc/init.d/easywrt-cloud disable || :
+        fi
         if [ -x /etc/init.d/easywrt-activity ]; then
             /etc/init.d/easywrt-activity stop || :
             /etc/init.d/easywrt-activity disable || :

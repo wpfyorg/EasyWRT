@@ -30,6 +30,7 @@ const Table = baseclass.extend({
 		this.shown = store(`cortex.cols.${this.opts.id}`);
 		this.selected = null;
 		this.page = 0;
+		this.rows = [];
 		this.pageSize = 25;
 		this.pageTable = this.opts.id;
 		this.filtered = false;

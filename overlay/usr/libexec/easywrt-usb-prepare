@@ -1,0 +1,36 @@
+#!/usr/bin/ucode
+'use strict';
+// Run outside rpcd: formatting can take longer than a ubus request. Only
+// the inventory's original token and the operator's typed phrase are inputs.
+import * as fs from 'fs';
+import { prepare } from 'cortex.prepare';
+import { storage } from 'cortex.storage';
+import { scan } from 'cortex.usb';
+
+function execute() {
+	if (length(ARGV) != 2 || length(ARGV[0]) > 4096 || length(ARGV[1]) > 80) return { error: 'approval' };
+	let token = b64dec(ARGV[0]), confirmation = b64dec(ARGV[1]);
+	if (!match(confirmation || '', /^ERASE sd[a-z]+$/)) return { error: 'approval' };
+	let dir = '/etc/easywrt-activity';
+	fs.mkdir(dir, 0o700);
+	let st = fs.lstat(dir);
+	if (st?.type != 'directory' || st.uid != 0 || st.perm.group_write || st.perm.other_write) return { error: 'directory' };
+	let lock = fs.open(dir, 'r');
+	if (!lock || !lock.lock('xn')) return { error: 'busy' };
+	if (scan().managed || !fs.access('/sbin/block', 'x') || !match(fs.readfile('/proc/filesystems') || '', /\sext4\s/)) return { error: 'unsupported' };
+	let result = prepare(token, confirmation);
+	if (!result.ok) return result;
+	// Release the format lock before usbApply acquires it. Only accept the
+	// new UUID on the same whole drive; never select a different volume.
+	lock.close();
+	for (let i = 0; i < 8; i++) {
+		for (let disk in scan().volumes) {
+			if (disk.id !== result.id || confirmation !== 'ERASE ' + disk.name || disk.kind !== 'ext4') continue;
+			let saved = storage('usbApply', { id: disk.id, token: disk.mounted ? '' : disk.token });
+			return saved.ok ? { ok: true, orphan: saved.orphan } : { error: 'formatted' };
+		}
+		sleep(250);
+	}
+	return { error: 'formatted' };
+}
+try { print(sprintf('%J', execute())); } catch (e) { print('{"error":"unknown"}'); }

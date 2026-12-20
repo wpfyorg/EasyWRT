@@ -1,6 +1,11 @@
 'use strict';
 import * as fs from 'fs';
 import * as socket from 'socket';
+import { blocking } from 'cortex.blocking';
+
+const configPath = '/etc/adguardhome/adguardhome.yaml';
+const accessDir = '/etc/easywrt-protection';
+const accessFile = accessDir + '/access.json';
 
 // Only recognize the web listener, never dns.port, pprof or an RPC-supplied address.
 function listener(config) {
@@ -16,10 +21,10 @@ function listener(config) {
 }
 
 // HTTP/1.0 for close-delimited Go responses. No redirects, subprocesses or cookies.
-function exchange(s, wire) {
+function exchange(s, wire, download) {
 	for (let opt in [socket.SO_RCVTIMEO, socket.SO_SNDTIMEO])
-		if (!s.setopt(socket.SOL_SOCKET, opt, { sec: 1, usec: 0 })) return null;
-	let deadline = time() + 2, raw = '';
+		if (!s.setopt(socket.SOL_SOCKET, opt, { sec: download ? 8 : 1, usec: 0 })) return null;
+	let deadline = time() + (download ? 9 : 2), raw = '';
 	while (length(wire)) {
 		let n = s.send(wire);
 		if (!n || time() > deadline) return null;
@@ -34,9 +39,39 @@ function exchange(s, wire) {
 	return null;
 }
 
+function config() { return fs.readfile(configPath, 524288) || ''; }
+function privateDir() {
+	let st = fs.lstat(accessDir);
+	return st?.type == 'directory' && st.uid == 0 && st.mode == 0o700;
+}
+function saved() {
+	if (!privateDir()) return null;
+	let st = fs.lstat(accessFile);
+	if (st?.type != 'file' || st.uid != 0 || st.mode != 0o600 || st.nlink != 1 || st.size > 8192) return null;
+	try {
+		let data = json(fs.readfile(accessFile, 8192));
+		if (type(data.user) == 'string' && data.user && type(data.password) == 'string' && data.password)
+			return data;
+	} catch (e) {}
+	return null;
+}
+function flag(value) { return type(value) == 'bool' ? value : null; }
+function unpair() {
+	let data = saved();
+	if (!data || data.managed) return { error: 'unsupported' };
+	return fs.unlink(accessFile) ? { ok: true } : { error: 'storage' };
+}
+
 function client(args) {
-	let addr = listener(fs.readfile('/etc/adguardhome/adguardhome.yaml', 524288));
+	let yaml = config(), addr = listener(yaml);
 	if (!addr || addr.port < 1 || addr.port > 65535) die('listener');
+	if (!args.user && !args.password) {
+		let stored = saved();
+		if (stored) {
+			if (stored.host !== addr.host || stored.port !== addr.port) die('listener');
+			args = stored;
+		} else if (match(yaml, /(^|\n)users:[ \t]*\r?\n[ \t]*-/)) die('auth');
+	}
 	let auth = '', host = (addr.host == '::1' ? '[::1]' : addr.host) + ':' + addr.port;
 	if (args.user || args.password) {
 		if (!args.user || index(args.user, ':') >= 0 || length(args.user) + length(args.password) > 1024) die('credentials');
@@ -48,7 +83,7 @@ function client(args) {
 			'Connection: close\r\nContent-Type: application/json\r\nContent-Length: ' + length(body) + '\r\n\r\n' + body;
 		let s = socket.connect(addr.host, addr.port, { socktype: socket.SOCK_STREAM }, 500);
 		if (!s) die('offline');
-		let raw = exchange(s, wire);
+		let raw = exchange(s, wire, path == 'filtering/add_url' || path == 'filtering/refresh');
 		s.close();
 		if (!raw) die('response');
 		let code = match(raw, /^HTTP\/1\.[01] ([0-9]{3}) /)?.[1], sep = index(raw, '\r\n\r\n');
@@ -62,8 +97,28 @@ function client(args) {
 	};
 }
 
+function pair(args) {
+	if (!args.user || !args.password) return { error: 'credentials' };
+	if (!privateDir() && (!fs.mkdir(accessDir, 0o700) || !privateDir())) return { error: 'storage' };
+	let lock = fs.open(accessDir, 'r');
+	if (!lock || !lock.lock('xn') || fs.lstat(accessDir + '/.account-lock') || fs.lstat(accessFile)) return { error: 'busy' };
+	try {
+		let addr = listener(config());
+		if (!addr || flag(client(args)('status')?.protection_enabled) == null) return { error: 'unsupported' };
+		let tmp = accessFile + '.new';
+		fs.unlink(tmp);
+		let f = fs.open(tmp, 'wx', 0o600);
+		if (!f) return { error: 'storage' };
+		let data = sprintf('%J', { user: args.user, password: args.password, host: addr.host, port: addr.port });
+		let ok = f.write(data) == length(data);
+		f.close();
+		if (ok && fs.lstat(tmp)?.size == length(data) && fs.rename(tmp, accessFile)) return { ok: true };
+		fs.unlink(tmp);
+		return { error: 'storage' };
+	} catch (e) { return { error: 'auth' }; }
+}
 function domain(name) {
-	if (!name || length(name) > 253 || index(name, '.') < 0 || match(name, /[^a-z0-9.-]|\.[0-9]+$/)) return false;
+	if (type(name) != 'string' || !name || index(name, chr(0)) >= 0 || length(name) > 253 || index(name, '.') < 0 || match(name, /[^a-z0-9.-]|\.[0-9]+$/)) return false;
 	for (let label in split(name, '.'))
 		if (!match(label, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/)) return false;
 	return true;
@@ -73,38 +128,209 @@ function upstream(value) {
 	if (length(urls) > 8) die('upstream');
 	for (let url in urls) {
 		let m = match(url, /^https:\/\/([a-z0-9.-]+)(:[0-9]{1,5})?\/[a-zA-Z0-9._~\/-]*$/);
-		if (!m || !domain(m[1]) || length(url) > 512 || (m[2] && (int(substr(m[2], 1), 10) < 1 || int(substr(m[2], 1), 10) > 65535))) die('upstream');
+		if (!m || !domain(m[1]) || index(url, chr(0)) >= 0 || length(url) > 512 || (m[2] && (int(substr(m[2], 1), 10) < 1 || int(substr(m[2], 1), 10) > 65535))) die('upstream');
 	}
 	return urls;
 }
-function rules(info) {
+function rules(info, allow) {
 	if (type(info?.user_rules) != 'array') return null;
 	let names = [];
 	for (let line in info.user_rules) {
 		if (type(line) != 'string') return null;
-		let name = match(line, /^\|\|([^\^]+)\^$/)?.[1];
+		let name = match(line, allow ? /^@@\|\|([^\^]+)\^$/ : /^\|\|([^\^]+)\^$/)?.[1];
 		if (domain(name)) push(names, name);
 	}
 	return names;
 }
-function flag(value) { return type(value) == 'bool' ? value : null; }
+
+
+// Never send subscription URLs (including path-based tokens) to the browser.
+function validTitle(name) {
+	return type(name) == 'string' && length(trim(name)) && length(name) <= 128 &&
+		index(name, chr(0)) < 0 && !match(name, /[:\/?=&@[:cntrl:]]/);
+}
+function listName(item) {
+	return validTitle(item.name) && index(item.url, item.name) < 0 ? item.name : 'List ' + item.id;
+}
+function lists(info) {
+	if (type(info?.filters) != 'array') return null;
+	let out = [];
+	for (let item in info.filters)
+		if (type(item?.id) == 'int' && type(item.url) == 'string')
+			push(out, { id: item.id, name: listName(item), url: 'list:' + item.id,
+				enabled: flag(item.enabled), count: item.rules_count });
+	return out;
+}
+function subscription(api, action, value) {
+	if (action == 'list_refresh') {
+		if (value) die('invalid');
+		return api('filtering/refresh', { whitelist: false });
+	}
+	if (length(value) > 4096) die('invalid');
+	let input;
+	try { input = json(value); } catch (e) { die('invalid'); }
+	if (type(input) != 'object' || type(input.url) != 'string') die('invalid');
+	if (action == 'list_add') {
+		let host = match(input.url, /^https:\/\/([a-z0-9.-]+)(\/[a-zA-Z0-9._~%+\/?=&-]*)?$/)?.[1];
+		if (!domain(host) || match(host, /\.(local|localhost|lan|internal)$/) || length(input.url) > 2048 ||
+			index(input.url, chr(0)) >= 0 || !validTitle(input.name) || (input.enabled != null && input.enabled !== true)) die('invalid');
+		return api('filtering/add_url', { name: input.name, url: input.url, whitelist: false });
+	}
+	let items = api('filtering/status')?.filters;
+	if (type(items) != 'array') die('unsupported');
+	for (let item in items) {
+		if (type(item?.id) != 'int' || input.url != 'list:' + item.id) continue;
+		let url = item.url;
+		if (action == 'list_remove') return api('filtering/remove_url', { url, whitelist: false });
+		if (flag(input.enabled) == null) die('invalid');
+		let name = item.name;
+		if (input.name != null && input.name !== listName(item)) {
+			if (!validTitle(input.name)) die('invalid');
+			name = input.name;
+		}
+		return api('filtering/set_url', { url, whitelist: false, data: { url, name, enabled: input.enabled } });
+	}
+	die('missing');
+}
+
+function blocks(log, subscriptions) {
+	if (type(log?.data) != 'array') return null;
+	let out = [];
+	for (let entry in log.data) {
+		if (!match(entry.reason || '', /^Filtered(BlackList|SafeBrowsing|Parental|Invalid|BlockedService)$/)) continue;
+		let rule = entry.rules?.[0], source = '';
+		for (let item in subscriptions || [])
+			if (item.id === rule?.filter_list_id) source = item.name;
+		let line = rule?.text || '';
+		push(out, { time: entry.time, domain: entry.question?.host, client: entry.client, clientId: entry.client_id,
+			reason: entry.reason, rule: match(line, /^\|\|[a-z0-9.-]+\^$/) ? line : '', filter: source });
+	}
+	return out;
+}
+
+// Journal only the fields we override, never client upstreams or credentials.
+// Write before pausing and remove after resume so a lost reply is recoverable.
+const JOURNAL = '/etc/adguardhome/.easywrt-pauses.json';
+function pauses() {
+	if (!fs.stat(JOURNAL)) return [];
+	let data = json(fs.readfile(JOURNAL, 262145));
+	if (type(data) != 'array') die('response');
+	return data;
+}
+function save(records) {
+	let tmp = JOURNAL + '.new', data = sprintf('%J', records);
+	if (length(data) > 262144) die('response');
+	fs.unlink(tmp);
+	let file = fs.open(tmp, 'wx', 0o600);
+	if (!file) die('response');
+	let written = file.write(data);
+	file.close();
+	if (written != length(data) || fs.stat(tmp)?.size != written || !fs.rename(tmp, JOURNAL)) die('response');
+}
+function original(records, device) {
+	for (let record in records)
+		if (record.name == device.name && sprintf('%J', sort(slice(device.ids))) == sprintf('%J', record.ids)) return record;
+}
+function devices(info) {
+	// AdGuard serializes an empty persistent-client list as JSON null.
+	if (type(info) == 'object' && exists(info, 'clients') && info.clients === null) return [];
+	if (type(info?.clients) != 'array') return null;
+	let records = pauses(), out = [];
+	for (let device in info.clients)
+		if (type(device.name) == 'string' && type(device.ids) == 'array')
+			push(out, { name: device.name, ids: device.ids, paused: !!original(records, device), global: flag(device.use_global_settings) });
+	return out;
+}
+function toggleDevice(api, name, pause) {
+	if (!name || length(name) > 256 || match(name, /[[:cntrl:]]/)) die('invalid');
+	let clients = api('clients')?.clients;
+	if (type(clients) != 'array') die('unsupported');
+	let device = filter(clients, item => item.name === name)[0];
+	if (!device) die('missing');
+	if (type(device.ids) != 'array' || !length(device.ids) || flag(device.safe_search?.enabled) == null ||
+		type(device.blocked_services) != 'array') die('unsupported');
+	let records = pauses(), record = original(records, device);
+	if (pause) {
+		// A CIDR client can represent an entire network, not one device.
+		for (let id in device.ids) if (type(id) != 'string' || index(id, '/') >= 0) die('unsupported');
+		if (record) die('duplicate');
+		let settings = { blocked_services: device.blocked_services, search: device.safe_search.enabled };
+		for (let key in ['use_global_settings','filtering_enabled','parental_enabled','safebrowsing_enabled','use_global_blocked_services']) {
+			if (flag(device[key]) == null) die('unsupported');
+			settings[key] = device[key];
+			device[key] = false;
+		}
+		device.safe_search.enabled = false;
+		device.blocked_services = [];
+		push(records, { name, ids: sort(slice(device.ids)), settings });
+		save(records);
+	} else {
+		if (!record) die('missing');
+		device.safe_search.enabled = record.settings.search;
+		for (let key, val in record.settings)
+			if (key != 'search') device[key] = val;
+	}
+	let ok;
+	try { ok = api('clients/update', { name, data: device }); }
+	catch (e) {
+		// Keep the recovery record on ambiguous transport failures.
+		if (pause && index(['auth','limited','rejected','offline'], e.message) >= 0) {
+			pop(records);
+			save(records);
+		}
+		die(e.message);
+	}
+	if (!ok && pause) {
+		pop(records);
+		save(records);
+	}
+	if (ok && !pause) save(filter(records, item => item !== record));
+	return ok;
+}
+
+function topClients(rows) {
+	if (type(rows) != 'array') return null;
+	let out = [];
+	for (let row in rows) {
+		if (type(row) != 'object' || length(row) != 1) continue;
+		let name = keys(row)[0], queries = row[name];
+		if (name && length(name) <= 253 && type(queries) == 'int' && queries > 0)
+			push(out, { name, queries });
+		if (length(out) >= 10) break;
+	}
+	return out;
+}
+
 function inspect(api) {
 	let status = api('status');
 	if (flag(status?.protection_enabled) == null) die('unsupported');
 	let filters = api('filtering/status'), search = api('safesearch/status');
 	let log = api('querylog/config') || api('querylog_info'), dns = api('dns_info');
+	let subscriptions = lists(filters), stats, recent, clients;
+	try { stats = api('stats'); } catch (e) {}
+	try { clients = devices(api('clients')); } catch (e) {}
+	if (log?.enabled) {
+		try { recent = blocks(api('querylog?limit=30&reason=FilteredBlackList&reason=FilteredSafeBrowsing&reason=FilteredParental&reason=FilteredBlockedService'), subscriptions); } catch (e) {}
+	}
 	return { protection: status.protection_enabled, filtering: type(filters?.interval) == 'int' ? flag(filters.enabled) : null,
-		search: flag(search?.enabled), logging: flag(log?.enabled), domains: rules(filters),
+		search: flag(search?.enabled), logging: flag(log?.enabled), domains: rules(filters), allowed: rules(filters, true),
+		stats: stats ? { queries: stats.num_dns_queries, blocked: stats.num_blocked_filtering } : null,
+		blocks: recent, lists: subscriptions, clients, topClients: topClients(stats?.top_clients),
 		upstream: type(dns?.upstream_dns) == 'array' && !dns.upstream_dns_file ? length(dns.upstream_dns) : null };
 }
 function change(api, action, value) {
 	let enabled = value == 'on', ok;
-	if (action == 'add' || action == 'remove') {
+	if (action == 'pause' || action == 'resume') {
+		ok = toggleDevice(api, value, action == 'pause');
+	} else if (index(['list_add','list_set','list_remove','list_refresh'], action) >= 0) {
+		ok = subscription(api, action, value);
+	} else if (index(['add','remove','allow','unallow'], action) >= 0) {
 		if (!domain(value)) die('domain');
-		let info = api('filtering/status'), names = rules(info);
+		let allow = action == 'allow' || action == 'unallow';
+		let info = api('filtering/status'), names = rules(info, allow);
 		if (!names) die('unsupported');
-		let line = '||' + value + '^', list = info.user_rules;
-		if (action == 'add') {
+		let line = (allow ? '@@' : '') + '||' + value + '^', list = info.user_rules;
+		if (action == 'add' || action == 'allow') {
 			if (index(names, value) >= 0) die('duplicate');
 			push(list, line);
 		} else {
@@ -156,7 +382,42 @@ function run(args, write) {
 		return { error: index(errors, e.message) >= 0 ? e.message : 'response' };
 	}
 }
+function protection(action, enabled) {
+	let installed = fs.access('/usr/bin/AdGuardHome', 'x') || fs.access('/etc/init.d/adguardhome', 'x');
+	let data = saved(), running = false;
+	try {
+		let bus = require('ubus').connect();
+		let service = bus.call('service', 'list', { name: 'adguardhome' })?.adguardhome;
+		running = !!length(filter(values(service?.instances || {}), i => i.running === true));
+		bus.disconnect();
+	} catch (e) {}
+	if (!running) {
+		let other = blocking(action, enabled);
+		if (action != 'engine' || (other.profile && other.profile != 'none')) return other;
+		return { profile: installed ? 'adguardhome' : 'none', installed: !!installed, running: false,
+			available: false, saved: !!data, managed: !!data?.managed, enabled: null };
+	}
+	if (action == 'toggle') {
+		if (type(enabled) != 'bool') return { error: 'invalid' };
+		return run({ action: 'protection', value: enabled ? 'on' : 'off' }, true);
+	}
+	let result = { profile: 'adguardhome', installed: true, running, saved: !!data, managed: !!data?.managed,
+		available: false, enabled: null };
+	try {
+		result.enabled = flag(client({})('status')?.protection_enabled);
+		result.available = result.enabled != null;
+	} catch (e) {
+		// The configured state is informational, not proof of API access.
+		let m = match(config(), /\n  protection_enabled: (true|false)[ \t]*\r?\n/);
+		if (m) result.configured = m[1] == 'true';
+	}
+	return result;
+}
 return { 'easywrt.protection': {
+	engine: { call: () => protection('engine') },
+	toggle: { args: { enabled: false }, call: req => (type(req.args.enabled) == 'bool' || req.args.enabled === 0 || req.args.enabled === 1) ? protection('toggle', !!req.args.enabled) : { error: 'invalid' } },
+	pair: { args: { user: '', password: '' }, call: req => pair(req.args) },
+	unpair: { call: () => unpair() },
 	snapshot: { args: { user: '', password: '' }, call: req => run(req.args, false) },
 	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => run(req.args, true) }
 } };

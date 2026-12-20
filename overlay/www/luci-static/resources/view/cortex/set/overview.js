@@ -1,5 +1,6 @@
 'use strict';
 'require view';
+'require ui';
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
@@ -12,10 +13,14 @@
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
-			L.resolveDefault(data.wireless(), null), set.loadOpt([ 'wireless' ]) ]);
+			L.resolveDefault(data.wireless(), null), set.loadOpt([ 'wireless' ]), ui.menu.load() ]);
 	},
 
-	render([ , , ifaces, leases, wireless ]) {
+	render([ , , ifaces, leases, wireless, , tree ]) {
+		const admin = ui.menu.getChildren(tree).find(n => n.name === 'admin');
+		const settings = admin && ui.menu.getChildren(admin).find(n => n.name === 'settings');
+		const shortcuts = settings ? ui.menu.getChildren(settings).filter(n =>
+			['accesspoints', 'activity', 'protection', 'profiles', 'storage'].includes(n.name)) : [];
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
@@ -49,6 +54,8 @@ return view.extend({
 
 
 		return E('div', { 'class': 'u-set u-ov' }, [
+			shortcuts.length ? E('nav', { 'aria-label': _('Settings'), 'style': 'display:flex;flex-wrap:wrap;gap:8px 20px' },
+				shortcuts.map(n => E('a', { 'class': 'u-link', 'href': S(n.name) }, [ _(n.title) ]))) : null,
 			set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).map(data.netLabel).join(', ') ],

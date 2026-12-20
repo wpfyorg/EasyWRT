@@ -67,10 +67,41 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
     assert.ok(a.pathname.startsWith(prefix), a.href);
     return a.pathname.slice(prefix.length);
   });
-  return { $, routes, window };
+  return { $, routes, window, ui, L, E };
 }
 
 const side = '#u-snav-list';
+test('native settings links follow the dispatcher in the sidebar and overview', async () => {
+  const config = JSON.parse(read('usr/share/luci/menu.d/easywrt.json'));
+  const titles = { accesspoints: 'Access Points', activity: 'DNS Activity', protection: 'AdGuard Home',
+    profiles: 'DNS & steering', storage: 'Log Storage' };
+  for (const allowed of [true, false]) {
+    const tree = menu(true);
+    const children = ['overview', ...Object.keys(titles)].map(name => {
+      const entry = config['admin/settings/' + name];
+      assert.equal(entry.action.path, 'cortex/set/' + name);
+      return { name, title: entry.title, children: [], satisfied: allowed || name === 'overview' };
+    });
+    tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children });
+    const { $, window, ui, L, E } = await mount('admin/settings/overview', true, tree);
+    const overview = window.Function('view', 'ui', 'L', 'E', '_', 'uci', 'set', 'data', 'vlanui',
+      read('www/luci-static/resources/view/cortex/set/overview.js'))(
+      { extend: v => v }, ui, L, E, s => s, { get() {}, sections: () => [] },
+      { table() {}, box() {}, lans: () => [] }, {}, { model() {} });
+    const page = overview.render([null, null, [], {}, null, null, tree]);
+    for (const [name, title] of Object.entries(titles)) {
+      const selector = `a[href="${prefix}admin/settings/${name}"]`;
+      assert.equal($(side + ' ' + selector)?.textContent.trim(), allowed ? title : undefined);
+      assert.equal(page.querySelector(selector)?.textContent, allowed ? title : undefined);
+    }
+    if (allowed) {
+      const input = $('#u-snav-q');
+      input.value = 'ad blocking';
+      input.dispatchEvent(new window.Event('input'));
+      assert.match($(side).textContent, /AdGuard Home/);
+    }
+  }
+});
 test('advanced navigation respects dispatcher visibility and retains installed apps', async () => {
   const { routes } = await mount('admin/system/package-manager');
   const pages = routes(side + ' a');

@@ -17,7 +17,29 @@ body:
     id: versions
     attributes:
       label: OpenWrt and EasyWRT versions
-      placeholder: OpenWrt 25.12.7 or SNAPSHOT revision, EasyWRT 1.1.0-r6
+      description: Include the OpenWrt release or snapshot revision. If installation failed, give the EasyWRT version you tried.
+      placeholder: OpenWrt release and revision, EasyWRT release tag or commit
+    validations:
+      required: true
+  - type: dropdown
+    id: package-manager
+    attributes:
+      label: Package manager
+      options:
+        - APK (.apk)
+        - OPKG (.ipk)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How did you install EasyWRT?
+      options:
+        - SSH installer (core)
+        - SSH installer with optional packages (EASYWRT_FULL=1)
+        - Manual package installation
+        - Other or not sure
     validations:
       required: true
   - type: dropdown
@@ -41,13 +63,24 @@ body:
         - label: Navigation and search
         - label: Mobile layout
         - label: Wi-Fi, network and firewall views
-        - label: Software (APK) management
+        - label: Software management (APK or OPKG)
+        - label: Upgrade from an earlier EasyWRT version
         - label: Reboot persistence
         - label: Uninstall and Bootstrap recovery
+  - type: markdown
+    attributes:
+      value: |
+        **Optional checks over SSH** (read-only). Use the command for your package manager:
+
+        - APK: `apk list -I luci-theme-easywrt`
+        - OPKG: `opkg status luci-theme-easywrt | grep '^Version:'`
+
+        For missing features, check **Settings → Management → EasyWRT feature dependencies**.
+        For space errors, check `df -h /overlay /tmp`. Share only the relevant version, missing package names or free space, not a full system report.
   - type: textarea
     id: details
     attributes:
       label: Observations or steps to reproduce
-      description: Include browser and OS, expected vs actual behavior, and any sanitized errors. A short success report is welcome.
+      description: For upgrades, include the previous version. For problems, describe what you did, what you expected and what happened. Include sanitized errors and your browser and OS for display issues. A short success report is welcome.
     validations:
       required: true

@@ -25,6 +25,13 @@ try {
 	if (type(prev.position) == 'int' && type(prev.domains) == 'object' && type(prev.since) == 'int') state = prev;
 } catch (e) {}
 
+// A separate aggregate window avoids mixing totals from older checkpoints
+// (which deliberately contain neither blocked queries nor client information).
+function resetStats() {
+	state.guard = { since: time(), queries: 0, blocked: 0 };
+}
+if (type(state.guard) != 'object') resetStats();
+
 function domain(name) {
 	if (length(name) > 253 || !match(name, /^[a-z0-9.-]+$/) ||
 	    match(name, /\.(arpa|lan|local|localhost|localdomain|home|internal|invalid|test|onion)$/)) return false;
@@ -38,7 +45,17 @@ function domain(name) {
 function ingest(line) {
 	if (!length(line) || length(line) > 65536) return;
 	let r = json(line);
-	if (type(r.QH) != 'string' || !match(r.QT || '', /^(A|AAAA|HTTPS)$/) || r.Result?.IsFiltered) return;
+	if (type(r.QH) != 'string' || type(r.QT) != 'string') return;
+	// Count all resolver records in the protection widget, not just A/AAAA.
+	if (!state.guard.queries && type(r.T) == 'string') {
+		let when = match(r.T, /^(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)(\.[0-9]+)?Z$/);
+		if (when) state.guard.since = timegm({ year: +when[1], mon: +when[2], mday: +when[3], hour: +when[4], min: +when[5], sec: +when[6] });
+	}
+	state.guard.queries++;
+	if (r.Result?.IsFiltered) { state.guard.blocked++; return; }
+	// Loopback requests include latency targets. Do not suppress the same
+	// hostname from a LAN client, or add exceptions to AdGuard's rules.
+	if (!match(r.QT, /^(A|AAAA|HTTPS)$/) || match(r.IP || '', /^(::1|(::ffff:)?127\.\d+\.\d+\.\d+)$/)) return;
 	let host = lc(replace(r.QH, /\.$/, ''));
 	if (!domain(host)) return;
 	if (!state.total && type(r.T) == 'string') {
@@ -88,7 +105,8 @@ function update() {
 }
 while (!stopping && active()) {
 	if (time() - state.since >= 86400 || state.since > time() + 60) {
-		state.since = time(); state.total = 0; state.domains = {}; state.dropped = 0; state.partial = false;
+		if (fs.access('/etc/easywrt-cloud/config.json')) system([storage, 'seal']);
+		state.since = time(); state.total = 0; state.domains = {}; state.dropped = 0; state.partial = false; resetStats();
 	}
 	update();
 	state.ts = time();

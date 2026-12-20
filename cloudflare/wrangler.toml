@@ -1,0 +1,16 @@
+name = "easywrt-history"
+main = "worker.mjs"
+compatibility_date = "2025-06-01"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["15 2 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "easywrt-history"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "ARCHIVE"
+bucket_name = "easywrt-history"

@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require dom';
+'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
@@ -10,7 +11,7 @@
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
- * the widget cards (Top APs | Top Clients | Top Apps; Most Common Devices;
+ * the widget cards (Top APs | Top Devices | Top Apps; AdGuard Home;
  * Application and WiFi technology rings; active channels; band, TX retries,
  * WiFi connectivity and AP density), the Dashboard Widgets
  * drawer, the throughput tooltip and the nlbwmon period. draw(v) and
@@ -18,8 +19,19 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-const DEFAULT = [ 'aps', 'clients', 'apps', 'devices', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal' ];
-/* consecutive widgets of a group share one card, as in 11.1 */
+const DEFAULT = [ 'aps', 'clients', 'apps', 'adguard', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal' ];
+const engine = rpc.declare({ object: 'easywrt.protection', method: 'engine' });
+const toggle = rpc.declare({ object: 'easywrt.protection', method: 'toggle', params: ['enabled'] });
+
+function guardMark(home) {
+	const svg = cui.svgEl('svg', { viewBox: '0 0 24 24', width: 22, height: 22, 'aria-hidden': 'true' });
+	// AdGuard mark from Simple Icons 15.0.0, rendered locally.
+	svg.appendChild(cui.svgEl('path', { fill: home ? '#469c63' : '#ce4545',
+		d: home ? 'M12 0C8.249 0 3.725.861 0 2.755 0 6.845-.051 17.037 12 24 24.051 17.037 24 6.845 24 2.755 20.275.861 15.751 0 12 0zm-.106 15.429L6.857 9.612c.331-.239 1.75-1.143 2.794.042l2.187 2.588c.009-.001 5.801-5.948 5.815-5.938.246-.22.694-.503 1.204-.101l-6.963 9.226z' : 'M7 1H17L23 7V17L17 23H7L1 17V7Z' }));
+	if (!home) svg.appendChild(cui.svgEl('path', { fill: 'none', stroke: 'white', 'stroke-width': 2, d: 'M6 12H18' }));
+	return svg;
+}
+
 const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
 const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
@@ -143,25 +155,19 @@ return baseclass.extend({
 		const radios = s.radios.filter((r) => !r.disabled);
 		const N = this.names();
 		const W = {
-			/* Most Common Devices: online clients by matched product, else vendor and kind */
-			devices: () => {
-				const g = {};
-
-				s.clients.filter((c) => c.online).forEach((c) => {
-					const ident = recognition.identity(c, v.activity);
-					const prod = ident.model || (c.ident?.dev_match === 'model' && c.dev?.name) || ident.family || ident.maker;
-					const vendor = c.vendor && c.vendor !== _('Private') ? c.vendor : '';
-					const key = prod ? `d:${prod}` : vendor ? `v:${vendor}:${c.kind}` : `k:${c.kind}`;
-					const e = g[key] ||= { n: 0, c, label: prod || (vendor ? `${vendor} ${data.KIND[c.kind] || ''}`.trim() : data.kindName(c.kind)) };
-
-					e.n++;
-				});
-
-				const list = Object.values(g).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, 24);
-
-				return box(N.devices, list.length ? E('div', { 'class': 'u-tiles u-dmcd' }, list.map((e) => E('a', { 'class': 'u-tile-i', 'href': L.url('admin/clients'),
-					'data-tip': `${e.label} · ${e.n}` }, [ E('b', {}, [ String(e.n) ]), E('span', { 'class': 'u-tile-g' }, [ recognition.device(e.c, v.activity) || cui.client(e.c, 24) ]),
-					E('span', { 'class': 'u-tile-l' }, [ e.label ]) ]))) : E('div', { 'class': 'u-wempty sm' }, [ _('No Active Clients') ]), null, 'u-dtopw');
+			adguard: () => {
+				const state = v.guardState ||= {};
+				// Share in-flight reads and cache failures across dashboard redraws.
+				if (!state.busy && Date.now() >= (state.next || 0)) {
+					state.busy = true;
+					engine().catch(() => null).then(info => {
+						state.info = info;
+						state.next = Date.now() + 60000;
+						state.busy = false;
+						this.draw(v);
+					});
+				}
+				return this.guardCard(v.activity, state, () => this.draw(v));
 			},
 			/* Application: traffic per application this period (nlbwmon) */
 			traffic: () => {
@@ -244,7 +250,11 @@ return baseclass.extend({
 		const keys = on.filter((k) => W[k] || TOP.includes(k) || WIFI.includes(k)), out = [];
 
 		for (let i = 0; i < keys.length;) {
-			const grp = TOP.includes(keys[i]) ? TOP : WIFI.includes(keys[i]) ? WIFI : null;
+			if (TOP.includes(keys[i])) {
+				out.push(this.topCard(v, keys[i++], radios, N));
+				continue;
+			}
+			const grp = WIFI.includes(keys[i]) ? WIFI : null;
 			const run = [];
 
 			if (!grp) {
@@ -254,14 +264,67 @@ return baseclass.extend({
 
 			while (i < keys.length && grp.includes(keys[i]))
 				run.push(keys[i++]);
-			out.push(grp != WIFI ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
+			out.push(this.wifiCard(v, run, wclients, N));
 		}
 
 		dom.content(v.widgets, out);
 	},
 
-	/* Top APs | Top Clients | Top Apps in one card */
-	topCard(v, keys, radios, N) {
+	guardCard(activity, state = {}, redraw) {
+		let control = null;
+		const info = state.info;
+		const home = info?.profile === 'adguardhome', fast = ['adblock-fast','https-dns-proxy','dnsproxy'].includes(info?.profile);
+		const title = fast ? (info.profile === 'adblock-fast' ? 'adblock-fast' : info.profile + ' + adblock-fast') : home ? _('AdGuard Home') : info ? _('DNS protection') : _('AdGuard');
+		const heading = E('span', { class: 'ew-guard-title' }, [home || fast ? guardMark(home) : '', title]);
+		const body = [];
+		const card = () => box(heading, body, control, 'u-w-half u-dtop ew-guard');
+		if ((home || fast) && info.available && typeof info.enabled === 'boolean') {
+			const enable = !info.enabled;
+			const click = async () => {
+				const question = fast && !enable ? _('Pause blocking until resumed, lists refresh, or the router restarts?') :
+					(enable ? _('Turn on %s?') : _('Turn off %s?')).format(title);
+				if (state.busy || state.info !== info || !window.confirm(question)) return;
+				state.busy = true;
+				state.error = false;
+				redraw();
+				const result = await toggle(enable).catch(() => null);
+				state.error = !result?.ok;
+				state.busy = false;
+				state.next = 0;
+				redraw();
+			};
+			control = E('button', { type: 'button', class: 'ew-guard-switch', role: 'switch',
+				'aria-label': _('%s protection').format(title), 'aria-checked': String(info.enabled),
+				disabled: state.busy ? '' : null, click }, [
+				info.enabled ? _('Protection on') : _('Protection off'),
+				E('span', { class: 'ew-guard-track', 'aria-hidden': 'true' })
+			]);
+		}
+		else if (info || state.info === null)
+			body.push(E('span', {}, [home && typeof info.configured === 'boolean' ? (info.configured ? _('Configured on · connect to manage') : _('Configured off · connect to manage')) :
+				info && !home && !fast ? _('No ad blocker selected') : _('Protection status unavailable')]));
+		if (state.error) body.push(E('div', { role: 'alert' }, [_('Could not change protection. Check settings.')]));
+		if (info && !home) return card();
+		const g = activity?.source === 'adguard' && activity.available && !activity.unavailable && !activity.stale && activity.guard;
+		if (!g || !g.queries) {
+			const hint = activity?.source === 'adguard' ? _('Waiting for AdGuard Home logs') : _('Set up DNS activity');
+			body.push(E('a', { href: L.url('admin/settings/activity') }, [hint]));
+			return card();
+		}
+		const metrics = [
+			[_('DNS queries'), g.queries.toLocaleString(), 'globe'],
+			[_('Blocked'), g.blocked.toLocaleString(), 'ban'],
+			[_('Blocked share'), (100 * g.blocked / g.queries).toFixed(1) + '%', 'chart-column']
+		];
+		body.push(
+			E('dl', { class: 'ew-guard-stats' }, metrics.map(([title, value, icon]) =>
+				E('div', {}, [E('dt', {}, [cui.icon(icon), title]), E('dd', {}, [value])]))),
+			E('small', {}, [_('Logged since %s').format(new Date(g.since * 1000).toLocaleString())])
+		);
+		return card();
+	},
+
+	topCard(v, k, radios, N) {
 		const s = v.snap;
 		const tile = (href, tip, glyph, label, stat) => E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip, 'aria-label': tip },
 			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), stat ? E('span', { 'class': 'u-tile-stat' }, [ stat ]) : '', E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
@@ -293,8 +356,8 @@ return baseclass.extend({
 			apps: activity
 		};
 
-		return E('section', { 'class': 'u-box u-dtop' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [
-			E('div', { 'class': 'u-dtop-h' }, [ k === 'apps' ? E('a', { href: link, 'data-tip': _('View all apps, websites and domains by DNS queries') }, [ N[k], ' ›' ]) : N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ])));
+		const title = k === 'apps' ? E('a', { href: link, 'data-tip': _('View all apps, websites and domains by DNS queries') }, [ N[k], ' ›' ]) : N[k];
+		return box(title, [E('div', { class: 'u-tiles' }, col[k]())], null, 'u-w-half u-dtop ' + k);
 	},
 
 	/*
@@ -372,13 +435,13 @@ return baseclass.extend({
 		const saved = cui.store('cortex.dash.widgets');
 
 		if (!Array.isArray(saved)) return DEFAULT;
-		const keys = saved.map(k => k === 'sites' || k === 'domains' ? 'apps' : k);
+		const keys = saved.map(k => k === 'devices' ? 'adguard' : k === 'sites' || k === 'domains' ? 'apps' : k);
 		return [...new Set(keys.filter(k => Object.prototype.hasOwnProperty.call(this.names(), k)))];
 	},
 
 	names() {
-		return { aps: _('Top APs'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
-			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), devices: _('Most Common Devices'), traffic: _('Protocols') };
+		return { aps: _('Top APs'), clients: _('Top Devices'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
+			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), adguard: _('AdGuard'), traffic: _('Protocols') };
 	},
 
 	/* D06: Dashboard Widgets drawer: choose, one Reorder mode (drag the

@@ -3,6 +3,7 @@
 'require rpc';
 'require dom';
 'require cortex.data as data';
+'require cortex.recognition as recognition';
 'require cortex.accesspoints as accesspoints';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
@@ -14,9 +15,38 @@
  * Apache License 2.0.
  */
 
-const LEAF_W = 132;
+const LEAF_W = 144;
 const LEVEL_H = 150;
 const G = 36;
+
+/* Hostnames are hints, not proof of a manufacturer or physical connection. */
+function clientText(c) {
+	const id = c.ident || {};
+	const host = c.hostname || c.name || '';
+	const name = id.alias?.name || c.display || host || c.ip || c.mac;
+	const generated = !id.alias?.name && /^client[-_][a-f0-9]{4,}$/i.test(name);
+	const suffix = String(c.mac).replace(/:/g, '').slice(-4).toUpperCase();
+	const locked = id.class_conflict || id.identity_conflict || id.alias?.class || id.alias?.icon || id.override || id.dev_match === 'override';
+	let kind = locked ? c.kind : recognition.glyph(c);
+	let hint = '';
+	if (!locked && (!id.class || id.class === 'generic')) {
+		if (/\bpoe[-_ ]switch$/i.test(host)) kind = 'switch';
+		if (kind === 'generic') {
+			if (/^mac$/i.test(host)) hint = _('Computer');
+			else if (/^milink-/i.test(host)) hint = _('MiLink device');
+			else if (/^inverter$/i.test(host)) { kind = 'iot'; hint = _('Inverter'); }
+			else if (/^(?:redminote\d+pro|.+-s-[as]\d{2})$/i.test(host)) kind = 'phone';
+		}
+	}
+	const type = hint || (kind === 'switch' ? _('Network switch') :
+		kind && kind !== 'generic' ? data.kindName(kind) : '');
+	const model = !id.identity_conflict && c.model;
+	const fallback = model || type || _('Unknown device');
+	const unnamed = generated || (!id.alias?.name && (name === c.mac || name === c.ip));
+	const label = unnamed ? `${fallback} · ${suffix}` : name;
+	const detail = [model, type].find(v => v && !label.toLowerCase().includes(v.toLowerCase()));
+	return { label, detail, host, kind: kind || 'generic' };
+}
 
 function sprite(name) {
 	return `${L.env.resource.replace(/\/resources\/?$/, '/easywrt')}/icons.svg?v=${L.env.resource_version}#${name}`;
@@ -165,9 +195,8 @@ return view.extend({
 		if (this.mode == 'infra') {
 			this.timeline.load();
 			dom.content(this.sideBox, [
-				cui.toggle(_('Time Machine'), false, null, _('Topology history before this page was opened is not recorded.')),
 				cui.toggle(_('Additional Labels'), o.extra, set('extra')),
-				cui.toggle(_('Digital Twin Details'), o.twin, (v) => { this.setOpt('twin', v); this.drawSide(); }),
+				cui.toggle(_('Router and ports'), o.twin, (v) => { this.setOpt('twin', v); this.drawSide(); }),
 				o.twin ? E('div', { 'class': 'u-twin' }, [
 					E('div', { 'class': 'u-twin-h' }, [ E('strong', {}, [ s.board?.hostname || '?' ]), E('span', {}, [ s.board?.model || '' ]) ]),
 					E('div', { 'class': 'u-twin-ports' }, s.ports.map((p) => E('a', { 'class': `u-port ${p.up ? 'ge' : 'down'}`,
@@ -176,7 +205,6 @@ return view.extend({
 					E('span', { 'class': 'u-muted' }, [ _('Online') ])
 				]) : '',
 				cui.links([
-					[ _('Create Group'), null, true, _('Device groups are not available on this router.') ],
 					[ _('Adopt access point'), () => { location.href = L.url('admin/settings/accesspoints'); } ]
 				]),
 				navRow
@@ -195,8 +223,7 @@ return view.extend({
 				lbl('signal', _('Signal'), noWifi),
 				lbl('channel', _('Channel'), noWifi),
 				lbl('wifi', _('WiFi'), noWifi),
-				cui.check(_('Wired'), null, o.wired, set('wired')),
-				lbl('stp', _('STP Priority'), _('Spanning tree is not enabled on the LAN bridge.'))
+				cui.check(_('Wired'), null, o.wired, set('wired'))
 			]),
 			navRow,
 			cui.links([ [ _('Clear Filters'), () => {
@@ -224,7 +251,7 @@ return view.extend({
 		   SSID, Channel and WiFi apply to wireless clients. */
 		const csub = (c) => {
 			const w = c.wireless;
-			const parts = [ o.ip && c.ip != c.display ? c.ip : '' ];
+			const parts = [];
 
 			if (w) {
 				if (o.ssid) parts.push(w.iface.ssid);
@@ -232,16 +259,25 @@ return view.extend({
 				if (o.channel) parts.push(`${_('Ch.')} ${w.iface.radio?.channel ?? '?'}`);
 				if (o.wifi) parts.push(w.iface.radio?.band);
 			}
-			else if (o.wired) {
+			else if (o.wired && c.port && c.online) {
 				parts.push(c.via);
 			}
 
 			return parts.filter(Boolean).join(' · ');
 		};
-		const client = (c) => ({
-			id: c.mac, glyph: `d-${c.kind}`, img: data.devImage(c.dev, G * 2)?.src, label: c.display, sub: csub(c),
-			href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
-		});
+		const activeIPs = new Set(s.clients.filter(c => c.online && !c.stale).map(c => c.ip));
+		const client = (c, unplaced = false) => {
+			const { label, detail, host, kind } = clientText(c);
+			const ip = o.ip && c.ip && !label.includes(c.ip) && (c.online || !activeIPs.has(c.ip)) ? c.ip : '';
+			const status = c.stale ? _('Offline · Saved device') : !c.online ? _('Offline') : unplaced ? _('Location unknown') : '';
+			const rows = [ detail, ip && !c.online ? `${_('Last IP')}: ${ip}` : ip, status || csub(c) ].filter(Boolean);
+			return {
+				id: c.mac, glyph: `d-${kind}`, img: data.devImage(c.dev, G * 2)?.src, label, rows,
+				mark: c.model && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
+				sub: rows.join(' · '), info: [host !== label && host, c.mac].filter(Boolean).join(' · '),
+				href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
+			};
+		};
 		/* Device Status › Offline keeps only what is offline */
 		const offline = !infra && o.offline;
 		const pending = !infra && o.pending;
@@ -254,20 +290,22 @@ return view.extend({
 		const isUplink = (p) => (p.role == 'wan' || p.device == s.uplink?.port) && brPorts.indexOf(p.device) < 0;
 		const wanPort = s.ports.filter(isUplink)[0];
 
-		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || p.up) && (!offline || !p.up || p.clients.some(keep))).map((p) => ({
+		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || offline || p.up) && (!offline || !p.up || p.clients.some(keep))).map((p) => ({
 			id: `port:${p.device}`, glyph: 'i-ethernet-port', label: p.label, sub: o.speed ? sp(p) : '', small: true,
 			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up,
-			children: showClients ? p.clients.filter((c) => !c.gateway && !c.wireless && keep(c)).map(client) : []
+			children: showClients ? p.clients.filter((c) => !c.gateway && !c.wireless && keep(c)).map(c => client(c)) : []
 		}));
 
 		const radios = s.radios.filter((r) => o.idle || !r.disabled).map((r) => ({
 			id: `radio:${r.name}`, glyph: r.disabled ? 'i-wifi-off' : 'i-wifi', label: r.band, sub: r.disabled ? _('Disabled') : `${_('Ch.')} ${r.channel ?? '?'}`, small: true,
 			href: L.url('admin/network/wireless'), off: r.disabled,
-			children: showClients ? s.clients.filter((c) => c.wireless && c.wireless.iface.radio === r && keep(c)).map(client) : []
+			children: showClients ? s.clients.filter((c) => c.wireless && c.wireless.iface.radio === r && keep(c)).map(c => client(c)) : []
 		}));
 
-		/* Wired clients the bridge has not placed on a port. */
-		const loose = showClients && !offline ? s.clients.filter((c) => keep(c) && !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
+		/* An address without a current port or association is not a wired link. */
+		const placed = new Set(ports.concat(radios).flatMap(n => n.children.map(k => k.id)));
+		const loose = showClients ? s.clients.filter(c => keep(c) && !c.gateway && !placed.has(c.mac) &&
+			(c.online || offline)).map(c => ({ ...client(c, true), logical: true })) : [];
 
 		/* Only a unique local bridge observation identifies a router port.
 		   An AP's own uplink device is not a port on this router. */
@@ -291,8 +329,9 @@ return view.extend({
 				children: showClients ? ap.clients.map((station) => {
 					const c = s.local.get(station.mac);
 					const node = client({
-						kind: 'generic', ...c, mac: station.mac, online: true,
-						display: c?.display || station.name || station.mac, signal: station.signal,
+						kind: 'generic', ...c, mac: station.mac, online: true, stale: false,
+						name: c?.name || station.name, ip: c?.stale ? '' : c?.ip,
+						display: c?.stale && c.display === c.ip ? station.name || station.mac : c?.display || station.name || station.mac, signal: station.signal,
 						wireless: { iface: { ssid: station.ssid, radio: { channel: station.channel } } }
 					});
 					if (!c) node.href = L.url('admin/settings/accesspoints');
@@ -389,12 +428,12 @@ return view.extend({
 			if (n.href)
 				a.setAttribute('href', n.href);
 			const title = el('title');
-			title.textContent = [ n.label, n.sub, n.off ? _('Unavailable') : '' ].filter(Boolean).join(' · ');
+			title.textContent = [ n.label, n.sub, n.info, n.link, n.off && !n.rows ? _('Unavailable') : '' ].filter(Boolean).join(' · ');
 			a.appendChild(title);
 			const icon = el('svg', { 'class': 'cx-icon u-tnode-g', 'x': n.x - gs / 2, 'y': y + (G - gs) / 2, 'width': gs, 'height': gs, 'viewBox': '0 0 24 24' });
 
 			icon.appendChild(el('use', { 'href': sprite(n.glyph) }));
-			a.appendChild(el('rect', { 'class': 'u-tnode-hit', 'x': n.x - LEAF_W / 2 + 8, 'y': y - 4, 'width': LEAF_W - 16, 'height': G + 40, 'rx': 6 }));
+			a.appendChild(el('rect', { 'class': 'u-tnode-hit', 'x': n.x - LEAF_W / 2 + 8, 'y': y - 4, 'width': LEAF_W - 16, 'height': G + (n.rows ? 68 : 40), 'rx': 6 }));
 			a.appendChild(icon);
 
 			/* the device image from ui.com (for 2x) in the glyph's box; the
@@ -407,6 +446,12 @@ return view.extend({
 				im.addEventListener('error', () => { im.remove(); icon.style.visibility = ''; });
 				a.appendChild(im);
 			}
+			else if (n.mark) {
+				const mark = el('foreignObject', { x: n.x - G / 2, y, width: G, height: G });
+				mark.appendChild(n.mark);
+				icon.style.visibility = 'hidden';
+				a.appendChild(mark);
+			}
 			if (n.off)
 				a.appendChild(el('circle', { 'class': 'u-tnode-unavailable', 'cx': n.x + gs / 2, 'cy': y + (G - gs) / 2 + 3, 'r': 4 }));
 			/* beside the icon: the router's WAN link speed */
@@ -416,15 +461,13 @@ return view.extend({
 				a.appendChild(sp);
 			}
 
-			const t = el('text', { 'x': n.x, 'y': y + G + 16, 'class': 'u-tnode-l' });
-			t.textContent = String(n.label).length > 20 ? `${String(n.label).slice(0, 19)}…` : n.label;
-			a.appendChild(t);
-
-			if (n.sub) {
-				const st = el('text', { 'x': n.x, 'y': y + G + 30, 'class': 'u-tnode-s' });
-				st.textContent = n.sub;
-				a.appendChild(st);
-			}
+			/* Bound every line to its leaf, including wide glyphs and IPv6.
+			   Keep the complete text in the SVG title. */
+			const labels = el('foreignObject', { x: n.x - LEAF_W / 2 + 4, y: y + G + 4,
+				width: LEAF_W - 8, height: n.rows ? 60 : 30 });
+			labels.appendChild(E('div', { 'class': 'u-tnode-lines' },
+				[n.label, ...(n.rows || [n.sub])].filter(Boolean).map(line => E('div', {}, [line]))));
+			a.appendChild(labels);
 
 			nodes.appendChild(a);
 

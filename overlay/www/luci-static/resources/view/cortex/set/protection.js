@@ -1,8 +1,18 @@
 'use strict';
 'require view';
+'require fs';
 'require rpc';
 'require dom';
 'require cortex.set as set';
+'require cortex.activity as dnsActivity';
+'require cortex.data as network';
+'require cortex.recognition as recognition';
+'require cortex.ui as cui';
+
+const engine = rpc.declare({ object: 'easywrt.protection', method: 'engine' });
+const toggle = rpc.declare({ object: 'easywrt.protection', method: 'toggle', params: ['enabled'], nobatch: true });
+const pair = rpc.declare({ object: 'easywrt.protection', method: 'pair', params: ['user', 'password'], nobatch: true });
+const unpair = rpc.declare({ object: 'easywrt.protection', method: 'unpair', nobatch: true });
 
 const snapshot = rpc.declare({ object: 'easywrt.protection', method: 'snapshot', params: ['user', 'password'], nobatch: true });
 const configure = rpc.declare({ object: 'easywrt.protection', method: 'configure', params: ['user', 'password', 'action', 'value'], nobatch: true });
@@ -14,7 +24,13 @@ const providers = {
 	OpenDNS: 'doh.opendns.com', Wikimedia: 'wikimedia-dns.org', AliDNS: 'dns.alidns.com',
 	'Tencent DNSPod': 'doh.pub'
 };
+const reasons = {
+	FilteredBlackList: _('Block rule'), FilteredSafeBrowsing: _('Safe browsing'),
+	FilteredParental: _('Parental controls'), FilteredInvalid: _('Invalid request'),
+	FilteredBlockedService: _('Blocked service')
+};
 const errors = {
+	invalid: _('Check the name and address, then try again.'),
 	listener: _('AdGuard Home needs a local HTTP listener.'),
 	offline: _('Cannot reach AdGuard Home on loopback. Check its service and HTTP listener.'),
 	auth: _('AdGuard Home requires valid credentials. Use HTTPS to your router when signing in.'),
@@ -23,9 +39,16 @@ const errors = {
 	response: _('Incomplete, oversized or invalid AdGuard Home response. Refresh before retrying.'),
 	unsupported: _('This API feature is unavailable. Use AdGuard Home directly.'),
 	domain: _('Enter a domain or an HTTP(S) URL, not an IP address or a filter expression.'),
-	duplicate: _('That exact block rule already exists.'), missing: _('Rule no longer exists. Refresh this page.'),
+	duplicate: _('That entry already exists.'), missing: _('Entry no longer exists. Refresh this page.'),
 	upstream: _('Enter up to eight HTTPS resolver URLs with a hostname and path, one per line, without credentials or query strings.')
 };
+function publicURL(value) {
+	if (typeof value !== 'string' || !/^https:\/\/[^/?#]+\//i.test(value) || /[\s\\@?#]/.test(value)) return false;
+	try {
+		const url = new URL(value);
+		return !url.username && !url.password && !!url.hostname;
+	} catch (_) { return false; }
+}
 function hostname(input) {
 	const value = input.trim();
 	if (!value || /[\s\\]/.test(value)) return null;
@@ -40,41 +63,195 @@ const button = (title, click) => E('button', { type: 'button', class: 'btn', cli
 const line = (...items) => E('div', { style: 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--u-div)' }, items);
 const note = text => E('p', { style: 'color:var(--u-t2);margin:6px 0;overflow-wrap:anywhere' }, [text]);
 const label = text => E('span', { style: 'flex:1;min-width:10em;overflow-wrap:anywhere' }, [text]);
+function listControls(lists, refresh) {
+	if (!Array.isArray(lists)) return [note(errors.unsupported)];
+	const name = E('input', { placeholder: _('List name'), maxlength: 128 });
+	const url = E('input', { type: 'url', placeholder: _('Public HTTPS URL'), autocomplete: 'off', style: 'flex:1' });
+	const error = E('p', { role: 'alert' });
+	const rows = [
+		note(_('Use a public HTTPS address without credentials or query strings. To change an address, add a new list.')),
+		line(name, url, button(_('Add list'), () => {
+			if (!name.value.trim() || !publicURL(url.value.trim())) {
+				error.textContent = _('Enter a list name and a public HTTPS URL.');
+				return;
+			}
+			return refresh('list_add', JSON.stringify({ name: name.value.trim(), url: url.value.trim(), enabled: true }),
+				_('Add and enable %s?').format(name.value.trim()) + '\n' + url.value.trim());
+		})), error,
+		button(_('Refresh lists'), () => refresh('list_refresh', '', _('Download updates for all enabled block lists?')))
+	];
+	for (const list of lists) {
+		if (!/^list:-?\d+$/.test(list.url)) {
+			rows.push(line(label(list.name), note(_('Manage this list in AdGuard Home.'))));
+			continue;
+		}
+		const title = E('input', { value: list.name, maxlength: 128, 'aria-label': _('List name') });
+		const toggle = list.enabled ? _('Disable') : _('Enable');
+		const save = (action, question, name = list.name, enabled = list.enabled) =>
+			refresh(action, JSON.stringify({ name, url: list.url, enabled }), question);
+		rows.push(line(E('div', { style: 'flex:1;min-width:12em' }, [
+			title, note(_('%d rules').format(list.count))
+		]), button(_('Rename'), () => {
+			if (!title.value.trim()) return title.focus();
+			return save('list_set', _('Rename %s to %s?').format(list.name, title.value.trim()), title.value.trim());
+		}), button(toggle, () => save('list_set', toggle + ' ' + list.name + '?', list.name, !list.enabled)),
+		button(_('Remove'), () => save('list_remove', _('Remove %s from block lists?').format(list.name)))));
+	}
+	return rows;
+}
+// Match only identifiers explicitly reported by AdGuard. Never attribute
+// network-wide or subnet queries to a device based on a similar name.
+function clientBlocks(client, blocks) {
+	if (!Array.isArray(blocks)) return [note(_('Block history unavailable.'))];
+	const ids = new Set(client.ids || []);
+	const hits = blocks.filter(b => (b.client && ids.has(b.client)) || (b.clientId && ids.has(b.clientId)));
+	if (!hits.length) return [note(_('No exact matches in recent blocks.'))];
+	return hits.map(b => E('p', {}, [[b.domain, b.time, b.filter || reasons[b.reason] || b.reason].filter(Boolean).join(' · ')]));
+}
+function overview(state, activity, clients) {
+	const traffic = (clients || []).filter(c => c.online).map(c => ({
+		name: c.display, device: c, bytes: (c.rx_bytes || 0) + (c.tx_bytes || 0)
+	})).filter(c => c.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+	const current = activity?.available && !activity.stale && !activity.unavailable ? activity : null;
+	const source = current?.source === 'adguard' ? _('AdGuard Home log') : _('dnsmasq log');
+	const guard = current?.source === 'adguard' && current.guard;
+	const stats = state?.stats || guard;
+	function ranking(rows, caption, empty, apps = false) {
+		if (!rows?.length) return [note(empty)];
+		return [note(caption), ...rows.slice(0, 5).map(row => {
+			const device = row.device || (!apps && clients?.find(c => c.online && (c.ip === row.name ||
+				c.ipaddrs?.includes(row.name) || c.ip6addrs?.includes(row.name))));
+			const mark = apps ? recognition.app(row.app || row.name, 20) :
+				device ? recognition.device(device, current) || cui.client(device, 20) : cui.icon('monitor-smartphone');
+			return E('div', { class: 'ew-protection-row' }, [
+				E('span', { class: 'ew-protection-mark' }, [mark]), E('span', {}, [device?.display || row.name]),
+				E('strong', {}, [row.bytes != null ? network.fmtBytes(row.bytes) : row.queries.toLocaleString()])
+			]);
+		})];
+	}
+	function count(value, caption) {
+		return Number.isFinite(value) ? [E('strong', { class: 'ew-protection-count' }, [value.toLocaleString()]), note(caption)] :
+			[note(_('No count available.'))];
+	}
+	const caption = state?.stats ? _('AdGuard Home statistics') : source;
+	return E('div', { class: 'ew-protection-grid' }, [
+		set.box(_('Top Apps'), 'grid-2x2', ranking(current?.apps, _('Queries · %s').format(source), dnsActivity.message(activity, 'apps'), true)),
+		set.box(_('Top Devices'), 'monitor-smartphone', !state?.topClients?.length && traffic.length ?
+			ranking(traffic, _('Traffic · online devices')) : ranking(state?.topClients, _('Queries · AdGuard Home'),
+			state?.topClients ? _('No client queries yet.') : _('No per-device query counts available.'))),
+		set.box(_('DNS queries'), 'globe', count(stats?.queries ?? current?.total, caption)),
+		set.box(_('Blocked'), 'shield', count(stats?.blocked, caption))
+	]);
+}
+
+async function readPanel(args) {
+	const info = await engine().catch(() => null);
+	const [state, activity, devices] = await Promise.all([
+		!info?.profile || info.profile === 'adguardhome' ? snapshot(...args).catch(() => null) : null,
+		dnsActivity.snapshot(),
+		network.load(true).catch(() => null)
+	]);
+	return [state, info, activity, devices?.clients];
+}
+
 return view.extend({
-	load() { return Promise.all([set.useStyles(), snapshot('', '').catch(() => null)]); },
-	render([, initial]) {
+	load() { return Promise.all([set.useStyles(), readPanel(['', ''])]).then(([styles, data]) => [styles, ...data]); },
+	render([, initial, initialInfo, initialActivity, initialClients]) {
 		const root = E('div', { class: 'u-set u-ov' }), body = E('div'), message = E('p', { role: 'status' });
 		const user = E('input', { placeholder: _('Username'), autocomplete: 'off' });
 		const password = E('input', { type: 'password', placeholder: _('Password'), autocomplete: 'off' });
-		let busy = false;
+		const header = E('div'), grid = E('div');
+		let busy = false, expanded = false;
 		const report = code => { message.textContent = errors[code] || _('Cannot connect. Check permissions.'); };
-		async function refresh(action, value, question) {
+		async function refresh(action, value, question, operation) {
 			if (busy || (action && !window.confirm(question))) return;
 			busy = true;
-			body.inert = true;
-			message.textContent = _('Contacting AdGuard Home…');
-			const args = [user.value, password.value];
-			if (args[1] && !window.isSecureContext) { busy = false; body.inert = false; message.textContent = _('Open this page over HTTPS or a local SSH tunnel to sign in.'); return; }
+			header.inert = body.inert = true;
+			message.textContent = _('Refreshing protection…');
+			const args = operation === unpair ? ['', ''] : [user.value, password.value];
+			if ((operation === pair || args[0] || args[1]) && !window.isSecureContext) { busy = false; header.inert = body.inert = false; message.textContent = _('Open this page over HTTPS or a local SSH tunnel to sign in.'); return; }
 			try {
 				if (action) {
-					const result = await configure(...args, action, value);
+					const result = operation ? await operation(...args) : await configure(...args, action, value);
 					if (!result?.ok) return report(result?.error);
 				}
-				draw(await snapshot(...args));
-			} catch (_) { draw(null); }
-			finally { busy = false; body.inert = false; }
+				if (operation === pair || operation === unpair) user.value = password.value = '';
+				draw(...await readPanel([user.value, password.value]));
+			} catch (_) { report(); }
+			finally { busy = false; header.inert = body.inert = false; }
 		}
-		root.appendChild(set.box(_('AdGuard Home'), 'globe', [
-			note(_('Use HTTPS or a trusted tunnel to sign in.')),
-			line(user, password, button(_('Refresh'), () => refresh()), button(_('Clear credentials'), () => {
-				if (!busy) { user.value = password.value = ''; dom.content(body, []); message.textContent = ''; }
-			})), message
-		]));
-		root.appendChild(body);
-		function draw(state) {
+		for (const node of [header, message, grid, body]) root.appendChild(node);
+		async function install(packages) {
+			const result = await fs.exec_direct('/usr/libexec/package-manager-call', ['install', ...packages], 'json');
+			if (result?.code !== 0) throw new Error();
+		}
+		async function setup(mode) {
+			const question = mode === 'install' ?
+				_('Install AdGuard Home and its dependencies? Review the DNS settings before using it.') :
+				mode === 'create' ? _('Create a separate AdGuard Home administrator for EasyWRT? This installs required tools (Python, bcrypt, stat and curl), saves access on the router and restarts AdGuard Home. DNS will pause briefly. Your existing account stays unchanged.') :
+				_('Remove the EasyWRT administrator and saved access? AdGuard Home will restart and DNS will pause briefly.');
+			if (busy || !window.confirm(question)) return;
+			busy = header.inert = body.inert = true;
+			message.textContent = mode === 'install' ? _('Installing AdGuard Home…') : _('Updating AdGuard Home access…');
+			try {
+				if (mode === 'install') await install(['adguardhome']);
+				else {
+					if (mode === 'create') await install(['python3-light','python3-bcrypt','coreutils-stat','curl']);
+					const result = await fs.exec_direct('/usr/libexec/easywrt-adguard-account', [mode], 'text');
+					if (result?.trim() !== 'ok') throw new Error();
+				}
+				draw(...await readPanel(['', '']));
+			} catch (err) {
+				message.textContent = _('Could not finish setup. Check the service, free space, package lists and permissions.');
+			} finally { busy = header.inert = body.inert = false; }
+		}
+		function draw(state, info, usage, clients) {
 			dom.content(body, []);
-			if (typeof state?.protection !== 'boolean') return report(state?.error);
+			dom.content(grid, [overview(state, usage, clients)]);
 			message.textContent = '';
+			const adguard = !info?.profile || info.profile === 'adguardhome';
+			const fast = ['adblock-fast', 'dnsproxy', 'https-dns-proxy'].includes(info?.profile);
+			const title = adguard ? _('AdGuard Home') : fast ? (info.profile === 'adblock-fast' ?
+				_('Ad blocking (adblock-fast)') : info.profile + ' + adblock-fast') : _('DNS protection');
+			const enabled = adguard ? state?.protection : info.enabled;
+			const quick = [label(title)];
+			if (typeof enabled === 'boolean' && (adguard || (info.available && fast))) {
+				const action = enabled ? _('Turn off') : _('Turn on');
+				quick.push(set.status(enabled, enabled ? _('On') : _('Off')), button(action, () =>
+					refresh('protection', enabled ? 'off' : 'on', fast && enabled ?
+						_('Pause blocking until resumed, lists refresh, or the router restarts?') : action + ' ' + title + '?',
+						adguard ? null : () => toggle(!enabled))));
+			} else if (!adguard) quick.push(note(_('Ad blocking unavailable.')));
+			quick.push(button(_('Refresh'), () => refresh()));
+			const rows = [line(...quick)];
+			if (info?.profile === 'none' && info.installed === false)
+				rows.push(button(_('Install AdGuard Home'), () => setup('install')));
+			if (adguard && info?.running === false) {
+				rows.push(note(_('AdGuard Home is installed but not running. Finish setup or start it in Services.')));
+			} else if (adguard) {
+				if (!info?.saved && state?.error === 'auth') {
+					if (typeof info?.configured === 'boolean') rows.push(note(info.configured ?
+						_('Protection is configured on.') : _('Protection is configured off.')));
+					rows.push(line(button(_('Connect using router access'), () => setup('create')),
+						note(_('No AdGuard password needed.'))));
+				}
+				const login = E('details', { class: 'ew-protection-login' }, [
+					E('summary', {}, [_('AdGuard Home sign-in')]),
+					note(_('Use HTTPS or a trusted tunnel. Refresh for temporary access, or pair to save access on this router.')),
+					line(user, password, button(_('Pair'), () => refresh('pair', '', _('Save AdGuard Home access on this router?'), pair)),
+						button(_('Clear credentials'), () => {
+							user.value = password.value = '';
+							return refresh();
+						}))
+				]);
+				if (!info?.saved) rows.push(login);
+				if (info?.managed) rows.push(button(_('Disconnect EasyWRT'), () => setup('remove')));
+				else if (info?.saved) rows.push(button(_('Forget pairing'), () =>
+					refresh('unpair', '', _('Remove saved AdGuard Home access from this router?'), unpair)));
+			}
+			dom.content(header, rows);
+			if (!adguard || info?.running === false || (!info?.saved && state?.error === 'auth')) return;
+			if (typeof state?.protection !== 'boolean') return report(state?.error);
 			const controls = [
 				['protection', _('DNS protection'), _('Turns all protection on or off.')],
 				['filtering', _('Ad blocking'), _('Use filter lists and custom rules.')],
@@ -87,20 +264,74 @@ return view.extend({
 					typeof on !== 'boolean' ? '' : button(action, () => refresh(key, on ? 'off' : 'on', `${action} ${title}?\n${hint}`)));
 			});
 			body.appendChild(set.box(_('Protection settings'), null, controls));
-			const input = E('input', { placeholder: _('Domain or URL'), style: 'flex:1' });
-			const explain = _('Blocks the entire domain and its subdomains, not individual pages.');
-			const rules = [note(explain), note(_('Advanced rules are hidden.'))];
-			if (!state.protection || !state.filtering) rules.push(note(_('Enable both DNS protection and ad blocking for rules to apply.')));
-			if (Array.isArray(state.domains)) {
-				rules.push(line(input, button(_('Block'), () => {
-					const name = hostname(input.value);
-					if (!name) return report('domain');
-					refresh('add', name, `${_('Block')} ${name}?\n${explain}`);
-				})));
-				for (const name of new Set(state.domains)) rules.push(line(label(name), button(_('Remove'), () =>
-					refresh('remove', name, _('Remove all exact copies of ||%s^? Other filters may still block it.').format(name)))));
-			} else rules.push(note(errors.unsupported));
-			body.appendChild(set.box(_('Blocked domains'), null, rules));
+			const allow = name => refresh('allow', name, _('Allow %s and its subdomains for all devices? This can override block lists.').format(name));
+			const activity = [];
+			if (!Array.isArray(state.blocks)) activity.push(note(errors.unsupported));
+			else if (!state.blocks.length) activity.push(note(state.logging === false ? _('Query logging is off.') : _('No recent blocks.')));
+			else {
+				const entries = E('div');
+				function showBlocks() {
+					const rows = (expanded ? state.blocks : state.blocks.slice(0, 5)).map(block => {
+						const name = hostname(block.domain || '');
+						const details = E('details', { style: 'flex:1;min-width:12em;overflow-wrap:anywhere' }, [
+							E('summary', { style: 'cursor:pointer' }, [block.domain, ' · ', block.client || _('Unknown device')]),
+							...[[ _('Time'), block.time ], [ _('Reason'), reasons[block.reason] || block.reason ], [ _('Rule'), block.rule ], [ _('Filter'), block.filter ]]
+								.map(([key, value]) => note(key + ': ' + (value || _('Unknown'))))
+						]);
+						details.open = expanded;
+						return line(details, name && Array.isArray(state.allowed) && !state.allowed.includes(name)
+							? button(_('Allow'), () => allow(name)) : '');
+					});
+					dom.content(entries, [button(expanded ? _('Show summary') : _('Show all details'), () => {
+						expanded = !expanded;
+						showBlocks();
+					}), ...rows]);
+				}
+				showBlocks();
+				activity.push(entries);
+			}
+			body.appendChild(set.box(_('Recent blocks'), null, activity));
+
+			for (const allowed of [false, true]) {
+				const names = allowed ? state.allowed : state.domains;
+				const input = E('input', { placeholder: _('Domain or URL'), style: 'flex:1' });
+				const explain = _('Rules cover the domain and its subdomains, not individual pages. Advanced rules are hidden.');
+				const rules = [note(explain)];
+				if (!state.protection || !state.filtering) rules.push(note(_('Enable both DNS protection and ad blocking for rules to apply.')));
+				if (Array.isArray(names)) {
+					rules.push(line(input, button(allowed ? _('Allow') : _('Block'), () => {
+						const name = hostname(input.value);
+						if (!name) return report('domain');
+						return allowed ? allow(name) : refresh('add', name, _('Block %s?').format(name) + '\n' + explain);
+					})));
+					for (const name of new Set(names)) rules.push(line(label(name), button(_('Remove'), () =>
+						allowed ? refresh('unallow', name, _('Remove the exception for %s? Filters may block it again.').format(name))
+							: refresh('remove', name, _('Remove all exact copies of ||%s^? Other filters may still block it.').format(name)))));
+				} else rules.push(note(errors.unsupported));
+				body.appendChild(set.box(allowed ? _('Allowed domains') : _('Blocked domains'), null, rules));
+			}
+			body.appendChild(set.box(_('Block lists'), null, listControls(state.lists, refresh)));
+			const devices = [];
+			if (!Array.isArray(state.clients)) devices.push(note(errors.unsupported));
+			else {
+				if (!state.clients.length) devices.push(note(_('Add a persistent client in AdGuard Home to control filtering for a device.')));
+				for (const client of state.clients) {
+					const action = client.paused ? _('Resume') : _('Pause');
+					const hint = client.paused ? _('Paused until you resume filtering.') :
+						client.global ? _('Uses global settings.') : _('Uses custom settings.');
+					devices.push(line(E('div', { style: 'flex:1;overflow-wrap:anywhere' }, [
+						E('strong', {}, [client.name]), note(hint),
+						E('details', { class: 'ew-client-zoom' }, [
+							E('summary', { style: 'cursor:pointer' }, [_('Device details')]),
+							note((client.ids || []).join(', ')),
+							...clientBlocks(client, state.blocks)
+						])
+					]), !client.paused && client.ids?.some(id => id.includes('/')) ? note(_('Network range · manage in AdGuard Home')) : button(action, () => refresh(client.paused ? 'resume' : 'pause', client.name,
+						client.paused ? _('Resume filtering for %s?').format(client.name) :
+							_('Pause filtering, Safe Search, parental controls, safe browsing and service blocks for %s until you manually resume protection?').format(client.name)))));
+				}
+			}
+			body.appendChild(set.box(_('Device filtering'), null, devices));
 			const urls = E('textarea', { rows: 3, placeholder: 'https://dns.quad9.net/dns-query', style: 'width:100%' });
 			const picker = E('select', { change: ev => { urls.value = ev.target.value; } }, [
 				E('option', { value: '' }, [_('Custom provider')]), ...Object.entries(providers).map(([name, host]) => E('option', { value: `https://${host}/dns-query` }, [name]))
@@ -110,12 +341,12 @@ return view.extend({
 					note(_('%d upstreams configured. Enter one HTTPS URL per line.').format(state.upstream)),
 					line(picker), urls, line(button(_('Replace upstreams'), () => {
 						const value = urls.value.trim();
-						if (!value) return report('upstream');
-						refresh('upstream', value, _('Replace all upstreams, including domain-specific routes? This can interrupt DNS.') + '\n' + value);
+						if (!value.split(/\r?\n/).every(item => publicURL(item.trim()))) return report('upstream');
+						refresh('upstream', value, _('Replace all upstreams, including domain-specific routes? This can interrupt DNS.'));
 					}))
 				]));
 		}
-		draw(initial);
+		draw(initial, initialInfo, initialActivity, initialClients);
 		return root;
 	},
 	handleSave: null, handleSaveApply: null, handleReset: null

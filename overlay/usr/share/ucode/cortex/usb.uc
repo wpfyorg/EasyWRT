@@ -23,6 +23,19 @@ function privateDir() {
 	return st?.type == 'directory' && st.uid == 0 && !st.perm.group_write && !st.perm.other_write;
 }
 
+// USB mass-storage interfaces exist before a SCSI block driver binds.
+export function detectUSB() {
+	let attached = false, uas = false;
+	for (let device in fs.lsdir('/sys/bus/usb/devices') || []) {
+		let path = '/sys/bus/usb/devices/' + device;
+		if (trim(fs.readfile(path + '/bInterfaceClass', 16) || '') != '08') continue;
+		attached = true;
+		if (trim(fs.readfile(path + '/bInterfaceProtocol', 16) || '') == '62') uas = true;
+	}
+	return { attached, storageMissing: attached && !fs.access('/sys/module/usb_storage'),
+		uasMissing: uas && !fs.access('/sys/module/uas') };
+};
+
 export function scan() {
 	let media = {}, volumes = [], busy = {}, mounted = {}, ids = {}, managed;
 	let f = fs.open('/proc/self/mountinfo', 'r'), line;
@@ -50,6 +63,12 @@ export function scan() {
 		let seq = trim(fs.readfile('/sys/class/block/' + disk + '/diskseq') || '');
 		let sectors = trim(fs.readfile(root + '/size') || '');
 		let info = probe(name), id = info.id, kind = info.kind;
+		// A bootable ISO can expose partitions but no writable data volume.
+		if (!kind && !busy[dev] && int(sectors) > 65 && fs.lstat('/dev/' + name)?.type == 'block') {
+			let diskFile = fs.open('/dev/' + name, 'r');
+			if (diskFile && diskFile.seek(32769) && diskFile.read(5) == 'CD001') kind = 'iso9660';
+			if (diskFile) diskFile.close();
+		}
 		let v = { name, id, kind, bytes: int(sectors) * 512, mounted: !!busy[dev] };
 		push(volumes, v);
 		if (!id || !match(kind || '', /^(ext[234]|f2fs)$/)) continue;
@@ -97,7 +116,7 @@ export function change(action, token) {
 		let after = scan(), st = fs.stat(point);
 		if (after.managed && after.media[v.id]?.path == point && after.media[v.id].identity === token &&
 		    st?.dev.major + ':' + st?.dev.minor == after.media[v.id].dev && st?.uid == 0 && !st.perm.group_write && !st.perm.other_write)
-			return { ok: true };
+			return { ok: true, managed: after.managed };
 		if (system(['/bin/umount', point]) != 0) return { error: 'busy' };
 		fs.unlink(marker);
 		fs.rmdir(point);

@@ -1,0 +1,30 @@
+# Changelog
+
+These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
+
+## [1.1.0-r15](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r15) — 2026-12-20
+
+- Added dashboard protection controls, AdGuard Home pairing, block details, list management and per-client filtering controls.
+- Added guided USB setup and optional Cloudflare history. Cloudflare replaces manual uploads. Existing manual upload settings do not enable automatic transfers.
+- Made WAN priorities, VPN routes and policy rule actions visible. Corrected live traffic readings and excluded router-generated DNS requests from app rankings.
+- Simplified the event log, storage settings, client filters and port controls. Added screenshots, setup guides and test instructions.
+
+## [1.1.0-r6](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r6) — 2026-12-20
+
+Added OpenWrt AP adoption, client associations and Ethernet port monitoring. Improved device and app recognition, added DNS activity and log storage, and added update review from Devices.
+
+## [1.1.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r1) — 2026-12-20
+
+Ported the Cortex dashboard, topology, clients, ports, insights, Wi-Fi, Internet, policies and router services. Kept existing LuCI applications accessible from EasyWRT.
+
+## [1.0.0-r3](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r3) — 2026-12-20
+
+Added IPK packages for OPKG alongside APK. The installer now sets up Bootstrap when missing and tries a checksum-verified mirror before GitHub Releases. Removal restores the previous supported theme.
+
+## [1.0.0-r2](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r2) — 2026-12-20
+
+Replaced board and release checks with LuCI and persistent-storage checks. Added upgrades from r1 and fixed an early APK feature check that could interrupt navigation.
+
+## [1.0.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r1) — 2026-12-18
+
+First APK test build for the Jio AX6000 JIDU6J01 already running OpenWrt 25.12.6. Tested in an ARM64 VM, not on physical hardware at release.

@@ -22,8 +22,8 @@
  * router, device chain, gateway, uptime, firmware state, the uplink with
  * its 24 h reachability, IPv4 address, period usage, live throughput with
  * a scrolling sparkline, internet latency and the speed test), Default
- * WiFi Speeds, the chart card (collectd history, the newest point kept
- * live, a latency strip under it and the health bar) and the widget cards
+ * WiFi Speeds, the chart card (live traffic or collectd history,
+ * a latency strip and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
  * Live throughput: the cortex.live server-sent event stream (its period
@@ -81,7 +81,8 @@ function internetWans(s) {
 			route ? (route.target == '::' ? 1 : 0) : 2, +(route?.metric ?? i.metric ?? 0), i.interface == 'wan' ? 0 : 1];
 	};
 	return [active, ...s.wans].filter((i) => i?.up && i.interface != 'lan' &&
-		!['wireguard', 'openvpn', 'tun'].includes(i.proto || s.netcfg?.[i.interface]?.proto) && wanDev(i))
+		![i.proto, s.netcfg?.[i.interface]?.proto].some((p) => ['wireguard', 'openvpn', 'tun'].includes(p)) &&
+		!/^(?:tun|wg|tap)\d+$/.test(i.l3_device || i.device) && wanDev(i))
 		.sort((a, b) => {
 			const x = rank(a), y = rank(b);
 			return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3];
@@ -139,7 +140,6 @@ return view.extend({
 		this.live = null;
 		this.last = {};
 		this.samples = [];
-		this.tail = [];
 		this.hist = null;
 		this.sparkEl = data.svgEl('svg', { 'class': 'u-dspark', 'viewBox': '0 0 100 48', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
 		this.liveEl = E('span', { 'class': 'u-live' }, [ '-' ]);
@@ -154,7 +154,6 @@ return view.extend({
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
 			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
-			this.tail = [];
 			this.history();
 		} });
 		this.metricMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Chart metric'), 'change': () => this.history() }, [
@@ -203,7 +202,6 @@ return view.extend({
 						cui.cap([ { id: 'internet', label: _('Internet') }, { id: 'wifi', label: _('WiFi') } ], this.chartView, (view) => {
 							this.chartView = view;
 							cui.store('cortex.dash.source-view', view);
-							this.tail = [];
 							this.updateSources();
 							this.history();
 						}, 'u-cap-sm'),
@@ -215,7 +213,7 @@ return view.extend({
 							this.history();
 						}, 'u-cap-sm u-drange')
 					]),
-					/* the legend: each series with its newest value; a chip hides or shows it */
+					/* the legend toggles series and shows current rates in the live range */
 					this.chart.legend,
 					this.chartBody,
 					this.healthEl
@@ -297,8 +295,7 @@ return view.extend({
 		document.addEventListener('visibilitychange', () => {
 			window.clearTimeout(this.liveTimer);
 			/* the gap is not one sample: start the rates again */
-			this.last = {};
-			this.clearRate();
+			this.missing(this.chartDev());
 			if (document.hidden)
 				this.stopStream();
 			else {
@@ -339,8 +336,7 @@ return view.extend({
 			if (this.stream !== ctl) return;
 			this.stopStream();
 			this.streamRetry = Date.now() + 30000;
-			if (this.live != null && Date.now() - this.samples.at(-1)[0] >= 3000) this.clearRate();
-			this.last = {};
+			this.missing(this.chartDev());
 			this.runPoll();
 			this.streamTimer = window.setTimeout(() => this.openStream(), 30000);
 		};
@@ -437,7 +433,7 @@ return view.extend({
 				const native = validPair(pairs[i]);
 				const pair = native ? pairs[i] : backup?.d?.[n];
 				if (validPair(pair))
-					this.count(n, native ? now : sampledAt, pair[0], pair[1], native ? now : sampledAt, cd, native ? 'status' : 'sample');
+					this.count(n, native ? now : counter(backup.t) ? +backup.t : sampledAt, pair[0], pair[1], native ? now : sampledAt, cd, native ? 'status' : counter(backup.t) ? 'router' : 'sample');
 				else {
 					delete this.last[n];
 					if (n === this.dev?.name) this.clearRate();
@@ -463,16 +459,25 @@ return view.extend({
 		this.live = null;
 		this.samples = [];
 		dom.content(this.liveEl, '—');
+		if (this.panelRate?.isConnected) dom.content(this.panelRate, '—');
 		if (!this.testing) this.spark();
 	},
 
 	/* rates from two counter readings `t` ms apart, drawn at browser time `now` */
 	count(n, t, rxb, txb, now, cd, origin = 'stream') {
 		const l = this.last[n];
-		if (!counter(t) || !counter(rxb) || !counter(txb) || (l?.origin === origin && t <= l.t)) return;
+		if (!counter(t) || !counter(rxb) || !counter(txb)) return;
+		if (l?.origin === origin && t <= l.t) {
+			if (origin === 'router') {
+				delete this.last[n];
+				if (n === this.dev?.name) this.clearRate();
+				if (n === cd?.name) this.markUnavailable();
+			}
+			return;
+		}
 		this.last[n] = { t, rx: +rxb, tx: +txb, origin };
-		if (!l || origin !== l.origin) return;
-		if (rxb < l.rx || txb < l.tx || t - l.t > 5000) {
+		if (!l) return;
+		if (origin !== l.origin || rxb < l.rx || txb < l.tx || t - l.t > 5000) {
 			if (n === this.dev?.name) this.clearRate();
 			if (n === cd?.name) this.markUnavailable();
 			return;
@@ -486,16 +491,15 @@ return view.extend({
 			if (!this.testing)
 				this.spark();
 			dom.content(this.liveEl, this.rate2(this.live));
+			if (this.panelRate?.isConnected) dom.content(this.panelRate, this.rate2(this.live));
 		}
 
 		if (n == cd?.name) {
 			const row = [ now, ...(cd.facing ? [ tx, rx ] : [ rx, tx ]) ];
 
 			this.unavailable = false;
-			this.recordLive(cd, row);
-			this.tail.push(row);
-			while (this.tail.length > 1500) this.tail.shift();
-			this.drawChart();
+			this.recordLive(cd, row, dt);
+			if (this.range === 'live') this.drawRecent();
 		}
 	},
 
@@ -527,7 +531,7 @@ return view.extend({
 	},
 
 	/* One-second buckets, scoped to the selected device and counter direction. */
-	recordLive(cd, [ now, down, up ]) {
+	recordLive(cd, [ now, down, up ], dt = 1) {
 		const key = sourceKey(cd);
 		const t = Math.floor(now / 1000) * 1000;
 		if (key !== this.recentKey || t < this.recent.at(-1)?.t) {
@@ -537,18 +541,20 @@ return view.extend({
 		while (this.recent.length && this.recent[0].t <= t - 300000) this.recent.shift();
 		let b = this.recent.at(-1);
 		if (b?.t !== t) {
-			b = { t, n: 0, avg: [0, 0], peak: [0, 0] };
+			b = { t, seconds: 0, avg: [0, 0], peak: [0, 0] };
 			this.recent.push(b);
 		}
-		b.n++;
+		b.seconds += dt;
+		b.latest = [down, up];
 		[down, up].forEach((rate, k) => {
-			b.avg[k] += (rate - b.avg[k]) / b.n;
+			b.avg[k] += (rate - b.avg[k]) * dt / b.seconds;
 			b.peak[k] = Math.max(b.peak[k], rate);
 		});
 	},
 
 	drawRecent() {
 		const source = this.chartDev();
+		this.chart.legend.hidden = this.unavailable || !source || sourceKey(source) !== this.recentKey || !this.recent.length;
 		if (this.unavailable) {
 			this.chart.hide();
 			dom.content(this.chartBody, chartEmpty(_('Live traffic unavailable'), _('Cannot read interface counters. Retrying…')));
@@ -574,6 +580,17 @@ return view.extend({
 		if (this.chartBody.firstChild !== this.chart.node) dom.content(this.chartBody, this.chart.node);
 		this.chart.update({ times, values: [...rates, Array(300).fill(null)], detail: { avg, peak, lat: [] },
 			labels: chart.labels(times, 60, this.liveClock) });
+		this.showLegend(this.recent.at(-1).latest);
+	},
+
+	/* Bucket averages and peaks belong to the plot and tooltip, not
+	   the current reading. Historical ranges only show series labels. */
+	showLegend(rates) {
+		const legend = this.chart.legend;
+		legend.hidden = false;
+		Array.from(legend.children).forEach((chip, k) => {
+			chip.lastChild.textContent = rates?.[k] == null ? '' : _('Now') + ' ' + data.fmtRate(rates[k]);
+		});
 	},
 
 	/* the sparkline: the live samples of the last SPAN, entering on the right */
@@ -668,15 +685,14 @@ return view.extend({
 		return Promise.all(ts.map((t) => L.resolveDefault(latency.history(t.id, range), null)));
 	},
 
-	/* latency points into the chart's buckets: [avg, min, max, loss%] or null;
-	   one bucket more than times: the probes after the last row, for the live point */
+	/* Latency points in the archived buckets: [avg, min, max, loss%] or null. */
 	alignLat(times, lists) {
-		const out = times.map(() => null).concat([ null ]), step = times.length > 1 ? times[1] - times[0] : 60000;
+		const out = times.map(() => null), step = times.length > 1 ? times[1] - times[0] : 60000;
 
 		(lists || []).forEach((r) => (r?.points || []).forEach(([ t, avg, min, max, loss ]) => {
 			const i = Math.min(times.length, Math.ceil((t * 1000 - times[0]) / step));
 
-			if (i < 0)
+			if (i < 0 || i >= times.length)
 				return;
 
 			const o = out[i] ??= { n: 0, na: 0, avg: 0, min: Infinity, max: 0, loss: 0 };
@@ -771,13 +787,18 @@ return view.extend({
 		const source = this.chartDev();
 		if (this.selectedKey !== sourceKey(source)) {
 			this.selectedKey = sourceKey(source);
-			this.tail = [];
 			this.recent = [];
 			this.unavailable = false;
-			this.last = {};
+			/* Changing chart sources must not interrupt the console uplink. */
+			const n = this.dev?.name;
+			this.last = n && this.last[n] ? { [n]: this.last[n] } : {};
 		}
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;
+		if (!source || this.histKey !== `${range}/${source.name}/${metric}` || range === 'live') {
+			this.chart.legend.hidden = true;
+			if (range === 'live') this.histKey = null;
+		}
 
 		const lr = this.chartView == 'internet' && { '1h': '1h', '1d': '24h' }[range];
 
@@ -811,7 +832,7 @@ return view.extend({
 			};
 			const avg = valuesFor(average), peak = valuesFor(maximum);
 			const values = metric == 'peak' ? peak : avg;
-			const latv = this.alignLat(times, lat), latLive = latv.pop();
+			const latv = this.alignLat(times, lat);
 
 			L.resolveDefault(callHealth(), null).then((h) => {
 				if (request === this.historyRequest)
@@ -821,6 +842,7 @@ return view.extend({
 			const samples = values[0].filter((v) => v != null).length;
 			if (samples < 3) {
 				this.hist = null;
+				this.chart.legend.hidden = true;
 				this.chart.hide();
 				dom.content(this.chartBody, chartEmpty(_('Needs More Data'),
 					metric == 'peak' && !maximum ? _('This interface does not have a peak-rate archive.') :
@@ -829,42 +851,18 @@ return view.extend({
 				return;
 			}
 
-			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv }, latLive,
+			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
 			/* fade in only a different chart (range, source, metric), not the minute refresh */
 			const key = `${range}/${source.name}/${metric}`;
 
-			this.drawChart(key != this.histKey);
+			this.chart.update({ ...this.hist, fade: key != this.histKey });
+			this.showLegend(null);
 			this.histKey = key;
 
 			if (this.chartBody.firstChild !== this.chart.node)
 				dom.content(this.chartBody, this.chart.node);
 		});
-	},
-
-	/* the history plus one live point: the 500 ms samples since its last row */
-	drawChart(fade) {
-		if (this.range === 'live') return this.drawRecent();
-		const h = this.hist;
-
-		if (!h)
-			return;
-
-		const end = h.times[h.times.length - 1] || 0;
-
-		this.tail = this.tail.filter((p) => p[0] > end);
-
-		if (!this.tail.length)
-			return this.chart.update(fade ? Object.assign({ fade }, h) : h);
-
-		const n = this.tail.length, now = this.tail[n - 1][0];
-		const avg = [ 1, 2 ].map((k) => this.tail.reduce((a, p) => a + p[k], 0) / n);
-		const max = [ 1, 2 ].map((k) => Math.max(...this.tail.map((p) => p[k])));
-		const pick = this.metricMenu.value == 'peak' ? max : avg;
-
-		this.chart.update({ fade, times: h.times.concat([ now ]), labels: h.labels,
-			values: [ h.values[0].concat([ pick[0] ]), h.values[1].concat([ pick[1] ]), h.values[2].concat([ h.latLive?.[0] ?? null ]) ],
-			detail: { avg: h.detail.avg.map((a, k) => a.concat([ avg[k] ])), peak: h.detail.peak.map((a, k) => a.concat([ max[k] ])), lat: h.detail.lat.concat([ h.latLive ?? null ]) } });
 	},
 
 	/*
@@ -988,7 +986,7 @@ return view.extend({
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
-						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the interface counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Current traffic on %s (%s), not your connection speed.').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
 				this.dev || this.testing ? this.sparkEl : '',
 				this.testing ? this.speed.info : '',
@@ -1087,7 +1085,7 @@ return view.extend({
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ]
 				])),
 				cui.section(_('Connection'), cui.kv([
-					[ _('Throughput'), this.live ? E('span', {}, [ E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.live[0]) ]), '  ', E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.live[1]) ]) ]) : '-' ],
+					[ _('Throughput'), this.panelRate = E('span', {}, this.live ? this.rate2(this.live) : [ '—' ]) ],
 					[ _('Latency'), ms(lat) ],
 					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
 					[ win.full ? _('Internet Uptime (24h)') : _('Internet Uptime (%s)').format(win.range || '-'), uptime24 == null ? '-' : `${+uptime24.toFixed(2)}%` ],

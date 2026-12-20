@@ -19,10 +19,11 @@ if [ -f /previous.apk ]; then
     apk --no-network add --force-non-repository --allow-untrusted /previous.apk
 fi
 sh /tmp/install-test
+version=$(sh /install.sh --version)
 if [ -f /easywrt.apk ]; then
-    apk info -e 'luci-theme-easywrt=1.1.0-r6'
+    apk info -e "luci-theme-easywrt=$version"
 else
-    opkg status luci-theme-easywrt | grep -F 'Version: 1.1.0-r6'
+    opkg status luci-theme-easywrt | grep -Fx "Version: $version"
 fi
 sh /tmp/install-test | grep -F 'No changes made.'
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt

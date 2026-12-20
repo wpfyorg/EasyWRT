@@ -1,6 +1,8 @@
 'use strict';
 import * as fs from 'fs';
-import { scan, change } from 'cortex.usb';
+import { scan, change, detectUSB } from 'cortex.usb';
+import { cloud } from 'cortex.cloud';
+import { sync } from 'cortex.sync';
 
 const dir = '/etc/easywrt-activity';
 const pref = dir + '/storage.json';
@@ -35,13 +37,13 @@ function target(cfg, media) {
 	return { fd, path };
 }
 
-function aggregate(path) {
+function aggregate(path, closing) {
 	let st = fs.lstat(path);
 	if (st?.type != 'file' || st.nlink != 1 || st.size > max) return null;
 	try {
 		let s = json(fs.readfile(path, max));
 		if (type(s.domains) != 'object' || length(s.domains) > 2000 || type(s.since) != 'int' ||
-		    s.since > time() + 60 || time() - s.since >= 86400 || type(s.dropped) != 'int' || s.dropped < 0) return null;
+		    s.since > time() + 60 || time() - s.since >= (closing ? 86520 : 86400) || type(s.dropped) != 'int' || s.dropped < 0) return null;
 		let total = 0;
 		for (let host, n in s.domains) {
 			if (length(host) > 253 || !match(host, /^([a-z0-9-]{1,63}\.)+[a-z][a-z0-9-]{0,62}$/) || type(n) != 'int' || n <= 0 || n > 2147483647) return null;
@@ -64,26 +66,81 @@ function locked(action, mode) {
 		if (!match(cfg.key || '', /^[a-f0-9-]{36}$/)) return { error: 'config' };
 	}
 	if (action == 'attach' || action == 'disconnect') return change(action, mode);
+	let enabled = trim(fs.readfile(dir + '/enabled', 32) || '');
+	let collecting = enabled == 'dnsmasq' || enabled == 'adguard';
+	let remote = cfg.mode == 'cloud';
+	// Older paired routers explicitly opted into domain uploads. A legacy
+	// signed-link preference, by contrast, is not cloud consent.
+	let scope = remote && (cfg.scope == 'domains' || !exists(cfg, 'scope')) ? 'domains' : 'totals';
+	if (action == 'cloudScope') {
+		if (!remote || (mode !== 'domains' && mode !== 'totals')) return { error: 'invalid_scope' };
+		if (mode === scope) return { ok: true };
+		return atomic(pref, { mode: 'cloud', key: cfg.key, scope: mode }) ? { ok: true } : { error: 'save' };
+	}
+	if (action == 'cloudStatus') {
+		let info = cloud('status');
+		return { ...info, scope, collecting, active: remote && info.configured && info.curl && collecting, ...sync('status', null, cfg.key) };
+	}
+	if (action == 'sync' || action == 'seal') {
+		if (!remote || !collecting) return { idle: true };
+		return sync(action, aggregate(ram, action == 'seal'), cfg.key, scope);
+	}
+	if (action == 'history') return remote ? cloud('history', mode) : { error: 'not_configured' };
+	if (action == 'cloudDisconnect') {
+		if (!remote) return cloud('disconnect');
+		action = 'save';
+		mode = 'ram';
+	}
+	let connect = action == 'connect';
+	if (connect && (remote || cloud('status').configured)) return { error: 'already_connected' };
+	if (remote && action == 'clear') return { ok: true };
+	if (remote && (action == 'checkpoint' || action == 'restore')) return {};
+	if (action == 'usbApply') {
+		let id = mode?.id, token = mode?.token;
+		if (type(id) != 'string' || !match(id, /^[a-fA-F0-9-]{36}$/) || type(token) != 'string') return { error: 'disk' };
+		if (!token) return locked('save', id);
+		if (split(token, ':')[-1] != id) return { error: 'changed' };
+		let mount = change('attach', token);
+		if (!mount.ok) return mount;
+		let result;
+		try { result = locked('save', id); }
+		catch (e) { result = { error: 'save' }; }
+		if (!result.ok && result.error != 'credentials' && !change('disconnect', mount.managed).ok)
+			return { error: 'busy' };
+		return result;
+	}
 	let inventory = action == 'status' || action == 'save' || (cfg.mode != 'ram' && cfg.mode != 'online' && cfg.mode != 'flash') ? scan() : {};
 	let media = inventory.media || {};
 	let old = target(cfg, media);
 	if (action == 'status') {
-		return { mode: cfg.mode, choices: choices(media), volumes: inventory.volumes, managed: inventory.managed, blockMissing: !fs.access('/sbin/block', 'x'), first, saved: old ? fs.lstat(old.path)?.mtime : null };
+		return { mode: cfg.mode, collecting, choices: choices(media), ...detectUSB(), volumes: inventory.volumes, managed: inventory.managed, blockMissing: !fs.access('/sbin/block', 'x'), first, saved: old ? fs.lstat(old.path)?.mtime : null };
 	}
-	if (action == 'save' || action == 'clear') {
+	if (connect || action == 'save' || action == 'clear') {
+		if (connect) {
+			scope = mode?.scope ?? 'totals';
+			if (scope !== 'domains' && scope !== 'totals') return { error: 'invalid_scope' };
+			let verified = cloud('connect', mode);
+			if (!verified.ok) return verified;
+			mode = 'cloud';
+		}
 		if (action == 'clear') {
 			if (cfg.mode == 'ram' || cfg.mode == 'online') return { ok: true };
 			mode = cfg.mode;
-		} else if (mode != 'ram' && mode != 'online' && mode != 'flash' && !target({ mode }, media)) return { error: 'disk' };
+		} else if (!connect && mode != 'ram' && mode != 'flash' && !target({ mode }, media)) return { error: 'disk' };
 		if (!first && action == 'save' && mode == cfg.mode) return { ok: true };
 		// Rotate even when unplugged: a stale copy can never become active again.
 		let key = trim(fs.readfile('/proc/sys/kernel/random/uuid') || '');
-		if (!match(key, /^[a-f0-9-]{36}$/) || !atomic(pref, { mode, key })) return { error: 'save' };
-		let removed = cfg.mode == 'ram' || cfg.mode == 'online' || (old && (!fs.lstat(old.path) || fs.unlink(old.path)));
-		return { ok: true, orphan: !removed };
+		if (!match(key, /^[a-f0-9-]{36}$/) || !atomic(pref, connect ? { mode, key, scope } : { mode, key })) {
+			if (connect) cloud('disconnect');
+			return { error: 'save' };
+		}
+		if (remote || connect) sync('forget');
+		if (remote && !cloud('disconnect').ok) return { error: 'credentials' };
+		let removed = remote || cfg.mode == 'ram' || cfg.mode == 'online' || (old && (!fs.lstat(old.path) || fs.unlink(old.path)));
+		return { ok: true, orphan: !removed, stopped: remote };
 	}
-	let source = trim(fs.readfile(dir + '/enabled', 32) || '');
-	if (!old || (source != 'dnsmasq' && source != 'adguard')) return {};
+	let source = enabled;
+	if (!old || !collecting) return {};
 	if (action == 'restore' && !fs.lstat(ram)) {
 		let counts = aggregate(old.path);
 		if (counts) {
@@ -102,12 +159,12 @@ function locked(action, mode) {
 
 export function storage(action, mode) {
 	if (action == 'export') return { counts: aggregate(ram) };
-	if (action == 'save' || action == 'attach' || action == 'disconnect') fs.mkdir(dir, 0o700);
+	if (action == 'usbApply' || action == 'connect' || action == 'save' || action == 'attach' || action == 'disconnect') fs.mkdir(dir, 0o700);
 	let st = fs.lstat(dir);
-	if (!st && action == 'status') return locked('status');
+	if (!st && (action == 'status' || action == 'cloudStatus' || action == 'cloudDisconnect')) return locked(action);
 	if (st?.type != 'directory' || st.uid != fs.stat('/etc').uid || st.perm.group_write || st.perm.other_write) return { error: 'directory' };
 	let lock = fs.open(dir, 'r');
-	if (!lock || !lock.lock('x')) return { error: 'lock' };
+	if (!lock || !lock.lock(action == 'seal' || action == 'clear' ? 'x' : 'xn')) return { error: 'lock' };
 	let result;
 	try { result = locked(action, mode); }
 	catch (e) { result = { error: 'storage' }; }

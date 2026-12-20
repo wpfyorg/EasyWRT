@@ -25,18 +25,12 @@ function tone(p) {
 	return !p.up ? 'down' : !p.speed ? 'na' : p.speed > 1000 ? 'mg' : p.speed == 1000 ? 'ge' : 'fe';
 }
 
-/* 10.6 filter order: 24h Anomaly Score, Native VLAN, Status, PoE, Link
-   Speed. Status keeps both reference keys at zero; PoE is "None" on every
-   port of this router (no PoE hardware). */
 const GROUPS = [
 	[ 'native', _('Native VLAN'), (p) => p.vlan?.native ],
 	[ 'status', _('Status'), (p) => p.up ? _('In Use') : _('Not Connected'), [ _('In Use'), _('Not Connected') ] ],
-	[ 'poe', _('PoE'), (p) => p.remote ? null : _('None') ],
 	[ 'speed', _('Link Speed'), (p) => speedName(p) ],
 	[ 'role', _('Operation'), (p) => p.remote ? null : p.role == 'wan' ? 'WAN' : 'LAN' ]
 ];
-
-const NO_ANOMALY = _('Port anomaly scores need long-term link statistics, which this router does not record.');
 
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
@@ -62,10 +56,10 @@ return view.extend({
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
 
-		/* A04: a column list saved before Name and PoE Mode existed gets them once */
+		/* Add Name once for older saved column lists. */
 		const saved = cui.store('cortex.cols.ports');
-		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v2'))
-			cui.store('cortex.cols.ports', saved.concat([ 'name', 'poe' ].filter((k) => !saved.includes(k))));
+		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v2') && !saved.includes('name'))
+			cui.store('cortex.cols.ports', saved.concat('name'));
 		cui.store('cortex.cols.ports.v2', 1);
 
 		/* For a switch port, what the port transmits goes to the client. */
@@ -86,17 +80,11 @@ return view.extend({
 			{ key: 'idx', title: _('Port'), fixed: true, phone: true, action: true, cls: 'u-c-port',
 				render: (p) => E('span', { 'class': 'u-name' }, [ E('i', { 'class': `u-port ${tone(p)}` }, [ String(p.idx) ]), E('span', { 'class': 'u-name-t' }, [
 					E('span', {}, [ p.label ]), E('span', { 'class': 'u-sub' }, [ [ speedName(p) || _('Not Connected'), p.conn ].filter(Boolean).join(' · ') ]) ]) ]) },
-			/* A04/PT02: the 10.6 default set (Port, Name, Anomaly, STP,
-			   Connection, Operation, PoE Mode, Speed, VLANs); Status and
-			   Interface stay available in Customize Columns */
 			{ key: 'name', title: _('Name'), value: (p) => p.label },
 			{ key: 'state', title: _('Status'), hidden: true, value: (p) => p.up ? 1 : 0, render: (p) => p.up ? E('span', { 'class': 'u-ok' }, [ _('Up') ]) : E('span', { 'class': 'u-muted' }, [ _('Down') ]) },
 			{ key: 'device', title: _('Interface'), hidden: true },
-			{ key: 'anomaly', title: _('Anomaly'), render: () => '—' },
-			{ key: 'stp', title: _('STP'), render: () => '—' },
 			{ key: 'conn', title: _('Connection') },
 			{ key: 'role', title: _('Operation'), render: (p) => p.role ? String(p.role).toUpperCase() : null },
-			{ key: 'poe', title: _('PoE Mode'), hidden: true, tip: _('PoE status is not reported by this router.'), render: () => _('Unavailable') },
 			{ key: 'speed', title: _('Speed'), render: (p) => speedName(p) ? E('span', { 'class': 'u-ok' }, [ speedName(p) ]) : null },
 			{ key: 'duplex', title: _('Duplex'), hidden: true, render: (p) => p.up ? p.duplex : null },
 			/* VLAN port profile (cortex/vlanui.js) */
@@ -131,20 +119,12 @@ return view.extend({
 		} });
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		/* PT03: the 10.6 column. Time Machine, the anomaly score, Reset Stats and Clear
-		   Last Seen Device need history or counters the router cannot
-		   reset, so they are shown disabled with the reason. */
 		const phonebar = cui.side([
 			E('label', { 'class': 'u-fscope' }, [ data.icon('ethernet-port'), this.selector ]),
 			search,
-			cui.toggle(_('Time Machine'), false, null, _('Port history before this page was opened is not recorded.')),
 			cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ports.stats', on); this.applyStats(); this.draw(); }),
-			cui.group('ports.anomaly', _('24h Anomaly Score'), [ E('div', { 'class': 'u-ticks-v' }, [ _('0 to 100') ]),
-				cui.ticks([ '0', '100' ], 0, null, NO_ANOMALY) ]),
 			this.groupsBox,
 			cui.links([
-				[ _('Reset Stats'), null, true, _('Port counters reset only when the router restarts.') ],
-				[ _('Clear Last Seen Device'), null, true, _('The router keeps no last-seen device per port.') ],
 				[ _('Clear Filters'), () => {
 					search.querySelector('input').value = '';
 					this.query = '';
@@ -347,38 +327,14 @@ return view.extend({
 		], refresh ? this.panel.active : tab);
 	},
 
-	/*
-	 * Settings (PT04/PT05 hierarchy): Name and Port State, Port Profile,
-	 * Core Settings (the VLAN form, cortex/vlanui.js), Advanced, Services.
-	 * Name, state, PoE, link speed and services have no per-port setting
-	 * here, so they show the live value, disabled, with the reason.
-	 */
 	settings(p) {
-		const off = (label, on, tip) => E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
-			E('input', { 'type': 'radio', 'disabled': '', 'checked': on ? '' : null }), E('span', {}, [ label ]) ]);
-		const field = (label, body) => E('div', { 'class': 'u-pfield' }, [ E('span', { 'class': 'u-pfield-l' }, [ label ]), body ]);
-		const noState = _('Disabling a port is not available here; unplug the cable or change the device in Advanced (LuCI).');
-
 		return [
-			cui.section(null, [
-				field(_('Name'), E('input', { 'type': 'text', 'value': p.label, 'disabled': '', 'aria-label': _('Name'),
-					'data-tip': _('Port names come from the hardware and cannot be changed here.') })),
-				field(_('Port State'), E('div', { 'class': 'u-fradios' }, [ off(_('Active'), true, noState), off(_('Disabled'), false, noState) ]))
-			], { cls: 'u-psec-form' }),
-			cui.section(null, [ cui.toggle(_('Port Profile'), false, null, _('Port profiles are not available; set the networks of this port under Core Settings.')) ]),
 			this.portManager(p),
-			cui.section(null, [
-				field(_('PoE'), E('div', { 'class': 'u-fradios' }, [ off(_('Off'), true, _('This router has no PoE ports.')) ])),
-				E('label', { 'class': 'u-check u-fdis', 'data-tip': _('Link speed is always negotiated on this router.') }, [
-					E('input', { 'type': 'checkbox', 'disabled': '', 'checked': '' }), E('span', {}, [ _('Auto Negotiate Link Speed') ]) ])
-			], { cls: 'u-psec-form' }),
 			cui.section(_('Advanced'), [ cui.note(_('Interface and device options for this port are in Advanced (LuCI).')),
 				E('div', { 'class': 'u-actions' }, [
 					E('a', { 'class': 'btn u-pact', 'href': L.url('admin/network/network') }, [ _('Interfaces') ]),
 					E('a', { 'class': 'btn u-pact', 'href': L.url('admin/network/network') + '#devices' }, [ _('Devices') ])
-				]) ]),
-			cui.section(_('Services'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('SD-WAN is not available on this router.') }, [
-				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('SD-WAN Underlay Port') ]) ]) ])
+				]) ])
 		];
 	},
 
@@ -451,8 +407,7 @@ return view.extend({
 				[ _('Operation'), role ],
 				[ _('Link Speed'), link ],
 				[ _('Auto Negotiation'), ds.autoneg == null ? null : ds.autoneg ? _('On') : _('Off') ],
-				[ _('Flow Control'), ds['flow-control'] ? (ds['flow-control'].autoneg ? _('Auto') : _('Off')) : null ],
-				[ _('PoE'), _('None') ]
+				[ _('Flow Control'), ds['flow-control'] ? (ds['flow-control'].autoneg ? _('Auto') : _('Off')) : null ]
 			]));
 		});
 
@@ -472,7 +427,7 @@ return view.extend({
 				E('a', { 'class': 'u-kv u-row-link', 'href': L.url('admin/clients') + `#client=${c.mac}` }, [
 					E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ])
 				])) : [ cui.note(p.up ? _('No clients seen behind this port.') : _('Nothing is connected to this port.')) ]),
-			cui.section(_('Port Profile'), cui.kv([
+			cui.section(_('VLANs'), cui.kv([
 				[ _('Native VLAN'), p.vlan?.native || '-' ],
 				[ _('Tagged VLANs'), p.vlan?.tagged || '-' ]
 			])),

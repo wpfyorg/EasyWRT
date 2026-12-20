@@ -484,10 +484,12 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-tnode:is(:hover, :focus-visible) .u-tnode-hit { fill: var(--u-hover); }
 .u-tnode-unavailable { fill: var(--u-orange); stroke: var(--u-page); stroke-width: 1; }
 .u-tnode-g { color: var(--u-t2); stroke-width: 1.25; }
-.u-tnode-l, .u-tnode-s { text-anchor: middle; fill: var(--u-t1); font-size: 11px; }
-.u-tnode-s { fill: var(--u-t3); }
+.u-tnode-lines { text-align: center; font-size: 11px; line-height: 15px; color: var(--u-t2); pointer-events: none; }
+.u-tnode-lines > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.u-tnode-lines > div:first-child { color: var(--u-t1); font-weight: 500; }
+.u-tnode-s { text-anchor: middle; fill: var(--u-t3); font-size: 11px; }
 .u-tlink-l { text-anchor: start; }
-.u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-l, .u-tnode.off .u-tnode-img { opacity: .45; }
+.u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-img { opacity: .45; }
 .u-junc { cursor: pointer; }
 .u-junc circle { fill: var(--u-blue); }
 .u-junc text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; pointer-events: none; }
@@ -523,11 +525,23 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-sev.s2 i:nth-child(-n+2) { background: var(--u-log-notice, #e8b500); }
 .u-sev.s3 i:nth-child(-n+3) { background: var(--u-orange); }
 .u-sev.s4 i { background: var(--u-red); }
-.u-sevsel { display: flex; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--u-div); }
-.u-sevsel button { flex: 1; min-width: 0; height: 28px; padding: 0; margin: 0; border: 1px solid var(--u-div); border-radius: 4px; background: none; cursor: pointer; }
-.u-sevsel button:hover, .u-sevsel button.on { border-color: var(--u-blue); background: var(--u-blue-tint); }
+.u-log-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.u-log-actions > .u-search { flex: 1 1 190px; }
+.u-log-actions > select { width: 100%; max-width: 100%; }
+.u-log-actions [hidden] { display: none !important; }
+.u-logs > [role=status] { display: block; color: var(--u-t2); font-size: 12px; margin-bottom: 8px; }
 .u-logs .u-tbl td { height: 24px; padding-block: 0; }
 .u-list.u-logs { padding-left: 8px; }
+@media (max-width: 768px) {
+	.u-logs .u-log-actions > .u-search { flex-basis: 100%; }
+	.u-logs .u-tbl-viewport > .u-tbl { display: block; width: 100%; }
+	.u-logs .u-tbl tbody { display: block; }
+	.u-logs .u-tbl thead { display: none; }
+	.u-logs .u-tbl tr { display: flex; flex-wrap: wrap; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--u-div); }
+	.u-logs .u-tbl td { border: 0; height: auto; padding: 2px 6px; }
+	.u-logs .u-tbl td.u-c-msg { order: 1; width: 100%; }
+	.u-logs .u-tbl .u-tbl-action { height: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+}
 .u-logs .u-tbl :is(th, td):first-child { padding-left: 8px; }
 .u-logs .u-tbl td.u-c-msg { max-width: 640px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @media (max-width: 768px) {
@@ -795,11 +809,6 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-tl-ev .cx-icon { width: 14px; height: 14px; }
 .u-tl-empty { position: absolute; top: 40px; left: 92px; right: 4px; color: var(--u-t4); font-size: 11px; line-height: 16px; }
 
-.u-pfield { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
-.u-pfield + .u-pfield { margin-top: 8px; }
-.u-pfield-l { color: var(--u-t3); font-size: 11px; line-height: 16px; }
-.u-pfield > input[type="text"] { width: 100%; }
-
 /* Topology (TO01): view capsule, Navigation Mode and the Infrastructure
    digital twin; the events timeline sits beside the canvas there. */
 .u-topo-page { display: flex; align-items: flex-start; }
@@ -852,9 +861,6 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 }
 
 /* Logs (LG01/LG05): search with refresh, General | Audit radios */
-.u-logs-search { display: flex; gap: 8px; margin-bottom: 8px; }
-.u-logs-search > .u-search { flex: 1; }
-.u-logs-type { display: flex; gap: 0 20px; padding: 4px 0 8px; }
 .u-sidep-in > .u-snote { margin-bottom: 8px; }
 
 /* Dashboard (D02/D03/D06): release link, Default WiFi Speeds, the widget
@@ -925,16 +931,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-pnl .u-dform .u-flabel { padding: 0 0 2px; }
 .u-pnl .u-dform .u-form > .u-frow:first-child, .u-pnl .u-dform .u-form > .u-frow:first-child > .u-fctl { padding-top: 0; }
 
-/* Settings › Internet (IT01/IT02): port table and checks under the WAN
-   box, Advanced fold for the diagnostics */
-.u-it-ports { max-width: 560px; margin: 19px 0 8px 256px; }
-.u-it-ports > .u-frow { grid-template-columns: 256px minmax(0, 1fr); margin-left: -256px; }
-.u-it-fc { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; }
 .u-it-adv[hidden] { display: none; }
-@media (max-width: 768px) {
-	.u-it-ports { margin-left: 0; }
-	.u-it-ports > .u-frow { grid-template-columns: minmax(0, 1fr); margin-left: 0; }
-}
 
 /* Settings › Networks (NW02/NW03): the computed IPv4 summary in the
    editor and the page-wide settings under the list */

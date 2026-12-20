@@ -23,7 +23,7 @@
    are plain tunnels, not VPNs (owner, 2026-12-08). */
 const VPN = set.VPN_PROTO;
 const SKIP = /^(local|broadcast|anycast|multicast|nat)$/;
-const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Policy Based') ], [ 'vpn', _('VPN') ] ];
+const TYPES = [ [ 'all', _('All Routes') ], [ 'connected', _('Connected') ], [ 'static', _('Static') ], [ 'pbr', _('Non-main tables') ], [ 'gateway', _('Via gateway') ], [ 'vpn', _('VPN') ] ];
 const TNAME = Object.fromEntries(TYPES);
 
 const v6 = (a) => String(a).indexOf(':') >= 0;
@@ -110,20 +110,25 @@ return view.extend({
 		const seen = new Set();
 		const rows = this.live.map((r) => {
 			const ifc = this.ifOf(r.dev);
-			const st = statics.filter((s) => target(s) == r.dest && (!s.interface || s.interface == ifc?.interface))[0];
+			const table = data.isMainTable(r.table) ? _('Main') : String(r.table);
+			const st = statics.find(s => s.disabled != '1' && target(s) === r.dest &&
+				(!s.interface || s.interface === ifc?.interface) && (!s.gateway || s.gateway === r.via) &&
+				(s.metric == null || +s.metric === +(r.metric ?? 0)) &&
+				(data.isMainTable(s.table) ? data.isMainTable(r.table) : String(s.table) === String(r.table)));
 
 			if (st) seen.add(st['.name']);
 
 			/* a route in a table of its own: policy based */
 			const pbr = !data.isMainTable(r.table);
 
-			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : r.dev, metric: r.metric || '', s: st, installed: true,
-				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : 'connected',
-				desc: st?.name || (pbr ? _('Table %s').format(r.table) : '') };
+			return { dest: r.dest, via: r.via || '', iface: ifc ? data.netLabel(ifc.interface) : r.dev, metric: r.metric ?? 0, table, pbr, s: st, installed: true,
+				type: st ? 'static' : VPN.test(ifc?.proto || '') ? 'vpn' : pbr ? 'pbr' : r.via ? 'gateway' : 'connected',
+				desc: st?.name || '' };
 		});
 
 		statics.filter((s) => !seen.has(s['.name'])).forEach((s) => rows.push({ dest: target(s), via: s.gateway || '', iface: data.netLabel(s.interface || ''),
-			metric: s.metric || '', s, installed: false, type: 'static', desc: s.disabled == '1' ? _('Disabled') : _('Interface down') }));
+			metric: s.metric ?? '', table: data.isMainTable(s.table) ? _('Main') : String(s.table), pbr: !data.isMainTable(s.table),
+			s, installed: false, type: 'static', desc: s.disabled == '1' ? _('Disabled') : _('Not installed') }));
 
 		return rows;
 	},
@@ -131,18 +136,19 @@ return view.extend({
 	list() {
 		const all = this.rows();
 		const vals = { fam: (r) => v6(r.dest) ? 'IPv6' : 'IPv4', iface: (r) => r.iface, state: (r) => r.installed ? _('Installed') : _('Not Installed') };
-		const typed = all.filter((r) => this.type == 'all' || r.type == this.type);
+		const matches = (r, t) => t === 'all' || (t === 'pbr' ? r.pbr : r.type === t);
+		const typed = all.filter(r => matches(r, this.type));
 		const pass = (r, skip) => Object.keys(vals).every((k) => k == skip || !this.sel[k].size || this.sel[k].has(vals[k](r)));
 		const rows = typed.filter((r) => pass(r));
 		const redraw = () => { this.pg.page = 0; this.list(); };
-		const n = (t) => all.filter((r) => t == 'all' || r.type == t).length;
+		const n = (t) => all.filter(r => matches(r, t)).length;
 		const facet = (k, title) => {
 			const cnt = new Map();
 
 			typed.filter((r) => pass(r, k)).forEach((r) => cnt.set(vals[k](r), (cnt.get(vals[k](r)) || 0) + 1));
 			this.sel[k].forEach((v) => cnt.has(v) || cnt.set(v, 0));
 
-			return cnt.size ? cui.group(`rt-${k}`, title, [ ...cnt.keys() ].sort().map((v) => cui.check(v, cnt.get(v), this.sel[k].has(v), (c) => {
+			return cnt.size > 1 || this.sel[k].size ? cui.group(`rt-${k}`, title, [ ...cnt.keys() ].sort().map((v) => cui.check(v, cnt.get(v), this.sel[k].has(v), (c) => {
 				c ? this.sel[k].add(v) : this.sel[k].delete(v);
 				redraw();
 			}))) : '';
@@ -152,26 +158,27 @@ return view.extend({
 		dom.content(this.root, [
 			E('div', { 'class': 'u-pt-side' }, [
 				E('button', { 'type': 'button', 'class': 'btn u-pt-new', 'click': () => this.edit(null) }, [ _('Create New Route') ]),
-				E('div', { 'class': 'u-pt-types', 'role': 'radiogroup', 'aria-label': _('Route Type') }, TYPES.map(([ k, t ]) => E('label', { 'class': `u-check${n(k) || k == 'all' ? '' : ' u-fdis'}` }, [
-					E('input', { 'type': 'radio', 'name': 'u-rtype', 'checked': this.type == k ? '' : null, 'disabled': n(k) || k == 'all' ? null : '',
+				E('div', { 'class': 'u-pt-types', 'role': 'radiogroup', 'aria-label': _('Route Type') }, TYPES.filter(([k]) => k === 'all' || k === this.type || n(k)).map(([ k, t ]) => E('label', { class: 'u-check' }, [
+					E('input', { type: 'radio', name: 'u-rtype', checked: this.type === k ? '' : null,
 						'change': () => { this.type = k; redraw(); } }), E('span', {}, [ `${t} (${n(k)})` ]) ]))),
 				facet('fam', _('IP Version')),
 				facet('iface', _('Interface')),
 				facet('state', _('Route State')),
-				E('button', { 'type': 'button', 'class': 'u-link u-pt-clear', 'disabled': Object.values(this.sel).some((s) => s.size) ? null : '',
-					'click': () => { Object.values(this.sel).forEach((s) => s.clear()); redraw(); } }, [ _('Clear Filters') ])
+				E('button', { 'type': 'button', 'class': 'u-link u-pt-clear', 'disabled': this.type !== 'all' || Object.values(this.sel).some((s) => s.size) ? null : '',
+					'click': () => { this.type = 'all'; Object.values(this.sel).forEach((s) => s.clear()); redraw(); } }, [ _('Clear Filters') ])
 			]),
 			E('div', { 'class': 'u-pt-main' }, [
 				set.table([
-					[ _('Destination'), (r) => E('span', { 'class': r.installed ? null : 'u-muted' }, [ r.dest ]) ],
-					[ _('Next Hop'), (r) => r.via || '-' ],
+					[ _('Destination'), (r) => E('span', { 'class': r.installed ? null : 'u-muted' }, [ r.s ? E('button', { type: 'button', class: 'u-link', click: () => this.edit(r.s) }, [r.dest]) : r.dest ]) ],
+					[ _('Gateway'), (r) => r.via || '-' ],
 					[ _('Interface'), (r) => r.iface || '-' ],
+					[ _('Table'), r => r.table ],
 					[ _('Type'), (r) => TNAME[r.type] ],
-					[ _('Metric'), (r) => String(r.metric || '-') ],
+					[ _('Metric'), (r) => r.metric === '' ? '-' : String(r.metric) ],
 					[ _('Description'), (r) => r.desc || '-' ]
-				], shown, (r) => r.s ? this.edit(r.s) : null, _('No matching routes.')),
+				], shown, null, _('No matching routes.')),
 				foot,
-				set.info(_('Static routes open their editor; the others come from the interfaces and VPNs.'))
+				set.links([ [ _('Policy routing'), L.url('admin/settings/policy/table') + '#rules' ], [ _('Internet connections'), L.url('admin/settings/internet') ] ])
 			])
 		]);
 	},
@@ -191,9 +198,11 @@ return view.extend({
 		};
 
 		f.input('dest', _('Destination'), old || '', { placeholder: '10.20.0.0/16', validate: vDest });
-		f.input('via', _('Next Hop'), s?.gateway || '', { placeholder: _('none (on-link)'),
+		f.input('via', _('Gateway'), s?.gateway || '', { placeholder: _('none (on-link)'),
 			validate: (v, a) => !v || (v6(a.dest) ? data.isIp6(v) : data.IP4.test(v)) ? null : _('A gateway address of the same IP version.') });
 		f.select('iface', _('Interface'), s?.interface || 'wan', ifs.map((n) => [ n, data.netLabel(n) ]));
+		f.input('table', _('Routing table'), s?.table || '', { placeholder: _('Main'),
+			validate: v => !v || v === s?.table || /^\d+$/.test(v) && +v > 0 && +v < 4294967296 ? null : _('Enter a table number or leave blank for the main table.') });
 		f.input('metric', _('Metric'), s?.metric || '', { placeholder: '0', validate: (v) => !v || /^\d{1,9}$/.test(v) ? null : _('A number.') });
 		f.check('enabled', _('Enabled'), s ? s.disabled != '1' : true);
 
@@ -212,6 +221,7 @@ return view.extend({
 
 				put('gateway', v.via);
 				put('interface', v.iface);
+				if (v.table !== (s?.table || '')) put('table', v.table || null);
 				put('metric', v.metric);
 				put('disabled', v.enabled ? (s?.disabled == '1' ? null : s?.disabled ?? null) : '1');
 			},

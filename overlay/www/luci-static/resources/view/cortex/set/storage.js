@@ -7,10 +7,11 @@ return view.extend({
 	load() { return Promise.all([set.useStyles(), storage.status()]); },
 	render([, state]) {
 		return E('div', { class: 'u-set u-ov' }, [
-			set.box(_('DNS history'), null, storage.editor(state, false)),
-			...(state?.mode ? [set.box(_('USB volumes'), null, E('div', { id: 'usb' }, [storage.usb(state)]))] : []),
-			...(state?.mode === 'online' ? [set.box(_('Manual upload'), null, storage.online())] : []),
-			set.box(_('Local files'), null, storage.transfer())
+			set.box(_('DNS history'), 'hard-drive', storage.editor(state, false), [
+				[_('View DNS activity'), L.url('admin/settings/activity')],
+				[_('View system events'), L.url('admin/status/logs/events')]
+			]),
+			set.box(_('Export or view DNS history'), 'download', storage.transfer())
 		]);
 	},
 	handleSaveApply: null, handleSave: null, handleReset: null

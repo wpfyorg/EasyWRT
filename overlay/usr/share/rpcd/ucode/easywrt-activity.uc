@@ -70,6 +70,10 @@ function snapshot() {
 		if (type(state?.domains) != 'object' || type(state.ts) != 'int') return out;
 		out.stale = time() - state.ts > 90 || state.ts > time() + 10;
 		if (out.stale) return out;
+		let g = state.guard;
+		if (source == 'adguard' && type(g?.queries) == 'int' && type(g.blocked) == 'int' && type(g.since) == 'int' &&
+		    g.queries >= g.blocked && g.blocked >= 0)
+			out.guard = { queries: g.queries, blocked: g.blocked, since: g.since };
 		return { ...out, ...rank(state), available: true, updated: state.updated, partial: state.partial || false, unavailable: state.unavailable || false };
 	} catch (e) { out.error = 'database'; return out; }
 }

@@ -53,8 +53,6 @@ const GROUPS = [
 	[ 'cfg', _('Configuration'), (c) => c.lease && !(c.lease.expires > 0) ? _('Fixed IP') : _('Default') ]
 ];
 
-const NO_HISTORY = _('Last-seen history is kept only for this browser session; the router keeps no client history.');
-
 const CLASS_NAME = data.CLASS_NAME;
 
 /* icon picker categories: [ group, title, classes ]; the classes of each
@@ -174,15 +172,11 @@ return view.extend({
 		this.panel = new cui.Panel({ onclose: () => this.closed() });
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		/* CL01: Main | Visibility | Global View. Visibility keeps the
-		   filter column's own controls; Global View needs a multi-site
-		   controller and shows its unavailable state. */
 		this.view = 'main';
 		this.viewBox = E('div');
 		const views = cui.cap([
-			{ id: 'main', icon: 'binoculars', label: _('Main') },
-			{ id: 'visibility', icon: 'eye', label: _('Visibility'), text: false },
-			{ id: 'global', icon: 'globe', label: _('Global View'), text: false }
+			{ id: 'main', label: _('Filters') },
+			{ id: 'visibility', label: _('Visibility') }
 		], this.view, (v) => { this.view = v; this.draw(); });
 
 		const phonebar = cui.side([
@@ -285,14 +279,8 @@ return view.extend({
 			})));
 		};
 		const G = (id) => group(GROUPS.filter((g) => g[0] == id)[0]);
-		const wifi = all.filter((c) => c.wireless);
-		const radios = (this.snap.radios || []).length;
 
-		if (this.view == 'global') {
-			dom.content(this.viewBox, cui.group('clients.global', _('Global View'), [
-				E('p', { 'class': 'u-muted' }, [ _('Global View lists clients across several sites. This router is a single site.') ]) ]));
-		}
-		else if (this.view == 'visibility') {
+		if (this.view == 'visibility') {
 			dom.content(this.viewBox, [
 				cui.toggle(_('IPv6 link-local only devices'), this.showLL, (on) => { this.showLL = on; this.draw(); }),
 				G('status'), G('conn'), G('ap'), G('ssid'),
@@ -301,16 +289,8 @@ return view.extend({
 		}
 		else {
 			dom.content(this.viewBox, [
-				E('div', {}, [ G('status'), cui.ticks([ '1D', '3D', '1W', '2W', '1M', '6M', _('All') ], 0, null, NO_HISTORY) ]),
-				G('conn'), this.filters.ap ? G('ap') : '', this.filters.ssid ? G('ssid') : '',
-				cui.toggle(_('WiFi Usage Diagram'), false, null, radios ? _('Needs WiFi clients.') : _('This router has no WiFi radios.')),
-				cui.group('clients.groups', _('Groups'), [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '',
-					'data-tip': _('Client groups are not available on this router.') }, [ _('Create New') ]) ]),
+				G('status'), G('conn'), this.filters.ap ? G('ap') : '', this.filters.ssid ? G('ssid') : '',
 				G('net'), G('port'), G('vendor'), G('speed'),
-				cui.group('clients.signal', _('Signal'), [ cui.ticks([ '-90', '-70', '-50', '-30' ], 0, null,
-					wifi.length ? _('Signal filtering is not available yet.') : _('No WiFi clients.')) ]),
-				cui.group('clients.usage', _('24h Usage'), [ cui.ticks([ _('Min'), '100 MB', '1 GB', _('Max') ], 0, null,
-					_('The router counts usage per accounting period, not per 24 hours.')) ]),
 				G('cfg')
 			]);
 		}
@@ -608,7 +588,7 @@ return view.extend({
 	handleReset: null,
 
 	/*
-	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Groups / Note,
+	 * Settings (CL05), the 10.6 hierarchy: Name (Alias) / Note,
 	 * IP Settings, Quick Actions, then Block and Remove. Fixed IP, its DNS
 	 * record and Block are staged as ordinary UCI changes (dhcp host /
 	 * firewall rule) and take effect through LuCI's Unsaved Changes ->
@@ -623,15 +603,10 @@ return view.extend({
 		return [ cui.section(null, this.identity(c)), box ];
 	},
 
-	/* Name (Alias) and note (cortex-clientid), saved straight away;
-	   Groups are not a router feature and show the reference's empty state. */
 	identity(c) {
-		const groups = [ E('label', { 'class': 'u-flabel' }, [ _('Groups') ]),
-			E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '', 'data-tip': _('Client groups are not available on this router.') }, [ _('Create a Group') ]) ];
-
 		if (!this.snap.identify)
 			return [ E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
-				E('p', { 'class': 'u-muted' }, [ _('Client identification is unavailable. Check the cortex-clientid service and LuCI permissions.') ]), ...groups ];
+				E('p', { 'class': 'u-muted' }, [ _('Client identification is unavailable. Check the cortex-clientid service and LuCI permissions.') ]) ];
 
 		const alias = c.ident?.name_source == 'alias';
 		const msg = this.idMsg || [ '', '' ];
@@ -659,7 +634,6 @@ return view.extend({
 		return [
 			E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 			nameIn,
-			...groups,
 			E('label', { 'class': 'u-flabel' }, [ _('Vendor') ]),
 			vendorIn,
 			E('label', { 'class': 'u-flabel' }, [ _('Model') ]),
@@ -801,8 +775,6 @@ return view.extend({
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
-				cui.quick('activity', _('Ping Test'), null, true, _('Not available on this router.')),
-				cui.quick('ban', _('Block App'), null, true, _('Application blocking needs a DPI engine this router does not have.')),
 				cui.quick('unplug', _('Disconnect'), kick, !c.wireless || !!c.ap || !!protectedWhy, c.ap ? _('Manage this client on its access point.') : c.wireless ? protectedWhy : _('Only WiFi clients can be disconnected.'))
 			]) ], { id: 'client.quick' }),
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),

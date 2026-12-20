@@ -28,6 +28,8 @@ See the respective file headers and overlay/www/luci-static/easywrt-license.txt.
 Google Sans Latin: SIL Open Font License 1.1, included in the APK as
 /www/luci-static/easywrt/fonts/OFL.txt.
 
+AdGuard dashboard mark: Simple Icons 15.0.0, CC0-1.0, https://github.com/simple-icons/simple-icons/blob/15.0.0/icons/adguard.svg. Trademarks belong to their respective owners.
+
 Lucide and Feather icon notices (https://github.com/lucide-icons/lucide):
 
 ISC License

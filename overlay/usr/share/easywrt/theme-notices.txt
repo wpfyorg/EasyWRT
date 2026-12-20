@@ -22,6 +22,8 @@ stylesheet names the font family "Cortex Sans".
 
 htdocs/luci-static/cortex/icons.svg
 -----------------------------------
+AdGuard dashboard mark: Simple Icons 15.0.0, CC0-1.0, https://github.com/simple-icons/simple-icons/blob/15.0.0/icons/adguard.svg. Trademarks belong to their respective owners.
+
 Icons from Lucide (https://lucide.dev), subset into a sprite. The Lucide
 licence follows verbatim.
 

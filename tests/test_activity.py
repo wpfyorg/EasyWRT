@@ -50,7 +50,9 @@ class ActivityTest(unittest.TestCase):
                                record('notyoutube.com') + record('a.test.co.in') + record('b.test.co.in') +
                                record('city.kawasaki.jp') + record('ad.doubleclick.net') +
                                record('test.com', blocked=True) + record('host.local') + record('example.com', 'TXT') +
-                               record('abc.github.io') + record('abc.def.ck') + record('1.2.3.4'))
+                               record('abc.github.io') + record('abc.def.ck') + record('1.2.3.4') +
+                               record('google.com').replace('private address', '127.0.0.1') +
+                               record('microsoft.com', 'AAAA').replace('private address', '::1'))
                 update(); update()
                 state = cache/'state.json'
                 self.assertNotIn('sensitive', state.read_text())
@@ -59,6 +61,10 @@ class ActivityTest(unittest.TestCase):
                 doc = snap()
                 self.assertTrue(doc['available'], doc)
                 self.assertEqual(doc['total'], 11)
+                self.assertEqual(doc['guard']['blocked'], 1)
+                self.assertEqual(doc['guard']['queries'], 17)
+                self.assertNotIn('google.com', state.read_text())
+                self.assertNotIn('microsoft.com', state.read_text())
                 apps = {r['name']: r['queries'] for r in doc['apps']}
                 self.assertEqual(apps['YouTube'], 3)
                 self.assertEqual(apps['YouTube Music'], 1)

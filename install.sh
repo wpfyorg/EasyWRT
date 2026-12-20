@@ -2,6 +2,12 @@
 # Run over SSH on persistent OpenWrt. No firmware or board changes.
 set -eu
 
+version=1.1.0-r15
+if [ "${1:-}" = --version ]; then
+    echo "$version"
+    exit 0
+fi
+
 fail() { echo "EasyWRT: $*" >&2; exit 1; }
 
 installed() {
@@ -88,16 +94,16 @@ install_easywrt() {
         if installed "$conflict"; then fail "Existing $conflict installation; refusing to replace its files."; fi
     done
     ensure_bootstrap
-    version=1.1.0-r6
     if installed luci-theme-easywrt; then
         if [ "$pm" = apk ]; then
             old=false
-            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3 1.1.0-r1 1.1.0-r2 1.1.0-r3 1.1.0-r4 1.1.0-r5; do
+            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3 1.1.0-r1 1.1.0-r2 1.1.0-r3 1.1.0-r4 1.1.0-r5 \
+                1.1.0-r6 1.1.0-r7 1.1.0-r8 1.1.0-r9 1.1.0-r10 1.1.0-r11 1.1.0-r12 1.1.0-r13 1.1.0-r14; do
                 if installed "luci-theme-easywrt=$release"; then old=true; fi
             done
         else
             old=false
-            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r[1-5])$'; then old=true; fi
+            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r([1-9]|1[0-4]))$'; then old=true; fi
         fi
         if [ "$old" = false ]; then
             if [ "${EASYWRT_FULL:-0}" = 1 ] && [ -x /usr/libexec/easywrt-services ]; then
@@ -110,11 +116,11 @@ install_easywrt() {
     fi
     if [ "$pm" = apk ]; then
         file=luci-theme-easywrt-$version.apk
-        digest=e52d5e8bde324ef3fccd0d5a2e1a7a4f256a8c22187826cdf414322194cda954
+        digest=893d910aa7fe9526156dda4b7ef4efca2e80b94da6983a3403bc66c2b338464d
         remove='apk del'
     else
         file=luci-theme-easywrt_${version}_all.ipk
-        digest=968216fc22c2931cc2a08708939007b0c109e00d33eba41c5f797ea78f8d15b3
+        digest=60930c23bfcf5e7fec29a5aca9f4c95bb35b62ad18a4a57d3470173a85e45e58
         remove='opkg remove'
     fi
     dir=$(mktemp -d /tmp/easywrt.XXXXXX) || fail 'Cannot create temporary directory.'

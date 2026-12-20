@@ -3,3 +3,7 @@
 dist/
 *.bin
 __pycache__/
+cloudflare/.wrangler/
+cloudflare/.dev.vars*
+cloudflare/.env*
+cloudflare/node_modules/

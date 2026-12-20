@@ -27,6 +27,14 @@ ensure_bootstrap
 '''
 
 
+class Release(unittest.TestCase):
+    def test_version_matches_package_pins(self):
+        version = subprocess.check_output(['sh', ROOT / 'install.sh', '--version'], text=True).strip()
+        pins = {name: digest for digest, name in (line.split() for line in (ROOT / 'packages/SHA256SUMS').read_text().splitlines())}
+        for name in (f'luci-theme-easywrt-{version}.apk', f'luci-theme-easywrt_{version}_all.ipk'):
+            self.assertIn('digest=' + pins[name], SOURCE)
+
+
 class Bootstrap(unittest.TestCase):
     def check_feed(self, pm, present='yes', complete='yes', registered='/luci-static/bootstrap', online='yes'):
         setup = f'pm={pm}; present={present}; complete={complete}; registered={registered}; online={online}\n'

@@ -59,7 +59,7 @@ const GROUPS = [
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
-const NATIVE_SECTION = { overview: 0, policy: 2, management: 3 };
+const NATIVE_SECTION = { overview: 0, storage: 3, policy: 2, management: 3 };
 const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'settings', networks: 'network', internet: 'globe',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	management: 'server-cog' };
@@ -388,7 +388,8 @@ return baseclass.extend({
 					return kids.forEach((k) => items.push(row(k, k.name, { title: k.title, pages: [ k ] })));
 
 				if (!p.kids)
-					return hit(p.title) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
+					return (hit(p.title) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
+						(p.name == 'profiles' && hit(_('Profiles')))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
 					return;

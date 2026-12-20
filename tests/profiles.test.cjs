@@ -42,6 +42,17 @@ test('resolver prerequisites, split DNS protection, explicit staging and reverse
 	d.server = ['127.0.0.1#5354']; d.noresolv = '1';
 	assert.deepEqual(plan({dns:'plain'}).at(-1).delta, [['noresolv','0'],['server',undefined]]);
 });
+test('standalone adblock-fast stages only filtering and rejects a missing source', () => {
+	const {add,plan,writes} = fixture();
+	add('dhcp','dnsmasq','main');
+	add('adblock-fast','adblock-fast','config',{dns:'dnsmasq.servers',enabled:'0'});
+	assert.throws(() => plan({dns:'adblock-fast'}));
+	add('adblock-fast','file_url','list',{enabled:'1',action:'block',url:'https://example.org/hosts'});
+	const edits = plan({dns:'adblock-fast'});
+	assert.deepEqual(edits.map(e => e.config), ['adblock-fast']);
+	assert.equal(Object.fromEntries(edits[0].delta).enabled, '1');
+	assert.deepEqual(writes, []);
+});
 test('requires compatible distinct bands and scopes k/v to matching APs', () => {
 	const {plan,networks,add} = fixture();
 	add('usteer','usteer','main',{network:'lan'});

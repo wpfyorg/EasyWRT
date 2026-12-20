@@ -164,6 +164,10 @@ return baseclass.extend({
 			return true;
 		} });
 
+		if (n && wan.wans().length > 1)
+			f.input('metric', _('Route priority'), s.metric ?? '', { placeholder: '0', validate: rng(0, 4294967295),
+				help: _('Lower numbers take priority for matching routes in the same table. Leave blank for the default.') });
+
 		const adv = f.radios('advmode', _('Advanced'), custom ? 'manual' : 'auto', [ [ 'auto', _('Auto') ], [ 'manual', _('Manual') ] ],
 			{ help: _('Auto uses the defaults: switching back to Auto clears the settings below.') });
 
@@ -294,6 +298,8 @@ return baseclass.extend({
 
 		[ 'advmode', 'macclone', 'override', 'sqm', 'sqmdown', 'sqmup', 'mtudet' ].forEach((k) => delete w[k]);
 		wan.save(n, w, ports);
+		if (n && v.metric !== undefined && v.metric !== (uci.get('network', n, 'metric') ?? ''))
+			set.put('network', n, 'metric', v.metric || null);
 		this.saveExtras(name, v, before || this.extras(null, null));
 	},
 

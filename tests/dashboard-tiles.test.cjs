@@ -8,8 +8,8 @@ const {window} = new JSDOM('<!doctype html><body></body>');
 const {document} = window;
 function tag(name, attrs, children=[], ns) {
   const el = ns ? document.createElementNS(ns, name) : document.createElement(name);
-  for (const [k,v] of Object.entries(attrs || {})) el.setAttribute(k, v);
-  el.append(...children);
+  for (const [k,v] of Object.entries(attrs || {})) if (typeof v === 'function') el.addEventListener(k,v); else if (v != null) el.setAttribute(k, v);
+  el.append(...[].concat(children));
   return el;
 }
 const env = {baseclass: {extend: x=>x}, E:tag, L:{url: x=>x}, _:x=>x,
@@ -20,10 +20,25 @@ function load(name) {
 env.marks = load('marks');
 env.brands = load('brands');
 env.recognition = load('recognition');
+const api = {};
+env.rpc = {declare: ({method}) => (...args) => api[method](...args)};
+env.window = window;
+env.dom = {content: (node,children) => node.replaceChildren(...children)};
+env.cui.svgEl = env.data.svgEl;
+env.dnsActivity = {message: () => 'No activity'};
 const widgets = load('dashw');
+test('old device widget becomes AdGuard totals without turning missing data into zero', () => {
+  env.cui.store = () => ['devices','apps','sites'];
+  assert.deepEqual(widgets.layout(), ['adguard','apps']);
+  const card = widgets.guardCard({source:'adguard',available:true,guard:{since:1000,queries:200,blocked:30}});
+  assert.deepEqual([...card.querySelectorAll('dd')].map(e => e.textContent),['200','30','15.0%']);
+  assert.equal(card.querySelector('header a'),null);
+  assert.equal(card.querySelectorAll('dt svg').length,3);
+  assert.equal(widgets.guardCard({source:'adguard',stale:true}).querySelectorAll('dd').length,0);
+});
 test('dashboard uses local artwork and actual DNS queries rather than invented device counts', () => {
   const apps = ['Google','GitHub','Microsoft','ChatGPT','YouTube','WhatsApp','Apple'].map((name,i)=>({name,queries:i+1}));
-  const card = widgets.topCard({snap:{},activity:{available:true,apps}}, ['apps'], [], widgets.names());
+  const card = widgets.topCard({snap:{},activity:{available:true,apps}}, 'apps', [], widgets.names());
   const tiles = [...card.querySelectorAll('.u-tile-i')];
   assert.equal(tiles.length,7);
   tiles.forEach((tile,i) => {
@@ -35,4 +50,40 @@ test('dashboard uses local artwork and actual DNS queries rather than invented d
   });
   assert.equal(tiles[0].querySelectorAll('svg path').length,4);
   assert.equal(tiles[4].querySelector('.ew-mark').style.background,'rgb(255, 0, 0)');
+});
+test('independent cards share protection reads and confirm changes', async () => {
+  const v = {snap:{clients:[],radios:[]},widgets:tag('div')};
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  let reads = 0, enabled = true;
+  const changes = [];
+  api.engine = async () => { reads++; return {profile:'adguardhome',available:true,enabled}; };
+  api.toggle = async value => { changes.push(value); enabled = value; return {ok:true}; };
+  env.cui.store = () => ['aps','clients','apps','adguard'];
+  widgets.draw(v); widgets.draw(v); await tick(); widgets.draw(v);
+  assert.equal(reads,1);
+  assert.deepEqual([...v.widgets.querySelectorAll('.u-w-half header > span')].map(e => e.textContent),
+    ['Top APs','Top Devices','Top Apps ›','AdGuard Home']);
+  const button = () => v.widgets.querySelector('header [role=switch]');
+  assert.ok(button().querySelector('.ew-guard-track'));
+  assert.equal(v.widgets.querySelector('.ew-guard header a'),null);
+  window.confirm = () => false;
+  button().click(); assert.deepEqual(changes,[]);
+  window.confirm = () => true;
+  button().click(); button().click(); await tick();
+  assert.deepEqual(changes,[false]);
+  assert.equal(button().getAttribute('aria-checked'),'false');
+  assert.equal(reads,2);
+  env.cui.store = () => ['clients','aps'];
+  widgets.draw(v);
+  assert.equal(v.widgets.children.length,2);
+  assert.equal(v.widgets.firstChild.querySelector('header').textContent,'Top Devices');
+});
+test('only available blocking engines have a switch', () => {
+  const card = (profile,enabled,available=true) => widgets.guardCard(null,{info:{profile,enabled,available}});
+  assert.ok(card('adblock-fast',false).querySelector('header svg'));
+  assert.ok(card('adblock-fast',false).querySelector('button'));
+  assert.equal(card('adguardhome',null).querySelector('button'),null);
+  assert.equal(card('adguardhome',true,false).querySelector('button'),null);
+  for (const profile of ['dnsproxy','https-dns-proxy']) assert.ok(card(profile,true).querySelector('button'));
+  assert.equal(card('none',true).querySelector('button'),null);
 });

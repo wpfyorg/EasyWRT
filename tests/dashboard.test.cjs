@@ -7,8 +7,8 @@ const code = fs.readFileSync(root + '/view/cortex/dashboard.js', 'utf8');
 function dashboard(facing) {
   const mod = Function('view', 'rpc', 'dom', '_', code)(
     { extend: obj => obj }, { declare: () => () => {} }, { content() {} }, s => s);
-  return Object.assign(mod, { last: {}, samples: [], tail: [], testing: true,
-    dev: { name: 'uplink', facing }, drawChart() {}, rate2: r => r });
+  return Object.assign(mod, { last: {}, samples: [], testing: true,
+    dev: { name: 'uplink', facing }, rate2: r => r });
 }
 
 test('live counters track elapsed time, direction and counter resets', () => {
@@ -19,13 +19,13 @@ test('live counters track elapsed time, direction and counter resets', () => {
     assert.equal(d.samples.length, 0);
     sample(1500, 200, 30);
     assert.deepEqual(d.live, facing ? [160, 1600] : [1600, 160]);
-    assert.deepEqual(d.tail, d.samples);
+    assert.deepEqual(d.recent.at(-1).latest, d.live);
     sample(1500, 220, 35);
     sample(2000, 0, 0);
     assert.equal(d.live, null);
     sample(30000, 300, 100);
     assert.equal(d.samples.length, 0);
-    assert.equal(d.tail.length, 1);
+    assert.equal(d.unavailable, true);
     sample(30500, '400', '110');
     assert.deepEqual(d.live, facing ? [160, 1600] : [1600, 160]);
   }
@@ -53,9 +53,9 @@ function liveMock(overrides = {}) {
   };
   const mod = Function(...Object.keys(env), code.replace('return view.extend({',
     'return view.extend({ uplinkDev,'))(...Object.values(env));
-  return Object.assign(mod, { snap: {}, last: {}, samples: [], tail: [], testing: true,
+  return Object.assign(mod, { snap: {}, last: {}, samples: [], testing: true,
     sourceMenu: {}, chartView: 'internet', dev: { name: 'wan', facing: false },
-    chartDev() { return this.dev; }, drawChart() {}, rate2: r => r });
+    chartDev() { return this.dev; }, rate2: r => r });
 }
 
 test('Internet sources follow the active WAN, not a VPN, LAN or stale selection', () => {
@@ -128,7 +128,7 @@ test('live five-minute chart renders without collectd and leaves gaps empty', as
   const d = liveMock({ chart: { RANGES: {}, labels: () => [] } });
   let frame;
   Object.assign(d, { range: 'live', metricMenu: { value: 'peak' }, chartBody: {}, healthEl: {},
-    chart: { update(f) { frame = f; } }, historyRequest: 0, selectedKey: 'wan:false' });
+    chart: { legend: { children: [] }, update(f) { frame = f; } }, historyRequest: 0, selectedKey: 'wan:false' });
   d.recordLive(d.dev, [1000, 1, 2]);
   d.recordLive(d.dev, [3000, 3, 4]);
   d.recordLive(d.dev, [3250, 5, 6]);
@@ -136,6 +136,33 @@ test('live five-minute chart renders without collectd and leaves gaps empty', as
   assert.equal(frame.times.length, 300);
   assert.deepEqual(frame.values[0].slice(-3), [1, null, 5]);
   assert.deepEqual(frame.detail.avg[1].slice(-3), [2, null, 5]);
+});
+
+test('live legend tracks the last interval even when averages and peaks differ', () => {
+  const d = liveMock({ data: { fmtRate: String } });
+  const children = [0, 1, 2].map(() => ({ lastChild: {} }));
+  Object.assign(d, { chart: { legend: { children } } });
+  d.count('wan', 1000, 0, 0, 1000, d.dev);
+  d.count('wan', 1250, 50000, 100, 1250, d.dev);
+  d.count('wan', 1750, 51000, 200, 1750, d.dev);
+  const b = d.recent[0];
+  assert.equal(b.avg[0], 544000);
+  assert.equal(b.peak[0], 1600000);
+  d.showLegend(b.latest);
+  assert.deepEqual(children.map(c => c.lastChild.textContent), ['Now 16000', 'Now 1600', '']);
+  assert.deepEqual(d.live, b.latest);
+  d.showLegend(null);
+  assert.equal(children[0].lastChild.textContent, '');
+});
+
+test('backup uses router elapsed milliseconds, not RPC arrival spacing', async () => {
+  let backup = { t: 500, d: { wan: [0, 0] } };
+  const d = liveMock({ rpc: { declare: () => async () => backup },
+    data: { fmtDuration: String, devStatus: async () => null } });
+  await d.tick();
+  backup = { t: 750, d: { wan: [31250, 75000] } };
+  await d.tick();
+  assert.deepEqual(d.live, [1000000, 2400000]);
 });
 
 test('dashboard and topology resolve the installed sprite below the LuCI prefix', () => {

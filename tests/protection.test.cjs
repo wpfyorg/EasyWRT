@@ -17,8 +17,9 @@ test('only normalized hostnames reach rule configuration', () => {
 
 test('read ACL cannot write', () => {
 	const acl = JSON.parse(read('overlay/usr/share/rpcd/acl.d/easywrt-protection.json'))['easywrt-protection'];
-	assert.deepEqual(acl.read.ubus['easywrt.protection'], ['snapshot']);
-	assert.deepEqual(acl.write.ubus['easywrt.protection'], ['configure']);
+	assert.deepEqual(acl.read.ubus['easywrt.protection'], ['engine']);
+	assert.deepEqual(acl.write.ubus['easywrt.protection'], ['snapshot','configure','toggle','pair','unpair']);
+	assert.equal(acl.read.file, undefined);
 });
 
 const lib = path.join(root, '.work/ctest25');
@@ -28,18 +29,29 @@ test('offline ucode API fixtures and validation', t => {
 assert(listener('http:\\n  address: 0.0.0.0:3000\\ndns:\\n  port: 53').port == 3000);
 assert(!listener('http:\\n  address: 192.168.1.1:80'));
 assert(!listener('dns:\\n  port: 53'));
-let writes = [];
+let writes = [], device = { name: 'Phone', ids: ['phone','192.0.2.1'], use_global_settings: true,
+ filtering_enabled: true, parental_enabled: false, safebrowsing_enabled: true, safe_search: { enabled: true, bing: true },
+ use_global_blocked_services: false, blocked_services: ['youtube'], upstreams: ['secret'] };
+let url = 'https://list.example/secret?key=secret';
 function mock(path, data, method) {
  if (data != null) { push(writes, [path, data, method]); return true; }
  switch (path) {
  case 'status': return { protection_enabled: true };
- case 'filtering/status': return { enabled: false, interval: 12, user_rules: ['! note', '@@||allow.example^', '||ad.example^', '||other.example^$important'] };
+ case 'clients': return { clients: [json(sprintf('%J', device))] };
+ case 'stats': return { num_dns_queries: 100, num_blocked_filtering: 4, top_clients: ['secret', {'office.example': 17}, {'invalid': -1}] };
+ case 'querylog?limit=30&reason=FilteredBlackList&reason=FilteredSafeBrowsing&reason=FilteredParental&reason=FilteredBlockedService':
+  return { data: [{ reason: 'NotFilteredWhiteList' }, { reason: 'FilteredBlackList', question: { host: 'ad.example' },
+   client: '192.0.2.1', time: 'now', upstream: 'secret', rules: [{ filter_list_id: 42, text: '||ad.example^' }] }] };
+ case 'filtering/status': return { filters: [{ id: 42, name: 'Ads', url, rules_count: 30, enabled: true }], enabled: false, interval: 12, user_rules: ['! note', '@@||allow.example^', '||ad.example^', '||other.example^$important'] };
  case 'dns_info': return { upstream_dns: ['private'] };
  case 'querylog/config': return { enabled: true, interval: 123, ignored: ['x'] };
  case 'safesearch/status': return { enabled: false, bing: true, google: false };
  }
 }
+assert(length(devices({clients:null,auto_clients:[{}]})) == 0);
+assert(devices({}) == null);
 let state = inspect(mock);
+assert(length(state.topClients) == 1 && state.topClients[0].queries == 17);
 assert(state.protection && state.logging && !state.filtering && !state.search && state.upstream == 1);
 assert(length(state.domains) == 1 && state.domains[0] == 'ad.example');
 change(mock, 'remove', 'ad.example');
@@ -57,6 +69,44 @@ for (let pair in [['add','ad.example'],['add','bad.example^'],['remove','none.ex
  assert(failed);
 }
 assert(length(writes) == 7);
+assert(state.allowed[0] == 'allow.example' && state.stats.queries == 100 && state.stats.blocked == 4);
+assert(length(state.blocks) == 1 && state.blocks[0].filter == 'Ads' && state.blocks[0].domain == 'ad.example');
+assert(state.lists[0].count == 30 && index(sprintf('%J',state), 'secret') < 0);
+change(mock, 'allow', 'new.example'); assert(writes[7][1].rules[4] == '@@||new.example^');
+change(mock, 'unallow', 'allow.example'); assert(writes[8][1].rules[1] == '||ad.example^');
+change(mock, 'list_add', sprintf('%J', { name: 'Ads', url, enabled: true }));
+assert(writes[9][0] == 'filtering/add_url' && !writes[9][1].whitelist);
+let ref = sprintf('%J', { url: state.lists[0].url, enabled: false });
+change(mock, 'list_set', ref); assert(writes[10][1].data.url == url && !writes[10][1].data.enabled);
+change(mock, 'list_remove', ref); assert(writes[11][1].url == url);
+change(mock, 'list_refresh', ''); assert(writes[12][0] == 'filtering/refresh');
+for (let bad in ['/etc/passwd','http://example.com','https://127.0.0.1/a','https://user:pw@example.com/a']) {
+ let failed = false;
+ try { change(mock, 'list_add', sprintf('%J', { url: bad, name: 'Ads' })); } catch(e) { failed = true; }
+ assert(failed);
+}
+let before = sprintf('%J', device);
+change(mock, 'pause', 'Phone'); assert(writes[13][0] == 'clients/update');
+device = writes[13][1].data;
+assert(!device.use_global_settings && !device.filtering_enabled && !device.safe_search.enabled && !length(device.blocked_services));
+assert(inspect(mock).clients[0].paused && index(sprintf('%J', pauses()), 'secret') < 0);
+change(mock, 'resume', 'Phone'); assert(writes[14][0] == 'clients/update');
+assert(sprintf('%J', writes[14][1].data) == before && !length(pauses()));
+change(mock, 'list_set', sprintf('%J', { url: 'list:42', name: 'New title', enabled: true }));
+assert(writes[15][1].data.name == 'New title');
+function privateList(path, data) {
+ if (data) return mock(path, data);
+ return { filters: [{ id: 42, name: url, url }] };
+}
+change(privateList, 'list_set', sprintf('%J', { url: 'list:42', name: 'List 42', enabled: false }));
+assert(writes[16][1].data.name == url);
+function rejected(path, data) {
+ if (data) die('rejected');
+ return mock(path);
+}
+let failure;
+try { change(rejected, 'pause', 'Phone'); } catch(e) { failure = e.message; }
+assert(failure == 'rejected' && !length(pauses()));
 let partial = inspect(path => path == 'status' ? { protection_enabled: false } : null);
 assert(partial.domains == null && partial.logging == null && partial.upstream == null);
 let sent = '', responses = ['HTTP/1.0 401 Unauthorized\\r\\n\\r\\nsensitive detail', ''];
@@ -69,12 +119,22 @@ assert(index(sent, 'GET /control/status HTTP/1.0') == 0 && index(sent, 'Authoriz
 assert(index(sent, 'dummy') < 0);
 responses = ['HTTP/1.0 200 OK\\r\\n\\r\\n{"protection_enabled":true}', ''];
 assert(client({})('status').protection_enabled);
+responses = ['HTTP/1.0 200 OK\\r\\n\\r\\n{"protection_enabled":true}', ''];
+assert(pair({user:'admin',password:'dummy'}).ok);
+assert(saved().user == 'admin' && saved().port == 3000);
+assert(unpair().ok && saved() == null);
 `;
-	const source = rpc.replace(/fs\.readfile\([^)]*\)/, "'http:\\n  address: 0.0.0.0:3000'")
+	const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'easywrt-'));
+	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+	const source = rpc.replace("import { blocking } from 'cortex.blocking';", "function blocking() { return {}; }")
+		.replace('/etc/adguardhome/adguardhome.yaml', path.join(dir,'config'))
+		.replace('/etc/easywrt-protection', path.join(dir,'private'))
+		.replace(/st\.uid (==|!=) 0/g, `st.uid $1 ${process.getuid()}`)
+		.replace('/etc/adguardhome/.easywrt-pauses.json', path.join(dir, 'state')).replace(/fs\.readfile\([^)]*\)/, "'http:\\n  address: 0.0.0.0:3000'")
 		.replace('socket.connect(', 'fakeSocket.connect(')
 		.replace('function client(args)', 'let fakeSocket; function client(args)')
 		.replace("return { 'easywrt.protection':", fixtures.replace('let fakeSocket =', 'fakeSocket =') + "return { 'easywrt.protection':");
-	assert.doesNotMatch(source, /socket\.connect\(|fs\.readfile\(/);
+	assert.doesNotMatch(source, /socket\.connect\(|\/etc\/adguardhome/);
 	const result = spawnSync(uc, ['-L', lib, '-e', source], { encoding: 'utf8' });
 	if (result.error?.code === 'ENOENT') return t.skip('ucode unavailable');
 	assert.equal(result.status, 0, result.stderr);

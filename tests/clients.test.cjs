@@ -5,6 +5,17 @@ const read = path => require('node:fs').readFileSync(require('node:path').join(_
 const source = read('view/cortex/clients.js');
 const cap = read('cortex/ui.js').match(/\tcap\(items,[\s\S]*?\n\t\},/)[0];
 
+test('changing the page size before the first Flows update uses an empty row set', () => {
+	const init = read('cortex/ui.js').split('const Table = baseclass.extend({')[1].split('\n\tvisible(c)')[0];
+	const table = Function('E', 'store', '_', `return ({${init}})`)((tag, attrs) => attrs, () => null, s => s);
+	table.__init__([], {id:'flows'});
+	let rows;
+	table.update = value => { rows = value.slice(); };
+	table.size.change({target:{value:'50'}});
+	assert.deepEqual(rows, []);
+	assert.equal(table.pageSize, 50);
+});
+
 async function clients(snapshot) {
 	const native = [
 		{ mac: 'A', display: 'Alias', ident: { override: 'phone' }, port: 'lan1', tech: '1 Gbps' },
@@ -28,14 +39,15 @@ async function clients(snapshot) {
 	return { view, native, buttons, option, clear: links[0][1] };
 }
 
-test('Visibility filters live AP associations; Main preserves active filters and selection', async () => {
+test('Visibility filters live AP associations; Filters preserves active filters and selection', async () => {
 	const { view, native, buttons, option, clear } = await clients(() => ({ aps: [
 		{ online: true, name: 'Hall', clients: [ { mac: 'A', ssid: 'Guest' }, { mac: 'B' }, { mac: 'D' } ] },
 		{ online: false, name: 'Old', clients: [ { mac: 'E' } ] }
 	] }));
 	const ids = () => view.table.rows.map(c => c.mac);
 	const selected = () => buttons.children.filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['aria-label']);
-	assert.deepEqual(selected(), ['Main']);
+	assert.equal(buttons.children.length, 2);
+	assert.deepEqual(selected(), ['Filters']);
 	assert.deepEqual(ids(), ['A', 'B', 'C', 'D']);
 	assert.equal(view.snap.clients[0].ident.override, 'phone');
 	assert.equal(view.snap.clients[0].port, null);
@@ -51,7 +63,7 @@ test('Visibility filters live AP associations; Main preserves active filters and
 	option('ssid', 'Guest').click(true);
 	assert.deepEqual(ids(), ['A']);
 	buttons.children[0].attrs.click();
-	assert.deepEqual(selected(), ['Main']);
+	assert.deepEqual(selected(), ['Filters']);
 	assert.equal(option('ap', 'Hall').checked, true);
 	clear();
 	assert.deepEqual(ids(), ['A', 'B', 'C', 'D']);

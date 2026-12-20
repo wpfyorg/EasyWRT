@@ -7,8 +7,29 @@ const dir = '/tmp/easywrt-activity';
 const file = dir + '/state.json';
 const limit = 2000;
 
+// Router lookups usually arrive on loopback, but dnsmasq can also see
+// an interface address. Match exact addresses, never subnets or domains.
+let own = {}, refreshed = null;
+function router_address(addr) {
+	let now = time();
+	if (refreshed == null || now < refreshed || now - refreshed >= 10) {
+		refreshed = now;
+		let next = {}, line;
+		let p = fs.popen('ip addr show', 'r');
+		if (p) {
+			while ((line = p.read('line')) != null) {
+				let m = match(line, /^\s*inet6?\s+([0-9a-fA-F:.]+)(\/|\s)/);
+				if (m && iptoarr(m[1])) next[arrtoip(iptoarr(m[1]))] = true;
+			}
+			if (p.close() == 0) own = next;
+		}
+	}
+	return own[arrtoip(addr)];
+}
+
 function local_client(addr) {
 	let a = iptoarr(addr);
+	if (a && router_address(a)) return false;
 	if (length(a) == 4)
 		return a[0] == 10 || (a[0] == 172 && a[1] >= 16 && a[1] <= 31) ||
 			(a[0] == 192 && a[1] == 168) || (a[0] == 169 && a[1] == 254);
@@ -106,6 +127,10 @@ while (!stopping && (line = stream.read('line')) != null) {
 	if (time() - state.ts >= 10 || time() < state.ts) {
 		if (!fs.access(marker)) break;
 		if (time() - state.since >= 86400 || time() < state.since - 60) {
+			if (fs.access('/etc/easywrt-cloud/config.json')) {
+				snapshot();
+				system([storage, 'seal']);
+			}
 			state = { since: time(), domains: {}, total: 0, dropped: 0 };
 			size = 0;
 		}

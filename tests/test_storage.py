@@ -25,6 +25,8 @@ class StorageTest(unittest.TestCase):
                 mounts = base / 'mounts'
                 mounts.touch()
                 (base / 'cortex').mkdir()
+                for name in ('cloud', 'sync'):
+                    (base / 'cortex' / (name + '.uc')).write_text((ROOT / 'overlay/usr/share/ucode/cortex' / (name + '.uc')).read_text())
                 helper = base / 'cortex/usb.uc'
                 usb = (ROOT / 'overlay/usr/share/ucode/cortex/usb.uc').read_text()
                 usb = (usb.replace('/proc/self/mountinfo', str(mounts))
@@ -44,7 +46,7 @@ class StorageTest(unittest.TestCase):
 
                 def run(action, mode=''):
                     key.write_text(str(uuid.uuid4()))
-                    expr = f'import {{ storage }} from "store"; print(storage("{action}", "{mode}"));'
+                    expr = f'import {{ storage }} from "store"; print(storage("{action}", {json.dumps(mode)}));'
                     return json.loads(subprocess.check_output([binary, '-L', str(binary.parent / '*.so'),
                                                                '-L', str(base / '*.uc'), '-e', expr], timeout=3))
 
@@ -68,8 +70,11 @@ class StorageTest(unittest.TestCase):
                 self.assertTrue(run('clear')['ok'])
                 self.assertFalse(checkpoint.exists())
                 self.assertEqual(run('status')['mode'], 'flash')
-                self.assertTrue(run('save', 'online')['ok'])
+                self.assertIn('error',run('save', 'online'))
+                # Old manual uploads stay inert. No implicit consent to automatic sync.
+                (conf/'storage.json').write_text(json.dumps(dict(mode='online',key=str(uuid.uuid4()))))
                 self.assertEqual(run('status')['mode'], 'online')
+                self.assertTrue(run('sync')['idle'])
                 self.assertEqual(run('checkpoint'), {})
                 self.assertTrue(run('save', 'ram')['ok'])
                 run('checkpoint')
@@ -117,7 +122,24 @@ export function change"""))
                           .replace('file.uid != 0', f'file.uid != {os.getuid()}'))
                 (base / 'store.uc').write_text(module)
                 mounts.write_text('')
+                interface = base / 'sys/bus/usb/devices/1-1:1.0'
+                interface.mkdir(parents=True)
+                (interface/'bInterfaceClass').write_text('08\n')
+                self.assertTrue(run('status')['storageMissing'])
                 token = run('status')['volumes'][0]['token']
+                self.assertIn('error', run('usbApply', dict(token=token,id=str(uuid.uuid4()))))
+                self.assertFalse(mounts.read_text())
+                # An unwritable preference must not leave a newly mounted drive behind.
+                (conf / 'storage.json.new').mkdir()
+                self.assertEqual(run('usbApply', dict(token=token,id=identifier))['error'], 'save')
+                self.assertFalse(mounts.read_text())
+                self.assertEqual(run('status')['mode'], 'ram')
+                (conf / 'storage.json.new').rmdir()
+                self.assertTrue(run('usbApply', dict(token=token,id=identifier))['ok'])
+                self.assertEqual(run('status')['mode'], identifier)
+                self.assertTrue(run('usbApply', dict(token='',id=identifier))['ok'])
+                self.assertTrue(run('save', 'ram')['ok'])
+                self.assertTrue(run('disconnect', run('status')['managed'])['ok'])
                 self.assertIn('error', run('save', identifier))
                 self.assertIn('error', run('attach', '/dev/sda1'))
                 seq.write_text('43')
@@ -128,7 +150,7 @@ export function change"""))
                 (real / 'ro').write_text('0')
                 self.assertFalse(mounts.read_text())
                 private = base / 'private'
-                private.mkdir(mode=0o700)
+                private.mkdir(mode=0o700, exist_ok=True)
                 volume = private / 'volume'
                 volume.mkdir()
                 other = volume / 'other'

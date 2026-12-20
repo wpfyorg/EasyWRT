@@ -29,6 +29,11 @@ class ActivityTest(unittest.TestCase):
                 mock = base / 'logread'
                 mock.write_text('#!/bin/sh\necho "$@" > args\ncat input\n')
                 mock.chmod(0o700)
+                ip = base / 'ip'
+                ip.write_text('#!/bin/sh\n[ "$*" = "addr show" ] || exit 1\n'
+                              'echo "    inet 192.168.1.1/24 brd 192.168.1.255 scope global br-lan"\n'
+                              'echo "    inet6 fd00::2/64 scope global"\n')
+                ip.chmod(0o700)
 
                 def run(data):
                     (base / 'input').write_text(data)
@@ -59,6 +64,16 @@ class ActivityTest(unittest.TestCase):
                 self.assertEqual(len(second['domains']), 2000)
                 self.assertEqual(second['domains']['example.com'], 4)
                 self.assertEqual((second['total'], second['dropped']), (2003, 2))
+                state.unlink()
+                probes = run(''.join(
+                    query(host, kind, addr)
+                    for host in ('google.com', 'microsoft.com', 'cloudflare.com', 'custom.org')
+                    for kind in ('A', 'AAAA')
+                    for addr in ('127.0.0.1', '::1', '192.168.1.1', 'fd00:0::2',
+                                 '192.168.1.2', 'fd00::1')))
+                self.assertEqual(probes['domains'], {
+                    'google.com': 4, 'microsoft.com': 4, 'cloudflare.com': 4, 'custom.org': 4})
+                self.assertEqual(probes['total'], 16)
                 marker.unlink()
                 subprocess.run(['sh', '-c', relocate('etc/init.d/easywrt-activity') + '\nstop_service'], check=True)
                 self.assertFalse(cache.exists())

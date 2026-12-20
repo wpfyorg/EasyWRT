@@ -2,6 +2,7 @@
 import gzip
 import os
 import re
+import subprocess
 from io import BytesIO
 from pathlib import Path
 import tarfile
@@ -9,7 +10,8 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
 NAME = 'luci-theme-easywrt'
-VERSION = os.environ.get('VERSION', '1.1.0-r6')
+VERSION = os.environ.get('VERSION') or subprocess.check_output(
+    ['sh', ROOT / 'install.sh', '--version'], text=True).strip()
 if not re.fullmatch(r'[0-9][0-9A-Za-z.+~-]*', VERSION):
     raise ValueError('Invalid IPK version')
 

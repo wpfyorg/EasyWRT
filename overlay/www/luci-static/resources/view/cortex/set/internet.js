@@ -183,6 +183,7 @@ return view.extend({
 	},
 
 	list() {
+		const advanced = this.advanced ??= ['#speedtest', '#latency'].includes(location.hash);
 		history.replaceState(null, '', location.pathname);
 		const wans = this.wans();
 		const gw = this.snap?.uplink;
@@ -200,16 +201,18 @@ return view.extend({
 			return null;
 		};
 		const cols = [
-			[ _('ISP'), (s) => this.ispCell(s) ],
 			[ _('Name'), (s) => {
 				const st = this.live[s['.name']];
 				const el = set.status(st?.up, data.netLabel(s['.name']));
 				const why = wan.downWhy(st);
 
+				if (st?.up && this.isUplink(s['.name'])) el.append(' · ' + _('Default route'));
 				if (why) { el.append(E('span', { 'class': 'u-muted' }, [ ` · ${why[0]}` ])); el.dataset.tip = why[1]; }
 				return el;
 			} ],
-			[ _('Interface'), (s) => TYPE[s.proto] || s.proto ],
+			...(wans.length > 1 ? [[ _('Route priority'), s => String(s.metric ?? this.live[s['.name']]?.metric ?? 0) ]] : []),
+			[ _('ISP'), (s) => this.ispCell(s) ],
+			[ _('Connection type'), (s) => TYPE[s.proto] || s.proto ],
 			[ _('IPv4 Address'), (s) => (this.live[s['.name']]?.['ipv4-address'] || []).map((a) => a.address)[0] ],
 			[ _('IPv6 Address'), (s) => {
 				const n = s['.name'], ifs = [ this.live[`${n}6`], this.live[`${n}_6`], this.live[n] ].filter(Boolean);
@@ -226,12 +229,11 @@ return view.extend({
 					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
 			} ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
-			[ _('Peak Util.'), (s) => this.peakUtil(s) ],
+			[ _('24-hour peak ↓ / ↑'), (s) => this.peakUtil(s) ],
 			[ _('Latency'), lat ]
 		];
 		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
 		const portRows = (this.snap?.ports || []);
-		const advanced = this.advanced ??= !!(this.sched || this.lat || location.hash);
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
@@ -246,36 +248,28 @@ return view.extend({
 			adv.hidden = !adv.hidden;
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
-		const fc = E('span', { 'class': 'u-it-fc' }, [ '…' ]);
-
-		/* Flow Control: Ethernet pause-frame negotiation, read from the WAN-capable ports */
-		Promise.all(portRows.map((p) => data.devStatus(p.device))).then((all) => {
-			const known = all.filter((d) => d?.['flow-control']);
-			const on = known.filter((d) => d['flow-control'].autoneg).length;
-
-			dom.content(fc, [ E('input', { 'type': 'checkbox', 'disabled': '', 'checked': known.length && on == known.length ? '' : null,
-				'aria-label': _('Flow Control') }), ' ', E('span', { 'class': 'u-muted' }, [ known.length ?
-				_('Pause frames are negotiated by the port hardware (%d of %d ports).').format(on, known.length) : _('Not reported by the ports.') ]) ]);
-		});
-
 		const rp = repeater.find();
 
 		dom.content(this.root, [
 			/* the WiFi repeater: not a WAN, so above the WAN list */
 			rp ? rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : rpui.pending(wifiwan.uplink(), Object.values(this.live)),
 			...wwui.clashBoxes(Object.values(this.live)),
-			set.box(null, null, set.table(cols, wans, (s) => this.edit(s)), [ [ _('Create New'), () => this.edit(null) ] ]),
-			E('div', { 'class': 'u-it-ports' }, [
+			set.box(wans.length > 1 ? _('Multi-WAN') : _('Internet connections'), null, [
+				set.table(cols, wans, (s) => this.edit(s)),
+				wans.length > 1 ? set.info(_('Lower numbers take priority within the same routing table. Priority alone cannot detect an ISP outage.')) : ''
+			], [
+				[ _('Add connection'), () => this.edit(null) ],
+				[ _('Policy routing'), L.url('admin/settings/policy/table') + '#rules' ],
+				[ _('Routing table'), L.url('admin/settings/policy/routing') ]
+			]),
+			portRows.length ? set.box(_('Ethernet ports'), null,
 				set.table([
 					[ _('Port'), (p) => p.label ],
-					[ _('WAN Assignment'), (p) => wanOf(p.device).join(', ') || null ],
+					[ _('Internet connection'), (p) => wanOf(p.device).join(', ') || null ],
 					[ _('Speed'), (p) => p.up ? data.linkSpeed(p.speed) : null ],
 					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
-				], portRows),
-				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Flow Control') ]), fc ]),
-				this.sched ? E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ _('Automatic Speed Test') ]),
-					E('span', { 'class': 'u-muted' }, [ this.sched.enabled ? _('Scheduled. Change it under Advanced › Speed Test.') : _('Off. Turn it on under Advanced › Speed Test.') ]) ]) : ''
-			]),
+				], portRows)) : '',
+			this.sched?.enabled ? set.info(_('Automatic speed tests are on. See Advanced → Speed Test.')) : '',
 			wans.length || rp ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			fold,

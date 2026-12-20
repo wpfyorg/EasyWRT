@@ -1,0 +1,168 @@
+#!/bin/sh
+# Local root-only transaction. Never accept a username, password or endpoint.
+set +x
+exec 3>&1 >/dev/null 2>&1
+umask 077
+export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$#" = 1 ] || exit 1
+case "$1" in create|remove) mode=$1;; *) exit 1;; esac
+cfg=/etc/adguardhome/adguardhome.yaml
+home=/etc/easywrt-protection
+access=$home/access.json
+init=/etc/init.d/adguardhome
+agh=/usr/bin/AdGuardHome
+uuid=/proc/sys/kernel/random/uuid
+[ "$(id -u)" = 0 ] || exit 1
+python=/usr/bin/python3
+"$python" -I -c 'import bcrypt' || exit 1
+for cmd in awk stat cmp curl jsonfilter mktemp; do command -v "$cmd" || exit 1; done
+[ -x "$agh" ] && [ -x "$init" ] || exit 1
+[ -d "$home" ] || mkdir "$home" || exit 1
+[ ! -L "$home" ] && [ "$(stat -c '%u:%a' "$home")" = 0:700 ] || exit 1
+work=$home/.account-lock
+mkdir "$work" || exit 1
+stopped=0 changed=0
+stage=
+service() { "$init" "$1"; }
+install_config() {
+    stage=$(mktemp "$cfg.XXXXXX") && cat "$1" > "$stage" &&
+        chmod 600 "$stage" && chown "$owner" "$stage" && mv -f "$stage" "$cfg"
+}
+finish() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    ok=1
+    if [ "$changed" = 1 ]; then
+        service stop || :
+        install_config "$work/backup" || ok=0
+    fi
+    if [ "$stopped" = 1 ]; then service start || ok=0; fi
+    [ -z "$stage" ] || rm -f "$stage"
+    # Preserve the private backup and block further edits if recovery failed.
+    [ "$ok" = 0 ] || rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM
+[ -f "$cfg" ] && [ ! -L "$cfg" ] && [ "$(stat -c '%U:%a:%h' "$cfg")" = adguardhome:600:1 ] || exit 1
+owner=$(stat -c '%u:%g' "$cfg") || exit 1
+cat "$cfg" > "$work/original" || exit 1
+random() {
+    read -r value < "$uuid" && printf '%s\n' "$value" | awk -F- 'NF==5 {gsub(/-/,""); if(length()==32 && /^[0-9a-f]+$/) {print; exit}}'
+}
+if [ "$mode" = create ]; then
+    [ ! -e "$access" ] && [ ! -L "$access" ] || exit 1
+    suffix=$(random) && first=$(random) && last=$(random) || exit 1
+    [ ${#suffix} = 32 ] && [ ${#first} = 32 ] && [ ${#last} = 32 ] || exit 1
+    user=easywrt_$suffix
+    password=$first$last
+    printf '%s\n' "$password" | "$python" -I -c '
+import bcrypt, sys
+print(sys.argv[1] + ":" + bcrypt.hashpw(sys.stdin.buffer.readline().strip(), bcrypt.gensalt(10)).decode())
+' "$user" > "$work/new" || exit 1
+else
+    [ -f "$access" ] && [ ! -L "$access" ] && [ "$(stat -c '%u:%a:%h' "$access")" = 0:600:1 ] || exit 1
+    user=$(jsonfilter -i "$access" -e '@.user') && password=$(jsonfilter -i "$access" -e '@.password') || exit 1
+    case "$user" in easywrt_*) ;; *) exit 1;; esac
+    case "${user#easywrt_}$password" in *[!0-9a-f]*) exit 1;; esac
+    [ ${#user} = 40 ] && [ ${#password} = 64 ] || exit 1
+fi
+
+# Accept only the canonical block layout written by AGH. Buffer each name
+# until its bcrypt line is validated. A final byte comparison rejects missing
+# line endings or any other lossy conversion by awk.
+awk -v mode="$mode" -v target="$user" -v dir="$work" '
+function fail() { bad=1; exit 1 }
+function bcrypt(s) { return length(s)==60 && s ~ /^\$2[aby]\$[0-9][0-9]\$[.\/A-Za-z0-9]+$/ }
+function add(   line,h) {
+    if(mode!="create") return
+    if((getline line < (dir "/new"))!=1) fail()
+    h=substr(line,length(target)+2)
+    if(index(line,target ":")!=1 || !bcrypt(h)) fail()
+    print "  - name: " target
+    print "    password: " h
+}
+{
+    print > (dir "/copy")
+    if(/\t|\r/ || /^[ ]+<<:/) fail()
+    if(/^[^ #]/) {
+        if(!/^[a-zA-Z0-9_]+:/ || pending) fail()
+        if(section=="users") add()
+        section=$0; sub(/:.*/,"",section)
+        if(seen[section]++ || section ~ /^bind_(host|port)$/) fail()
+        if((section=="http" || section=="users") && $0!=section ":") fail()
+    } else if(section=="http" && /^  [^ ]/) {
+        if(!/^  [a-zA-Z0-9_]+:/) fail()
+        if(/^  address:/) {
+            if(port || !/^  address: (0\.0\.0\.0|127\.0\.0\.1):[1-9][0-9]*$/) fail()
+            split($0,a,":"); port=a[3]; if(port+0>65535) fail()
+        }
+    } else if(section=="users") {
+        if(!pending && /^  - name: [A-Za-z0-9_.@-]+$/) {
+            name=$3; if(names[name]++) fail()
+            pending=$0; next
+        }
+        if(!pending || !/^    password: / || !bcrypt(substr($0,15))) fail()
+        if(name==target) {
+            if(mode!="remove") fail()
+            print name ":" $2 > (dir "/verify"); found=1; pending=""; next
+        }
+        print pending; pending=""; kept++
+    }
+    print
+}
+END {
+    if(bad || pending || !kept || !port || (mode=="remove" && !found)) exit 1
+    if(section=="users") add()
+    print port > (dir "/port")
+}' "$work/original" > "$work/candidate" || exit 1
+cmp -s "$work/original" "$work/copy" || exit 1
+read -r port < "$work/port" || exit 1
+printf '{"user":"%s","password":"%s","managed":true,"host":"127.0.0.1","port":%s}\n' "$user" "$password" "$port" > "$work/access" || exit 1
+if [ "$mode" = remove ]; then
+    cmp -s "$access" "$work/access" && printf '%s\n' "$password" | "$python" -I -c '
+import bcrypt, sys
+with open(sys.argv[1], "rb") as f:
+    sys.exit(not bcrypt.checkpw(sys.stdin.buffer.readline().strip(), f.readline().strip().split(b":", 1)[1]))
+' "$work/verify" || exit 1
+fi
+check() {
+    cat "$1" > "$work/check.yaml" && "$agh" --check-config -c "$work/check.yaml"
+}
+check "$work/original" && check "$work/candidate" || exit 1
+url=http://127.0.0.1:$port/control
+request() {
+    curl -q --noproxy '*' --max-time 2 -s -o "$work/body" -w '%{http_code}' "$@"
+}
+protected() {
+    code=$(request "$url/status") || return 1
+    case "$code" in 401|403) return 0;; *) return 1;; esac
+}
+profile() {
+    code=$(printf 'user = "%s:%s"\n' "$user" "$password" | request -K - "$url/profile") &&
+        [ "$code" = 200 ] && [ "$(jsonfilter -i "$work/body" -e '@.name')" = "$user" ]
+}
+service running && protected || exit 1
+if [ "$mode" = remove ]; then profile || exit 1; fi
+mv "$work/original" "$work/backup" || exit 1
+cmp -s "$cfg" "$work/backup" || exit 1
+stopped=1
+service stop || exit 1
+service running && exit 1
+cmp -s "$cfg" "$work/backup" || exit 1
+changed=1
+install_config "$work/candidate" && service start || exit 1
+tries=0
+until service running && protected; do
+    tries=$((tries+1)); [ "$tries" -lt 12 ] || exit 1
+    sleep 1
+done
+cmp -s "$cfg" "$work/candidate" || exit 1
+trap '' HUP INT TERM
+if [ "$mode" = create ]; then
+    profile && ln "$work/access" "$access" || exit 1
+else
+    cmp -s "$access" "$work/access" && rm "$access" || exit 1
+fi
+changed=0 stopped=0
+printf 'ok\n' >&3
+exit 0

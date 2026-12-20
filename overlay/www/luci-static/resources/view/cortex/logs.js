@@ -24,7 +24,7 @@ const CATEGORY = {
 	cron: _('Scheduler'), syslog: _('Logging'), mail: _('Services'), news: _('Services'), lpr: _('Services')
 };
 
-const WINDOWS = [ [ 1, '1D' ], [ 3, '3D' ], [ 7, '1W' ], [ 14, '2W' ], [ 30, '1M' ] ];
+const WINDOWS = [ [ 0, _('All retained') ], [ 1, _('Last hour') ], [ 24, _('Last 24 hours') ] ];
 
 function eventType(program, msg) {
 	if (program === 'netifd') {
@@ -66,7 +66,7 @@ function parse(text) {
 }
 
 function sevBar(n) {
-	return E('span', { 'class': `u-sev s${n}`, 'data-tip': LEVEL_NAME[n] }, [ E('i'), E('i'), E('i'), E('i') ]);
+	return E('span', { 'class': `u-sev s${n}`, 'data-tip': LEVEL_NAME[n], 'role': 'img', 'aria-label': LEVEL_NAME[n] }, [ E('i'), E('i'), E('i'), E('i') ]);
 }
 
 function when(d) {
@@ -81,8 +81,6 @@ function when(d) {
 	return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`;
 }
 
-/* 10.6: the categories (no heading), then Events; severity is the
-   four-bar selector above */
 const GROUPS = [
 	[ 'cat', _('Category'), (r) => r.cat ],
 	[ 'event', _('Events'), (r) => r.event ]
@@ -102,8 +100,7 @@ return view.extend({
 		this.query = '';
 		this.filters = {};
 		this.minLevel = 0;
-		this.days = 1;
-		this.type = 'general';
+		this.hours = 0;
 
 		this.table = new cui.Table([
 			{ key: 'cat', title: _('Category'), cls: 'u-c-cat' },
@@ -114,74 +111,45 @@ return view.extend({
 			{ key: 't', title: _('Date / Time'), value: (r) => r.t.getTime(), render: (r) => when(r.t) }
 		], { id: 'logs', rowKey: 'id', noun: _('Events'), onclick: (r) => this.detail(r),
 			noData: [ _('No events yet'), _('The system log is empty.') ],
-			unavailable: () => this.type == 'audit' ? [ _('Audit log unavailable'), _('This router does not keep a separate audit log.') ] :
-				this.ok ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
+			unavailable: () => this.ok ? null : [ _('Log unavailable'), _('The system log could not be read.') ] });
 
 		this.groupsBox = E('div');
 		this.note = E('p', { 'class': 'u-tbl-note' });
-		this.sev = E('div', { 'class': 'u-sevsel', 'role': 'group', 'aria-label': _('Minimum severity') }, [ 1, 2, 3, 4 ].map((n) =>
-			E('button', { 'type': 'button', 'aria-label': `${LEVEL_NAME[n]}+`, 'data-tip': `${LEVEL_NAME[n]}+`,
-				'click': () => { this.minLevel = (this.minLevel == n) ? 0 : n; this.draw(); } }, [ sevBar(n) ])));
-		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
-		const ranges = E('div');
-		const drawRanges = () => dom.content(ranges, cui.cap(WINDOWS.map(([ id, label ]) => ({ id, label })), this.days, (days) => {
-			this.days = days;
-			this.draw();
-		}, 'u-cap-sm'));
-		drawRanges();
-
-		/* 10.6 column order: Search with refresh, the info strip, time
-		   window, severity, General | Audit, Similarity Grouping, the
-		   category and event groups, then the links. Raw System Log and
-		   Kernel Log are advanced links here instead of a tab strip (LG01). */
-		this.typeBox = E('div', { 'class': 'u-fradios u-logs-type' });
-		const drawType = () => dom.content(this.typeBox, [ [ 'general', _('General'), this.rows.length ], [ 'audit', _('Audit'), 0 ] ].map(([ id, label, n ]) =>
-			E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'logs-type', 'checked': this.type == id ? '' : null,
-				'change': () => { this.type = id; this.draw(); } }), E('span', {}, [ `${label} (${n})` ]) ])));
-		this.drawType = drawType;
-		drawType();
-
+		const resetPage = () => { this.table.page = 0; this.draw(); };
+		const search = cui.search(_('Search events'), q => { this.query = q; resetPage(); });
+		const severity = E('select', { class: 'cbi-input-select', 'aria-label': _('Severity'),
+			change: ev => { this.minLevel = +ev.target.value; resetPage(); }
+		}, [_('All severities'), _('Notice and higher'), _('Warnings and errors'), _('Errors only')].map((label, i) =>
+			E('option', { value: String(i ? i + 1 : 0) }, [label])));
+		const range = E('select', { class: 'cbi-input-select', 'aria-label': _('Time range'),
+			change: ev => { this.hours = +ev.target.value; resetPage(); }
+		}, WINDOWS.map(([value, label]) => E('option', { value: String(value) }, [label])));
+		this.clear = E('button', { type: 'button', class: 'u-link', click: () => {
+			search.querySelector('input').value = this.query = '';
+			this.filters = {};
+			this.minLevel = this.hours = 0;
+			range.value = severity.value = '0';
+			resetPage();
+		} }, [_('Clear filters')]);
+		this.reload = E('button', { type: 'button', class: 'btn', click: () => this.refresh() }, [_('Refresh')]);
+		this.export = E('button', { type: 'button', class: 'btn', click: () => this.download() }, [_('Download CSV')]);
+		this.summary = E('span', { role: 'status' });
 		const phonebar = cui.side([
-			E('div', { 'class': 'u-logs-search' }, [ search,
-				E('button', { 'type': 'button', 'class': 'u-iconbtn', 'aria-label': _('Refresh'), 'data-tip': _('Refresh'), 'click': () => this.refresh() }, [ data.icon('refresh-cw') ]) ]),
-			E('div', { 'class': 'u-snote' }, [ data.icon('info'), E('span', {}, [ _('Traffic logs → '),
-				E('a', { 'href': L.url('admin/insights') }, [ _('Flows') ]), _(' section.') ]) ]),
-			ranges,
-			this.sev,
-			this.typeBox,
-			cui.toggle(_('Similarity Grouping'), false, null, _('Events are listed one by one; the router does not group similar events.')),
+			E('div', { class: 'u-log-actions' }, [range, severity]),
 			this.groupsBox,
 			cui.links([
-				[ _('Clear Filters'), () => {
-					search.querySelector('input').value = '';
-					this.query = '';
-					this.filters = {};
-					this.minLevel = 0;
-					this.days = 1;
-					drawRanges();
-					this.draw();
-				} ],
-				[ _('Push Notification Settings'), () => ui.showModal(_('Push Notification Settings'), [
-					E('p', {}, [ _('Push notifications are not available on this router.') ]),
-					E('div', { 'class': 'button-row' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
-				]) ],
-				[ _('Export to SIEM Server'), () => ui.showModal(_('Export to SIEM Server'), [
-					E('p', {}, [ _('SIEM export is not available on this router. Download the retained events as CSV instead.') ]),
-					E('div', { 'class': 'button-row' }, [
-						E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]),
-						E('button', { 'class': 'btn primary', 'click': () => { ui.hideModal(); this.download(); } }, [ _('Download CSV') ])
-					])
-				]) ],
 				[ _('Customize Columns'), () => this.table.customize() ],
 				[ _('System Log'), () => { location.href = L.url('admin/status/logs/syslog'); } ],
-				[ _('Kernel Log'), () => { location.href = L.url('admin/status/logs/dmesg'); } ]
+				[ _('Kernel Log'), () => { location.href = L.url('admin/status/logs/dmesg'); } ],
+				[ _('DNS Activity'), () => { location.href = L.url('admin/settings/activity'); } ],
+				[ _('Traffic insights'), () => { location.href = L.url('admin/insights'); } ]
 			])
 		]);
-
 		this.draw();
 		data.poll(() => this.refresh(), 15);
-
-		return E('div', { 'class': 'u-list u-logs' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.note ]) ]);
+		return E('div', { class: 'u-list u-logs' }, [phonebar,
+			E('div', { class: 'u-log-actions' }, [search, this.clear, this.reload, this.export]),
+			this.summary, this.table.node, E('div', { class: 'u-tbl-bar' }, [this.table.foot, this.note])]);
 	},
 
 	detail(event) {
@@ -200,50 +168,50 @@ return view.extend({
 	},
 
 	refresh() {
-		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then((text) => {
-			if (text != null) {
-				this.ok = true;
-				this.rows = parse(text);
-				this.draw();
-			}
-		});
+		if (this.reload.disabled) return Promise.resolve();
+		this.reload.disabled = true;
+		return L.resolveDefault(fs.exec_direct('/sbin/logread'), null).then(text => {
+			this.ok = text != null;
+			if (this.ok) this.rows = parse(text);
+			this.draw();
+		}).finally(() => { this.reload.disabled = false; });
 	},
 
 	draw() {
-		this.drawType?.();
-
 		const q = this.query;
-		const earliest = Date.now() - this.days * 86400000;
-		const available = this.type == 'general' ? this.rows : [];
+		const earliest = this.hours ? Date.now() - this.hours * 3600000 : 0;
+		const available = this.rows;
 		const searched = available.filter((r) => r.t.getTime() >= earliest && r.level >= this.minLevel &&
 			(!q || [ r.msg, r.prog, r.cat, r.event ].some((v) => String(v).toLowerCase().indexOf(q) >= 0)));
 		const rows = searched.filter((r) => GROUPS.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(r)) >= 0));
 
-		this.sev.querySelectorAll('button').forEach((b, i) => {
-			const on = this.minLevel == i + 1;
-			b.classList.toggle('on', on);
-			b.setAttribute('aria-pressed', String(on));
-		});
+		const filtered = !!(q || this.hours || this.minLevel || Object.keys(this.filters).length);
+		this.clear.hidden = !filtered;
+		this.export.disabled = !rows.length;
+		this.summary.textContent = !this.ok ? (available.length ? _('Refresh failed. Showing the last available events.') : _('Unable to read events. Try Refresh.')) :
+			_('%d of %d retained events').format(rows.length, available.length) + ' · ' + _('Refreshes every 15 seconds');
 
 		dom.content(this.groupsBox, GROUPS.map(([ id, title, fn ]) => {
-			const counts = {};
+			const counts = Object.create(null);
 
 			searched.forEach((r) => { const v = fn(r); if (v != null) counts[v] = (counts[v] || 0) + 1; });
 
 			const keys = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
 
-			return keys.length ? cui.group(`logs.${id}`, title, keys.slice(0, 15).map((k) => cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
+			const visible = [...new Set([...(this.filters[id] || []), ...keys.slice(0, 15)])];
+			return visible.length ? cui.group(`logs.${id}`, title, visible.map((k) => cui.check(k, counts[k] || 0, (this.filters[id] || []).indexOf(k) >= 0, (on) => {
 				const f = (this.filters[id] || []).filter((x) => x != k);
 
 				if (on) f.push(k);
 				if (f.length) this.filters[id] = f; else delete this.filters[id];
 
+				this.table.page = 0;
 				this.draw();
 			}))) : '';
 		}));
 
 		this.filteredRows = rows;
-		this.table.update(rows.slice(0, MAX), (available.length && !rows.length) || q || this.minLevel || Object.keys(this.filters).length);
+		this.table.update(rows.slice(0, MAX), filtered);
 
 		this.note.textContent = rows.length > MAX ? _('Newest %d of %d shown').format(MAX, rows.length) : '';
 	},
