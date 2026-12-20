@@ -4,7 +4,21 @@ exec >/dev/console 2>&1
 set -e
 trap 'echo EASYWRT_FAIL' EXIT
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/bootstrap
-apk --no-network add --force-non-repository --allow-untrusted /easywrt.apk
+# Confirm the production installer refuses this volatile VM.
+if sh /install.sh >/tmp/refusal 2>&1; then exit 1; fi
+grep -F 'Persistent storage required' /tmp/refusal
+# Simulate only the mount report, download and RAM-install exception. Use the
+# actual VM's APK database, checksum, dependencies, activation and upgrade hooks.
+sed -e 's|^    fs=.*|    fs=squashfs|' -e 's|/proc/mounts|/tmp/test-mounts|g' \
+    -e 's|^    wget -O .*|    cp /easywrt.apk "$dir/$file"|' \
+    -e 's|apk --no-network add |apk --no-network add --force-non-repository |' /install.sh >/tmp/install-test
+echo '/dev/ubi0_1 /overlay ubifs rw,relatime 0 0' >/tmp/test-mounts
+if [ -f /previous.apk ]; then
+    apk --no-network add --force-non-repository --allow-untrusted /previous.apk
+fi
+sh /tmp/install-test
+apk info -e 'luci-theme-easywrt=1.0.0-r2'
+sh /tmp/install-test | grep -F 'No changes made.'
 apk info -e luci-theme-easywrt
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
 /usr/libexec/package-manager-call list-installed >/tmp/installed.json
@@ -49,5 +63,9 @@ uci get luci.main.mediaurlbase | grep -Fx /luci-static/bootstrap
 PATH_INFO=/admin/status/overview REQUEST_URI=$SCRIPT_NAME/admin/status/overview /www/cgi-bin/luci >/tmp/after
 grep -q menu-bootstrap /tmp/after
 echo 'Removal and fallback verified'
+echo '/dev/vda2 / ext4 rw,relatime 0 0' >/tmp/test-mounts
+sh /tmp/install-test
+uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
+echo 'Fresh install with simulated disk root verified'
 trap - EXIT
 echo EASYWRT_PASS

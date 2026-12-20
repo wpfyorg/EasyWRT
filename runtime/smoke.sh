@@ -5,17 +5,25 @@ cd "$(dirname "$0")/.."
 root=$PWD
 mkdir -p .work/runtime
 cd .work/runtime
-base=openwrt-25.12.6-armsr-armv8
+release=${OPENWRT_RELEASE:-25.12.6}
+base=openwrt-$release-armsr-armv8
 fetch() {
     local file=$base-$1
     if [ ! -f "$file" ]; then
-        curl -fSL "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/$file" -o "$file.part"
+        curl -fSL "https://downloads.openwrt.org/releases/$release/targets/armsr/armv8/$file" -o "$file.part"
         mv "$file.part" "$file"
     fi
     echo "$2  $file" | shasum -a 256 -c -
 }
-fetch generic-kernel.bin 2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0
-fetch rootfs.cpio.gz 3b2650b0ec84980258a28e45c869d7915d7dc33c2b66d850a01f2b1edc761379
+case "$release" in
+    25.12.6)
+        fetch generic-kernel.bin 2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0
+        fetch rootfs.cpio.gz 3b2650b0ec84980258a28e45c869d7915d7dc33c2b66d850a01f2b1edc761379 ;;
+    25.12.7)
+        fetch generic-kernel.bin 10380bc7e628ab16c5a946894b42739d8ed00eebdb41b963776e14e689ece711
+        fetch rootfs.cpio.gz e646d4c1bc6f290303e7db311187498daf458179ed446e897e6cc4604d2a682c ;;
+    *) exit 1 ;;
+esac
 if [[ ! -x boot || ../../runtime/boot.swift -nt boot ]]; then
     echo '<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>' > entitlements.plist
     swiftc ../../runtime/boot.swift -o boot
@@ -28,8 +36,12 @@ gzip -dc "$base-rootfs.cpio.gz" > ram
     cd "$stage"
     if [[ ${1:-} == apk ]]; then
         mkdir etc
-        cp "$root"/dist/luci-theme-easywrt-*.apk easywrt.apk
+        cp "$root/dist/luci-theme-easywrt-${VERSION:-1.0.0-r2}.apk" easywrt.apk
         cp "$root/verification/apk-guest.sh" etc/rc.local
+        cp "$root/install.sh" install.sh
+        if [[ -f "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" ]]; then
+            cp "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" previous.apk
+        fi
         if [[ -n ${TEST_FEED:-} ]]; then
             mkdir feed
             cp "$TEST_FEED"/{packages.adb,luci-i18n-base-fr-*.apk} feed/
@@ -38,6 +50,7 @@ gzip -dc "$base-rootfs.cpio.gz" > ram
     else
         tar xf "$root/dist/easywrt-files.tar.gz"
         cp "$root/runtime/guest.sh" etc/rc.local
+        echo "$release" > etc/expected-release
         find etc usr www | cpio -o -H newc
     fi
 ) >> ram

@@ -27,7 +27,7 @@ function menu(optional) {
   ])]);
 }
 
-async function mount(route, optional = true, tree = menu(optional)) {
+async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true })) {
   const { window } = new JSDOM(header.replace(/{[%#{][\s\S]*?[%#}]}/g, ''), {
     url: `https://router.test${prefix}${route}`, runScripts: 'outside-only'
   });
@@ -48,7 +48,7 @@ async function mount(route, optional = true, tree = menu(optional)) {
     return el;
   }
   const L = { env: { dispatchpath: route.split('/'), media: '/luci-static/easywrt' },
-    hasSystemFeature: name => name === 'apk',
+    probeSystemFeatures: probe,
     url: (...parts) => prefix + parts.join('/') };
   const module = window.Function('baseclass', 'ui', 'L', 'E', '_', source)(
     { extend: obj => obj }, ui, L, E, s => s);
@@ -77,6 +77,13 @@ test('Jio APK Software and logout use dispatcher URLs; optional apps respect vis
   const limited = await mount('admin/status/overview', false);
   assert.deepEqual(limited.routes(`${side} a`).sort(), required.sort());
   assert.deepEqual(limited.routes('#u-railtop a'), ['admin/status/overview', 'admin/system/admin', 'admin/network/network']);
+});
+
+test('failed feature probe leaves Software and subsequent navigation usable', async () => {
+  const { $ } = await mount('admin/status/overview', true, menu(true), async () => { throw Error('not ready'); });
+  assert.ok($('#u-snav-list a[href$="/package-manager"]'));
+  assert.ok($('#u-snav-list a[href$="/firewall"]'));
+  assert.ok($('#u-railbot a[href$="/logout"]'));
 });
 
 test('search matches page or section, hides empty sections and resets', async () => {

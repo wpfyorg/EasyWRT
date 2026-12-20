@@ -19,7 +19,7 @@ grep '^Status: 302' /tmp/post
 cookie=$(sed -n 's/^set-cookie: \([^;]*\);.*/\1/p' /tmp/post | head -1)
 [ -n "$cookie" ]
 ubus call session get "{\"ubus_rpc_session\":\"${cookie#*=}\"}" | grep -q '"root"'
-ubus call system board | grep -F '25.12.6'
+ubus call system board | grep -F "$(cat /etc/expected-release)"
 HTTP_COOKIE="$cookie" /www/cgi-bin/luci >/tmp/dashboard
 grep '^Status: 200' /tmp/dashboard
 grep -q menu-easywrt /tmp/dashboard

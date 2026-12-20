@@ -117,11 +117,15 @@ return baseclass.extend({
 					}
 					if (dest.join('/') === 'admin/system/package-manager') {
 						railLink(page, dest, active, true);
-						if (L.hasSystemFeature('apk')) link.appendChild(E('small', {}, ['APK']));
+						// Menu loading can finish before LuCI initializes its feature cache.
+						// A missing badge must never interrupt the rest of navigation.
+						Promise.resolve().then(() => L.probeSystemFeatures()).then(features => {
+							if (features?.apk) link.appendChild(E('small', {}, ['APK']));
+						}).catch(() => {});
 					}
 					const item = E('li', {}, [link]);
 					list.appendChild(item);
-					links.push({ item, text: [heading.textContent, _(page.title), page.name, link.textContent].join(' ').toLocaleLowerCase() });
+					links.push({ item, text: [heading.textContent, _(page.title), page.name, page.name === 'package-manager' ? 'apk' : ''].join(' ').toLocaleLowerCase() });
 				}
 				groups.push({ heading, links });
 			}
