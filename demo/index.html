@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <title>EasyWRT demo</title>
+  <link rel="icon" href="easywrt/favicon.ico">
+  <link rel="stylesheet" href="easywrt/cascade.css">
+  <link rel="stylesheet" href="app.css" data-cortex-app>
+  <link rel="stylesheet" href="dash.css" data-cortex-dash>
+  <link rel="stylesheet" href="set.css" data-cortex-set>
+  <style>
+    #demo-settings { display: none; }
+    @media (max-width: 768px) {
+      .u-k-set #demo-settings { display: block; width: 100%; margin-bottom: 12px; }
+    }
+    [aria-disabled="true"] { pointer-events: none; opacity: .55; }
+  </style>
+  <script defer src="demo.js"></script>
+</head>
+<body class="u-frame-classic">
+  <header id="u-header">
+    <a class="u-brand" href="?dashboard" aria-label="Dashboard"><svg viewBox="0 0 32 32"><use href="easywrt/logo.svg#glyph"/></svg></a>
+    <span class="u-appname"><span class="u-logo" style="aspect-ratio:5;--u-logo-src:url('easywrt/brand-logo.svg')" role="img" aria-label="EasyWRT"></span></span>
+    <span>Read-only demo</span>
+    <div id="indicators"></div>
+    <a href="https://github.com/wpfyorg/EasyWRT">GitHub</a>
+  </header>
+  <nav id="u-rail" aria-label="Main menu"><ul id="u-railtop"></ul></nav>
+  <aside id="u-side" class="u-sidep" aria-label="Filters"></aside>
+  <main id="u-main"><div id="maincontent" class="container"><select id="demo-settings" aria-label="Settings page"></select><div id="view"></div></div></main>
+</body>
+</html>

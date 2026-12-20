@@ -468,8 +468,15 @@ return baseclass.extend({
 	icon: (n, c) => data.icon(n, c),
 	glyph: (kind, cls) => data.icon(`d-${kind || 'generic'}`, cls || 'cx-icon u-glyph'),
 
-	client(c, px, cls) {
-		return recognition.device(c, null, px || 24) || data.icon(`d-${recognition.glyph(c)}`, cls || 'cx-icon u-glyph');
+	client(c, px = 24, cls) {
+		const mark = recognition.device(c, null, px);
+		if (mark) return mark;
+		const glyph = () => data.icon(`d-${recognition.glyph(c)}`, cls || 'cx-icon u-glyph');
+		if (c?.gateway || c?.ident?.alias?.icon || c?.ident?.alias?.class) return glyph();
+		const image = data.devImage(c?.dev, px);
+		if (!image) return glyph();
+		return E('img', { ...image, 'class': `u-dimg ${cls || ''}`, width: px, height: px, alt: '',
+			loading: 'lazy', referrerpolicy: 'no-referrer', error: (ev) => ev.currentTarget.replaceWith(glyph()) });
 	},
 	store: store,
 	svgEl: svgEl,

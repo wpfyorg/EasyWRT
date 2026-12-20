@@ -14,8 +14,8 @@ function tag(name, attrs, children=[], ns) {
 }
 const env = {baseclass: {extend: x=>x}, E:tag, L:{url: x=>x}, _:x=>x,
   data:{BAND:{},svgEl: (name,attrs) => tag(name,attrs,[],'http://www.w3.org/2000/svg')}, cui:{icon: () => tag('svg')}};
-function load(name) {
-  return new Function(...Object.keys(env), `String.prototype.format ||= function (n) { return this.replace(/%[sd]/, n); };\n` + fs.readFileSync(path.join(root,name+'.js'),'utf8'))(...Object.values(env));
+function load(name, deps = env) {
+  return new Function(...Object.keys(deps), `String.prototype.format ||= function (n) { return this.replace(/%[sd]/, n); };\n` + fs.readFileSync(path.join(root,name+'.js'),'utf8'))(...Object.values(deps));
 }
 env.marks = load('marks');
 env.brands = load('brands');
@@ -27,6 +27,25 @@ env.dom = {content: (node,children) => node.replaceChildren(...children)};
 env.cui.svgEl = env.data.svgEl;
 env.dnsActivity = {message: () => 'No activity'};
 const widgets = load('dashw');
+test('latency uses bundled marks for known hosts even without a favicon', () => {
+  const source = fs.readFileSync(path.join(root, 'latency.js'), 'utf8');
+  const avatar = new Function(...Object.keys(env), source.slice(0, source.indexOf('return baseclass.extend({')) + 'return avatar;')(...Object.values(env));
+  for (const host of ['1.1.1.1', 'cloudflare.com', '8.8.8.8', 'google.com', 'microsoft.com']) {
+    const node = avatar({ host, icon: { state: 'failed' } });
+    assert.ok(node.querySelector('.ew-mark'), host);
+  }
+  assert.equal(avatar({ host: 'other.example', name: 'Google' }).textContent, 'G');
+});
+test('a selected device image falls back to its glyph on failure', () => {
+  const data = { ...env.data, icon: name => tag('span', {}, [name]), devImage: dev => dev?.id ? { src: '/device.png' } : null };
+  const ui = load('ui', { ...env, data });
+  const client = { kind: 'tablet', ident: { override: true }, dev: { id: 7 } };
+  const box = tag('div', {}, [ui.client(client)]);
+  assert.equal(box.firstChild.getAttribute('referrerpolicy'), 'no-referrer');
+  box.firstChild.dispatchEvent(new window.Event('error'));
+  assert.equal(box.textContent, 'd-tablet');
+  assert.equal(ui.client({ ...client, dev: null }).textContent, 'd-tablet');
+});
 test('old device widget becomes AdGuard totals without turning missing data into zero', () => {
   env.cui.store = () => ['devices','apps','sites'];
   assert.deepEqual(widgets.layout(), ['adguard','apps']);

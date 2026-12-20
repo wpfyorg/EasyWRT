@@ -273,7 +273,7 @@ return view.extend({
 			const rows = [ detail, ip && !c.online ? `${_('Last IP')}: ${ip}` : ip, status || csub(c) ].filter(Boolean);
 			return {
 				id: c.mac, glyph: `d-${kind}`, img: data.devImage(c.dev, G * 2)?.src, label, rows,
-				mark: c.model && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
+				mark: (c.model || c.vendor) && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
 				sub: rows.join(' · '), info: [host !== label && host, c.mac].filter(Boolean).join(' · '),
 				href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
 			};

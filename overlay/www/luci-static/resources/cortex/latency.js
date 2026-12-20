@@ -6,6 +6,7 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.chart as chart';
+'require cortex.recognition as recognition';
 
 /*
  * Internet latency (package cortex-latency, rpcd object cortex.latency),
@@ -78,9 +79,16 @@ const ago = (t) => data.ago(t, '-');
 /* ---- favicons: data: URIs, cached by modification time ---- */
 
 const icons = {};	/* id -> { uri, mtime, host } */
+const providers = new Map([
+	[ 'google.com', 'Google' ], [ '8.8.8.8', 'Google' ], [ '8.8.4.4', 'Google' ],
+	[ 'cloudflare.com', 'Cloudflare' ], [ '1.1.1.1', 'Cloudflare' ], [ '1.0.0.1', 'Cloudflare' ],
+	[ 'microsoft.com', 'Microsoft' ]
+]);
+
+const iconState = (t) => providers.has(t.host) ? 'bundled' : t.icon?.state;
 
 function syncIcons(targets) {
-	const want = targets.filter((t) => t.icon?.state == 'ok' && (icons[t.id]?.mtime != t.icon.mtime || icons[t.id]?.host != t.host));
+	const want = targets.filter((t) => iconState(t) == 'ok' && (icons[t.id]?.mtime != t.icon.mtime || icons[t.id]?.host != t.host));
 
 	targets.forEach((t) => { if (icons[t.id] && icons[t.id].host != t.host) delete icons[t.id]; });
 
@@ -104,8 +112,12 @@ function hue(s) {
 	return PALETTE[h % PALETTE.length];
 }
 
-/* favicon, or the first letter in a coloured circle */
+/* Match the actual target, never its editable display name. */
 function avatar(t) {
+	const provider = providers.get(t.host);
+	if (provider)
+		return E('span', { 'class': 'u-lat-ico' }, [ recognition.app(provider, 16) ]);
+
 	const c = icons[t.id];
 	const busy = t.icon?.state == 'pending';
 
@@ -225,7 +237,7 @@ const Editor = baseclass.extend({
 			field('host', _('Host'), 'example.com', vHost),
 			E('label', { 'class': 'u-fcheck u-lat-eon', 'for': on.id }, [ on, E('span', {}, [ _('Show') ]) ]),
 			E('div', { 'class': 'u-lat-eacts' }, [
-				saved ? E('button', { 'type': 'button', 'class': 'u-iconbtn u-lat-ebtn', 'aria-label': _('Fetch the icon of %s again').format(r.saved.host),
+				saved && !providers.has(r.saved.host) ? E('button', { 'type': 'button', 'class': 'u-iconbtn u-lat-ebtn', 'aria-label': _('Fetch the icon of %s again').format(r.saved.host),
 					'data-tip': _('Fetch icon again'), 'click': (ev) => this.refreshIcon(r, ev.currentTarget) }, [ data.icon('refresh-cw') ]) : '',
 				E('button', { 'type': 'button', 'class': 'u-iconbtn u-lat-ebtn', 'aria-label': _('Remove %s').format(r.name || r.host || _('this target')),
 					'data-tip': _('Remove'), 'click': () => { this.rows.splice(i, 1); this.draw('.u-lat-erow:last-child input'); } }, [ data.icon('trash-2') ])
@@ -403,7 +415,7 @@ const Widget = baseclass.extend({
 				/* favicons being fetched: look again soon */
 				window.clearTimeout(this.timer);
 
-				if (st.targets.some((t) => t.icon?.state == 'pending') && this.fast++ < ICON_POLL.tries)
+				if (st.targets.some((t) => iconState(t) == 'pending') && this.fast++ < ICON_POLL.tries)
 					this.timer = window.setTimeout(() => this.refresh(), ICON_POLL.ms);
 				else
 					this.fast = 0;
@@ -643,10 +655,10 @@ return baseclass.extend({
 				ed.rows.forEach((r) => { r.saved = (s.targets || []).filter((t) => t.id == r.id)[0] || r.saved; });
 				ed.draw();
 
-				if ((s.targets || []).some((t) => t.icon?.state == 'pending') && tries++ < ICON_POLL.tries)
+				if ((s.targets || []).some((t) => iconState(t) == 'pending') && tries++ < ICON_POLL.tries)
 					timer = window.setTimeout(watch, ICON_POLL.ms);
 				else {
-					const bad = (s.targets || []).filter((t) => t.icon?.state == 'failed');
+					const bad = (s.targets || []).filter((t) => iconState(t) == 'failed');
 
 					ed.say(bad.length ? _('Saved. No icon found for %s: a letter is shown instead.').format(bad.map((t) => t.host).join(', ')) : _('Saved.'), false);
 				}

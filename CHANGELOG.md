@@ -2,6 +2,12 @@
 
 These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
 
+## [1.1.0-r17](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) — 2026-12-20
+
+- Internet Latency now uses bundled Google, Microsoft and Cloudflare icons for known targets, even without a cached favicon.
+- Restored opted-in device images in client views, with a fallback when the image fails. Topology can show recognized brands without a model number.
+- Added a [read-only demo](https://easywrt-demo.bricksgenius.com/) covering all 22 EasyWRT screens, with simulated traffic, CPU, memory, latency and speed tests. The demo is separate from the router packages.
+
 ## [1.1.0-r16](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r16) — 2026-12-20
 
 - Updated live dashboard throughput and the five-minute graph to refresh once every second across both live streaming and polling, keeping graph samples aligned with the numbers.

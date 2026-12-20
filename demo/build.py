@@ -1,0 +1,50 @@
+"""Build the static demo from the router's actual LuCI views."""
+from pathlib import Path
+import json
+import re
+import shutil
+
+here = Path(__file__).resolve().parent
+assets = here.parent / 'overlay/www/luci-static'
+out = here.parent / 'dist/demo'
+out.mkdir(parents=True, exist_ok=True)
+shutil.copytree(assets / 'easywrt', out / 'easywrt', dirs_exist_ok=True)
+for name in ('app.css', 'dash.css', 'set.css'):
+    shutil.copy(assets / 'resources/cortex' / name, out)
+shutil.copy(here / 'index.html', out)
+
+# Resolve LuCI's require directives at build time. No runtime loader or eval.
+modules = {}
+
+
+def bundle(name):
+    if name in modules or '.' not in name:
+        return
+    source = (assets / 'resources' / (name.replace('.', '/') + '.js')).read_text()
+    args = []
+    for dep, alias in re.findall(r"^'require ([\w.]+)(?: as (\w+))?';", source, re.M):
+        bundle(dep)
+        args.append(f"const {alias or dep} = modules['{dep}'];")
+    modules[name] = f"modules['{name}'] = (() => {{\n" + '\n'.join(args) + '\n' + source + '\n})();\n'
+
+
+menu = json.loads((here.parent / 'overlay/usr/share/luci/menu.d/easywrt.json').read_text())
+
+
+def menu_order(route):
+    parts = route.split('/')
+    return [menu.get('/'.join(parts[:i]), {}).get('order', 0) for i in range(2, len(parts) + 1)]
+
+
+pages = {}
+for route in sorted(menu, key=menu_order):
+    item = menu[route]
+    if item['action']['type'] != 'view':
+        continue
+    module = 'view.' + item['action']['path'].replace('/', '.')
+    bundle(module)
+    pages[route.removeprefix('admin/')] = [item.get('title', 'Channel AI'), module]
+
+(out / 'demo.js').write_text((here / 'demo.js').read_text() + '\nconst pages = ' + json.dumps(pages) + ';\n'
+                              + (here / 'sample.js').read_text() + '\n' + ''.join(modules.values()) + '\nstart();\n')
+print(out)
