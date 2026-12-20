@@ -2,6 +2,13 @@
 
 These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
 
+## [1.1.0-r16](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r16) — 2026-12-20
+
+- Updated live dashboard throughput and the five-minute graph to refresh once every second across both live streaming and polling, keeping graph samples aligned with the numbers.
+- Simplified **DNS and Wi-Fi** into three expandable task-based sections with plain-language explanations and explicit review before applying changes.
+- Improved **AdGuard Home** connection handling to separate unfinished setup from login errors, support router-owned private HTTP addresses, use saved credentials automatically, offer router-managed pairing behind confirmation and hide stats when disconnected.
+- Added the full 41-screenshot feature gallery and updated project licensing (`GPL-2.0-only` for original EasyWRT code) and contribution docs.
+
 ## [1.1.0-r15](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r15) — 2026-12-20
 
 - Added dashboard protection controls, AdGuard Home pairing, block details, list management and per-client filtering controls.
