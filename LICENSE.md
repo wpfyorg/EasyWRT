@@ -1,6 +1,12 @@
 # EasyWRT licensing
 
-EasyWRT includes code, data and artwork under different licenses. No single license covers the entire repository. Check the file headers and [third-party notices](THIRD-PARTY.txt) before reusing or distributing a component.
+## Original EasyWRT code
+
+Unless a file or component specifies otherwise, original EasyWRT source code is licensed under the [GNU General Public License, version 2 only](overlay/usr/share/easywrt/GPL-2.0.txt) (`GPL-2.0-only`). You may redistribute and modify it under those terms. It comes without warranty, to the extent permitted by law.
+
+## Third-party components
+
+This grant does not relicense third-party code, adaptations covered by upstream licenses, data, fonts or artwork. Check the file headers and [third-party notices](THIRD-PARTY.txt) for the terms that apply.
 
 | Component | License and notices |
 | --- | --- |
@@ -16,4 +22,4 @@ Keep the applicable copyright notices, license texts and modification notices. I
 
 EasyWRT adapts code from [Arnab’s PR #76](https://github.com/TheRohit/lookout/pull/76), based on [lookout by Rohit Meshram](https://github.com/TheRohit/lookout). The [import script](packaging/import-lookout.cjs) includes the upstream files as well as the changes in the PR. Lookout’s license requires visible credit in the README or main documentation and on pages, listings and release notes that describe the distribution. A license file alone doesn’t meet that requirement.
 
-This document doesn’t grant a new license for original EasyWRT work. If a file has no clear license, ask the maintainer before reusing it. Product names and trademarks belong to their respective owners.
+Product names and trademarks belong to their respective owners.

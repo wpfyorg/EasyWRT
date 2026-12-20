@@ -10,6 +10,8 @@ Reports are public. Remove IP and MAC addresses, device names, SSIDs, serial num
 
 ## Send a change
 
+Submit original EasyWRT code under [GPL-2.0-only](LICENSE.md#original-easywrt-code). For changes to an upstream component, follow its existing license.
+
 1. Read [AGENTS.md](AGENTS.md). For interface changes, read the [UI checklist](docs/ui-smells.md) too.
 2. Keep the pull request to one problem. If you need a new dependency or a change to stored settings, discuss it first.
 3. Work in `overlay/` for files that ship on the router. Keep the existing LuCI login and permission checks. Check for the feature you need rather than assuming a router model supports it.
