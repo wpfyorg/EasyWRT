@@ -1,84 +1,88 @@
-# EasyWRT — a board-independent LuCI interface for OpenWrt
+# EasyWRT 1.1.0-r1 · testing release
 
-**1.0.0-r3 · Community test build for APK and OPKG.** Not firmware. Do not flash these packages. EasyWRT provides a Cortex-based login and dashboard, live router statistics, responsive search and navigation, and the existing LuCI Software manager with the router's native permissions. It does not install Nokia firmware or change network settings.
+EasyWRT brings the [Cortex](https://github.com/dtechterminal/luci-cortex) router interface and portable services to OpenWrt. It uses the existing LuCI login, dispatcher, permissions and configuration system. Installed LuCI applications stay inside **Settings → Advanced (LuCI)**. There is no second web server or separate login. The package keeps the name `luci-theme-easywrt` so earlier installations can upgrade in place.
 
-[Downloads and checksums](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r3) · [Report results](https://github.com/wpfyorg/EasyWRT/issues/new?template=router-test.yml) · [Issues](https://github.com/wpfyorg/EasyWRT/issues)
+## Install over SSH
 
-## One-command install
+Back up your settings, set a root password, finish pending changes and keep wired SSH available. Use a spare router first. Check free space with `df -h /overlay /tmp`; the core files unpack to about 1.7 MB, and optional packages need additional flash and RAM. Review [install.sh](install.sh) before running it as root.
 
-Set a root password, back up settings, apply or discard pending LuCI changes and keep wired SSH available. Review [install.sh](install.sh) before running as root. Prefer a spare router for testing.
+**With optional features** (requests supporting packages from the router's configured feeds):
 
 ```sh
-wget -O- https://raw.githubusercontent.com/wpfyorg/EasyWRT/main/install.sh | sh
+wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r1/install.sh && EASYWRT_FULL=1 sh /tmp/easywrt-install.sh
 ```
 
-The installer detects APK or OPKG. **You do not need to switch to Bootstrap.** It checks Bootstrap's package, files and registration, installs or repairs it through the configured feeds when necessary, and selects EasyWRT. An active alternative theme is remembered for removal. Run the same command to upgrade r1/r2. Sign out and reload after installation.
-
-The installer tries the tagged package on raw.githubusercontent.com first, then GitHub Releases if the download fails. Both use the same pinned SHA-256. If the old r2 installer is cached, replace `main` in the command with `v1.0.0-r3`.
-
-### Requirements
-
-- Existing OpenWrt with writable persistent storage, ucode LuCI, `luci-base`, `luci-mod-status`, and `luci-app-package-manager`. Not stock ISP firmware, recovery mode or legacy Lua/OPKG-only LuCI with `luci-app-opkg`.
-- ARM64 VM tests: OpenWrt 24.10.5 (OPKG), 25.12.6 and 25.12.7 (APK). Other platforms are eligible if the checks pass; not every snapshot is compatible.
-- Jio AX6000 JIDU6101 and JIDU6J01 25.12.7 and [JIDU6J11 snapshot](https://github.com/SahilB69/jidu6j11-openwrt/releases/tag/snapshot-20261219) JIDU6111 standard and JIDU6711 minimal were inspected for required packages, not tested on hardware. Never flash firmware for another model.
-
-## Manual install
-
-If GitHub is inaccessible from the router, download the appropriate file on another computer and transfer it to `/tmp/`. Confirm Bootstrap is installed and registered for manual installation. Check `sha256sum` on the router against the trusted values below. Both files are unsigned. Checksums detect corruption, not publisher identity.
-
-- [APK](https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.0.0-r3/packages/luci-theme-easywrt-1.0.0-r3.apk): `04a2fe4a57c34388e256178d9627812603744741beb2a785037e2d7ae25257dd`
-- [OPKG](https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.0.0-r3/packages/luci-theme-easywrt_1.0.0-r3_all.ipk): `829359b1ff905e166d26e441ccd1320f44299716fa6eb96a6f4e59b9bd0f3cca`
-
-Run only the matching command:
+**Core only** (use existing modules, no optional package installation):
 
 ```sh
-# APK
-apk --no-network add --allow-untrusted /tmp/luci-theme-easywrt-1.0.0-r3.apk
-# OPKG
-opkg install /tmp/luci-theme-easywrt_1.0.0-r3_all.ipk
+wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r1/install.sh && sh /tmp/easywrt-install.sh
 ```
 
-## Rollback
+Sign out and hard-refresh your normal router URL. Open **Settings → Management → EasyWRT feature dependencies** to check missing packages. The full command can be run again to retry optional groups. It does not force kernel dependencies, enable recurring speed tests, change radio channels or flash firmware. Adding OpenWrt packages may start their own services and local traffic accounting. Review feed errors; the core can work when optional packages are missing.
 
-Use `apk del luci-theme-easywrt` or `opkg remove luci-theme-easywrt`. Removal restores the previous theme if still available, otherwise Bootstrap. For manual recovery with Bootstrap installed:
+Requires a persistent writable OpenWrt installation, APK or OPKG, modern ucode LuCI, `luci-base`, `luci-mod-status`, `luci-app-package-manager`, `rpcd-mod-ucode`, `uhttpd-mod-ubus` and normal LuCI/UCI tools. Use standard network, firewall and DHCP configurations for the corresponding editors. No board or release whitelist. The installer repairs or installs `luci-theme-bootstrap` for recovery if needed. Do not install over an existing Cortex installation. Recovery/initramfs systems are refused.
+
+The installer upgrades EasyWRT 1.0.0-r1 through r3, tries the tagged raw GitHub mirror first and GitHub Releases second, then verifies the package against a pinned SHA-256. These are **unsigned packages**. The checksum protects against a mismatched download, not compromise of the installer itself.
+
+## What works and what it needs
+
+- **Dashboard:** light/dark/system appearance, reorderable widgets, live traffic and resource usage. `ucode-mod-uloop` enables the live stream. Polling is the fallback. Historical charts need `rrdtool1`, `luci-app-statistics`, collectd interface and RRD plugins. Enable collection for the appropriate devices under Advanced; the chart reads `/tmp/rrd/<hostname>/interface-<device>/if_octets.rrd`. Allow several samples to accumulate.
+- **Topology, devices, clients and ports:** live OpenWrt network state, filters, client aliases, link and VLAN information where available. Passive client identification needs `ucode-mod-socket`, `ucode-mod-uloop`, `ucode-mod-rtnl` and `ucode-mod-digest`. No bundled IEEE OUI database. Third-party client images are opt-in.
+- **Insights and logs:** connection flows require LuCI conntrack support. Traffic activity, protocol totals and CSV export need `nlbwmon` and `luci-app-nlbwmon`. Configure the monitored subnets and check that the service is running. Protocol/port classification is not deep packet inspection.
+- **WiFi and Channel AI:** radio, channel and spectrum controls depend on driver capabilities. Channel AI needs `ucode-mod-nl80211`, `ucode-mod-uloop` and compatible radios. Monitoring, nightly optimization and automatic switching start off. Unsupported hostapd channel switches are excluded.
+- **Internet:** WAN settings, speed tests with history/scheduling, latency targets and optional ISP identification. Measurements need `curl`, CA certificates and `ucode-mod-socket`. Tests consume bandwidth; schedules need cron. Latency probes, ISP lookup and scheduling are off by default. Manual `/usr/libexec/cortex-health` probes Cloudflare 1.1.1.1 for the WAN health line; no hourly job is installed automatically.
+- **Settings:** networks, zones, objects, firewall policies, routes, password, backups, management and native applications. Changing network, VLAN or firewall settings can disconnect you. No Nokia kernel, GPON, phone, vendor updater or firmware image is included. This is not a port of every upstream package.
+
+After manually installing modules, reboot or run `/usr/libexec/easywrt-services start && /etc/init.d/rpcd reload`. Missing hardware or a stopped collector can still prevent readings even if the files are installed.
+
+## Offline installation and recovery
+
+Download the [APK or IPK and SHA256SUMS](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r1) on another machine and copy them to `/tmp` if the router cannot reach GitHub. Ensure prerequisites including Bootstrap are installed and registered first. Compare `sha256sum` with the trusted digest for your file, then use **only the command matching your package manager**:
 
 ```sh
-uci set luci.main.mediaurlbase='/luci-static/bootstrap'
-uci commit luci
-/etc/init.d/uhttpd restart
+apk --no-network add --allow-untrusted /tmp/luci-theme-easywrt-1.1.0-r1.apk
+# OR
+opkg install /tmp/luci-theme-easywrt_1.1.0-r1_all.ipk
 ```
 
-Remove EasyWRT before upgrading firmware; configuration backups do not preserve installed packages. Report successes and failures without passwords, keys, cookies, configuration backups or unredacted logs. This project is not affiliated with Jio, Nokia or OpenWrt.
-
-## Rebuild and verify
-
-The local build uses Python 3, Node 22/npm, macOS command-line tools, pkg-config and Homebrew OpenSSL 3. Firmware is not included. Obtain the JIDU6J01 initramfs and sysupgrade from the [OpenWrt 25.12.6 target directory](https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/) and supply your own matching Nokia `openwrt-econet-en7528-nokia_g-2425g-squashfs-sysupgrade.bin` (digest pinned in `build.py`) in the project root. Testers using a prebuilt package do not need these inputs. The builder checks the donor hash and copies only allowlisted CSS, font and icons. It includes the Apache license, icon notices and font OFL. See [third-party notices](THIRD-PARTY.txt) for icon licensing.
+To remove EasyWRT and restore your prior theme (Bootstrap if unavailable):
 
 ```sh
-python3 -m venv .work/env
-.work/env/bin/pip install PySquashfsImage==0.9.0
-npm install --prefix .work/tests --no-save jsdom@26.1.0
-.work/env/bin/python build.py
-.work/env/bin/python tests/test_overlay.py
-NODE_PATH=.work/tests/node_modules node --test tests/*.test.cjs
-./packaging/build-apk.sh
+apk del luci-theme-easywrt
+# OR
+opkg remove luci-theme-easywrt
+```
+
+Optional feed packages and saved user data are not purged. If needed, select Bootstrap manually over SSH:
+
+```sh
+uci set luci.main.mediaurlbase='/luci-static/bootstrap' && uci commit luci
+rm -f /tmp/luci-indexcache.*.json
+/etc/init.d/rpcd reload
+```
+
+Remove EasyWRT before a firmware upgrade. A configuration backup is not a backup of installed packages.
+
+## Build and verification
+
+The vendored source is in `overlay/`. No donor firmware is needed. See [third-party notices](THIRD-PARTY.txt). The APK build uses macOS CLI tools, Python 3, pkg-config and OpenSSL 3; it downloads pinned apk-tools and validates the extracted payload. The IPK builder uses Python 3.
+
+```sh
+python3 build.py
 python3 packaging/build-ipk.py
+./packaging/build-apk.sh
 python3 tests/test_installer.py
-# Apple Silicon: disposable VMs, no NIC, disk or host shares
-./runtime/smoke.sh
-./runtime/smoke.sh apk
-OPENWRT_RELEASE=24.10.5 ./runtime/smoke.sh opkg
-OPENWRT_RELEASE=25.12.7 ./runtime/smoke.sh apk
-.work/env/bin/python verification/target.py
-(cd dist && shasum -a 256 *r3.apk *r3_all.ipk *.tar.gz > SHA256SUMS)
+python3 tests/test_overlay.py
+npm install --prefix .work/tests --no-save jsdom@26.1.0
+NODE_PATH=.work/tests/node_modules node --test tests/*.test.cjs
 ```
 
-`packaging/build-apk.sh` builds pinned apk-tools in a temporary directory, normalizes ownership to root, validates metadata and compares extracted files to the overlay. `runtime/smoke.sh apk` verifies recovery refusal, then simulates persistent mounts and a local download, using the real APK and a RAM-only flag **inside the VM only**. If the previous r1 APK is in `dist/`, it also tests the upgrade path. To exercise the package-manager helper offline, set `TEST_FEED` to an absolute directory containing `packages.adb` and the matching `luci-i18n-base-fr-*.apk` from the official OpenWrt 25.12.6 `aarch64_generic/luci` feed. The VM verifies the feed index using its installed keys and installs/removes the translation through the LuCI helper.
+Apple Silicon VM checks:
 
-## What was verified
+```sh
+OPENWRT_RELEASE=24.10.5 runtime/smoke.sh opkg
+OPENWRT_RELEASE=25.12.6 runtime/smoke.sh apk
+OPENWRT_RELEASE=25.12.7 runtime/smoke.sh apk
+```
 
-- Both supplied Jio firmware hashes match OpenWrt's published SHA-256 list. All four package dependencies are present. Eleven key Jio LuCI, Bootstrap and APK integration files match the OpenWrt 25.12.6 ARM64 VM byte for byte.
-- In the VM: first-boot overlay activation, APK and OPKG installation, alternate-theme rollback, Bootstrap registration repair, login rejection and success, authenticated dashboard, Overview, Software, interfaces and firewall CGI routes, static file serving, installed-package listing, local feed refresh and translation install/removal, EasyWRT removal and Bootstrap recovery.
-- Node/jsdom tests cover navigation, permission-filtered entries, mobile controls, search, nested tabs and simulated dashboard refresh/error handling. These are not a visual browser test or physical radio/network tests.
-
-**Not verified:** physical Jio operation, configuration persistence across a hardware reboot, every optional LuCI extension, or a flashable firmware build. `packaging/imagebuilder.sh` is an optional, untested Linux x86-64 recipe only for the original JIDU6J01 25.12.6 profile using `dist/easywrt-files.tar.gz`. That alternative embeds files directly, not as a removable APK. Do not combine the two installation methods. No new firmware image is included.
+These use real OpenWrt package managers and dispatchers but simulate persistent mounts and downloads in RAM. Place the earlier r3 package in `dist/` to exercise upgrades. `EASYWRT_FEED` can point to a local signed APK feed tree for `verification/load-feed.sh`. The 25.12.7 run included additional modules and authenticated DOM checks. The full online optional-package transaction, physical radios, production VLAN changes and physical router storage have **not** been validated. See [test plan](PLAN.md). No affiliation with Nokia, Jio or OpenWrt.

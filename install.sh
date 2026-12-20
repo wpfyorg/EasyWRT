@@ -39,6 +39,21 @@ ensure_bootstrap() {
     fi
 }
 
+# Only on explicit request. Keep the router's own feeds and signature checks.
+extras() {
+    [ "${EASYWRT_FULL:-0}" = 1 ] || return 0
+    "$pm" update || { echo 'EasyWRT: optional feed refresh failed; core installation retained.' >&2; return 0; }
+    for group in 'ucode-mod-uloop ucode-mod-socket curl ca-bundle' \
+        'ucode-mod-rtnl ucode-mod-digest' 'ucode-mod-nl80211' \
+        'nlbwmon luci-app-nlbwmon' 'rrdtool1 luci-app-statistics collectd-mod-interface collectd-mod-rrdtool'; do
+        if [ "$pm" = apk ]; then apk add $group; else opkg install $group; fi ||
+            echo "EasyWRT: optional group unavailable: $group" >&2
+    done
+    /usr/libexec/easywrt-services start
+    /etc/init.d/rpcd reload
+    ubus call easywrt dependencies || echo 'Check feature dependencies under Settings > Management.'
+}
+
 install_easywrt() {
     [ "$(id -u)" = 0 ] || fail 'Run as root over SSH.'
     [ -r /etc/openwrt_release ] || fail 'OpenWrt is required.'
@@ -61,7 +76,7 @@ install_easywrt() {
     else
         grep -Eq ' / (ext[234]|f2fs|jffs2|ubifs|btrfs|xfs|bcachefs) rw[, ]' /proc/mounts || fail 'No writable persistent root filesystem.'
     fi
-    for dep in luci-base luci-mod-status luci-app-package-manager; do
+    for dep in luci-base luci-mod-status luci-app-package-manager rpcd-mod-ucode uhttpd-mod-ubus; do
         installed "$dep" || fail "Missing OpenWrt package: $dep"
     done
     for path in /www/luci-static/resources/luci.js /www/luci-static/resources/view/package-manager.js \
@@ -69,21 +84,37 @@ install_easywrt() {
         [ -s "$path" ] || fail "Incompatible LuCI installation: missing $path"
     done
     [ -z "$(uci changes luci)" ] || fail 'Apply or revert pending LuCI settings first.'
+    for conflict in luci-app-cortex luci-theme-cortex cortex-common cortex-clientid cortex-speedtest cortex-latency cortex-chanai; do
+        if installed "$conflict"; then fail "Existing $conflict installation; refusing to replace its files."; fi
+    done
     ensure_bootstrap
-    version=1.0.0-r3
+    version=1.1.0-r1
     if installed luci-theme-easywrt; then
-        if [ "$pm" != apk ] || ! (apk info -e 'luci-theme-easywrt=1.0.0-r1' >/dev/null 2>&1 || apk info -e 'luci-theme-easywrt=1.0.0-r2' >/dev/null 2>&1); then
+        if [ "$pm" = apk ]; then
+            old=false
+            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3; do
+                if installed "luci-theme-easywrt=$release"; then old=true; fi
+            done
+        else
+            old=false
+            if opkg status luci-theme-easywrt | grep -Eq '^Version: 1\.0\.0-r[123]$'; then old=true; fi
+        fi
+        if [ "$old" = false ]; then
+            if [ "${EASYWRT_FULL:-0}" = 1 ] && [ -x /usr/libexec/easywrt-services ]; then
+                extras
+                return 0
+            fi
             echo 'EasyWRT is already installed. No changes made.'
             return 0
         fi
     fi
     if [ "$pm" = apk ]; then
         file=luci-theme-easywrt-$version.apk
-        digest=04a2fe4a57c34388e256178d9627812603744741beb2a785037e2d7ae25257dd
+        digest=0ba788310e02c9daa4555a0488248f065a7eb7dfb3738f72e072a27e792c935d
         remove='apk del'
     else
         file=luci-theme-easywrt_${version}_all.ipk
-        digest=829359b1ff905e166d26e441ccd1320f44299716fa6eb96a6f4e59b9bd0f3cca
+        digest=2b35ecdfccd51a327948aa304009a94c087f848dc05dcfde0964a14142ace957
         remove='opkg remove'
     fi
     dir=$(mktemp -d /tmp/easywrt.XXXXXX) || fail 'Cannot create temporary directory.'
@@ -101,7 +132,9 @@ install_easywrt() {
         opkg install "$dir/$file"
     fi || fail "Installation failed. Check $pm output before retrying."
     [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ] || fail "Theme not activated. Restore with: $remove luci-theme-easywrt"
+    extras
     echo 'EasyWRT installed. Sign out and reload the router web interface.'
+    echo 'See Settings > Management for optional feature dependencies.'
     echo "Rollback: $remove luci-theme-easywrt"
 }
 

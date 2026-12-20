@@ -1,19 +1,14 @@
-{% if (!blank_page): %}
-		</div>
-		{% if (!easywrt_login): %}
-		<ul id="modemenu" class="breadcrumb" style="display:none"></ul>
-		{% endif %}
+{#
+ Cortex theme for LuCI - page footer.
+ The version line lives in the settings navigation and the user menu.
+ Licensed to the public under the Apache License 2.0.
+-#}
+
+		{% if (!blank_page): %}
+			</div>
+			<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
 		</main>
-		{% if (!easywrt_login && ctx.authsession): %}
-			<script>
-				L.require('menu-easywrt').catch(function() {
-					const warning = document.createElement('p');
-					warning.className = 'alert-message error';
-					warning.textContent = _('Navigation failed to load. Reload the page or restore the Bootstrap theme via SSH.');
-					document.getElementById('maincontent').prepend(warning);
-				});
-			</script>
+		<script>L.require('menu-easywrt')</script>
 		{% endif %}
-{% endif %}
-</body>
+	</body>
 </html>

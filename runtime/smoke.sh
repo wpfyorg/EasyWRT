@@ -37,17 +37,23 @@ trap 'rm -rf "$stage"' EXIT
 gzip -dc "$base-rootfs.cpio.gz" > ram
 (
     cd "$stage"
+    if [[ -n ${EASYWRT_FEED:-} ]]; then
+        cp -R "$EASYWRT_FEED" local-feed
+        cp "$root/verification/load-feed.sh" load-feed.sh
+    fi
     if [[ ${1:-} == apk || ${1:-} == opkg ]]; then
         mkdir etc
         if [[ $1 == opkg ]]; then
-            cp "$root/dist/luci-theme-easywrt_${VERSION:-1.0.0-r3}_all.ipk" easywrt.ipk
+            cp "$root/dist/luci-theme-easywrt_${VERSION:-1.1.0-r1}_all.ipk" easywrt.ipk
         else
-            cp "$root/dist/luci-theme-easywrt-${VERSION:-1.0.0-r3}.apk" easywrt.apk
+            cp "$root/dist/luci-theme-easywrt-${VERSION:-1.1.0-r1}.apk" easywrt.apk
         fi
         cp "$root/verification/apk-guest.sh" etc/rc.local
         cp "$root/install.sh" install.sh
-        if [[ $1 == apk && -f "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" ]]; then
-            cp "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" previous.apk
+        if [[ $1 == apk && -f "$root/dist/luci-theme-easywrt-1.0.0-r3.apk" ]]; then
+            cp "$root/dist/luci-theme-easywrt-1.0.0-r3.apk" previous.apk
+        elif [[ $1 == opkg && -f "$root/dist/luci-theme-easywrt_1.0.0-r3_all.ipk" ]]; then
+            cp "$root/dist/luci-theme-easywrt_1.0.0-r3_all.ipk" previous.ipk
         fi
         if [[ -n ${TEST_FEED:-} ]]; then
             mkdir feed
@@ -58,7 +64,7 @@ gzip -dc "$base-rootfs.cpio.gz" > ram
         tar xf "$root/dist/easywrt-files.tar.gz"
         cp "$root/runtime/guest.sh" etc/rc.local
         echo "$release" > etc/expected-release
-        find etc usr www | cpio -o -H newc
+        find . | cpio -o -H newc
     fi
 ) >> ram
 ./boot "$base-generic-kernel.bin" ram | tee console.log

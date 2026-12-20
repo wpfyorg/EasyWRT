@@ -17,7 +17,7 @@ body:
     id: versions
     attributes:
       label: OpenWrt and EasyWRT versions
-      placeholder: OpenWrt 25.12.7 or SNAPSHOT revision, EasyWRT 1.0.0-r3
+      placeholder: OpenWrt 25.12.7 or SNAPSHOT revision, EasyWRT 1.1.0-r1
     validations:
       required: true
   - type: dropdown

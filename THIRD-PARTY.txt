@@ -1,7 +1,15 @@
-EasyWRT 1.0.0-r1 — third-party notices
+EasyWRT — third-party notices
 
-Cortex theme stylesheet and Cortex symbols: Apache-2.0. LuCI templates
-adapted from OpenWrt LuCI Bootstrap and sysauth: Apache-2.0.
+Adapted from https://github.com/dtechterminal/luci-cortex
+commit 30b5980be6478facccfb70b5119f06dad5d4b429.
+luci-theme-cortex and luci-app-cortex: Apache-2.0, with asset exceptions
+listed in overlay/usr/share/easywrt/theme-notices.txt. EasyWRT modifies
+branding, navigation, hardware checks, services, RPC permissions, defaults,
+and feature availability. LuCI templates adapted from OpenWrt LuCI.
+cortex-common, cortex-clientid, cortex-speedtest, cortex-latency and
+cortex-chanai: GPL-2.0-only (overlay/usr/share/easywrt/GPL-2.0.txt).
+Modified source is included in overlay/ and distributed as source in the
+packages. No upstream Nokia firmware or IEEE OUI database is bundled.
 See the respective file headers and overlay/www/luci-static/easywrt-license.txt.
 Google Sans Latin: SIL Open Font License 1.1, included in the APK as
 /www/luci-static/easywrt/fonts/OFL.txt.

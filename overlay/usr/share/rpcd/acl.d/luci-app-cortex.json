@@ -1,0 +1,134 @@
+{
+	"luci-app-cortex": {
+		"description": "EasyWRT dashboard, network statistics, logs and network settings (administrator access)",
+		"read": {
+			"ubus": {
+				"system": [
+					"board",
+					"info"
+				],
+				"network.interface": [ "dump" ],
+				"network.device": [ "status" ],
+				"cortex.live": [
+					":subscribe",
+					"sample"
+				],
+				"cortex.isp": [
+					"status",
+					"wans"
+				],
+				"network.wireless": [ "status" ],
+				"luci-rpc": [
+					"getNetworkDevices",
+					"getWirelessDevices",
+					"getHostHints",
+					"getDHCPLeases"
+				],
+				"luci": [
+					"getBuiltinEthernetPorts",
+					"getConntrackList",
+					"getTimezones",
+					"getLEDs"
+				],
+				"iwinfo": [
+					"info",
+					"assoclist",
+					"freqlist",
+					"txpowerlist",
+					"countrylist"
+				],
+				"file": [
+					"read",
+					"list",
+					"exec"
+				],
+				"uci": [
+					"get",
+					"changes"
+				],
+				"cortex.hw": [ "offload" ],
+				"cortex.health": [ "status" ],
+				"easywrt": [ "dependencies" ],
+				"cortex.wan": [ "certs" ],
+				"luci.ddns": [
+					"get_services_status",
+					"get_ddns_state",
+					"get_env"
+				],
+				"luci.upnp": [ "get_status" ]
+			},
+			"file": {
+				"/sys/devices/system/cpu/online": [ "read" ],
+				"/sys/class/net/*/brforward": [ "read" ],
+				"/sys/class/net/*/brif": [ "list" ],
+				"/sys/class/net/*/brif/*/port_no": [ "read" ],
+				"/sys/devices/virtual/net/*/brforward": [ "read" ],
+				"/sys/devices/virtual/net/*/brif": [ "list" ],
+				"/sys/devices/*/brport/port_no": [ "read" ],
+				"/usr/sbin/nlbw -c json -g mac": [ "exec" ],
+				"/usr/libexec/nlbwmon-action periods": [ "exec" ],
+				"/usr/share/nlbwmon/protocols": [ "read" ],
+				"/sbin/logread": [ "exec" ],
+				"/sbin/ip -[46] route show table all": [ "exec" ],
+				"/usr/share/ddns/default": [ "list" ],
+				"/usr/share/ddns/default/*": [ "read" ],
+				"/usr/share/ddns/custom": [ "list" ],
+				"/usr/share/ddns/custom/*": [ "read" ],
+				"/usr/share/ddns/list": [ "read" ],
+				"/usr/libexec/nlbwmon-action download -g proto,port -o -rx_bytes": [ "exec" ],
+				"/usr/libexec/nlbwmon-action download -g mac,proto,port -o -rx_bytes": [ "exec" ],
+				"/usr/libexec/nlbwmon-action download -g mac,proto,port -o -rx_bytes -t [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1h -r 60": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1d -r 300": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1w -r 2100": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -30d -r 2100": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1h -r 60": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1d -r 300": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1w -r 2100": [ "exec" ],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -30d -r 2100": [ "exec" ]
+			},
+			"uci": [
+				"network",
+				"dhcp",
+				"firewall",
+				"wireless",
+				"system",
+				"luci",
+				"sqm",
+				"upnpd",
+				"ddns",
+				"dropbear",
+				"acme",
+				"uhttpd",
+				"ttyd"
+			],
+			"cgi-io": [ "exec" ]
+		},
+		"write": {
+			"ubus": {
+				"iwinfo": [ "scan" ],
+				"uci": [
+					"add",
+					"set",
+					"delete",
+					"order",
+					"rename",
+					"revert"
+				],
+				"cortex.isp": [ "set_settings" ],
+				"cortex.wan": [ "mtu_probe" ]
+			},
+			"uci": [
+				"dhcp",
+				"firewall",
+				"network",
+				"wireless",
+				"system",
+				"luci",
+				"sqm",
+				"upnpd",
+				"ddns"
+			]
+		}
+	}
+}

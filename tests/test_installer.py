@@ -32,6 +32,23 @@ class Bootstrap(unittest.TestCase):
         setup = f'pm={pm}; present={present}; complete={complete}; registered={registered}; online={online}\n'
         return subprocess.run(['sh'], input=SOURCE + setup + STUBS, capture_output=True, text=True)
 
+    def test_optional_packages(self):
+        source = SOURCE.replace('/usr/libexec/easywrt-services start', 'echo services-start').replace('/etc/init.d/rpcd reload', 'echo rpcd-reload')
+        for pm, verb in [('apk', 'add'), ('opkg', 'install')]:
+            stubs = f'''
+pm={pm}
+{pm}() {{ echo "$*"; case "$*" in *nlbwmon*) return 1;; esac; }}
+ubus() {{ echo "$*"; }}
+extras
+'''
+            result = subprocess.run(['sh'], input=source + 'EASYWRT_FULL=0\n' + stubs, text=True, capture_output=True)
+            self.assertEqual((result.returncode, result.stdout), (0, ''))
+            result = subprocess.run(['sh'], input=source + 'EASYWRT_FULL=1\n' + stubs, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(f'{verb} ucode-mod-uloop', result.stdout)
+            self.assertIn('optional group unavailable: nlbwmon', result.stderr)
+            self.assertIn('services-start\nrpcd-reload\ncall easywrt dependencies', result.stdout)
+
     def test_fallback(self):
         for pm, add, repair in [('apk', 'add', 'fix --reinstall'), ('opkg', 'install', '--force-reinstall install')]:
             with self.subTest(pm=pm):

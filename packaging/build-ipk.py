@@ -7,7 +7,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
 NAME = 'luci-theme-easywrt'
-VERSION = '1.0.0-r3'
+VERSION = '1.1.0-r1'
 
 
 def archive(entries):
@@ -31,7 +31,7 @@ with tarfile.open(DIST / 'easywrt-files.tar.gz') as overlay:
 control = f'''Package: {NAME}
 Version: {VERSION}
 Architecture: all
-Depends: luci-base, luci-mod-status, luci-theme-bootstrap, luci-app-package-manager
+Depends: luci-base, luci-mod-status, luci-theme-bootstrap, luci-app-package-manager, rpcd-mod-ucode, uhttpd-mod-ubus
 Section: luci
 Maintainer: EasyWRT <53978924+wpfyorg@users.noreply.github.com>
 Installed-Size: {sum(len(data) for _, _, data in files)}
@@ -39,6 +39,8 @@ Description: EasyWRT dashboard and navigation for LuCI
 '''
 meta = archive([
     ('control', 0o644, control.encode()),
+    ('conffiles', 0o644, ''.join('/' + path + '\n' for path, _, _ in files if path.startswith('etc/config/')).encode()),
+    ('postrm', 0o755, (ROOT / 'packaging/removed.sh').read_bytes()),
     ('postinst', 0o755, (ROOT / 'packaging/activate.sh').read_bytes()),
     ('prerm', 0o755, (ROOT / 'packaging/deactivate.sh').read_bytes()),
 ])

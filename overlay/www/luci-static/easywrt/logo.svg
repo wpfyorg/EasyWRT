@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <g id="mark">
+    <rect width="32" height="32" rx="7" fill="#006fff"/>
+    <path id="glyph" fill="white" d="M7 6h19l-3 4H7zm0 8h15l-3 4H7zm0 8h19l-3 4H7z"/>
+  </g>
+</svg>

@@ -35,6 +35,8 @@ fi
 if [ -n "$current" ] && [ "$current" != "$media" ]; then
 	uci set "luci.main.easywrt_previous=$current" || exit 1
 fi
+# This is also run by OpenWrt when the overlay is included at image build.
+/usr/libexec/easywrt-services start || echo 'EasyWRT: optional services not fully available' >&2
 uci set "luci.themes.EasyWRT=$media" &&
 uci set "luci.main.mediaurlbase=$media" &&
 uci commit luci

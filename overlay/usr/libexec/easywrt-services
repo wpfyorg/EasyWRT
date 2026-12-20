@@ -1,0 +1,40 @@
+#!/bin/sh
+# Install-time helper. Existing vendor daemons are never replaced or managed.
+set -eu
+available() {
+    for mod in "$@"; do [ -s "/usr/lib/ucode/$mod.so" ] || return 1; done
+}
+start_one() {
+    name=$1; shift
+    if ! available "$@"; then
+        echo "EasyWRT: $name unavailable (optional ucode modules: $*)" >&2
+        return 0
+    fi
+    script=/etc/init.d/cortex-$name
+    [ -x "$script" ] || return 0
+    "$script" enable
+    "$script" restart 2>/dev/null || echo "EasyWRT: $name not started" >&2
+}
+case "${1:-}" in
+    start)
+        start_one live uloop
+        start_one clientid socket uloop rtnl digest
+        if command -v curl >/dev/null; then
+            start_one latency socket
+            start_one speedtest socket
+        fi
+        start_one chanai uloop nl80211
+        ;;
+    stop)
+        for name in live clientid latency speedtest chanai; do
+            script=/etc/init.d/cortex-$name
+            [ -x "$script" ] || continue
+            "$script" stop || :
+            "$script" disable || :
+        done
+        if [ -f /etc/crontabs/root ] && grep -q '# cortex-speedtest$' /etc/crontabs/root; then
+            ucode -e 'import { crontab_update } from "cortex.common"; crontab_update(null, "# cortex-speedtest");' || :
+        fi
+        ;;
+    *) exit 2 ;;
+esac

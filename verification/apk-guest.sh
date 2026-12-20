@@ -13,23 +13,35 @@ sed -e 's|^    fs=.*|    fs=squashfs|' -e 's|/proc/mounts|/tmp/test-mounts|g' \
     -e 's|^install_easywrt() {|wget() { cp /easywrt.* "$4"; }\ninstall_easywrt() {|' \
     -e 's|apk --no-network add |apk --no-network add --force-non-repository |' /install.sh >/tmp/install-test
 echo '/dev/ubi0_1 /overlay ubifs rw,relatime 0 0' >/tmp/test-mounts
+if [ -d /local-feed ]; then sh /load-feed.sh; fi
+if [ -f /previous.ipk ]; then opkg install /previous.ipk; fi
 if [ -f /previous.apk ]; then
     apk --no-network add --force-non-repository --allow-untrusted /previous.apk
 fi
 sh /tmp/install-test
 if [ -f /easywrt.apk ]; then
-    apk info -e 'luci-theme-easywrt=1.0.0-r3'
+    apk info -e 'luci-theme-easywrt=1.1.0-r1'
 else
-    opkg status luci-theme-easywrt | grep -F 'Version: 1.0.0-r3'
+    opkg status luci-theme-easywrt | grep -F 'Version: 1.1.0-r1'
 fi
 sh /tmp/install-test | grep -F 'No changes made.'
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
 /usr/libexec/package-manager-call list-installed >/tmp/installed.json
 grep -q luci-theme-easywrt /tmp/installed.json
 echo 'EasyWRT installed, activated and visible in Software'
+ubus wait_for easywrt
+ubus call easywrt dependencies
+ubus call cortex.isp status | grep -q '"enabled": false'
+ubus call cortex.health status >/dev/null
+ubus list | grep -Fx cortex.wan
+if [ -d /local-feed ]; then
+    for service in live clientid latency speedtest chanai; do
+        ubus list | grep -Fx "cortex.$service"
+    done
+fi
 printf 'EasyVM-247x\nEasyVM-247x\n' | passwd root
 export SERVER_NAME=localhost SERVER_PORT=80 SERVER_PROTOCOL=HTTP/1.1 HTTP_HOST=localhost
-export REMOTE_ADDR=127.0.0.1 SCRIPT_NAME=/cgi-bin/luci PATH_INFO=/admin/status/easywrt
+export REMOTE_ADDR=127.0.0.1 SCRIPT_NAME=/cgi-bin/luci PATH_INFO=/admin/dashboard
 export REQUEST_URI=$SCRIPT_NAME$PATH_INFO REQUEST_METHOD=GET
 login() {
     body="luci_username=root&luci_password=$1"
@@ -41,12 +53,13 @@ login EasyVM-247x
 cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' /tmp/login | head -1)
 [ -n "$cookie" ]
 export HTTP_COOKIE="$cookie"
-for path in / /admin/status/easywrt /admin/status/overview /admin/system/package-manager /admin/network/network /admin/network/firewall; do
+for path in / /admin/dashboard /admin/topology /admin/devices /admin/clients /admin/ports /admin/insights /admin/settings/overview /admin/settings/wifi /admin/settings/networks /admin/settings/internet /admin/settings/policy/zones /admin/settings/policy/objects /admin/settings/policy/table /admin/settings/policy/routing /admin/settings/management /admin/status/logs/events /admin/status/overview /admin/system/package-manager /admin/network/network /admin/network/firewall; do
     echo "Testing $path"
     PATH_INFO="$path" REQUEST_URI="$SCRIPT_NAME$path" /www/cgi-bin/luci >/tmp/view
     grep -q 'menu-easywrt' /tmp/view || { head -c 600 /tmp/view; exit 1; }
     case "$path" in
-        /|/admin/status/easywrt) grep -q 'admin-status-easywrt\|"easywrt"' /tmp/view ;;
+        /|/admin/dashboard) grep -q "instantiateView('cortex/dashboard')" /tmp/view ;;
+        /admin/settings/*|/admin/clients|/admin/topology|/admin/devices|/admin/ports|/admin/insights|/admin/status/logs/events) grep -q "instantiateView('cortex/" /tmp/view ;;
         /admin/system/package-manager) grep -q 'package-manager' /tmp/view ;;
     esac
 done

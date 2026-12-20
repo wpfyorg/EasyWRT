@@ -33,16 +33,16 @@ meson setup "$work/build" "$src" -Dlua=disabled -Dhelp=disabled -Dpython=disable
 ninja -C "$work/build" --quiet
 apk=$work/build/src/apk
 name=luci-theme-easywrt
-version=${VERSION:-1.0.0-r3}
+version=${VERSION:-1.1.0-r1}
 file=$name-$version.apk
 mkdir "$work/files" "$work/check"
 tar xzf dist/easywrt-files.tar.gz -C "$work/files"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1704067200}
 "$apk" mkpkg --no-xattrs --compression deflate -F "$work/files" -o "$work/$file" \
     -I "name:$name" -I "version:$version" -I arch:noarch \
-    -I 'description:EasyWRT theme for LuCI' -I 'depends:luci-base luci-mod-status luci-theme-bootstrap luci-app-package-manager' \
+    -I 'description:EasyWRT router interface and monitoring for LuCI' -I 'depends:luci-base luci-mod-status luci-theme-bootstrap luci-app-package-manager rpcd-mod-ucode uhttpd-mod-ubus' \
     -s post-install:packaging/activate.sh -s post-upgrade:packaging/activate.sh \
-    -s pre-deinstall:packaging/deactivate.sh
+    -s pre-deinstall:packaging/deactivate.sh -s post-deinstall:packaging/removed.sh
 "$apk" verify --allow-untrusted "$work/$file"
 "$apk" adbdump "$work/$file" > "$work/info"
 for line in "name: $name" "version: $version" 'arch: noarch' '- luci-base' '- luci-app-package-manager' 'post-install:' 'post-upgrade:' 'pre-deinstall:'; do

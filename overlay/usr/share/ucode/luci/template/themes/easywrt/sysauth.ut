@@ -1,22 +1,66 @@
 {#
- Copyright 2008 Steven Barth <steven@midlink.org>
- Copyright 2008-2012 Jo-Philipp Wich <jow@openwrt.org>
+ Cortex theme for LuCI - login page.
+ Field handling follows luci-theme-bootstrap's sysauth (Apache-2.0).
  Licensed to the public under the Apache License 2.0.
- Adapted from LuCI sysauth for EasyWRT: native form without a menu or modal.
 -#}
 
-{% include('header', { easywrt_login: true }) %}
-<form method="post" class="cbi-map">
-	<h2>EasyWRT · {{ _('Authorization Required') }}</h2>
-	{% if (fuser): %}
-		<p role="alert" class="alert-message error">{{ _('Invalid username and/or password! Please try again.') }}</p>
-	{% endif %}
-	<div class="cbi-section">
-		<label for="luci_username">{{ _('Username') }}</label>
-		<input class="cbi-input-text" style="display:block;width:100%;margin-bottom:1rem" id="luci_username" name="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
-		<label for="luci_password">{{ _('Password') }}</label>
-		<input class="cbi-input-text" style="display:block;width:100%;margin-bottom:1rem" id="luci_password" name="luci_password" type="password" autocomplete="current-password" autofocus>
-		<button type="submit" class="btn cbi-button cbi-button-apply">{{ _('Log in') }}</button>
+{% include('themes/easywrt/header', { blank_page: true }) %}
+
+<main class="u-login">
+<section class="u-login-pane">
+	<div class="u-login-head">
+		<span class="u-login-logo" style="aspect-ratio:5;--u-logo-src:url('{{ media }}/brand-logo.svg?v={{ pkgs_update_time ?? 0 }}')" role="img" aria-label="EasyWRT"></span>
+		<h1 class="u-login-ver">{{ _('Authorization Required') }}</h1>
 	</div>
-</form>
-{% include('footer', { easywrt_login: true }) %}
+
+	<form method="post" class="u-login-form">
+		{% if (auth_message): %}
+		<div role="alert" class="alert-message{% if (auth_plugin): %} warning{% endif %}">{{ auth_message }}</div>
+		{% elif (fuser): %}
+		<div role="alert" class="alert-message error">{{ _('Invalid username and/or password! Please try again.') }}</div>
+		{% endif %}
+
+		<label class="u-field">
+			<span>{{ _('Username') }}</span>
+			<input name="luci_username" id="luci_username" type="text" autocomplete="username" value="{{ entityencode(duser, true) }}">
+		</label>
+		<label class="u-field">
+			<span>{{ _('Password') }}</span>
+			<input name="luci_password" id="luci_password" type="password" autocomplete="current-password" autofocus>
+		</label>
+
+		{% for (let field in (auth_fields ?? [])): %}
+		<label class="u-field">
+			<span>{{ _(field.label ?? field.name) }}</span>
+			<input
+				name="{{ field.name }}"
+				id="{{ field.name }}"
+				type="{{ field.type ?? 'text' }}"
+				{% if (field.placeholder): %}placeholder="{{ field.placeholder }}"{% endif %}
+				{% if (field.inputmode): %}inputmode="{{ field.inputmode }}"{% endif %}
+				{% if (field.pattern): %}pattern="{{ field.pattern }}"{% endif %}
+				{% if (field.maxlength): %}maxlength="{{ field.maxlength }}"{% endif %}
+				{% if (field.autocomplete): %}autocomplete="{{ field.autocomplete }}"{% endif %}
+				{% if (field.required): %}required{% endif %}
+			>
+		</label>
+		{% endfor %}
+		{% if (auth_html): %}
+		<div class="u-field">{{ auth_html }}</div>
+		{% endif %}
+		{% for (let asset in (auth_assets ?? [])): %}
+			{% if (asset.type == 'script'): %}
+			<script src="{{ asset.src }}"></script>
+			{% endif %}
+		{% endfor %}
+
+		<button type="submit" class="btn cbi-button-positive important u-login-btn">{{ _('Sign In') }}</button>
+	</form>
+</section>
+<aside class="u-login-hero" aria-hidden="true">
+	<svg class="u-login-mark" viewBox="0 0 32 32"><use href="{{ media }}/logo.svg#mark"/></svg>
+	<p class="u-login-name">EasyWRT</p>
+</aside>
+</main>
+
+{% include('themes/easywrt/footer', { blank_page: true }) %}

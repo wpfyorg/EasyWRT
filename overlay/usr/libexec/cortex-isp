@@ -1,0 +1,79 @@
+#!/usr/bin/ucode -S
+// cortex-isp: look up the ISP of this router's Internet connection once,
+// for the dashboard's ISP row (name, and the AS number for its logo).
+//
+// Asks Cloudflare's speed test metadata endpoint, which answers with the
+// caller's public address, AS number and AS organisation. The name shown is
+// the brand from /usr/share/cortex/asn-names.tsv (every Indian AS, built by
+// tools/asn/gen-asn-names.py from APNIC Labs' list), or else the AS
+// organisation shortened with the same word lists (asn-words.txt). Only the
+// AS number, that name, the organisation and the country code are written
+// to /tmp/cortex/isp.json; the address and location in the answer are
+// dropped here and never stored. Started in the background by the rpcd
+// object cortex.isp, never more than once at a time. The file names and
+// the rules around them are in /usr/share/ucode/cortex/isp.uc: the
+// firmware's voice generator reads these files, so they are a contract.
+//
+// usage: cortex-isp <key> [<device> 4|6 [uplink]]
+//   key: what the result belongs to (see cortex-isp.uc). With a device: ask
+//   through that WAN (curl --interface, IPv4 or IPv6) and write
+//   /tmp/cortex/isp-<device>.json instead, for the other WANs' rows on
+//   Settings > Internet (needs curl; without it the answer is an error).
+//   With "uplink": the device is the uplink's; the answer goes to
+//   /tmp/cortex/isp.json (without curl it is asked along the router's own
+//   route, as with no device).
+//
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import { popen, open, writefile, rename, mkdir, unlink, access } from 'fs';
+import * as isp from 'cortex.isp';
+import { valid_netdev } from 'cortex.netdev';
+
+/* Cloudflare's speed test origin: the metadata URL, and the Referer it wants */
+const ORIGIN = 'https://speed.cloudflare.com', URL = `${ORIGIN}/meta`;
+const REFERER = `Referer: ${ORIGIN}/`, AGENT = 'cortex-isp';
+
+/* the brand for an AS number from the table: "<asn>\t<name>" lines */
+function known_name(asn) {
+	const f = open(isp.NAMES, 'r'), want = `${asn}\t`;
+	let l, name = null;
+
+	while (f && (l = f.read('line')) != null && length(l) > 0)
+		if (index(l, want) == 0) {
+			name = trim(substr(l, length(want)));
+			break;
+		}
+
+	f?.close();
+	return length(name) ? name : null;
+}
+
+mkdir(isp.DIR);
+
+const CURL = access('/usr/bin/curl', 'x');
+const UPLINK = ARGV[3] == 'uplink';
+const DEV = valid_netdev(ARGV[1]) && (CURL || !UPLINK) ? ARGV[1] : null;
+const FAM = ARGV[2] == '6' ? '6' : '4';
+const files = isp.paths(UPLINK ? null : DEV);
+const cmd = !DEV ? `uclient-fetch -q -T ${isp.TIMEOUT} -U '${AGENT}' --header='${REFERER}' -O - '${URL}'` :
+	CURL ? `curl -s -m ${isp.TIMEOUT} -${FAM} --interface '${DEV}' -A '${AGENT}' -H '${REFERER}' '${URL}'` : null;
+const p = cmd ? popen(`${cmd} 2>/dev/null`, 'r') : null;
+const body = p?.read('all');
+
+p?.close();
+
+let d = null;
+
+try { d = json(body ?? ''); }
+catch (e) { d = null; }
+
+const asn = +(d?.asn ?? 0);
+const res = asn > 0
+	? { asn, name: known_name(asn) ?? isp.short_name(d.asOrganization, isp.asn_words()), org: d.asOrganization ?? null, country: d.country ?? null, time: time(), key: ARGV[0] ?? null, error: null }
+	: { asn: null, name: null, org: null, country: null, time: time(), key: ARGV[0] ?? null, error: !cmd ? 'curl is not installed' : !length(body) ? 'no answer' : 'no AS number in the answer' };
+
+writefile(`${files.out}.tmp`, sprintf('%J\n', res));
+rename(`${files.out}.tmp`, files.out);
+unlink(files.run);
