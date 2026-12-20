@@ -93,8 +93,9 @@ function add(   line,h) {
     } else if(section=="http" && /^  [^ ]/) {
         if(!/^  [a-zA-Z0-9_]+:/) fail()
         if(/^  address:/) {
-            if(port || !/^  address: (0\.0\.0\.0|127\.0\.0\.1):[1-9][0-9]*$/) fail()
-            split($0,a,":"); port=a[3]; if(port+0>65535) fail()
+            if(port || !/^  address: [0-9.]+:[1-9][0-9]*$/) fail()
+            split($2,a,":"); port=a[2]; if(port+0>65535) fail()
+            host=a[1]=="0.0.0.0" ? "127.0.0.1" : a[1]
         }
     } else if(section=="users") {
         if(!pending && /^  - name: [A-Za-z0-9_.@-]+$/) {
@@ -113,11 +114,17 @@ function add(   line,h) {
 END {
     if(bad || pending || !kept || !port || (mode=="remove" && !found)) exit 1
     if(section=="users") add()
-    print port > (dir "/port")
+    print host, port > (dir "/port")
 }' "$work/original" > "$work/candidate" || exit 1
 cmp -s "$work/original" "$work/copy" || exit 1
-read -r port < "$work/port" || exit 1
-printf '{"user":"%s","password":"%s","managed":true,"host":"127.0.0.1","port":%s}\n' "$user" "$password" "$port" > "$work/access" || exit 1
+read -r host port < "$work/port" || exit 1
+case "$host" in
+    127.0.0.1) ;;
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
+        ip -4 addr show | awk -v host="$host" '$1=="inet" {split($2,a,"/"); if(a[1]==host) ok=1} END {exit !ok}' || exit 1 ;;
+    *) exit 1 ;;
+esac
+printf '{"user":"%s","password":"%s","managed":true,"host":"%s","port":%s}\n' "$user" "$password" "$host" "$port" > "$work/access" || exit 1
 if [ "$mode" = remove ]; then
     cmp -s "$access" "$work/access" && printf '%s\n' "$password" | "$python" -I -c '
 import bcrypt, sys
@@ -129,9 +136,9 @@ check() {
     cat "$1" > "$work/check.yaml" && "$agh" --check-config -c "$work/check.yaml"
 }
 check "$work/original" && check "$work/candidate" || exit 1
-url=http://127.0.0.1:$port/control
+url=http://$host:$port/control
 request() {
-    curl -q --noproxy '*' --max-time 2 -s -o "$work/body" -w '%{http_code}' "$@"
+    curl -q --noproxy '*' --max-time 2 -s -o "$work/body" --interface 'if!lo' -w '%{http_code}' "$@"
 }
 protected() {
     code=$(request "$url/status") || return 1

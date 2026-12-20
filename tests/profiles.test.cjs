@@ -18,8 +18,40 @@ function fixture() {
 		save() { writes.push('save'); return Promise.resolve(); }
 	};
 	const api = new Function('uci','ui','_',source.split('return view.extend')[0] + 'return {plan,stage,networks};')(uci, {changes:{init(){writes.push('review');}}}, s=>s);
-	return {...api,add,writes};
+	return {...api,add,writes,uci};
 }
+test('network rules stay optional and require a fresh review before saving', async () => {
+	const { JSDOM } = require('jsdom');
+	const { document } = new JSDOM().window;
+	const { add, uci, writes } = fixture();
+	add('firewall','zone','home',{name:'lan'});
+	const E = (tag, attrs, children) => {
+		const node = document.createElement(tag);
+		for (const [k,v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+		node.append(...[children].flat());
+		return node;
+	};
+	const view = Function('view','uci','ui','_','document','E','L',source)(
+		{extend: v => v},uci,{changes:{init(){}}},s=>s,document,E,{url: s=>s});
+	const root = view.render();
+	assert.equal(root.querySelectorAll('details[open]').length,0);
+	const [zone,redirect] = root.querySelectorAll('select');
+	const button = root.querySelector('button'), confirm = root.querySelector('input');
+	assert.ok(button.parentElement.hidden);
+	redirect.value='1'; redirect.onchange();
+	assert.match(root.querySelector('[role=status]').textContent,/Choose the network/);
+	zone.value='lan'; zone.onchange();
+	assert.ok(!button.parentElement.hidden && button.disabled);
+	assert.match(root.querySelector('[role=status]').textContent,/Main network/);
+	confirm.checked=true; confirm.onchange();
+	redirect.onchange();
+	assert.ok(!confirm.checked && button.disabled);
+	assert.deepEqual(writes,[]);
+	confirm.checked=true; confirm.onchange();
+	await button.onclick();
+	assert.ok(writes.includes('save'));
+});
+
 test('resolver prerequisites, split DNS protection, explicit staging and reverse', async () => {
 	const {plan,stage,add,writes} = fixture();
 	assert.deepEqual(plan({}), []);

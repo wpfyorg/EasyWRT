@@ -4,6 +4,13 @@
  */
 
 .u-set { max-width: 1120px; padding: 0 16px; }
+.ew-profiles { max-width: 46rem; line-height: 1.5; }
+.ew-choice { border-top: 1px solid var(--u-div); }
+.ew-profiles details summary, .ew-protection-login summary { cursor: pointer; padding: 12px 0; }
+.ew-choice select { margin-top: 6px; }
+.ew-choice p { margin: 0 0 14px; }
+.ew-profiles [role=status]:empty { display: none; }
+.ew-protection-login input { flex: 1 1 14rem; min-width: 0; }
 
 .ew-protection-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .u-set .ew-protection-grid .u-sbox { margin: 0; overflow-wrap: anywhere; }

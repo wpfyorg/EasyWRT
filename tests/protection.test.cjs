@@ -27,7 +27,8 @@ const uc = process.env.UCODE || (fs.existsSync(path.join(lib, 'ucode')) ? path.j
 test('offline ucode API fixtures and validation', t => {
 	const fixtures = `
 assert(listener('http:\\n  address: 0.0.0.0:3000\\ndns:\\n  port: 53').port == 3000);
-assert(!listener('http:\\n  address: 192.168.1.1:80'));
+assert(!listener('http:\\n  address: 203.0.113.1:80'));
+assert(!listener('http:\\n  address: 192.168.254.253:80'));
 assert(!listener('dns:\\n  port: 53'));
 let writes = [], device = { name: 'Phone', ids: ['phone','192.0.2.1'], use_global_settings: true,
  filtering_enabled: true, parental_enabled: false, safebrowsing_enabled: true, safe_search: { enabled: true, bing: true },
@@ -123,6 +124,12 @@ responses = ['HTTP/1.0 200 OK\\r\\n\\r\\n{"protection_enabled":true}', ''];
 assert(pair({user:'admin',password:'dummy'}).ok);
 assert(saved().user == 'admin' && saved().port == 3000);
 assert(unpair().ok && saved() == null);
+sent = '';
+responses = ['HTTP/1.0 200 OK\\r\\n\\r\\n{"dns_port":53,"web_port":80}', ''];
+assert(setupPending());
+assert(index(sent, 'GET /control/install/get_addresses ') == 0 && index(sent, 'Authorization') < 0);
+responses = ['HTTP/1.0 200 OK\\r\\n\\r\\n{}', ''];
+assert(!setupPending());
 `;
 	const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'easywrt-'));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -131,7 +138,7 @@ assert(unpair().ok && saved() == null);
 		.replace('/etc/easywrt-protection', path.join(dir,'private'))
 		.replace(/st\.uid (==|!=) 0/g, `st.uid $1 ${process.getuid()}`)
 		.replace('/etc/adguardhome/.easywrt-pauses.json', path.join(dir, 'state')).replace(/fs\.readfile\([^)]*\)/, "'http:\\n  address: 0.0.0.0:3000'")
-		.replace('socket.connect(', 'fakeSocket.connect(')
+		.replaceAll('socket.connect(', 'fakeSocket.connect(')
 		.replace('function client(args)', 'let fakeSocket; function client(args)')
 		.replace("return { 'easywrt.protection':", fixtures.replace('let fakeSocket =', 'fakeSocket =') + "return { 'easywrt.protection':");
 	assert.doesNotMatch(source, /socket\.connect\(|\/etc\/adguardhome/);

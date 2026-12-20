@@ -154,7 +154,7 @@
 		"depends": { "acl": [ "luci-app-cortex", "easywrt-protection" ] }
 	},
 	"admin/settings/profiles": {
-		"title": "DNS & steering",
+		"title": "DNS and Wi-Fi",
 		"order": 7,
 		"action": { "type": "view", "path": "cortex/set/profiles" },
 		"depends": { "acl": [ "luci-app-cortex", "easywrt-profiles" ] }

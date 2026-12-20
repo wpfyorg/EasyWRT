@@ -38,7 +38,7 @@ Open DNS Activity for up to 50 entries per ranking. Counters and source offsets 
 Grant `easywrt-activity` read access only to users trusted with aggregate domain names. Reserve write access to `easywrt-activity` and `easywrt-aps` for administrators.
 
 - [DNS protection](adguard.md): AdGuard Home can use a router-managed account. Confirmed changes take effect directly.
-- [DNS and steering](profiles.md): stage compatible settings for review.
+- [DNS and Wi-Fi](profiles.md): choose a DNS service, set network rules or help devices switch Wi-Fi bands.
 - [Log Storage](storage.md): keep hourly copies on flash or USB, or set up [Cloudflare](../cloudflare/README.md) with explicit consent. Upload totals only or include domain names.
 - [Latency and DNS](latency.md): how router probes affect counts.
 - [Device recognition](identity.md) and [updates](device-updates.md).

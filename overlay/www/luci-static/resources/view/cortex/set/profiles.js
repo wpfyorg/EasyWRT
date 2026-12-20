@@ -40,7 +40,7 @@ function plan(choice) {
 	}
 	if (choice.dns) {
 		const d = one('dhcp', 'dnsmasq'), block = uci.get(fast, 'config');
-		check(d && (d.port || '53') === '53', _('Requires one dnsmasq on port 53.'));
+		check(d && (d.port || '53') === '53', _('Another service already handles DNS. Keep the current setup and manage filtering in that service.'));
 		const managed = sections(https, https);
 		const proxy = uci.get('dnsproxy', 'global');
 		const agh = sections('adguardhome', 'adguardhome').length;
@@ -72,7 +72,7 @@ function plan(choice) {
 	}
 	if (choice.steer) {
 		const u = one('usteer', 'usteer'), group = networks()[choice.group];
-		check(u && group && String(u.network) === 'lan', _('Requires one LAN usteer configuration and a matching multi-band LAN network.'));
+		check(u && group && String(u.network) === 'lan', _('Choose a Wi-Fi network that uses more than one band.'));
 		const ssid = group[0].ap.ssid;
 		check(list(u.ssid_list).every(v => v === ssid), _('Existing usteer SSID scope differs. Review it first.'));
 		for (const { ap } of group) update('wireless', ap, { ieee80211k: '1', bss_transition: '1' });
@@ -85,7 +85,7 @@ function plan(choice) {
 		if (!choice[kind]) continue;
 		const zone = choice.zone, redirect = kind === 'redirect';
 		check(['lan','guest','iot'].includes(zone) && sections('firewall', 'zone').filter(s => s.name === zone).length === 1,
-			_('Choose one trusted client zone.'));
+			_('Choose the network these rules should apply to.'));
 		const id = 'easywrt_dns_' + kind + '_' + zone, name = 'EasyWRT ' + zone + (redirect ? ' DNS' : ' DoT/DoQ');
 		const existing = uci.get('firewall', id);
 		check(!existing || (existing['.type'] === kind && existing.name === name && existing.src === zone), _('Firewall section name collision.'));
@@ -120,50 +120,94 @@ function stage(edits) {
 return view.extend({
 	load() { return Promise.all([set.useStyles(), ...configs.map(c => uci.load(c).catch(() => null))]); },
 	render() {
-		const fields = {}, keep = ['', _('Leave unchanged')];
+		const fields = {}, keep = ['', _('Keep current settings')];
 		function select(key, label, options) {
-			fields[key] = E('select', { style: 'max-width:100%' }, options.map(([value, title]) => E('option', { value }, text(title))));
+			fields[key] = E('select', { style: 'width:100%;max-width:28rem' }, options.map(([value, title]) => E('option', { value }, text(title))));
 			return E('p', {}, E('label', {}, [text(label), E('br'), fields[key]]));
 		}
-		const zones = sections('firewall','zone').filter(s => ['lan','guest','iot'].includes(s.name)).map(s => [s.name,s.name]);
-		const groups = networks().map((g,i) => [String(i), g[0].ap.ssid + ' · ' + g.map(x => x.band).join(' + ')]);
-		const toggle = [keep, ['1', _('Enable')], ['0', _('Disable EasyWRT rule')]];
-		const preview = E('div', { style: 'white-space:pre-wrap;overflow-wrap:anywhere', role: 'status' });
+		function section(title, hint, controls) {
+			return E('details', { class: 'ew-choice' }, [
+				E('summary', {}, [E('strong', {}, [title])]), E('p', {}, [hint]), ...controls
+			]);
+		}
+		const names = { lan: _('Main network (LAN)'), guest: _('Guest network'), iot: _('Smart devices (IoT)') };
+		const zones = sections('firewall','zone').filter(s => Object.hasOwn(names, s.name)).map(s => [s.name, names[s.name]]);
+		const resolver = one('dhcp', 'dnsmasq');
+		const groups = networks().map((g,i) => [String(i), g[0].ap.ssid]);
+		const toggle = [keep, ['1', _('Turn on')], ['0', _('Turn off the EasyWRT rule')]];
+		const services = [keep, ['plain', _('Standard DNS (dnsmasq)')]];
+		if (sections('adguardhome', 'adguardhome').length) services.push(['adguardhome','AdGuard Home']);
+		if (uci.get(fast, 'config')) {
+			services.push([fast, _('Block ads (adblock-fast)')]);
+			if (uci.get('dnsproxy', 'global')) services.push(['dnsproxy', _('Block ads and encrypt DNS (dnsproxy)')]);
+			if (sections(https, https).length) services.push([https, _('Block ads and encrypt DNS (https-dns-proxy)')]);
+		}
+		const dnsHint = E('p');
+		const preview = E('p', { style: 'white-space:pre-line;overflow-wrap:anywhere', role: 'status' });
+		const details = E('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' });
 		const confirm = E('input', { type: 'checkbox' });
-		const button = E('button', { type: 'button', 'class': 'btn cbi-button-action' }, _('Stage changes'));
+		const button = E('button', { type: 'button', 'class': 'btn cbi-button-action' }, _('Save for review'));
+		const actions = E('div', {}, [
+			E('details', {}, [E('summary', {}, [_('Technical details')]), details]),
+			E('p', {}, E('label', {}, [confirm, text(_(' I understand these changes may interrupt my connection.'))])), button
+		]);
 		const read = () => Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value]));
+		const selected = key => fields[key].selectedOptions[0].textContent;
 		function review() {
 			confirm.checked = false;
-			button.disabled = true;
+			button.disabled = actions.hidden = true;
+			const choice = read();
+			preview.textContent = '';
+			dnsHint.textContent = choice.dns === 'plain' ? _('Switching back to standard DNS can turn off ad blocking.') :
+				['adguardhome', 'dnsproxy'].includes(choice.dns) ? _('Only continue if the service is already listening on 127.0.0.1:5354. Otherwise websites may stop loading.') : '';
+			if (!choice.dns && !choice.redirect && !choice.rule && !choice.steer) return;
 			try {
-				const edits = plan(read());
-				preview.textContent = edits.map(e => e.config + ' · ' + e.delta.map(([k,v]) => k.replace(/_/g, ' ') + ': ' + (v ?? _('remove'))).join(', ')).join('\n') || _('No changes to stage.');
-				button.disabled = !edits.length;
+				const edits = plan(choice);
+				if (!edits.length) { preview.textContent = _('These settings are already in place.'); return; }
+				const summary = [];
+				if (choice.dns && edits.some(e => e.config === 'dhcp' || e.config === fast)) summary.push(_('DNS service: ') + selected('dns'));
+				if (choice.redirect && edits.some(e => e.id === 'easywrt_dns_redirect_' + choice.zone)) summary.push(selected('zone') + ' · ' + _('Use router DNS: ') + selected('redirect'));
+				if (choice.rule && edits.some(e => e.id === 'easywrt_dns_rule_' + choice.zone)) summary.push(selected('zone') + ' · ' + _('Block private DNS on port 853: ') + selected('rule'));
+				if (choice.steer && edits.some(e => e.config === 'usteer' || e.config === 'wireless')) summary.push(selected('group') + ' · ' + selected('steer'));
+				preview.textContent = summary.join('\n') + '\n' + _('Nothing changes until you choose Save & Apply.');
+				details.textContent = edits.map(e => e.config + ' · ' + e.id + ' · ' + e.delta.map(([k,v]) => k + ': ' + (v ?? _('remove'))).join(', ')).join('\n');
+				actions.hidden = false;
 			} catch (err) { preview.textContent = err.message; }
 		}
+		confirm.onchange = () => { button.disabled = !confirm.checked; };
 		button.onclick = async () => {
-			if (!confirm.checked) return ui.addNotification(null, E('p', {}, _('Confirm the prerequisites first.')));
-			button.disabled = true;
+			if (!confirm.checked || actions.hidden || button.disabled) return;
+			button.disabled = confirm.disabled = true;
 			for (const field of Object.values(fields)) field.disabled = true;
 			try {
 				await stage(plan(read()));
-				preview.textContent = _('Review and apply or revert pending changes.');
-			} catch (err) { preview.textContent = err.message + ' ' + _('Check pending changes for partial saves and reload.'); }
+				preview.textContent = _('Changes saved for review. Choose Save & Apply to use them or Revert to cancel.');
+			} catch (err) { preview.textContent = err.message + ' ' + _('Check pending changes before reloading.'); }
+			actions.hidden = true;
 		};
-		const root = E('div', { 'class': 'u-set' }, [
-			E('h2', {}, _('Resolver profile')),
-			select('dns', _('Use existing services'), [keep, ['adguardhome','AdGuard Home'], ['dnsproxy','dnsproxy + adblock-fast'], [https,'https-dns-proxy + adblock-fast'], [fast,'adblock-fast'], ['plain',_('dnsmasq only')]]),
-			E('p', {}, [E('a', { class: 'u-link', href: L.url('admin/settings/protection') }, [_('Manage AdGuard Home')])]),
-			E('h2', {}, _('Client DNS policy')),
-			select('zone', _('Network zone'), [['',_('Select a zone')], ...zones]),
-			select('redirect', _('Redirect IPv4 TCP/UDP 53 to router'), toggle), select('rule', _('Reject forwarded TCP/UDP 853 · IPv4 and IPv6'), toggle),
-			E('p', {}, _('Check that this zone can reach router DNS. HTTPS traffic is unaffected.')),
-			E('h2', {}, _('Band steering')),
-			select('group', _('Wi-Fi network'), [['', groups.length ? _('Choose an SSID') : _('No eligible multi-band SSID')], ...groups]),
-			select('steer', _('usteer preset'), [keep, ['normal',_('Balanced')], ['dense',_('Dense · stronger signal required')]]),
-			E('p', {}, _('Steering changes may reconnect Wi-Fi.')),
-			E('h2', {}, _('Review proposed settings')), preview,
-			E('p', {}, E('label', {}, [confirm, text(_(' I’ve checked the affected networks.'))])), button
+		const root = E('div', { class: 'u-set ew-profiles' }, [
+			E('h2', {}, [_('DNS and Wi-Fi')]),
+			E('p', {}, [_('Want to block ads or allow a website? '), E('a', { class: 'u-link', href: L.url('admin/settings/protection') }, [_('Open AdGuard Home')])]),
+			section(_('Choose how the router looks up websites'), _('DNS turns website names into addresses. Keep your current service unless you’ve set up a replacement.'), [
+				resolver && (resolver.port || '53') === '53' ?
+					select('dns', _('DNS service'), services) :
+					E('p', {}, [_('Another service handles DNS on this router. Use its settings to make changes.')]),
+				dnsHint
+			]),
+			zones.length ? section(_('Keep devices from bypassing your DNS settings'), _('Use this only on a network that can already use the router for DNS. Some devices may lose internet access.'), [
+				select('zone', _('Apply to'), [['', _('Choose a network')], ...zones]),
+				select('redirect', _('Send ordinary DNS requests to the router'), toggle),
+				select('rule', _('Block private DNS on port 853'), toggle),
+				E('p', {}, [_('Some apps and VPNs can still use their own DNS.')]),
+				E('details', {}, [E('summary', {}, [_('Which requests do these rules cover?')]),
+					E('p', {}, [_('The first rule covers IPv4 on port 53. The second blocks TCP and UDP on port 853 for IPv4 and IPv6. Neither blocks DNS over HTTPS or a VPN.')])])
+			]) : '',
+			section(_('Help devices switch Wi-Fi bands'), _('Suggest a better band when a device moves. Each device decides whether to switch.'), groups.length && one('usteer','usteer')?.network === 'lan' ? [
+				select('group', _('Wi-Fi network'), [['', _('Choose a network')], ...groups]),
+				select('steer', _('When to suggest a switch'), [keep, ['normal',_('Balanced')], ['dense',_('Only with a stronger signal')]]),
+				E('p', {}, [_('Devices may briefly disconnect when you apply this change.')])
+			] : [E('p', {}, [_('This needs usteer and a main Wi-Fi network with the same name, password and security on two bands. '), E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Check Wi-Fi settings')])])]),
+			preview, actions
 		]);
 		for (const field of Object.values(fields)) field.onchange = review;
 		review();

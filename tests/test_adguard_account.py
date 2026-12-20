@@ -37,6 +37,7 @@ import sys''')
         script = script.replace('export LC_ALL=C PATH=', 'export LC_ALL=C PATH=.:')
         self.executable('helper', script)
         self.executable('id', 'echo 0')
+        self.executable('ip', 'echo "    inet 192.168.10.1/24 scope global br-lan"')
         self.executable('chown', 'exit 0')
         self.executable('stat', '''case "$3" in
             ./config) [ "$2" = '%u:%g' ] && echo 0:0 || echo adguardhome:600:1;;
@@ -47,8 +48,8 @@ case "$1" in running) test -f running;; start) touch running;; stop) rm running;
         self.executable('jsonfilter', f'''exec {sys.executable} -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2][2:]])' "$2" "$4"''')
         self.executable('curl', '''echo "$@" >> requests
 case "$*" in
-    *127.0.0.1:3081/control/status) printf 403;;
-    *127.0.0.1:3081/control/profile)
+    *127.0.0.1:3081/control/status|*192.168.10.1:3081/control/status) printf 403;;
+    *127.0.0.1:3081/control/profile|*192.168.10.1:3081/control/profile)
         read -r auth || exit 1
         name=$(awk '/- name: easywrt_/ {print $3}' config)
         printf '{"name":"%s"}' "$name" > "$8"
@@ -77,6 +78,16 @@ case "$*" in
         self.invoke('remove', True)
         self.assertEqual(self.cfg.read_text(), CONFIG)
         self.assertFalse(self.access.exists())
+
+    def test_only_router_owned_private_address(self):
+        self.cfg.write_text(CONFIG.replace('0.0.0.0', '192.168.10.2'))
+        self.invoke('create')
+        self.assertFalse((self.root / 'requests').exists())
+        self.cfg.write_text(CONFIG.replace('0.0.0.0', '192.168.10.1'))
+        self.invoke('create', True)
+        self.assertEqual(json.loads(self.access.read_text())['host'], '192.168.10.1')
+        self.assertIn('--interface if!lo', (self.root / 'requests').read_text())
+        self.invoke('remove', True)
 
     def test_changed_hash_not_removed(self):
         self.invoke('create', True)

@@ -1,4 +1,8 @@
-# Settings → Profiles
+# Settings → DNS and Wi-Fi
+
+For ad blocking or website exceptions, open [AdGuard Home](adguard.md). You don’t need to change DNS here to connect an existing account.
+
+Open the section for the task you want. Choose **Save for review** to see your pending changes in LuCI. **Save & Apply** activates them, and **Revert** cancels them.
 
 This is a UCI planner, not an installer. Start with a backup and no unrelated pending changes. Configure, start and test the chosen services separately. Confirm the proposed changes, stage, then inspect LuCI’s pending changes before applying or reverting. A failed save may leave partial pending changes. After applying, reverting to an exact prior configuration requires the backup. No package install, daemon command, YAML edit, commit or apply is issued by this view.
 

@@ -12,7 +12,7 @@ function panel(overrides = {}, info = { profile: "adguardhome" }, usage = null) 
 		clients: [{ name: 'TV', ids: ['192.0.2.1'], global: true, paused: false }], ...overrides
 	};
 	const writes = [], prompts = [];
-	const window = { isSecureContext: true, confirm: text => { prompts.push(text); return true; } };
+	const window = { location: {hostname:'192.168.1.1'}, isSecureContext: true, confirm: text => { prompts.push(text); return true; } };
 	function E(tag, attrs = {}, children = []) {
 		return { tag, attrs, children, value: attrs.value || '', appendChild(item) { children.push(item); } };
 	}
@@ -54,21 +54,35 @@ test('missing and protected installs show distinct opt-in actions', async () => 
 	await missing.click('Install AdGuard Home');
 	assert.deepEqual(missing.writes, []);
 	const p = panel({error:'auth',protection:null}, {profile:'adguardhome',running:true,configured:true});
-	assert.ok(p.nodes().includes('Protection is configured on.'));
+	assert.ok(!p.nodes().includes('Top Devices'));
 	p.window.confirm = () => false;
 	await p.click('Connect using router access');
 	assert.deepEqual(p.writes, []);
+});
+
+test('setup, unreachable and saved connections never request a password', async () => {
+	for (const error of ['setup','listener','offline']) {
+		const p = panel({error,protection:null});
+		assert.equal(p.input('Password'), undefined);
+		assert.ok(!p.nodes().includes('Top Apps'));
+		assert.equal(p.nodes().some(n => n.attrs?.href === 'http://192.168.1.1:3000/install.html'), error === 'setup');
+		assert.equal(p.writes.length, 0);
+	}
+	const p = panel({}, {profile:'adguardhome',saved:true,managed:true});
+	assert.equal(p.input('Password'), undefined);
+	assert.ok(p.nodes().includes('Disconnect EasyWRT'));
 });
 
 test('AdGuard client counts and pairing', async () => {
 	const p = panel({ topClients: [{ name: 'Office', queries: 18 }] });
 	assert.ok(p.nodes().includes('Office'));
 	assert.ok(p.nodes().includes('18'));
-	p.input('Username').value = 'admin';
-	p.input('Password').value = 'secret';
-	await p.click('Pair');
-	assert.deepEqual(p.writes, [['admin', 'secret']]);
-	assert.equal(p.input('Password').value, '');
+	const auth = panel({error:'auth',protection:null});
+	auth.input('Username').value = 'admin';
+	auth.input('Password').value = 'secret';
+	await auth.click('Save login on router');
+	assert.deepEqual(auth.writes, [['admin', 'secret']]);
+	assert.equal(auth.input('Password').value, '');
 });
 
 test('block details, exceptions and manual device filtering require confirmation', async () => {
@@ -114,13 +128,13 @@ test('list actions preserve opaque references and do not submit private URLs', a
 });
 
 test('cancelled or insecure changes do not send credentials', async () => {
-	const p = panel({ lists: null, blocks: null, clients: null });
+	const p = panel({error:'auth',protection:null});
 	p.input('Password').value = 'secret';
 	p.window.isSecureContext = false;
-	await p.click('Disable');
+	await p.click('Save login on router');
 	assert.ok(!p.prompts.join('').includes('secret'));
 	p.window.isSecureContext = true;
 	p.window.confirm = () => false;
-	await p.click('Disable');
+	await p.click('Save login on router');
 	assert.equal(p.writes.length, 0);
 });

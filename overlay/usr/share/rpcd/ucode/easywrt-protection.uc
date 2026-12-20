@@ -7,13 +7,29 @@ const configPath = '/etc/adguardhome/adguardhome.yaml';
 const accessDir = '/etc/easywrt-protection';
 const accessFile = accessDir + '/access.json';
 
+// Only accept a private IPv4 address if Linux can bind it on this router.
+function localAddress(host) {
+	if (!match(host, /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/)) return false;
+	let s = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
+	if (!s) return false;
+	let ok = s.bind(host, 0);
+	s.close();
+	return !!ok;
+}
+
 // Only recognize the web listener, never dns.port, pprof or an RPC-supplied address.
 function listener(config) {
 	let http = false, legacy;
 	for (let line in split(config || '', '\n')) {
 		if (match(line, /^[^ #\t]/)) http = !!match(line, /^http:\s*(#.*)?$/);
-		let m = http ? match(line, /^  address:\s*['"]?(127\.0\.0\.1|0\.0\.0\.0|\[::\]|\[::1\])?:([0-9]+)['"]?\s*(#.*)?$/) : null;
-		if (m) return { host: m[1] == '[::1]' ? '::1' : '127.0.0.1', port: int(m[2], 10) };
+		let m = http ? match(line, /^  address:\s*['"]?([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::\]|\[::1\])?:([0-9]+)['"]?\s*(#.*)?$/) : null;
+		if (m) {
+			let host = m[1] || '127.0.0.1';
+			if (host == '0.0.0.0' || host == '[::]') host = '127.0.0.1';
+			if (host == '[::1]') host = '::1';
+			if (host != '127.0.0.1' && host != '::1' && !localAddress(host)) return null;
+			return { host, port: int(m[2], 10) };
+		}
 		m = match(line, /^bind_port:\s*([0-9]+)\s*(#.*)?$/);
 		if (m) legacy = { host: '127.0.0.1', port: int(m[1], 10) };
 	}
@@ -83,6 +99,11 @@ function client(args) {
 			'Connection: close\r\nContent-Type: application/json\r\nContent-Length: ' + length(body) + '\r\n\r\n' + body;
 		let s = socket.connect(addr.host, addr.port, { socktype: socket.SOCK_STREAM }, 500);
 		if (!s) die('offline');
+		// Never send credentials across the LAN if an address has changed.
+		if (addr.host != '127.0.0.1' && addr.host != '::1' && s.sockname()?.address !== addr.host) {
+			s.close();
+			die('listener');
+		}
 		let raw = exchange(s, wire, path == 'filtering/add_url' || path == 'filtering/refresh');
 		s.close();
 		if (!raw) die('response');
@@ -373,8 +394,20 @@ function change(api, action, value) {
 	if (!ok) die('unsupported');
 	return { ok: true };
 }
+// The setup wizard runs before AdGuard writes its first configuration.
+function setupPending() {
+	let s = socket.connect('127.0.0.1', 3000, { socktype: socket.SOCK_STREAM }, 500);
+	if (!s) return false;
+	let raw = exchange(s, 'GET /control/install/get_addresses HTTP/1.0\r\nHost: 127.0.0.1:3000\r\nConnection: close\r\n\r\n', false);
+	s.close();
+	if (!raw || !match(raw, /^HTTP\/1\.[01] 200 /)) return false;
+	let info = json(substr(raw, index(raw, '\r\n\r\n') + 4));
+	return type(info?.web_port) == 'int' && type(info?.dns_port) == 'int';
+}
+
 function run(args, write) {
 	try {
+		if (!write && !config() && setupPending()) return { error: 'setup' };
 		let api = client(args);
 		return write ? change(api, args.action, args.value || '') : inspect(api);
 	} catch (e) {

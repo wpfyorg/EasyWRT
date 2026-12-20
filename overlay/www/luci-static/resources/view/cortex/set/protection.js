@@ -31,9 +31,9 @@ const reasons = {
 };
 const errors = {
 	invalid: _('Check the name and address, then try again.'),
-	listener: _('AdGuard Home needs a local HTTP listener.'),
-	offline: _('Cannot reach AdGuard Home on loopback. Check its service and HTTP listener.'),
-	auth: _('AdGuard Home requires valid credentials. Use HTTPS to your router when signing in.'),
+	listener: _('EasyWRT can’t find the AdGuard Home settings page on this router. If you just installed it, finish AdGuard Home setup first. Otherwise check its web address and port, then refresh.'),
+	offline: _('AdGuard Home isn’t responding. Check that it’s running, then refresh.'),
+	auth: _('AdGuard Home didn’t accept that login. Check the username and password.'),
 	credentials: _('Enter a valid AdGuard Home username and password.'), limited: _('Too many requests. Wait before retrying.'),
 	rejected: _('AdGuard Home rejected the request. Check its settings and API version.'),
 	response: _('Incomplete, oversized or invalid AdGuard Home response. Refresh before retrying.'),
@@ -148,7 +148,7 @@ async function readPanel(args) {
 	const info = await engine().catch(() => null);
 	const [state, activity, devices] = await Promise.all([
 		!info?.profile || info.profile === 'adguardhome' ? snapshot(...args).catch(() => null) : null,
-		dnsActivity.snapshot(),
+		dnsActivity.snapshot().catch(() => null),
 		network.load(true).catch(() => null)
 	]);
 	return [state, info, activity, devices?.clients];
@@ -161,22 +161,25 @@ return view.extend({
 		const user = E('input', { placeholder: _('Username'), autocomplete: 'off' });
 		const password = E('input', { type: 'password', placeholder: _('Password'), autocomplete: 'off' });
 		const header = E('div'), grid = E('div');
-		let busy = false, expanded = false;
+		let busy = false, expanded = false, temporary = null;
 		const report = code => { message.textContent = errors[code] || _('Cannot connect. Check permissions.'); };
 		async function refresh(action, value, question, operation) {
 			if (busy || (action && !window.confirm(question))) return;
 			busy = true;
 			header.inert = body.inert = true;
 			message.textContent = _('Refreshing protection…');
-			const args = operation === unpair ? ['', ''] : [user.value, password.value];
+			const args = operation === pair ? [user.value, password.value] : temporary || ['', ''];
 			if ((operation === pair || args[0] || args[1]) && !window.isSecureContext) { busy = false; header.inert = body.inert = false; message.textContent = _('Open this page over HTTPS or a local SSH tunnel to sign in.'); return; }
 			try {
 				if (action) {
 					const result = operation ? await operation(...args) : await configure(...args, action, value);
 					if (!result?.ok) return report(result?.error);
 				}
-				if (operation === pair || operation === unpair) user.value = password.value = '';
-				draw(...await readPanel([user.value, password.value]));
+				if (operation === pair || operation === unpair) {
+					temporary = null;
+					user.value = password.value = '';
+				}
+				draw(...await readPanel(temporary || ['', '']));
 			} catch (_) { report(); }
 			finally { busy = false; header.inert = body.inert = false; }
 		}
@@ -200,6 +203,8 @@ return view.extend({
 					const result = await fs.exec_direct('/usr/libexec/easywrt-adguard-account', [mode], 'text');
 					if (result?.trim() !== 'ok') throw new Error();
 				}
+				temporary = null;
+				user.value = password.value = '';
 				draw(...await readPanel(['', '']));
 			} catch (err) {
 				message.textContent = _('Could not finish setup. Check the service, free space, package lists and permissions.');
@@ -207,11 +212,11 @@ return view.extend({
 		}
 		function draw(state, info, usage, clients) {
 			dom.content(body, []);
-			dom.content(grid, [overview(state, usage, clients)]);
+			dom.content(grid, []);
 			message.textContent = '';
 			const adguard = !info?.profile || info.profile === 'adguardhome';
 			const fast = ['adblock-fast', 'dnsproxy', 'https-dns-proxy'].includes(info?.profile);
-			const title = adguard ? _('AdGuard Home') : fast ? (info.profile === 'adblock-fast' ?
+			const title = adguard || info.installed === false ? _('AdGuard Home') : fast ? (info.profile === 'adblock-fast' ?
 				_('Ad blocking (adblock-fast)') : info.profile + ' + adblock-fast') : _('DNS protection');
 			const enabled = adguard ? state?.protection : info.enabled;
 			const quick = [label(title)];
@@ -221,37 +226,49 @@ return view.extend({
 					refresh('protection', enabled ? 'off' : 'on', fast && enabled ?
 						_('Pause blocking until resumed, lists refresh, or the router restarts?') : action + ' ' + title + '?',
 						adguard ? null : () => toggle(!enabled))));
-			} else if (!adguard) quick.push(note(_('Ad blocking unavailable.')));
+			} else if (fast) quick.push(note(_('Ad blocking unavailable.')));
 			quick.push(button(_('Refresh'), () => refresh()));
 			const rows = [line(...quick)];
-			if (info?.profile === 'none' && info.installed === false)
-				rows.push(button(_('Install AdGuard Home'), () => setup('install')));
-			if (adguard && info?.running === false) {
-				rows.push(note(_('AdGuard Home is installed but not running. Finish setup or start it in Services.')));
+			if (info?.profile === 'none' && info.installed === false) {
+				rows.push(note(_('Install AdGuard Home to block ads and trackers. You’ll choose how to use it after installation.')),
+					button(_('Install AdGuard Home'), () => setup('install')));
+			} else if (adguard && info?.running === false) {
+				rows.push(note(_('AdGuard Home is installed but stopped. Start it under Advanced (LuCI) → System → Startup, then refresh.')));
+			} else if (adguard && state?.error === 'setup') {
+				rows.push(note(_('Finish setting up AdGuard Home first. Create your administrator account there, then come back here and refresh.')));
+				const host = window.location.hostname;
+				if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) && /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+					rows.push(E('a', { class: 'btn', href: 'http://' + host + ':3000/install.html', target: '_blank', rel: 'noopener noreferrer' }, [_('Open AdGuard Home setup')]),
+						note(_('Setup uses unencrypted HTTP. Only continue on a trusted home network.')));
+				} else rows.push(note(_('On your home network, open the router’s address on port 3000 to finish setup.')));
 			} else if (adguard) {
 				if (!info?.saved && state?.error === 'auth') {
-					if (typeof info?.configured === 'boolean') rows.push(note(info.configured ?
-						_('Protection is configured on.') : _('Protection is configured off.')));
-					rows.push(line(button(_('Connect using router access'), () => setup('create')),
-						note(_('No AdGuard password needed.'))));
+					rows.push(note(_('AdGuard Home is ready to connect. EasyWRT can create its own login and remember it on this router. You won’t need to enter your password.')),
+						button(_('Connect using router access'), () => setup('create')));
 				}
-				const login = E('details', { class: 'ew-protection-login' }, [
-					E('summary', {}, [_('AdGuard Home sign-in')]),
-					note(_('Use HTTPS or a trusted tunnel. Refresh for temporary access, or pair to save access on this router.')),
-					line(user, password, button(_('Pair'), () => refresh('pair', '', _('Save AdGuard Home access on this router?'), pair)),
-						button(_('Clear credentials'), () => {
-							user.value = password.value = '';
-							return refresh();
-						}))
-				]);
-				if (!info?.saved) rows.push(login);
+				if (!info?.saved && (state?.error === 'auth' || temporary)) {
+					rows.push(E('details', { class: 'ew-protection-login' }, [
+						E('summary', {}, [_('Use an existing AdGuard Home account')]),
+						...(window.isSecureContext ? [
+							line(user, password),
+							line(button(_('Sign in once'), () => { temporary = [user.value, password.value]; return refresh(); }), button(_('Save login on router'), () => refresh('pair', '', _('Save this AdGuard Home login on the router?'), pair)),
+								button(_('Clear login'), () => { temporary = null; user.value = password.value = ''; return refresh(); }))
+						] : [note(_('Open EasyWRT over HTTPS to enter a password.'))])
+					]));
+				}
 				if (info?.managed) rows.push(button(_('Disconnect EasyWRT'), () => setup('remove')));
-				else if (info?.saved) rows.push(button(_('Forget pairing'), () =>
-					refresh('unpair', '', _('Remove saved AdGuard Home access from this router?'), unpair)));
+				else if (info?.saved) rows.push(button(_('Forget saved login'), () =>
+					refresh('unpair', '', _('Forget this login on the router? Your AdGuard Home account won’t be deleted.'), unpair)));
 			}
 			dom.content(header, rows);
-			if (!adguard || info?.running === false || (!info?.saved && state?.error === 'auth')) return;
-			if (typeof state?.protection !== 'boolean') return report(state?.error);
+			if (fast || (adguard && info?.running !== false && typeof enabled === 'boolean')) dom.content(grid, [overview(state, usage, clients)]);
+			if (!adguard || info?.running === false || state?.error === 'setup') return;
+			if (state?.error === 'auth') {
+				if (info?.saved) message.textContent = _('The saved login no longer works. Check the account in AdGuard Home before reconnecting.');
+				else if (temporary) { temporary = null; report('auth'); }
+				return;
+			}
+			if (typeof enabled !== 'boolean') return report(state?.error);
 			const controls = [
 				['protection', _('DNS protection'), _('Turns all protection on or off.')],
 				['filtering', _('Ad blocking'), _('Use filter lists and custom rules.')],
