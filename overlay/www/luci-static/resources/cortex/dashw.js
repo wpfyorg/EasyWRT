@@ -5,6 +5,8 @@
 'require cortex.ui as cui';
 'require cortex.chanai as chanai';
 'require cortex.radio as radio';
+'require cortex.recognition as recognition';
+'require cortex.activity as dnsActivity';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
@@ -146,9 +148,11 @@ return baseclass.extend({
 				const g = {};
 
 				s.clients.filter((c) => c.online).forEach((c) => {
-					const prod = v.devIcons && c.dev?.name;
-					const key = prod ? `d:${prod}` : c.vendor ? `v:${c.vendor}:${c.kind}` : `k:${c.kind}`;
-					const e = g[key] ||= { n: 0, c, label: prod || (c.vendor ? `${c.vendor} ${data.KIND[c.kind] || ''}`.trim() : data.kindName(c.kind)) };
+					const ident = recognition.identity(c, v.activity);
+					const prod = ident.model || (c.ident?.dev_match === 'model' && c.dev?.name) || ident.family || ident.maker;
+					const vendor = c.vendor && c.vendor !== _('Private') ? c.vendor : '';
+					const key = prod ? `d:${prod}` : vendor ? `v:${vendor}:${c.kind}` : `k:${c.kind}`;
+					const e = g[key] ||= { n: 0, c, label: prod || (vendor ? `${vendor} ${data.KIND[c.kind] || ''}`.trim() : data.kindName(c.kind)) };
 
 					e.n++;
 				});
@@ -156,7 +160,7 @@ return baseclass.extend({
 				const list = Object.values(g).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label)).slice(0, 24);
 
 				return box(N.devices, list.length ? E('div', { 'class': 'u-tiles u-dmcd' }, list.map((e) => E('a', { 'class': 'u-tile-i', 'href': L.url('admin/clients'),
-					'data-tip': `${e.label} · ${e.n}` }, [ E('b', {}, [ String(e.n) ]), E('span', { 'class': 'u-tile-g' }, [ cui.client(e.c, 24) ]),
+					'data-tip': `${e.label} · ${e.n}` }, [ E('b', {}, [ String(e.n) ]), E('span', { 'class': 'u-tile-g' }, [ recognition.device(e.c, v.activity) || cui.client(e.c, 24) ]),
 					E('span', { 'class': 'u-tile-l' }, [ e.label ]) ]))) : E('div', { 'class': 'u-wempty sm' }, [ _('No Active Clients') ]), null, 'u-dtopw');
 			},
 			/* Application: traffic per application this period (nlbwmon) */
@@ -164,7 +168,7 @@ return baseclass.extend({
 				const apps = v.apps || [], top = apps.slice(0, 6);
 				const total = apps.reduce((n, a) => n + a.bytes, 0), rest = total - top.reduce((n, a) => n + a.bytes, 0);
 				const parts = top.map((a, i) => [ a.bytes, APP_COLOURS[i] ]).concat(rest > 0 ? [ [ rest, 'var(--u-t4)' ] ] : []);
-				const more = E('a', { 'href': L.url('admin/insights'), 'aria-label': _('All applications') }, [ cui.icon('chevron-right') ]);
+				const more = E('a', { 'href': L.url('admin/insights'), 'aria-label': _('All protocols') }, [ cui.icon('chevron-right') ]);
 
 				return box(null, apps.length ? E('div', { 'class': 'u-dring' }, [ donut(parts, data.fmtBytes(total), _('Total Traffic')),
 					E('table', { 'class': 'u-dring-t' }, [
@@ -173,7 +177,7 @@ return baseclass.extend({
 							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
 							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
 							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
-					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
+					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No protocol traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
 			},
 			/* WiFi technology: clients per generation and band, their traffic, signal and number */
 			tech: () => {
@@ -250,7 +254,7 @@ return baseclass.extend({
 
 			while (i < keys.length && grp.includes(keys[i]))
 				run.push(keys[i++]);
-			out.push(grp == TOP ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
+			out.push(grp != WIFI ? this.topCard(v, run, radios, N) : this.wifiCard(v, run, wclients, N));
 		}
 
 		dom.content(v.widgets, out);
@@ -259,25 +263,38 @@ return baseclass.extend({
 	/* Top APs | Top Clients | Top Apps in one card */
 	topCard(v, keys, radios, N) {
 		const s = v.snap;
-		const tile = (href, tip, glyph, label) => E(href ? 'a' : 'span', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip },
-			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
+		const tile = (href, tip, glyph, label, stat) => E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip, 'aria-label': tip },
+			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), stat ? E('span', { 'class': 'u-tile-stat' }, [ stat ]) : '', E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
+		const count = n => n === 1 ? _('1 client') : _('%d clients').format(n);
 		const empty = (t) => E('div', { 'class': 'u-wempty' }, [ t ]);
+		const link = L.url('admin/settings/activity') + '#apps';
+		const activity = () => {
+			const rows = recognition.ranking(v.activity, 'apps').slice(0, 7);
+			if (!rows.length) return empty(E('a', { href: link }, [ dnsActivity.message(v.activity, 'apps') ]));
+			return rows.map(a => tile(link, `${a.name} · ${a.queries.toLocaleString()} ${_('DNS queries')}`,
+				recognition.app(a.app || a.name, 24), a.name, a.queries === 1 ? _('1 query') : _('%s queries').format(a.queries.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 }))));
+		};
 		const col = {
-			aps: () => radios.length ? radios.map((r) => tile(L.url('admin/settings/wifi'), `${r.band} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`,
-				cui.icon('wifi'), r.band)) : empty(s.radios.length ? _('All radios are off') : _('No Access Points')),
+			aps: () => {
+				const tiles = radios.map(r => {
+					const stat = count(r.ifaces.reduce((n, w) => n + w.clients.length, 0));
+					return tile(L.url('admin/settings/wifi'), `${r.band} · ${stat}`, cui.icon('wifi'), r.band, stat);
+				});
+				for (const ap of (v.aps || []).filter(a => a.online).sort((a,b) => b.clients.length - a.clients.length).slice(0, 6))
+					tiles.push(tile(L.url('admin/topology'), `${ap.name} · ${ap.clients.length} ${_('clients')}`, cui.icon('d-ap'), ap.name, count(ap.clients.length)));
+				return tiles.length ? tiles : empty(_('No Access Points'));
+			},
 			clients: () => {
 				const list = s.clients.filter((c) => c.online).map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ]).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					cui.client(c, 24), c.display)) : empty(_('No Active Clients'));
+					recognition.device(c, v.activity) || cui.client(c, 24), c.display, n ? data.fmtBytes(n) : null)) : empty(_('No Active Clients'));
 			},
-			apps: () => v.apps?.length ? v.apps.slice(0, 7).map((a) => tile(L.url('admin/insights'), `${a.name} · ${data.fmtBytes(a.bytes)}`,
-				E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), a.name)) :
-				empty(v.apps ? _('No application traffic yet') : _('The bandwidth monitor is not running'))
+			apps: activity
 		};
 
 		return E('section', { 'class': 'u-box u-dtop' }, keys.map((k) => E('div', { 'class': `u-dtop-c ${k}` }, [
-			E('div', { 'class': 'u-dtop-h' }, [ N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ])));
+			E('div', { 'class': 'u-dtop-h' }, [ k === 'apps' ? E('a', { href: link, 'data-tip': _('View all apps, websites and domains by DNS queries') }, [ N[k], ' ›' ]) : N[k] ]), E('div', { 'class': 'u-tiles' }, col[k]()) ])));
 	},
 
 	/*
@@ -354,12 +371,14 @@ return baseclass.extend({
 	layout() {
 		const saved = cui.store('cortex.dash.widgets');
 
-		return Array.isArray(saved) ? saved.filter((k) => this.names()[k]) : DEFAULT;
+		if (!Array.isArray(saved)) return DEFAULT;
+		const keys = saved.map(k => k === 'sites' || k === 'domains' ? 'apps' : k);
+		return [...new Set(keys.filter(k => Object.prototype.hasOwnProperty.call(this.names(), k)))];
 	},
 
 	names() {
 		return { aps: _('Top APs'), clients: _('Top Clients'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
-			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), devices: _('Most Common Devices'), traffic: _('Application') };
+			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), devices: _('Most Common Devices'), traffic: _('Protocols') };
 	},
 
 	/* D06: Dashboard Widgets drawer: choose, one Reorder mode (drag the

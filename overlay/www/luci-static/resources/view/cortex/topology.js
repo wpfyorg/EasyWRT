@@ -1,7 +1,9 @@
 'use strict';
 'require view';
+'require rpc';
 'require dom';
 'require cortex.data as data';
+'require cortex.accesspoints as accesspoints';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
 
@@ -17,14 +19,45 @@ const LEVEL_H = 150;
 const G = 36;
 
 function sprite(name) {
-	return `${L.env.resource.replace(/\/resources\/?$/, '/cortex')}/icons.svg?v=${L.env.resource_version}#${name}`;
+	return `${L.env.resource.replace(/\/resources\/?$/, '/easywrt')}/icons.svg?v=${L.env.resource_version}#${name}`;
 }
 
-/* the ISP of the uplink (name and AS number), for the top of the map */
+const liveSample = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
+
+async function snapshot(refresh) {
+	const [ s, remote ] = await Promise.all([
+		data.load(refresh, { bandwidth: false }),
+		Promise.resolve().then(() => accesspoints.snapshot()).catch(() => null)
+	]);
+	const aps = Array.isArray(remote?.aps) ? remote.aps : [];
+	const local = new Map(s.clients.map((c) => [ c.mac, c ]));
+	const managed = new Set(aps.map((ap) => ap.mac).filter(Boolean));
+	const owners = new Map();
+	const groups = new Map(aps.map((ap) => [ ap, { ...ap, clients: [] } ]));
+
+	/* A bridge entry tells us where traffic arrived, not which AP a
+	   station joined. Prefer local associations and omit conflicting reports. */
+	for (const ap of aps) {
+		if (!ap.online) continue;
+		for (const station of ap.clients || []) {
+			const mac = station.mac;
+			const c = local.get(mac);
+			if (managed.has(mac) || c?.gateway || c?.wireless) continue;
+			owners.set(mac, owners.has(mac) && owners.get(mac)?.ap !== ap ? null : { ap, station });
+		}
+	}
+	for (const owner of owners.values()) {
+		if (!owner) continue;
+		const { ap, station } = owner;
+		managed.add(station.mac);
+		groups.get(ap).clients.push(station);
+	}
+	return { ...s, aps: Array.from(groups.values()), managed, local };
+}
 
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }), data.isp(null) ])
+		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null) ])
 			.then((r) => { this.isp = r[2]; return r[1]; });
 	},
 
@@ -54,7 +87,8 @@ return view.extend({
 		const phonebar = cui.side([
 			cui.cap([ { id: 'topology', label: _('Topology'), icon: 'waypoints' }, { id: 'infra', label: _('Infrastructure'), icon: 'server-cog' } ],
 				this.mode, (v) => { this.mode = v; cui.store('cortex.topo.view', v); this.drawSide(); this.draw(); this.fit(); }),
-			this.sideBox
+			this.sideBox,
+			E('a', { 'class': 'u-link', 'href': L.url('admin/settings/accesspoints') }, [ _('Access Points') ])
 		]);
 
 		/* the sprite has no minus; draw one so Zoom out matches the other icons */
@@ -82,8 +116,14 @@ return view.extend({
 		window.addEventListener('resize', () => this.size_());
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => data.load(true, { bandwidth: false }).then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
+		data.poll(() => snapshot(true).then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
 
+		data.poll(async () => {
+			if (!this.opts.traffic || !root.isConnected || document.hidden) return;
+			const sample = await L.resolveDefault(liveSample(), null);
+			this.liveSample = sample;
+			this.draw();
+		}, 2);
 		return root;
 	},
 
@@ -110,8 +150,8 @@ return view.extend({
 
 			return box;
 		};
-		const offline = s.clients.filter((c) => !c.online).length + s.ports.filter((p) => !p.up).length;
-		const noWifi = s.clients.some((c) => c.wireless) ? null : _('No WiFi clients.');
+		const offline = s.aps.filter((ap) => !ap.online).length + s.clients.filter((c) => !c.online && !s.managed.has(c.mac)).length + s.ports.filter((p) => !p.up).length;
+		const noWifi = s.clients.some((c) => c.wireless) || s.aps.some((ap) => ap.clients.length) ? null : _('No WiFi clients.');
 		const nav = E('div', { 'class': 'u-navmode', 'role': 'group', 'aria-label': _('Navigation Mode') }, [
 			[ 'pointer', 'mouse-pointer-2', _('Select') ], [ 'hand', 'hand', _('Pan') ]
 		].map(([ id, icon, label ]) => E('button', { 'type': 'button', 'class': o.mode == id ? 'active' : '', 'aria-pressed': String(o.mode == id),
@@ -137,7 +177,7 @@ return view.extend({
 				]) : '',
 				cui.links([
 					[ _('Create Group'), null, true, _('Device groups are not available on this router.') ],
-					[ _('Add Device'), null, true, _('This router does not adopt other devices.') ]
+					[ _('Adopt access point'), () => { location.href = L.url('admin/settings/accesspoints'); } ]
 				]),
 				navRow
 			]);
@@ -148,7 +188,7 @@ return view.extend({
 			cui.toggle(_('Show Internet Traffic'), o.traffic, (v) => this.setOpt('traffic', v)),
 			cui.group('topo.status', _('Device Status'), [
 				cui.check(_('Offline'), offline, o.offline, set('offline')),
-				lbl('pending', _('Pending Adoption'), _('This router does not adopt other devices.'))
+				cui.check(_('Pending Adoption'), s.aps.filter(ap => ap.pending).length, o.pending, set('pending'))
 			]),
 			cui.group('topo.labels', _('Labels'), [
 				lbl('ssid', _('SSID'), noWifi),
@@ -160,7 +200,7 @@ return view.extend({
 			]),
 			navRow,
 			cui.links([ [ _('Clear Filters'), () => {
-				Object.assign(this.opts, { offline: false, traffic: false });
+				Object.assign(this.opts, { offline: false, pending: false, traffic: false });
 				this.folded = {};
 				cui.store('cortex.topo.folded', {});
 				this.setOpt('clients', true);
@@ -203,7 +243,9 @@ return view.extend({
 			href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
 		});
 		/* Device Status › Offline keeps only what is offline */
-		const keep = (c) => !o.offline || !c.online;
+		const offline = !infra && o.offline;
+		const pending = !infra && o.pending;
+		const keep = (c) => !pending && !s.managed.has(c.mac) && (!offline || !c.online);
 
 		/* the WAN port is the uplink, drawn as the line above the router: it
 		   is a node under it only when it is repurposed as a LAN port (a
@@ -212,10 +254,10 @@ return view.extend({
 		const isUplink = (p) => (p.role == 'wan' || p.device == s.uplink?.port) && brPorts.indexOf(p.device) < 0;
 		const wanPort = s.ports.filter(isUplink)[0];
 
-		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || p.up) && (!o.offline || !p.up || p.clients.some((c) => !c.online))).map((p) => ({
+		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || p.up) && (!offline || !p.up || p.clients.some(keep))).map((p) => ({
 			id: `port:${p.device}`, glyph: 'i-ethernet-port', label: p.label, sub: o.speed ? sp(p) : '', small: true,
 			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up,
-			children: showClients ? p.clients.filter((c) => !c.gateway && keep(c)).map(client) : []
+			children: showClients ? p.clients.filter((c) => !c.gateway && !c.wireless && keep(c)).map(client) : []
 		}));
 
 		const radios = s.radios.filter((r) => o.idle || !r.disabled).map((r) => ({
@@ -225,12 +267,44 @@ return view.extend({
 		}));
 
 		/* Wired clients the bridge has not placed on a port. */
-		const loose = showClients && !o.offline ? s.clients.filter((c) => !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
+		const loose = showClients && !offline ? s.clients.filter((c) => keep(c) && !c.gateway && !c.wireless && !c.port && c.online).map(client) : [];
+
+		/* Only a unique local bridge observation identifies a router port.
+		   An AP's own uplink device is not a port on this router. */
+		const aps = [];
+		for (const ap of s.aps) {
+			if ((offline && ap.online) || (pending && !ap.pending)) continue;
+			const paths = ap.online && ap.mac ? s.ports.filter((p) => p.up && !isUplink(p) &&
+				p.clients.some((c) => c.mac == ap.mac && !c.wireless)) : [];
+			const port = paths.length == 1 && ports.find((p) => p.id == `port:${paths[0].device}`);
+			const local = s.local.get(ap.mac);
+			const mesh = ap.online && !port && s.wifaces?.find(w => w.mode === 'mesh' && w.up &&
+				(w.ifname === local?.port || (w.ifname && w.ifname === local?.wireless?.iface?.ifname)));
+			const radio = mesh && radios.find(r => r.id === `radio:${mesh.radio.name}`);
+			const path = port || radio;
+			const peer = ap.uplink?.confirmed ? ap.uplink.device : null;
+			(path ? path.children : aps).push({
+				id: `ap:${ap.id}`, glyph: 'd-ap', label: ap.name || ap.mac || ap.id,
+				sub: ap.pending ? _('Pending adoption') : ap.online ? (peer ? `${_('Uplink')}: ${peer}` : _('Access Point')) : _('Offline'), off: !ap.online,
+				logical: !path, link: port ? _('Bridge path') : radio ? `${_('Mesh')} · ${mesh.ifname}` : _('Controller (logical)'),
+				href: L.url('admin/settings/accesspoints'),
+				children: showClients ? ap.clients.map((station) => {
+					const c = s.local.get(station.mac);
+					const node = client({
+						kind: 'generic', ...c, mac: station.mac, online: true,
+						display: c?.display || station.name || station.mac, signal: station.signal,
+						wireless: { iface: { ssid: station.ssid, radio: { channel: station.channel } } }
+					});
+					if (!c) node.href = L.url('admin/settings/accesspoints');
+					return node;
+				}) : []
+			});
+		}
 
 		const self = {
 			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
 			href: L.url('admin/devices') + '#device=self',
-			children: ports.concat(radios, loose)
+			children: ports.concat(radios, loose, aps)
 		};
 
 		const u = s.uplink;
@@ -244,7 +318,8 @@ return view.extend({
 		/* a WAN uplink: the router hangs straight off the Internet, over the active uplink */
 		if (!up && u && u.kind != 'lan')
 			self.link = [ u.kind == 'wifi' ? _('WiFi') : u.kind == 'repeater' ? _('WiFi Repeater') : _('WAN'), u.proto == 'pppoe' ? 'PPPoE' : '',
-				u.vlan ? `VLAN ${u.vlan}` : '', u.kind == 'wifi' || u.kind == 'repeater' ? u.wifi?.ssid : '' ].filter(Boolean).join(' · ');
+				u.vlan ? `VLAN ${u.vlan}` : '', u.kind == 'wifi' || u.kind == 'repeater' ? u.wifi?.ssid : '',
+				o.traffic ? this.uplinkRate(u) : '' ].filter(Boolean).join(' · ');
 		/* the speed the WAN port linked at, beside the router */
 		if (o.speed && wanPort?.up && wanPort.speed && (!u || u.kind == 'wan' || up))
 			self.speed = sp(wanPort);
@@ -261,19 +336,19 @@ return view.extend({
 	/* Show Internet Traffic: the live rate on the switch port the upstream
 	   gateway is behind (what the port receives is the download). */
 	uplinkRate(gw) {
-		const p = this.snap.ports.filter((x) => x.device == gw.port)[0];
-		const st = p?.stats;
-		const now = Date.now();
-
-		if (!st)
-			return _('Traffic unavailable');
-
+		const dev = gw.device || gw.port;
+		const p = this.snap.ports.find(x => x.device === dev);
+		const sample = this.liveSample, pair = sample?.d?.[dev];
+		const st = this.snap.devices?.[dev]?.stats || p?.stats;
+		const [rx, tx] = pair || [st?.rx_bytes, st?.tx_bytes];
+		const now = pair ? sample.t : (this.snap.sampleTime ??= Date.now());
+		if (!dev || ![rx, tx, now].every(Number.isFinite)) return _('Traffic unavailable');
 		const prev = this.upPrev;
-
-		this.upPrev = { dev: p.device, t: now, rx: st.rx_bytes, tx: st.tx_bytes };
-
-		if (prev?.dev == p.device && now - prev.t > 1000)
-			this.upRate = [ (st.rx_bytes - prev.rx) * 8000 / (now - prev.t), (st.tx_bytes - prev.tx) * 8000 / (now - prev.t) ].map((v) => Math.max(0, v));
+		if (prev?.dev !== dev || now < prev.t || rx < prev.rx || tx < prev.tx || now - prev.t > 30000)
+			this.upRate = null;
+		else if (now > prev.t)
+			this.upRate = [rx - prev.rx, tx - prev.tx].map(v => v * 8000 / (now - prev.t));
+		this.upPrev = { dev, t: now, rx, tx };
 
 		return this.upRate ? `↓ ${data.fmtRate(this.upRate[0])} ↑ ${data.fmtRate(this.upRate[1])}` : _('Measuring…');
 	},
@@ -364,7 +439,9 @@ return view.extend({
 			links.appendChild(el('path', { 'd': `M${n.x},${y + G + (n.sub ? 36 : 22)}V${jy}` }));
 
 			n.shown.forEach((k) => {
-				links.appendChild(el('path', { 'd': `M${n.x},${jy}H${k.x}V${by}` }));
+				const path = el('path', { 'd': `M${n.x},${jy}H${k.x}V${by}` });
+				if (k.logical) path.setAttribute('stroke-dasharray', '2 5');
+				links.appendChild(path);
 
 				if (k.link) {
 					const lt = el('text', { 'x': k.x + 6, 'y': (jy + by) / 2 + 10, 'class': 'u-tnode-s u-tlink-l' });

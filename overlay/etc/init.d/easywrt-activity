@@ -1,0 +1,26 @@
+#!/bin/sh /etc/rc.common
+START=96
+USE_PROCD=1
+
+clear_disabled() {
+	[ -f /etc/easywrt-activity/enabled ] && return 1
+	rm -rf /tmp/easywrt-activity
+	return 0
+}
+
+start_service() {
+	clear_disabled && return 0
+	procd_open_instance
+	case "$(cat /etc/easywrt-activity/enabled)" in
+		adguard) procd_set_param command /usr/bin/ucode /usr/libexec/easywrt-adguard.uc ;;
+		dnsmasq) procd_set_param command /usr/bin/ucode /usr/libexec/easywrt-activity.uc ;;
+		*) return 1 ;;
+	esac
+	procd_set_param respawn 3600 5 5
+	procd_set_param term_timeout 8
+	procd_close_instance
+}
+
+stop_service() {
+	clear_disabled || :
+}

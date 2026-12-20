@@ -9,6 +9,14 @@
 
 /* console */
 .u-dash .u-console { padding: 12px; }
+.u-router-health { padding: 12px; font-size: 12px; }
+.u-rh-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.u-router-health .u-kv, .u-rh-stats { margin-top: 12px; }
+.u-rh-stats strong { display: block; font-size: 22px; line-height: 30px; }
+.u-rh-stats svg { width: 100%; height: 36px; display: block; color: var(--u-blue); }
+.u-router-health progress { display: block; width: 100%; height: 6px; margin-top: 5px; accent-color: var(--u-blue); border: none; border-radius: 4px; overflow: hidden; }
+.u-router-health progress::-webkit-progress-bar { background: var(--u-n02); }
+.u-router-health progress::-webkit-progress-value { background: var(--u-blue); }
 .u-dident { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .u-dident .u-glyph { width: 28px; height: 28px; stroke-width: 1; color: var(--u-t2); }
 /* the G-2425G's photo (body only) in place of the gateway glyph */
@@ -100,13 +108,33 @@
 
 /* Top APs | Top Clients | Top Apps */
 .u-dtop { display: flex; flex-wrap: wrap; gap: 12px 32px; min-width: 0; padding: 12px; grid-column: 1 / -1; }
-.u-dtop-c { min-width: 0; }
-.u-dtop-c.clients { flex: 1 1 auto; }
-.u-dtop-h { margin-bottom: 8px; color: var(--u-t1); font-size: 11px; line-height: 16px; }
-.u-dtop .u-tiles { gap: 8px 16px; }
-.u-dtop .u-tile-i { width: 40px; }
-.u-dtop .u-tile-g { width: 40px; height: 40px; border: 2px solid var(--u-blue); border-radius: 10px; background: var(--u-n02); }
-.u-dtop .u-tile-l { max-width: 48px; font-size: 10px; }
+.u-dtop-c { min-width: 0; max-width: 100%; }
+.u-dtop-c.apps { margin-inline-start: auto; }
+.u-dtop-c.apps .u-dtop-h a { color: inherit; }
+.u-dtop-c.apps .u-dtop-h a:hover { color: var(--u-blue); }
+.u-dtop .u-tile-g > .ew-mark, .u-dmcd .u-tile-g > .ew-mark { max-width: 30px; max-height: 30px; object-fit: contain; }
+.u-dtop-c.apps .u-tile-g { overflow: hidden; }
+.u-dtop-c.apps .u-tile-g > span.ew-mark { width: 100%; height: 100%; max-width: none; max-height: none; box-sizing: border-box; border-radius: inherit; }
+.u-dtop-c.apps .u-tile-g > svg.ew-mark { background: white; padding: 10px; max-width: none; max-height: none; box-sizing: content-box; }
+.u-dtop .u-tile-i:focus-visible, .u-dmcd .u-tile-i:focus-visible { outline: 2px solid var(--u-blue); outline-offset: 3px; }
+.u-dtop .u-tile-stat { color: var(--u-t1); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; text-align: center; }
+@media (max-width: 800px) {
+	.u-dtop-c.apps { margin-inline-start: 0; flex-basis: 100%; }
+}
+.ew-mark { display: inline-flex; border-radius: 5px; align-items: center; justify-content: center; object-fit: contain; }
+.u-dtop .u-wempty a { color: var(--u-blue); }
+.u-dtop-c.clients { flex: 1 1 300px; }
+.u-dtop-h { margin-bottom: 12px; color: var(--u-t1); font-size: 13px; font-weight: 500; line-height: 18px; }
+.u-dtop .u-tiles { gap: 16px 8px; }
+.u-dtop .u-tile-i { width: 68px; gap: 5px; }
+.u-dtop .u-tile-g { width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--u-n02); margin-bottom: 2px; }
+.u-dtop .u-tile-l, .u-dmcd .u-tile-l { max-width: 100%; font-size: 11px; line-height: 15px; }
+@media (max-width: 600px) {
+	.u-dtop .u-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); }
+	.u-dtop .u-tile-i { width: 100%; min-width: 0; }
+	.u-dtop-c { width: 100%; }
+	.u-dtop .u-wempty { grid-column: 1 / -1; }
+}
 .u-dapp { color: var(--u-t1); font-size: 15px; line-height: 1; }
 .u-dtop .u-wempty { padding: 10px 0; color: var(--u-t3); font-size: 11px; text-align: left; }
 
@@ -139,14 +167,19 @@
 
 /* Most Common Devices: count above each tile */
 .u-dtopw { grid-column: 1 / -1; }
-.u-dmcd { gap: 8px 6px; }
-.u-dmcd .u-tile-i { width: 52px; }
-.u-dmcd b { color: var(--u-t2); font-size: 10px; font-weight: 400; line-height: 12px; }
+.u-dmcd { gap: 14px 8px; }
+.u-dmcd .u-tile-i { width: 76px; }
+.u-dmcd b { color: var(--u-t1); font-size: 12px; font-weight: 400; line-height: 16px; }
 .u-dmcd .u-tile-g { width: 40px; height: 40px; border: 0; border-radius: 10px; background: var(--u-n02); }
-.u-dmcd .u-tile-l { max-width: 52px; font-size: 10px; }
+
 
 /* Application and WiFi technology: a ring and its table */
-.u-dring { display: flex; align-items: center; gap: 24px; min-width: 0; }
+.u-dring { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; min-width: 0; overflow-x: auto; }
+.u-dring > table { max-width: 100%; }
+@media (max-width: 480px) {
+	.u-dring .u-dring-t :is(th, td):not(:first-child) { padding-left: 6px; }
+	.u-dring .u-dring-t .u-bar { min-width: 36px; }
+}
 .u-donut { position: relative; flex: none; width: 152px; height: 152px; }
 .u-donut-r { display: block; width: 100%; height: 100%; }
 .u-donut-r circle { fill: none; stroke-width: 7; }

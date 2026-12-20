@@ -1,0 +1,35 @@
+#!/bin/sh
+# Manage EasyWRT's collector only. Never reconfigure DNS, logging or the firewall.
+set -eu
+umask 077
+conf=/etc/easywrt-activity
+cache=/tmp/easywrt-activity
+service=/etc/init.d/easywrt-activity
+mode=${1:-}
+case "$mode" in
+    adguard) [ -f /tmp/lib/adguardhome/data/querylog.json ] || exit 1 ;;
+    dnsmasq|off|clear) ;;
+    *) exit 1 ;;
+esac
+[ ! -L "$conf" ] && [ ! -L "$cache" ] || exit 1
+mkdir -p "$conf"
+previous=$(cat "$conf/enabled" 2>/dev/null || :)
+[ "$mode" != "$previous" ] || exit 0
+if [ "$mode" = clear ]; then
+    case "$previous" in adguard|dnsmasq) mode=$previous ;; *) exit 1 ;; esac
+fi
+rm -f "$conf/enabled"
+"$service" stop >/dev/null 2>&1 || :
+if [ -f "$conf/storage.json" ] && ! /usr/libexec/easywrt-storage.uc clear; then
+    if [ -n "$previous" ]; then
+        printf '%s\n' "$previous" > "$conf/enabled"
+        "$service" start
+    fi
+    exit 1
+fi
+rm -rf "$cache"
+[ "$mode" != off ] || exit 0
+mkdir -m 700 "$cache"
+if [ "$mode" = adguard ] && [ "$1" = clear ]; then : > "$cache/skip"; fi
+printf '%s\n' "$mode" > "$conf/enabled"
+"$service" start >/dev/null 2>&1 || { rm -f "$conf/enabled"; exit 1; }

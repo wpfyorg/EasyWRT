@@ -1,6 +1,6 @@
 // EasyWRT dependency report. No caller-supplied filesystem paths or commands.
 'use strict';
-import { stat } from 'fs';
+import { stat, readfile } from 'fs';
 
 const packages = {
     'ucode-mod-uloop': '/usr/lib/ucode/uloop.so',
@@ -23,6 +23,17 @@ const features = {
     channels: ['ucode-mod-uloop', 'ucode-mod-nl80211']
 };
 return { 'easywrt': {
+    health: { call: function() {
+        const line = split(readfile('/proc/stat') ?? '', '\n')[0];
+        const cpu = split(trim(line), /\s+/);
+        let total = 0;
+        // Guest ticks are already accounted for in user and nice.
+        for (let i = 1; i <= 8; i++) total += +(cpu[i] ?? 0);
+        const count = readfile('/proc/sys/net/netfilter/nf_conntrack_count');
+        const max = readfile('/proc/sys/net/netfilter/nf_conntrack_max');
+        return { total, idle: +cpu[4] + +(cpu[5] ?? 0),
+            connections: count == null ? null : +trim(count), limit: max == null ? null : +trim(max) };
+    } },
     dependencies: { call: function() {
         const missing = {};
         for (let feature, names in features)

@@ -1,0 +1,16 @@
+EasyWRT device brand marks
+
+The pre-existing marks in cortex/marks.js are from lookout by Rohit Meshram,
+https://github.com/TheRohit/lookout at 263a6019d347a45df17fbcd8a24f34e06e2f554d.
+See lookout-license.txt (MIT with Attribution).
+
+Additional monochrome paths: Simple Icons contributors, version 15.0.0,
+https://github.com/simple-icons/simple-icons/tree/15.0.0 (CC0 1.0 Universal,
+https://creativecommons.org/publicdomain/zero/1.0/). Paths are reproduced
+without geometry changes. Per-icon sources and available guideline links
+are in catalog/brand-icons.json in the EasyWRT source distribution.
+
+The collection dedication does not grant rights in underlying trademarks
+or imply a separate CC0 dedication by each brand owner. See
+https://github.com/simple-icons/simple-icons/blob/15.0.0/DISCLAIMER.md.
+Marks identify devices and platforms; no affiliation or endorsement implied.

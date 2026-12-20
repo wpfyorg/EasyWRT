@@ -1,0 +1,11 @@
+EasyWRT activity catalog
+
+The independent EasyWRT service mappings are maintained in catalog/services.tsv.
+The public suffix rules in activity.json are the multi-label rules from the
+Mozilla Public Suffix List, converted to ASCII/IDNA, sorted and deduplicated.
+Original: https://publicsuffix.org/list/public_suffix_list.dat
+Snapshot: 2026-12-18_13-31-53_UTC, commit 12c041cdee5e0c1f58bbb79e9b5bb8866d556023
+Source: https://github.com/wpfyorg/EasyWRT/tree/main/catalog
+The Public Suffix List is subject to the Mozilla Public License, v. 2.0.
+If a copy of the MPL was not distributed with this file, you can obtain one
+at https://mozilla.org/MPL/2.0/. No site rankings or user logs are bundled.

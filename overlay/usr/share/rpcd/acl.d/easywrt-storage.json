@@ -1,0 +1,7 @@
+{
+	"easywrt-storage": {
+		"description": "Manage local EasyWRT activity storage",
+		"read": { "ubus": { "easywrt.storage": [ "status" ] } },
+		"write": { "ubus": { "easywrt.storage": [ "save", "attach", "disconnect", "download" ] } }
+	}
+}

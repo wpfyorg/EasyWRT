@@ -1,5 +1,8 @@
 'use strict';
 'require view';
+'require ui';
+'require cortex.accesspoints as accesspoints';
+'require cortex.releases as releases';
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
@@ -11,9 +14,7 @@
 'require cortex.vlanui as vui';
 
 /*
- * Cortex device list. OpenWrt manages exactly one device, this router, so
- * the list has one row; its panel shows the port map, radios and system
- * state. Licensed to the public under the Apache License 2.0.
+ * Gateway and read-only access point inventory. Licensed to the public under the Apache License 2.0.
  */
 
 function speedCls(p) {
@@ -53,9 +54,21 @@ function portMap(snap) {
 /* Uptime filter steps in seconds: Min, 1D, 3D, 1W, 1M, All. */
 const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
 
+async function snapshot(refresh) {
+	const [snap, inventory] = await Promise.all([
+		data.load(refresh, { bandwidth: false }),
+		accesspoints.snapshot().catch(() => ({ aps: [] }))
+	]);
+	return { ...snap, aps: inventory.aps };
+}
+
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load(false, { bandwidth: false }) ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), snapshot(false), ui.menu.load().catch(() => null) ])
+			.then(([, snap, tree]) => {
+				this.systemPages = tree?.children?.admin?.children?.system?.children || {};
+				return snap;
+			});
 	},
 
 	render(snap) {
@@ -65,12 +78,12 @@ return view.extend({
 
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
-			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: () => cui.glyph('gateway') },
+			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: (d) => d.ap ? data.icon('wifi') : cui.glyph('gateway') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
 			{ key: 'app', title: _('Application') },
-			{ key: 'status', title: _('Status'), phone: true, render: (d) => d.online ? E('span', { 'class': 'u-ok' }, [ _('Online') ]) : _('Offline') },
+			{ key: 'status', title: _('Status'), phone: true, render: (d) => d.ap?.pending ? _('Pending Adoption') : d.online ? E('span', { 'class': 'u-ok' }, [ _('Online') ]) : _('Offline') },
 			{ key: 'ip', title: _('IP Address') },
 			{ key: 'uplink', title: _('Uplink'), render: (d) => d.uplink ? E('span', { 'class': 'u-ok' }, [ d.uplink ]) : null },
 			{ key: 'parent', title: _('Parent Device') },
@@ -80,8 +93,8 @@ return view.extend({
 			{ key: 'clients', title: _('Connected') },
 			{ key: 'model', title: _('Model'), hidden: true },
 			{ key: 'version', title: _('Firmware'), hidden: true },
-			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => data.fmtDuration(d.uptime) }
-		], { id: 'devices', rowKey: 'id', noun: _('Devices'), onclick: (d) => this.open() });
+			{ key: 'uptime', title: _('Uptime'), hidden: true, render: (d) => d.ap ? null : data.fmtDuration(d.uptime) }
+		], { id: 'devices', rowKey: 'id', noun: _('Devices'), onclick: (d) => this.open(d.id) });
 
 		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', location.pathname); } });
 		this.groupsBox = E('div');
@@ -101,21 +114,17 @@ return view.extend({
 		ranges();
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		/* DV02: the 10.6 management column. Sort by Topology orders the
-		   list from the gateway down; Bulk Update Management belongs to
-		   UniFi's device management service and is shown unavailable. */
+		this.lastPaths = null;
+		this.updateLinks = E('div');
 		const phonebar = cui.side([
 			search,
-			E('div', { 'class': 'u-snote' }, [ data.icon('info'),
-				E('span', {}, [ _('Manage firmware under System › Backup / Flash Firmware.'), ' ',
-					E('a', { 'href': L.url('admin/system/flash') }, [ _('Open') ]) ]) ]),
 			cui.toggle(_('Sort by Topology'), false, (on) => { this.topo = on; this.draw(); }),
-			cui.toggle(_('Bulk Update Management'), false, null, _('UniFi update management is not available on OpenWrt.')),
+			this.updateLinks,
 			this.groupsBox,
 			this.rangeBox,
 			cui.links([
 				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; ranges(); this.draw(); }, false ],
-				[ _('Device Updates & Settings'), () => location.href = L.url('admin/system/flash') ],
+				[ _('Manage access points'), () => location.href = L.url('admin/settings/accesspoints') ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -124,10 +133,11 @@ return view.extend({
 
 		this.draw();
 
-		if (/device=/.test(location.hash))
-			window.setTimeout(() => this.open(), 0);
+		const id = new URLSearchParams(location.hash.slice(1)).get('device');
+		if (id)
+			window.setTimeout(() => this.open(id), 0);
 
-		data.poll(() => data.load(true, { bandwidth: false }).catch((e) => {
+		data.poll(() => snapshot(true).catch((e) => {
 			/* DV06: unreachable -> the row greys out until the next answer */
 			this.stale = true;
 			this.draw();
@@ -150,7 +160,7 @@ return view.extend({
 			/* live tabs follow the poll; the Settings form is never rebuilt
 			   under the user (it would lose what they typed, and reload) */
 			if (this.panel.isOpen && this.panel.active != 'settings')
-				this.open(true);
+				this.open(this.table.selected, true);
 		}), 5);
 
 		return root;
@@ -187,21 +197,73 @@ return view.extend({
 		};
 	},
 
-	/* DV02: real filters over the device list (one row on this hardware). */
+	inventory() {
+		return [ this.row(), ...this.snap.aps.map((ap) => ({
+			id: 'ap:' + ap.id, ap, type: _('Access Point'), name: ap.name || ap.address || ap.mac || ap.id,
+			ip: ap.address, online: !this.stale && !ap.pending && ap.online,
+			app: ap.source === 'native' ? 'EasyWRT' : ap.source,
+			clients: ap.online && !ap.pending ? String(ap.clients.length) : null,
+			uplink: ap.uplink?.confirmed ? ap.uplink.kind : null,
+			parent: ap.uplink?.confirmed ? ap.uplink.peer : null
+		})) ];
+	},
+	updatePaths(d) {
+		if (!d || d.id !== 'self' || d.ap || !d.online)
+			return [];
+		return [ 'package-manager', 'flash' ].filter(key => {
+			const page = this.systemPages?.[key];
+			return page && !page.readonly && page.satisfied !== false;
+		});
+	},
+
+	reviewUpdate(key) {
+		const router = this.row();
+		if (!this.updatePaths(router).includes(key))
+			return;
+
+		const firmware = key === 'flash';
+		ui.showModal(firmware ? _('Review OpenWrt firmware update') : _('Review EasyWRT update'), [
+			E('p', {}, [ [ router.name, router.model, router.ip, router.app ].filter(Boolean).join(' · ') ]),
+			E('p', {}, [ firmware
+				? _('Back up your configuration and remove EasyWRT before flashing. Verify the image matches your model and check its checksum. The router will restart and disconnect users.')
+				: _('Back up your settings before installing a new package.') ]),
+			firmware ? '' : releases.check(),
+			firmware ? '' : E('p', {}, [E('a', { href: 'https://github.com/wpfyorg/EasyWRT/releases', target: '_blank', rel: 'noopener noreferrer' }, [ _('EasyWRT releases') ])]),
+			E('div', { class: 'right' }, [
+				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]), ' ',
+				E('button', { type: 'button', class: 'btn cbi-button-action', click: () => {
+					ui.hideModal();
+					if (this.updatePaths(this.row()).includes(key))
+						location.href = L.url('admin/system/' + key) + (firmware ? '' : '?query=luci-theme-easywrt');
+				} }, [ firmware ? _('Open Backup / Flash Firmware') : _('Open Software') ])
+			])
+		]);
+	},
+
 	draw() {
-		const d = this.row();
 		const q = this.query;
-		const status = (x) => x.online ? _('Online') : _('Offline');
+		const status = (x) => x.ap?.pending ? _('Pending Adoption') : x.online ? _('Online') : _('Offline');
+		const eligible = (x) => this.updatePaths(x).length ? _('Eligible for updates') : null;
 		const groups = [
+			[ 'updates', _('Updates'), eligible, [ _('Eligible for updates') ] ],
 			[ 'status', _('Status'), status, [ _('Pending Adoption'), _('Online'), _('Offline') ] ],
 			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), _('Access Point') ] ],
 			[ 'model', _('Models'), (x) => x.model, null ]
 		];
-		const searched = (!q || [ d.name, d.model, d.ip, d.app ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0)) ? [ d ] : [];
+		const searched = this.inventory().filter((d) => !q || [ d.name, d.model, d.ip, d.app, d.ap?.mac, d.type ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
 		const [ lo, hi ] = this.uptime;
 		const depth = (x) => [ _('Gateway'), _('Switch'), _('Access Point') ].indexOf(x.type);
 		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0) &&
-			(x.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (x.uptime ?? 0) <= UPTIME[hi]));
+			(!x.ap || (!lo && hi == UPTIME.length - 1)) && (x.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (x.uptime ?? 0) <= UPTIME[hi]));
+
+		const paths = this.updatePaths(rows.find(x => x.id === 'self'));
+		if (this.lastPaths !== paths.join()) {
+			this.lastPaths = paths.join();
+			dom.content(this.updateLinks, [ paths.length ? cui.links([
+				paths.includes('package-manager') && [ _('Update EasyWRT'), () => this.reviewUpdate('package-manager') ],
+				paths.includes('flash') && [ _('Update OpenWrt'), () => this.reviewUpdate('flash') ]
+			]) : E('div', { class: 'u-snote' }, [ _('No matching router can be updated.') ]) ]);
+		}
 
 		dom.content(this.groupsBox, [
 			...groups.map(([ id, title, fn, fixed ]) => {
@@ -229,13 +291,36 @@ return view.extend({
 		this.table.update(rows, q || Object.keys(this.filters).length || lo > 0 || hi < UPTIME.length - 1);
 	},
 
-	open(refresh) {
-		const d = this.row();
+	apOverview(d) {
+		const ap = d.ap;
+		const count = d.online ? ap.ports?.length : 0;
+		return E('div', {}, [
+			cui.section(_('Access Point · Read only'), cui.kv([
+				[ _('Status'), ap.pending ? _('Pending Adoption') : d.online ? _('Online') : _('Offline') ],
+				[ _('IP Address'), d.ip ], [ _('MAC Address'), ap.mac ], [ _('Connected'), d.clients ],
+				[ _('Uplink'), d.uplink ], [ _('Parent Device'), d.parent ]
+			])),
+			E('p', {}, [ _('For firmware updates, sign in to the access point’s own management interface.') ]),
+			count ? E('a', { 'href': L.url('admin/ports') + '#ap=' + encodeURIComponent(ap.id) },
+				[ _('View ports (%d)').format(count) ]) : E('a', { 'href': L.url('admin/settings/accesspoints') },
+				[ _('Manage access points') ])
+		]);
+	},
 
-		this.table.select('self');
+	open(id, refresh) {
+		const d = this.inventory().find((x) => x.id === id);
+		if (!d)
+			return this.panel.close();
+
+		this.table.select(id);
 
 		if (!refresh)
-			history.replaceState(null, '', '#device=self');
+			history.replaceState(null, '', '#device=' + encodeURIComponent(id));
+
+		if (d.ap)
+			return this.panel.open(d.name, [
+				{ id: 'overview', label: _('Overview'), render: () => this.apOverview(d) }
+			], 'overview');
 
 		this.panel.open(d.name, [
 			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(d) },
@@ -428,6 +513,7 @@ return view.extend({
 		});
 
 		const manage = (label, href, tip) => E('div', { 'class': 'u-pman' }, [
+			typeof href === 'function' ? E('button', { type: 'button', class: 'u-link', click: href }, [ label ]) :
 			href ? E('a', { 'href': href }, [ label ]) : E('span', { 'class': 'u-fdis' }, [ label ]),
 			E('span', { 'class': 'u-help-trigger', 'data-tip': tip, 'aria-label': tip, 'role': 'img' }, [ data.icon('info') ])
 		]);
@@ -439,7 +525,7 @@ return view.extend({
 					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
 				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
 				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
-				manage(_('Manual Firmware Update'), L.url('admin/system/flash'), _('Install firmware from System › Backup / Flash Firmware.')),
+				this.updatePaths(this.row()).includes('flash') ? manage(_('Manual Firmware Update'), () => this.reviewUpdate('flash'), _('Review firmware and backup options.')) : '',
 				manage(_('Locate'), null, _('Not available on this router.')),
 				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Controls, with a confirmation.'))
 			], { id: 'device.manage' })

@@ -60,7 +60,7 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
 const NATIVE_SECTION = { overview: 0, policy: 2, management: 3 };
-const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', networks: 'network', internet: 'globe',
+const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'settings', networks: 'network', internet: 'globe',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	management: 'server-cog' };
 

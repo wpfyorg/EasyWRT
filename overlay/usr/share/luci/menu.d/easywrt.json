@@ -147,6 +147,36 @@
 			}
 		}
 	},
+	"admin/settings/protection": {
+		"title": "Ad Blocking",
+		"order": 6,
+		"action": { "type": "view", "path": "cortex/set/protection" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-protection" ] }
+	},
+	"admin/settings/profiles": {
+		"title": "DNS & Steering",
+		"order": 7,
+		"action": { "type": "view", "path": "cortex/set/profiles" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-profiles" ] }
+	},
+	"admin/settings/storage": {
+		"title": "Log Storage",
+		"order": 8,
+		"action": { "type": "view", "path": "cortex/set/storage" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-storage" ] }
+	},
+	"admin/settings/activity": {
+		"title": "DNS Activity",
+		"order": 4,
+		"action": { "type": "view", "path": "cortex/set/activity" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-activity" ] }
+	},
+	"admin/settings/accesspoints": {
+		"title": "Access Points",
+		"order": 3,
+		"action": { "type": "view", "path": "cortex/set/accesspoints" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-aps" ] }
+	},
 	"admin/settings/networks": {
 		"title": "Networks",
 		"order": 3,

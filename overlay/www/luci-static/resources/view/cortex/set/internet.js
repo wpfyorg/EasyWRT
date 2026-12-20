@@ -231,7 +231,7 @@ return view.extend({
 		];
 		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
 		const portRows = (this.snap?.ports || []);
-		const advanced = this.advanced ??= !!location.hash;
+		const advanced = this.advanced ??= !!(this.sched || this.lat || location.hash);
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',

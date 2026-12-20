@@ -8,11 +8,12 @@ import tarfile
 from PySquashfsImage import SquashFsImage
 
 ROOT = Path(__file__).resolve().parents[1]
-PREFIX = 'openwrt-25.12.6-mediatek-filogic-jiorouter_ax6000-jidu6j01-'
-# downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/sha256sums
+PREFIX = 'openwrt-25.12.7-mediatek-filogic-jiorouter_ax6000-jidu6j01-'
+FIXTURES = ROOT / '.work/fresh'
+# downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/sha256sums
 HASHES = {
-    'initramfs-kernel': '16227e90fdde6669a8b71de5bec8020f980065bbee843101ace2004e1892de76',
-    'squashfs-sysupgrade': 'd00a6abc8795e1ffb877b67e945d91c70dbd1d739cb6a1669a844febef72d703',
+    'initramfs-kernel': '6b6afad265517d84e5382b6abf7c3a6df36e9a95c9c2b0c6a1363f8ec6bceefd',
+    'squashfs-sysupgrade': 'c2792d7071bfc94512d43771676e73b42f4522c6a03de70ed05c8db44e288ddb',
 }
 FILES = [
     'usr/share/ucode/luci/dispatcher.uc', 'usr/share/ucode/luci/runtime.uc',
@@ -26,11 +27,11 @@ FILES = [
 
 def main():
     for kind, digest in HASHES.items():
-        path = ROOT / (PREFIX + kind + '.bin')
+        path = FIXTURES / (PREFIX + kind + '.bin')
         if sha256(path.read_bytes()).hexdigest() != digest:
             raise SystemExit(f'Unexpected target: {path}')
         print('Verified', path.name)
-    target = ROOT / (PREFIX + 'squashfs-sysupgrade.bin')
+    target = FIXTURES / (PREFIX + 'squashfs-sysupgrade.bin')
     with tarfile.open(target, 'r:') as archive:
         offset = archive.getmember('sysupgrade-jiorouter_ax6000-jidu6j01/root').offset_data
     image = SquashFsImage.from_file(str(target), offset=offset)
@@ -42,7 +43,7 @@ def main():
     if route['action']['path'] != 'package-manager' or 'usr/bin/apk' not in files:
         raise SystemExit('Unexpected package manager')
     print('Jio dependencies, APK and Software route verified')
-    vm = ROOT / '.work/runtime/openwrt-25.12.6-armsr-armv8-rootfs.cpio.gz'
+    vm = ROOT / '.work/runtime/openwrt-25.12.7-armsr-armv8-rootfs.cpio.gz'
     if not vm.exists():
         print('VM comparison skipped: run runtime/smoke.sh first')
         return

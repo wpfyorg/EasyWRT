@@ -20,9 +20,9 @@ if [ -f /previous.apk ]; then
 fi
 sh /tmp/install-test
 if [ -f /easywrt.apk ]; then
-    apk info -e 'luci-theme-easywrt=1.1.0-r1'
+    apk info -e 'luci-theme-easywrt=1.1.0-r6'
 else
-    opkg status luci-theme-easywrt | grep -F 'Version: 1.1.0-r1'
+    opkg status luci-theme-easywrt | grep -F 'Version: 1.1.0-r6'
 fi
 sh /tmp/install-test | grep -F 'No changes made.'
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
@@ -53,7 +53,7 @@ login EasyVM-247x
 cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \([^;]*\);.*/\1/p' /tmp/login | head -1)
 [ -n "$cookie" ]
 export HTTP_COOKIE="$cookie"
-for path in / /admin/dashboard /admin/topology /admin/devices /admin/clients /admin/ports /admin/insights /admin/settings/overview /admin/settings/wifi /admin/settings/networks /admin/settings/internet /admin/settings/policy/zones /admin/settings/policy/objects /admin/settings/policy/table /admin/settings/policy/routing /admin/settings/management /admin/status/logs/events /admin/status/overview /admin/system/package-manager /admin/network/network /admin/network/firewall; do
+for path in / /admin/dashboard /admin/topology /admin/devices /admin/clients /admin/ports /admin/insights /admin/settings/overview /admin/settings/storage /admin/settings/activity /admin/settings/accesspoints /admin/settings/protection /admin/settings/profiles /admin/settings/wifi /admin/settings/networks /admin/settings/internet /admin/settings/policy/zones /admin/settings/policy/objects /admin/settings/policy/table /admin/settings/policy/routing /admin/settings/management /admin/status/logs/events /admin/status/overview /admin/system/package-manager /admin/network/network /admin/network/firewall; do
     echo "Testing $path"
     PATH_INFO="$path" REQUEST_URI="$SCRIPT_NAME$path" /www/cgi-bin/luci >/tmp/view
     grep -q 'menu-easywrt' /tmp/view || { head -c 600 /tmp/view; exit 1; }

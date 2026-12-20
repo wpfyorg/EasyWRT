@@ -48,7 +48,7 @@
 				],
 				"cortex.hw": [ "offload" ],
 				"cortex.health": [ "status" ],
-				"easywrt": [ "dependencies" ],
+				"easywrt": [ "dependencies", "health" ],
 				"cortex.wan": [ "certs" ],
 				"luci.ddns": [
 					"get_services_status",

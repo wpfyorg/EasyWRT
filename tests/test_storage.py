@@ -1,0 +1,164 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILDS = sorted(ROOT.glob('.work/ctest*/ucode'))
+
+
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+class StorageTest(unittest.TestCase):
+    def test_storage(self):
+        for binary in BUILDS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                conf = base / 'conf'
+                conf.mkdir()
+                (conf / 'enabled').write_text('dnsmasq')
+                state = base / 'state.json'
+                key = base / 'uuid'
+                mounts = base / 'mounts'
+                mounts.touch()
+                (base / 'cortex').mkdir()
+                helper = base / 'cortex/usb.uc'
+                usb = (ROOT / 'overlay/usr/share/ucode/cortex/usb.uc').read_text()
+                usb = (usb.replace('/proc/self/mountinfo', str(mounts))
+                       .replace('/sys/', str(base / 'sys') + '/')
+                       .replace('/tmp/easywrt-log-drive', str(base / 'private'))
+                       .replace('system([', 'simulate([')
+                       .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+                       .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
+                helper.write_text(usb + '\nfunction simulate(args) { return 1; }\n')
+                module = (ROOT / 'overlay/usr/share/ucode/cortex/storage.uc').read_text()
+                module = (module.replace('/etc/easywrt-activity', str(conf))
+                          .replace('/tmp/easywrt-activity/state.json', str(state))
+                          .replace('/proc/sys/kernel/random/uuid', str(key))
+                          .replace('/proc/self/mountinfo', str(mounts))
+                          .replace("fs.stat('/etc').uid", str(os.getuid())))
+                (base / 'store.uc').write_text(module)
+
+                def run(action, mode=''):
+                    key.write_text(str(uuid.uuid4()))
+                    expr = f'import {{ storage }} from "store"; print(storage("{action}", "{mode}"));'
+                    return json.loads(subprocess.check_output([binary, '-L', str(binary.parent / '*.so'),
+                                                               '-L', str(base / '*.uc'), '-e', expr], timeout=3))
+
+                self.assertTrue(run('status')['first'])
+                mounts.write_text('1 2 0:1 / /mnt/sda1 rw,relatime - tmpfs tmpfs rw\n')
+                for bad in ('/mnt/sda1', '../../etc', 'usb', str(uuid.uuid4())):
+                    self.assertIn('error', run('save', bad))
+                self.assertFalse((conf / 'storage.json').exists())
+                self.assertTrue(run('save', 'flash')['ok'])
+                data = dict(since=int(time.time()), domains={'example.org': 3}, dropped=0, position=50, secret='omit')
+                state.write_text(json.dumps(data))
+                self.assertTrue(run('checkpoint')['ok'])
+                checkpoint, = conf.glob('counts-*')
+                self.assertEqual(checkpoint.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(set(json.loads(checkpoint.read_text())), {'since', 'domains', 'total', 'dropped'})
+                state.write_text(json.dumps(dict(data, domains={'other.org': 4})))
+                run('checkpoint')
+                state.unlink()
+                self.assertTrue(run('restore')['ok'])
+                self.assertEqual(json.loads(state.read_text())['domains'], data['domains'])
+                self.assertTrue(run('clear')['ok'])
+                self.assertFalse(checkpoint.exists())
+                self.assertEqual(run('status')['mode'], 'flash')
+                self.assertTrue(run('save', 'online')['ok'])
+                self.assertEqual(run('status')['mode'], 'online')
+                self.assertEqual(run('checkpoint'), {})
+                self.assertTrue(run('save', 'ram')['ok'])
+                run('checkpoint')
+                self.assertFalse(list(conf.glob('counts-*')))
+                self.assertEqual((conf / 'enabled').read_text(), 'dnsmasq')
+
+                # Emulate only the Linux-specific mount/sysfs/descriptor sources.
+                disk = base / 'disk'
+                disk.mkdir(mode=0o700)
+                identifier = str(uuid.uuid4())
+                device = disk.stat().st_dev
+                dev = f'{os.major(device)}:{os.minor(device)}'
+                nodes = base / 'sys/class/block'
+                nodes.mkdir(parents=True)
+                real = base / 'usb1/sda/sda1'
+                real.mkdir(parents=True)
+                (nodes / 'sda1').symlink_to(real)
+                (nodes / 'sda').symlink_to(real.parent)
+                bydev = base / 'sys/dev/block'
+                bydev.mkdir(parents=True)
+                (bydev / dev).symlink_to(real)
+                (real / 'dev').write_text(dev)
+                (real / 'size').write_text('200000')
+                (real / 'ro').write_text('0')
+                (real / 'holders').mkdir()
+                seq = real.parent / 'diskseq'
+                seq.write_text('42')
+                usb = (usb.replace("fs.lstat('/dev/' + name)?.type", "'block'")
+                       .replace("'/sbin/block info /dev/' + name + ' 2>/dev/null'",
+                                f"`echo '/dev/sda1: UUID=\"{identifier}\" TYPE=\"ext4\"'`")
+                       .replace('fs.realpath(m[3]) != m[3]', 'false')
+                       .replace("fs.access(m[3], 'w')", 'true')
+                       .replace('path: m[3]', f"path: m[3] == point ? point : '{disk}'")
+                       .replace(r'\/tmp\/easywrt-log-drive\/volume', str(base / 'private/volume').replace('/', r'\/')))
+                helper.write_text(usb.replace('export function change', f"""
+function simulate(args) {{
+    if (args[0] == '/bin/umount') {{ fs.writefile('{mounts}', ''); return 0; }}
+    if (join(' ', args) != '/bin/mount -t ext4 -o rw,nodev,nosuid,noexec /dev/sda1 ' + point) return 1;
+    fs.writefile('{mounts}', '7 2 {dev} / ' + point + ' rw,nodev,nosuid,noexec - ext4 /dev/sda1 rw\\n');
+    return 0;
+}}
+export function change"""))
+                module = (module.replace("'/proc/self/fd/' + fd.fileno()", 'disk.path')
+                          .replace('st.uid != 0', f'st.uid != {os.getuid()}')
+                          .replace('file.uid != 0', f'file.uid != {os.getuid()}'))
+                (base / 'store.uc').write_text(module)
+                mounts.write_text('')
+                token = run('status')['volumes'][0]['token']
+                self.assertIn('error', run('save', identifier))
+                self.assertIn('error', run('attach', '/dev/sda1'))
+                seq.write_text('43')
+                self.assertIn('error', run('attach', token))
+                seq.write_text('42')
+                (real / 'ro').write_text('1')
+                self.assertIn('error', run('attach', token))
+                (real / 'ro').write_text('0')
+                self.assertFalse(mounts.read_text())
+                private = base / 'private'
+                private.mkdir(mode=0o700)
+                volume = private / 'volume'
+                volume.mkdir()
+                other = volume / 'other'
+                other.write_text('preserve')
+                self.assertIn('error', run('attach', token))
+                self.assertEqual(other.read_text(), 'preserve')
+                other.unlink()
+                volume.rmdir()
+                self.assertTrue(run('attach', token)['ok'])
+                status = run('status')
+                self.assertIn(identifier, status['choices'])
+                self.assertEqual(status['mode'], 'ram')
+                self.assertIn('error', run('disconnect', 'wrong'))
+                self.assertTrue(run('disconnect', status['managed'])['ok'])
+                self.assertFalse(mounts.read_text())
+                record = '1 2 {} / /mnt/sda1 rw,relatime - ext4 /dev/sda1 rw\n'
+                mounts.write_text(record.format(f'{os.major(device)}:{os.minor(device)}'))
+                self.assertIn(identifier, run('status')['choices'])
+                self.assertTrue(run('save', identifier)['ok'])
+                mounts.write_text(record.format('999:999'))  # mount vanished before open
+                run('checkpoint')
+                self.assertFalse(list(disk.iterdir()))
+                self.assertFalse(list(conf.glob('counts-*')))
+                mounts.write_text(record.format(f'{os.major(device)}:{os.minor(device)}'))
+                generation = json.loads((conf / 'storage.json').read_text())['key']
+                existing = disk / ('.easywrt-counts-' + generation + '.new')
+                existing.write_text('preserve')
+                self.assertFalse(run('checkpoint')['ok'])
+                self.assertEqual(existing.read_text(), 'preserve')
+                existing.unlink()
+                self.assertTrue(run('checkpoint')['ok'])
+                self.assertTrue(run('clear')['ok'])
+                self.assertFalse(list(disk.iterdir()))

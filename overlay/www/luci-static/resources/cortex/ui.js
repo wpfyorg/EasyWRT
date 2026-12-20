@@ -3,6 +3,7 @@
 'require dom';
 'require fs';
 'require cortex.data as data';
+'require cortex.recognition as recognition';
 'require cortex.chart as cchart';
 
 /*
@@ -467,7 +468,7 @@ return baseclass.extend({
 	glyph: (kind, cls) => data.icon(`d-${kind || 'generic'}`, cls || 'cx-icon u-glyph'),
 
 	client(c, px, cls) {
-		return data.icon(`d-${c?.kind || 'generic'}`, cls || 'cx-icon u-glyph');
+		return recognition.device(c, null, px || 24) || data.icon(`d-${recognition.glyph(c)}`, cls || 'cx-icon u-glyph');
 	},
 	store: store,
 	svgEl: svgEl,

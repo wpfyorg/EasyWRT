@@ -1,5 +1,7 @@
 """Build an OpenWrt opkg package from the same allowlisted overlay as the APK."""
 import gzip
+import os
+import re
 from io import BytesIO
 from pathlib import Path
 import tarfile
@@ -7,7 +9,9 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'dist'
 NAME = 'luci-theme-easywrt'
-VERSION = '1.1.0-r1'
+VERSION = os.environ.get('VERSION', '1.1.0-r6')
+if not re.fullmatch(r'[0-9][0-9A-Za-z.+~-]*', VERSION):
+    raise ValueError('Invalid IPK version')
 
 
 def archive(entries):
@@ -35,7 +39,7 @@ Depends: luci-base, luci-mod-status, luci-theme-bootstrap, luci-app-package-mana
 Section: luci
 Maintainer: EasyWRT <53978924+wpfyorg@users.noreply.github.com>
 Installed-Size: {sum(len(data) for _, _, data in files)}
-Description: EasyWRT dashboard and navigation for LuCI
+Description: EasyWRT for LuCI; recognition based on lookout by Rohit Meshram (https://github.com/TheRohit/lookout)
 '''
 meta = archive([
     ('control', 0o644, control.encode()),

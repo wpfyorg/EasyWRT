@@ -1,0 +1,67 @@
+# Existing marks: canonical names (key = lowercase alphanumerics)
+PlayStation Apple OnePlus Xiaomi Espressif Android Windows Chrome TCL Airtel Tuya TP-Link Acer Arduino ASUS Bambu_Lab Bose Dell Ecovacs Epson ESPHome Fitbit Garmin Home_Assistant HP Huawei iRobot JBL Lenovo LG MikroTik Motorola NETGEAR Nokia NVIDIA OpenWrt OPPO Philips_Hue Proxmox QNAP Raspberry_Pi Ring Roku Shelly Sonos Synology Tasmota Tesla TrueNAS Ubiquiti Unraid vivo Wyze WiZ Hikvision Brother SMA_Solar Reolink Roborock ecobee Enphase Yeelight Amazon Google Meta Microsoft Nintendo Samsung Sony Steam Xbox
+
+# Simple Icons slugs
+[icons]
+blackberry honor htc fairphone meizu jio boat rakutenkobo
+amd alienware arm corsair framework fujitsu intel kingstontechnology mediatek msi netapp nxp qualcomm seagate stmicroelectronics supermicro system76 toshiba westerndigital
+atandt bt cisco deutschetelekom ericsson fortinet junipernetworks linksys movistar o2 orange paloaltonetworks poly sonicwall telefonica verizon vodafone sky
+adafruit ankermake creality microbit nordicsemiconductor sparkfun zebratechnologies
+blackmagicdesign dji fujifilm insta360 kodak kyocera leica nikon panasonic wacom
+atari audiotechnica beatsbydre bluesound denon elgato hyperx logitech oculus pioneerdj razer sega sennheiser steelseries valve yamahacorporation
+abb arlo bosch hitachi ikea kasasmart lifx mitsubishi peloton rockwellautomation schneiderelectric siemens smartthings tado yubico
+homebridge kodi octoprint openhab openmediavault opnsense osmc pfsense pihole plex roon vmware
+audi bmw cadillac chevrolet citroen dacia fiat ford honda hyundai jaguar jeep kia landrover mahindra mazda nissan peugeot polestar porsche renault skoda subaru suzuki toyota volkswagen volvo ferrari vauxhall onstar
+alpinelinux archlinux linuxmint ubuntu virtualbox qemu
+
+# Canonical slug followed by aliases (underscores denote spaces)
+[aliases]
+apple iphone ipad macbook macbookpro macbookair imac mac_mini appletv homepod airpods
+google pixel chromecast googlehome nest_hub nest_mini
+amazon kindle firetv fire_tv echo_dot echo_show eero
+samsung galaxy galaxybook
+xiaomi redmi poco mi_box mi_tv mijia
+tplink tapo archer deco tp_link_technologies
+ubiquiti unifi ubnt amplifi
+netgear orbi nighthawk
+mikrotik routerboard routeros
+hp hewlett_packard laserjet deskjet officejet
+lenovo thinkpad ideapad thinkcentre
+dell dell_latitude inspiron optiplex
+asus asustek zenbook rog_phone
+microsoft surface_pro surface_book
+sony bravia xperia
+playstation ps3 ps4 ps5
+raspberrypi raspi rpi
+espressif esp32 esp8266
+synology diskstation rackstation
+philipshue hue_bridge philips_lighting signify
+irobot roomba
+ecovacs deebot
+steam steamdeck steam_deck
+meta meta_quest
+chrome chromebook
+motorola moto_g
+lg lge lg_electronics
+jio reliance_jio jiofiber jiofi
+atandt at_t
+kingstontechnology kingston
+junipernetworks juniper
+westerndigital wd mycloud
+rakutenkobo kobo
+yamahacorporation yamaha
+zebratechnologies zebra
+pioneerdj pioneer_dj
+kasasmart kasa
+cisco meraki
+fortinet fortigate fortiap
+linksys velop
+sonicwall sonic_wall
+huawei harmonyos
+beatsbydre beats_by_dre
+nordicsemiconductor nordic_semi
+logitech logi
+yubico yubikey
+intel intel_nuc
+volkswagen vw
+chevrolet chevy

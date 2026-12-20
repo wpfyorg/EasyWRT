@@ -1,0 +1,98 @@
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB = ROOT / 'overlay/usr/libexec'
+BUILDS = sorted(ROOT.glob('.work/ctest*/ucode'))
+AP = 'abcdef123456'
+PAIR = '{"ssid":"Home","channel":6}\n{"clients":{"aa:bb:cc:dd:ee:ff":{"assoc":true,"signal":-54},"00:11:22:33:44:55":{"assoc":false}}}\n'
+
+
+@unittest.skipUnless(BUILDS, 'requires local ucode builds with fs.so')
+class PollTest(unittest.TestCase):
+    def test_poll(self):
+        for binary in BUILDS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ap = base / 'aps' / AP
+                ap.mkdir(parents=True, mode=0o700)
+                cache = base / 'cache' / (AP + '.json')
+                for name, value in dict(address='192.168.1.5', port='2222', key='test',
+                                        known_hosts=f'easywrt-{AP} ssh-ed25519 AAAA').items():
+                    (ap / name).write_text(value)
+                ssh = base / 'mock'
+                ssh.write_text('''#!/bin/sh
+if [ "$1" = -V ]; then echo "$VERSION" >&2; exit; fi
+echo "$@" > "$BASE/log"
+case "$MODE" in
+    remove) rm enabled;;
+    fail) exit 1;;
+    slow) exec sleep 3;;
+    flood) exec dd if=/dev/zero bs=1024 count=512;;
+esac
+cat "$BASE/data"
+''')
+                ssh.chmod(0o700)
+                cmd = shlex.join([str(binary), '-L', str(binary.parent / '*.so'), str(LIB / 'easywrt-ap-report.uc')])
+                script = (LIB / 'easywrt-ap-poll').read_text().split('while :; do')[0] + 'cycle\n'
+                script = (script.replace('/etc/easywrt-aps', str(base / 'aps'))
+                          .replace('/tmp/easywrt-aps', str(cache.parent))
+                          .replace('/usr/bin/ssh-openssh /usr/bin/ssh', str(ssh))
+                          .replace('"$report"', cmd).replace('sleep 8', 'sleep 1'))
+                log = base / 'log'
+
+                def run(data=PAIR, mode='', version='OpenSSH_9'):
+                    (base / 'data').write_text(data)
+                    log.unlink(missing_ok=True)
+                    subprocess.run(['sh', '-c', script], check=True, timeout=5,
+                                   env=dict(os.environ, BASE=tmp, MODE=mode, VERSION=version))
+                    if cache.exists():
+                        self.assertEqual(cache.stat().st_mode & 0o777, 0o600)
+                        return json.loads(cache.read_text())
+
+                self.assertIsNone(run())
+                self.assertFalse(log.exists())
+                (ap / 'enabled').touch()
+                self.assertEqual(run(version='Dropbear')['error'], 'no_openssh')
+                self.assertFalse(log.exists())
+                out = run(PAIR + PAIR.replace('aa:bb:cc:dd:ee:ff', 'AA:BB:CC:DD:EE:FF'))
+                self.assertTrue(out['online'])
+                mac = 'AA:BB:CC:DD:EE:FF'
+                self.assertEqual(out['clients'], [dict(mac=mac, name=mac, ssid='Home', channel=6, signal=-54)])
+                for arg in ['-F /dev/null', 'StrictHostKeyChecking=yes', 'HostKeyAlias=easywrt-' + AP,
+                            'GlobalKnownHostsFile=/dev/null', 'PasswordAuthentication=no', '-p 2222']:
+                    self.assertIn(arg, log.read_text())
+                self.assertTrue(log.read_text().strip().endswith('root@192.168.1.5 exit 1'))
+                self.assertTrue(run('EMPTY\n')['online'])
+                self.assertEqual(run()['ports'], [])
+                ports = PAIR + 'NET\nP lan1 1 1000 full 12345678901 20 02:aa:bb:cc:dd:ee\nP lan2 0 - - 0 0 -\n'
+                gateway = 'G br-lan 02:aa:bb:cc:dd:ef\n'
+                out = run(ports + gateway + 'F lan1\n')
+                self.assertEqual(out['ports'][0], dict(device='lan1', label='lan1', up=True, speed=1000,
+                    duplex='full', rx_bytes=12345678901, tx_bytes=20, mac='02:AA:BB:CC:DD:EE'))
+                self.assertIsNone(out['ports'][1]['speed'])
+                self.assertEqual(out['uplink'], dict(device='lan1', kind='ethernet', peer='02:AA:BB:CC:DD:EF', confirmed=True))
+                for extra in ['', 'F lan1\nF lan2\n', 'F lan2\n', 'M mesh0 02:aa:bb:cc:dd:ee\nM mesh0 02:aa:bb:cc:dd:fa\nF mesh0\n']:
+                    self.assertNotIn('uplink', run(ports + gateway + extra))
+                mesh = run(ports + gateway + 'M mesh0 02:aa:bb:cc:dd:ee\nF mesh0\n')
+                self.assertEqual(mesh['uplink']['peer'], '02:AA:BB:CC:DD:EE')
+                for tag, kind in [('M', 'mesh'), ('W', 'wifi')]:
+                    out = run('EMPTY\nNET\n' + gateway + tag + ' wlan0 02:aa:bb:cc:dd:ef\nF wlan0\n')
+                    self.assertEqual(out['uplink']['kind'], kind)
+                for bad in ['', '{}\n', PAIR + 'EMPTY\n', PAIR.replace('true', '1'), PAIR.replace('aa:', 'xx:')]:
+                    self.assertEqual(run(bad)['error'], 'malformed')
+                for mode, error in [('fail', 'ssh'), ('slow', 'timeout'), ('flood', 'ssh')]:
+                    self.assertEqual(run(mode=mode)['error'], error)
+                (ap / 'address').write_text('8.8.8.8')
+                self.assertEqual(run()['error'], 'config')
+                self.assertFalse(log.exists())
+                (ap / 'address').write_text('10.0.0.1')
+                cache.unlink()
+                self.assertIsNone(run(mode='remove'))
+                cache.touch()
+                self.assertIsNone(run())

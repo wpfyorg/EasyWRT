@@ -1,5 +1,6 @@
 'use strict';
 'require baseclass';
+'require cortex.models as models';
 'require rpc';
 'require poll';
 'require uci';
@@ -236,17 +237,32 @@ function parseFdb(b64) {
 }
 
 /* Device glyph (d-* in the theme sprite) guessed from the host name. */
-function guessKind(name, wireless) {
+// Whole local identifiers only. Never turn a shared prefix into a retail model.
+function localProduct(value) {
+	const key = String(value || '').trim().replace(/\.local\.?$/i, '').toLowerCase();
+	if (/^(?:vivo[-_ ])?v2321$/.test(key))
+		return { maker: 'vivo', model: 'vivo T2 Pro 5G', kind: 'phone' };
+	if (/^(?:lg[-_ ]?g8x(?:[-_ ]thinq)?|lm-g850|901lg)$/.test(key))
+		return { maker: 'LG', model: 'LG G8X ThinQ', kind: 'phone' };
+	if (/^mitv-axs(?:o[012])?$/.test(key))
+		return { maker: 'Xiaomi', model: 'Xiaomi Mi TV', kind: 'tv' };
+	if (key === 'umbrel' || key === 'umbrelos')
+		return { kind: 'server', label: key === 'umbrel' ? 'Umbrel' : 'umbrelOS' };
+	return models.lookup(key);
+}
+
+function guessKind(name) {
 	const n = String(name || '').toLowerCase();
 
-	if (/iphone|android|pixel|galaxy|oneplus|xiaomi|redmi|phone|oppo|vivo|realme/.test(n)) return 'phone';
-	if (/ipad|tablet|kindle|\btab\b/.test(n)) return 'tablet';
-	if (/macbook|laptop|notebook|thinkpad|book|\bpc\b|desktop|imac|mac-?mini|workstation/.test(n)) return 'laptop';
-	if (/tv|chromecast|roku|firestick|appletv|shield|bravia/.test(n)) return 'tv';
+	if (/ipad|tablet|kindle|\btab\b|^sm-t\d/.test(n)) return 'tablet';
+	if (/\btv\b|androidtv|appletv|smarttv|chromecast|roku|firestick|shield|bravia/.test(n)) return 'tv';
+	if (/iphone|pixel[- ]?\d|galaxy[- ][aszm]\d|phone|^sm-[sag]\d/.test(n)) return 'phone';
+	if (/macbook|laptop|notebook|thinkpad/.test(n)) return 'laptop';
+	if (/\bpc\b|desktop|imac|mac-?mini|workstation/.test(n)) return 'desktop';
 	if (/nas|server|pi\b|raspberry|proxmox|synology|qnap|unraid/.test(n)) return 'server';
 	if (/router|gateway|udm|switch|\bap\b|access-?point|mesh/.test(n)) return 'router';
 
-	return wireless ? 'phone' : 'generic';
+	return 'generic';
 }
 
 /* ------------------------------------------------------------------
@@ -546,6 +562,26 @@ function loadCss(name) {
 /* SVG elements and browser-wide settings (localStorage, JSON) */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+function clientProduct(id, name) {
+	if (id?.identity_conflict || id?.override || id?.dev_match === 'override' || id?.alias?.vendor || id?.alias?.model) return null;
+	return localProduct(id?.model || (!id?.alias?.name && name));
+}
+
+function clientDisplay(id, name, product, address) {
+	if (id?.alias?.name) return id.alias.name;
+	if (product && (!name || localProduct(name))) return product.label || product.model;
+	const label = name || clientModel(id);
+	if (label) return label;
+	if (!id?.class_conflict && (id?.class === 'phone' || id?.class === 'tablet') && id.os)
+		return `${id.os} ${CLASS_NAME[id.class]} · ${address}`;
+	return address;
+}
+
+function clientModel(id) {
+	if (id?.override || id?.dev_match === 'override') return id.dev_name;
+	return id?.alias?.model || (id?.dev_match === 'model' && id.dev_name) || id?.model;
+}
+
 function svgEl(tag, attrs) {
 	const el = document.createElementNS(SVG_NS, tag);
 
@@ -571,6 +607,7 @@ function store(key, val) {
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
 return baseclass.extend({
+	localProduct, clientDisplay,
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
@@ -1055,16 +1092,18 @@ return baseclass.extend({
 			   backend's name already prefers the alias. */
 			const id = idents[mac];
 
+			// Don't resurrect generated Android identifiers discarded by clientid.
+			if (/^android[-_][a-f0-9]{16,}$/i.test(c.name || '')) c.name = null;
 			c.hostname = c.name;
 			c.ident = id || null;
-			c.name = id?.name || c.name;
-			c.display = c.name || c.ipaddrs[0] || mac;
-			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || guessKind(c.name, !!c.wireless);
+			c.name = id?.alias?.name || id?.name || c.name;
+			const product = clientProduct(id, c.name);
+			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || (id?.class_conflict ? 'generic' : product?.kind || guessKind(c.name));
 			c.os = id?.os || null;
-			c.model = id?.model || null;
+			c.model = id?.alias?.model || product?.model || id?.model || null;
 			c.dev = c.gateway ? null : this.devOf(id);
-			/* unnamed: the matched device's name, as UniFi shows it */
-			c.display = c.name || (devIcons && c.dev?.id ? c.dev.name : null) || c.ipaddrs[0] || mac;
+			/* Local model evidence is available even with remote images disabled. */
+			c.display = clientDisplay(id, c.name, product, c.ipaddrs[0] || mac);
 			c.online = !!(c.wireless || c.seen || (c.lease && (c.lease.expires == null || c.lease.expires > 0)));
 
 			if (c.wireless) {
@@ -1084,7 +1123,7 @@ return baseclass.extend({
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
 
-			c.vendor = this.vendorOf(id, mac);
+			c.vendor = this.vendorOf(id, mac, product);
 			c.network = nets(c.ip);
 			c.tech = c.wireless ? c.wireless.iface.radio.band : linkSpeed(pdev?.speed);
 			c.experience = this.experience(c, pdev);
@@ -1129,13 +1168,14 @@ return baseclass.extend({
 
 			const o = seen[mac];
 			const id = idents[mac];
-			const name = id?.name || o.name;
+			const name = id?.alias?.name || id?.name || o.name;
+			const product = clientProduct(id, name);
 
 			list.push({
 				mac: mac, ipaddrs: o.ip && o.ip.indexOf(':') < 0 ? [ o.ip ] : [], ip6addrs: [], ip: o.ip || '',
-				name: name, display: name || o.ip || mac, kind: CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || o.kind || 'generic',
-				ident: id || null, os: id?.os || null, model: id?.model || null, dev: this.devOf(id),
-				online: false, stale: true, via: '', vendor: this.vendorOf(id, mac)
+				name: name, display: clientDisplay(id, name, product, o.ip || mac), kind: CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || (id?.class_conflict ? 'generic' : product?.kind || o.kind || 'generic'),
+				ident: id || null, os: id?.os || null, model: id?.alias?.model || product?.model || id?.model || null, dev: this.devOf(id),
+				online: false, stale: true, via: '', vendor: this.vendorOf(id, mac, product)
 			});
 		});
 
@@ -1340,13 +1380,12 @@ return baseclass.extend({
 		return null;
 	},
 
-	vendorOf(id, mac) {
-		const vendor = id?.vendor || (id?.dev_match == 'model' ? id.dev_vendor : null);
-
-		if (vendor)
-			return vendor;
-
-		return (parseInt(String(mac).slice(1, 2), 16) & 2) ? _('Private') : null;
+	vendorOf(id, mac, product) {
+		const local = id?.private_mac || (parseInt(String(mac).slice(0, 2), 16) & 2);
+		if (id?.identity_conflict && !id.alias?.vendor) return local ? _('Private') : null;
+		const vendor = !local || id?.vendor_source === 'fingerprint' ? id?.vendor : null;
+		return id?.alias?.vendor || product?.maker || (id?.dev_match === 'model' && id.dev_vendor) ||
+			vendor || (local ? _('Private') : null);
 	},
 
 	/*
@@ -1368,11 +1407,15 @@ return baseclass.extend({
 	icon(name, cls) {
 		const svg = document.createElementNS(SVG_NS, 'svg');
 		const use = document.createElementNS(SVG_NS, 'use');
-		const base = L.env.resource.replace(/\/resources\/?$/, '/cortex');
+		const base = L.env.resource.replace(/\/resources\/?$/, '/easywrt');
 
 		svg.setAttribute('class', cls || 'cx-icon');
 		svg.setAttribute('aria-hidden', 'true');
-		use.setAttribute('href', `${base}/icons.svg?v=${L.env.resource_version}#${/^[id]-/.test(name) ? name : `i-${name}`}`);
+		const key = /^[id]-/.test(name) ? name : `i-${name}`;
+		const inline = document.getElementById(key);
+		const sprite = inline?.namespaceURI === SVG_NS && inline.localName === 'symbol'
+			? '' : `${base}/icons.svg?v=${L.env.resource_version || 0}`;
+		use.setAttribute('href', `${sprite}#${key}`);
 		svg.appendChild(use);
 
 		return svg;

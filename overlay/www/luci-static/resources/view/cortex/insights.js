@@ -45,7 +45,7 @@ return view.extend({
 		this.view = cui.store('cortex.ins.view') == 'flows' ? 'flows' : 'activity';
 		this.mode = cui.store('cortex.ins.mode') == 'clients' ? 'clients' : 'apps';
 		this.stats = cui.store('cortex.ins.stats') ?? true;
-		this.range = cui.store('cortex.ins.range') || '1d';
+		this.range = cui.store('cortex.ins.range') || '1h';
 		this.query = '';
 		this.filters = {};
 		this.names = protos;
@@ -196,7 +196,7 @@ return view.extend({
 
 			if (values[0].filter((v) => v != null).length < 3) {
 				dom.content(this.chartBox, cui.empty('chart-no-axes-column', _('Needs More Data'),
-					_('Check interface statistics in Settings › Management. RAM history starts over after reboot.')));
+					_('Select a shorter range or wait for three samples. Check interface collection in Advanced (LuCI) › Statistics.')));
 				return;
 			}
 

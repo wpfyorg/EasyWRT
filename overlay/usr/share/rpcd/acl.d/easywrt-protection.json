@@ -1,0 +1,7 @@
+{
+  "easywrt-protection": {
+    "description": "Inspect and configure local AdGuard Home DNS protection",
+    "read": { "ubus": { "easywrt.protection": ["snapshot"] } },
+    "write": { "ubus": { "easywrt.protection": ["configure"] } }
+  }
+}

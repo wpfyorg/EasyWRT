@@ -17,6 +17,14 @@ start_one() {
 }
 case "${1:-}" in
     start)
+        if [ -x /etc/init.d/easywrt-activity ]; then
+            /etc/init.d/easywrt-activity enable
+            /etc/init.d/easywrt-activity restart || echo 'EasyWRT: DNS activity not started' >&2
+        fi
+        if [ -x /etc/init.d/easywrt-aps ]; then
+            /etc/init.d/easywrt-aps enable
+            /etc/init.d/easywrt-aps restart || echo 'EasyWRT: AP polling not started' >&2
+        fi
         start_one live uloop
         start_one clientid socket uloop rtnl digest
         if command -v curl >/dev/null; then
@@ -26,6 +34,14 @@ case "${1:-}" in
         start_one chanai uloop nl80211
         ;;
     stop)
+        if [ -x /etc/init.d/easywrt-activity ]; then
+            /etc/init.d/easywrt-activity stop || :
+            /etc/init.d/easywrt-activity disable || :
+        fi
+        if [ -x /etc/init.d/easywrt-aps ]; then
+            /etc/init.d/easywrt-aps stop || :
+            /etc/init.d/easywrt-aps disable || :
+        fi
         for name in live clientid latency speedtest chanai; do
             script=/etc/init.d/cortex-$name
             [ -x "$script" ] || continue

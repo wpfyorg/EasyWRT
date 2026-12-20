@@ -1,0 +1,145 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+function load(name, deps = {}) {
+  const params = { baseclass: { extend: x => x }, _: x => x, ...deps };
+  const source = fs.readFileSync(`${__dirname}/../overlay/www/luci-static/resources/cortex/${name}.js`, 'utf8');
+  return new Function(...Object.keys(params), source)(...Object.values(params));
+}
+const marks = load('marks');
+const data = load('data', { models: load('models'), rpc: { declare: () => () => null } });
+const brands = load('brands', { marks, data });
+const recognition = load('recognition', { marks, data, brands });
+const accesspoints = load('accesspoints', { rpc: { declare: () => () => null } });
+
+test('activity rankings use only native data and allow services without bundled logos', () => {
+  const row = { name: 'Independent service', queries: 42 };
+  assert.deepEqual(recognition.ranking({ available: true, apps: [row] }, 'apps'), [row]);
+  assert.deepEqual(recognition.ranking({ available: true, stale: true, apps: [row] }, 'apps'), []);
+  assert.ok(marks.apps.YouTube);
+  assert.equal(marks.domains, undefined);
+});
+
+test('private MAC hostname recognition and manual overrides', () => {
+  const c = { mac: '02:00:00:00:00:01', hostname: 'iPhone', vendor: 'Private' };
+  assert.equal(recognition.identity(c).brand, 'apple');
+  assert.ok(marks.brands.apple);
+  assert.deepEqual(recognition.identity({ ...c, ident: { override: true } }), {});
+});
+
+test('model evidence, private addresses and explicit choices stay separate', () => {
+  const mac = '02:11:22:33:44:55';
+  const client = { mac, vendor: 'Samsung', model: 'Pixel 9 Pro XL' };
+  const found = recognition.identity(client);
+  assert.equal(found.brand, 'google');
+  assert.equal(found.label, client.model);
+  assert.equal(recognition.identity({ mac, vendor: 'Samsung' }).brand, null);
+  assert.equal(recognition.identity({ mac, dev: { name: 'iPhone' }, ident: { dev_match: 'family' } }).brand, null);
+  assert.equal(recognition.identity({ mac, model: 'SM-S928B' }).brand, 'samsung');
+  assert.equal(recognition.identity({ mac, model: 'Mac16,12' }).family, 'MacBook Air');
+  assert.equal(recognition.device({ ...client, ident: { alias: { icon: 'tablet' } } }), null);
+  const alias = { name: 'Desk', model: 'iPad Pro', vendor: 'Apple' };
+  const saved = recognition.identity({ ...client, name: alias.name, ident: { alias } },
+    { devices: new Map([[mac, { name: 'Other', maker: 'Google', model: 'Pixel' }]]) });
+  assert.equal(saved.label, alias.name);
+  assert.equal(saved.brand, 'apple');
+  assert.equal(saved.model, alias.model);
+});
+
+test('local model identifiers retain names and avoid unsupported variants', () => {
+  const mac = '02:11:22:33:44:55';
+  for (const [hostname, label, brand, ic] of [
+    ['V2321', 'vivo T2 Pro 5G', 'vivo', 'phone'],
+    ['LG-G8X', 'LG G8X ThinQ', 'lg', 'phone'],
+    ['LM-G850', 'LG G8X ThinQ', 'lg', 'phone'],
+    ['MiTV-AXS', 'Xiaomi Mi TV', 'xiaomi', 'tv'],
+    ['MiTV-AXSO2.local', 'Xiaomi Mi TV', 'xiaomi', 'tv'],
+    ['umbrel.local', 'Umbrel', null, 'server']
+  ]) {
+    const id = recognition.identity({ mac, hostname, vendor: 'Apple' });
+    assert.deepEqual([id.label, id.brand, id.ic], [label, brand, ic], hostname);
+  }
+  assert.equal(data.localProduct('CPH2467.local').model, 'OnePlus Nord CE 3 Lite 5G');
+  assert.equal(data.localProduct('2312DRA50I').model, 'Redmi Note 13 Pro 5G');
+  assert.equal(data.localProduct('prefix-CPH2467'), null);
+  for (const hostname of ['V23210', 'JMSC200A', 'lab-V2321', 'LG-G8X-backup'])
+    assert.equal(data.localProduct(hostname), null);
+  assert.equal(recognition.identity({ mac, hostname: 'JMSC200A' }).label, 'JMSC200A');
+  assert.equal(recognition.identity({ mac, hostname: 'V2321', name: 'Kitchen', ident: { model: 'V2321' } }).label, 'Kitchen');
+  assert.equal(data.vendorOf({ vendor: 'Apple', vendor_source: 'oui' }, mac), 'Private');
+  assert.equal(data.vendorOf({ alias: { vendor: 'My maker' } }, mac), 'My maker');
+});
+
+test('local model beats adapter, ties stay unresolved, unsupported services do not vote', () => {
+  const c = { mac: '00:11:22:33:44:55', vendor: 'Samsung', hostname: 'Galaxy', model: 'Pixel 9' };
+  assert.equal(recognition.identity(c).brand, 'google');
+  assert.equal(recognition.identity({ ...c, ident: { identity_conflict: true } }).brand, null);
+  assert.equal(recognition.identity({ ...c, ident: { alias: { vendor: 'Sony' } } }).brand, 'sony');
+  assert.equal(recognition.identity({ ident: { services: ['_ipp._tcp'] } }).ic, 'printer');
+  assert.equal(recognition.identity({ ident: { services: ['_raop._tcp'] } }).ic, 'unknown');
+  const stale = { stale: true, devices: new Map([[c.mac, { maker: 'Google' }]]) };
+  assert.equal(recognition.identity({ mac: c.mac }, stale).brand, null);
+});
+
+test('unnamed private phones and explicit names remain distinguishable', () => {
+  const id = { class: 'phone', os: 'Android', private_mac: true };
+  assert.equal(data.clientDisplay(id, null, null, '192.0.2.4'), 'Android Phone · 192.0.2.4');
+  assert.equal(data.clientDisplay({ ...id, alias: { name: 'Work' } }, null, null, '192.0.2.4'), 'Work');
+  assert.equal(recognition.glyph({ kind: 'generic', ident: { services: ['_ipps._tcp'] } }), 'printer');
+  assert.equal(recognition.glyph({ kind: 'generic', ident: { class_conflict: true, services: ['_ipps._tcp'] } }), 'generic');
+  assert.equal(recognition.glyph({ kind: 'generic', wireless: {} }), 'generic');
+  assert.equal(recognition.identity({ ident: { alias: { name: 'Pixel' } } }).brand, null);
+});
+
+test('extended manufacturer marks use the requested size and never override glyphs', () => {
+  const node = (tag, attrs) => ({ tag, attrs, appendChild() {} });
+  const catalog = load('brands', { marks, data: { svgEl: node }, E: node });
+  const r = load('recognition', { marks, data, brands: catalog });
+  const c = { mac: '00:11:22:33:44:55', vendor: 'Reliance Jio', hostname: 'JMSC200A' };
+  assert.equal(r.device(c, null, 19).attrs.width, 19);
+  assert.equal(r.device({ ...c, ident: { alias: { class: 'tv' } } }), null);
+  assert.equal(r.device({ ...c, mac: '02:11:22:33:44:55' }), null);
+});
+
+test('Google is four inline paths for both apps and clients; marks stay local', () => {
+  const svgEl = (tag, attrs) => ({ tag, attrs, children: [], appendChild(n) { this.children.push(n); } });
+  const r = load('recognition', { marks, brands, data: { ...data, svgEl }, E: (tag, attrs, children) => ({ tag, attrs, children }) });
+  for (const logo of [r.app('google', 17), r.device({ model: 'Pixel 9' }, null, 17)]) {
+    assert.equal(logo.tag, 'svg');
+    assert.equal(logo.attrs.width, 17);
+    assert.equal(logo.children.length, 4);
+    assert.equal(new Set(logo.children.map(n => n.attrs.fill)).size, 4);
+    assert.ok(logo.children.every(n => n.tag === 'path' && /^m/i.test(n.attrs.d)));
+  }
+  assert.deepEqual(r.app('Unknown Service').children, ['UN']);
+  for (const mark of [...Object.values(marks.apps), ...Object.values(marks.brands)])
+    if (mark.img) assert.match(mark.img, /^data:image\//);
+});
+
+test('client glyphs use inline symbols only for actual SVG symbols', () => {
+  const ns = 'http://www.w3.org/2000/svg';
+  let target = { namespaceURI: ns, localName: 'symbol' };
+  const document = {
+    getElementById: key => key === 'd-phone' && target,
+    createElementNS: () => ({ setAttribute(k, v) { this[k] = v; }, appendChild(child) { this.child = child; } })
+  };
+  const data = load('data', { document, L: { env: { resource: '/prefix/luci-static/resources/' } }, rpc: { declare: () => () => null } });
+  assert.equal(data.icon('d-phone').child.href, '#d-phone');
+  target = { localName: 'div' };
+  assert.equal(data.icon('d-phone').child.href, '/prefix/luci-static/easywrt/icons.svg?v=0#d-phone');
+});
+
+test('multiple remote radios merge by host; only current, unambiguous clients appear', () => {
+  const mac = '02:00:00:00:00:01', client = '02:00:00:00:00:02';
+  const a = '192.0.2.1#ap0', b = '192.0.2.1#ap1', c = '192.0.2.2#ap0';
+  const radios = { [a]: {}, [b]: {}, [c]: {} }, hosts = { [mac]: { ipaddrs: ['192.0.2.1'] } };
+  const saved = { aps: [{ mac, name: 'Study' }] };
+  const links = { [client]: { [a]: { connected: false }, [b]: { connected: true } } };
+  const result = () => accesspoints.merge(saved, radios, links, hosts).aps;
+  assert.equal(result().length, 2);
+  assert.equal(result()[0].name, 'Study');
+  assert.equal(result()[0].clients[0].mac, client);
+  links[client][c] = { connected: true };
+  assert.equal(result().flatMap(ap => ap.clients).length, 0);
+  assert.equal(accesspoints.merge(saved).aps[0].online, false);
+});

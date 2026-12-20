@@ -14,7 +14,7 @@ const BRANDS = {
 	nintendo: 'Nintendo', valve: 'Valve', raspberrypi: 'Raspberry Pi', ubiquiti: 'Ubiquiti', sonos: 'Sonos',
 	roku: 'Roku', tesla: 'Tesla', oneplus: 'OnePlus', xiaomi: 'Xiaomi', oppo: 'OPPO', vivo: 'vivo',
 	realme: 'realme', motorola: 'Motorola', huawei: 'Huawei', honor: 'Honor', nothing: 'Nothing',
-	tecno: 'Tecno', itel: 'itel', infinix: 'Infinix'
+	tecno: 'Tecno', itel: 'itel', infinix: 'Infinix', lg: 'LG'
 };
 
 export function brand_name(brand) {
@@ -66,7 +66,25 @@ const APPLE_MODELS = {
 	'iPhone16,2': 'iPhone 15 Pro Max', 'iPhone17,3': 'iPhone 16', 'iPhone17,4': 'iPhone 16 Plus',
 	'iPhone17,1': 'iPhone 16 Pro', 'iPhone17,2': 'iPhone 16 Pro Max', 'iPhone17,5': 'iPhone 16e',
 	'iPhone18,3': 'iPhone 17', 'iPhone18,1': 'iPhone 17 Pro', 'iPhone18,2': 'iPhone 17 Pro Max',
-	'iPhone18,4': 'iPhone Air',
+	'iPhone18,4': 'iPhone Air', 'iPhone18,5': 'iPhone 17e',
+	// Product identifiers checked against https://api.ipsw.me/v4/devices (see docs/identity.md).
+	'iPad15,3': 'iPad Air 11" (M3)', 'iPad15,4': 'iPad Air 11" (M3)',
+	'iPad15,5': 'iPad Air 13" (M3)', 'iPad15,6': 'iPad Air 13" (M3)',
+	'iPad15,7': 'iPad (A16)', 'iPad15,8': 'iPad (A16)',
+	'iPad16,1': 'iPad mini (A17 Pro)', 'iPad16,2': 'iPad mini (A17 Pro)',
+	'iPad16,3': 'iPad Pro 11" (M4)', 'iPad16,4': 'iPad Pro 11" (M4)',
+	'iPad16,5': 'iPad Pro 13" (M4)', 'iPad16,6': 'iPad Pro 13" (M4)',
+	'iPad16,8': 'iPad Air 11" (M4)', 'iPad16,9': 'iPad Air 11" (M4)',
+	'iPad16,10': 'iPad Air 13" (M4)', 'iPad16,11': 'iPad Air 13" (M4)',
+	'iPad17,1': 'iPad Pro 11" (M5)', 'iPad17,2': 'iPad Pro 11" (M5)',
+	'iPad17,3': 'iPad Pro 13" (M5)', 'iPad17,4': 'iPad Pro 13" (M5)',
+	'Mac17,2': 'MacBook Pro 14" (M5)', 'Mac17,3': 'MacBook Air 13" (M5)',
+	'Mac17,4': 'MacBook Air 15" (M5)', 'Mac17,5': 'MacBook Neo',
+	'Mac17,6': 'MacBook Pro 16" (M5 Max)', 'Mac17,7': 'MacBook Pro 14" (M5 Max)',
+	'Mac17,8': 'MacBook Pro 16" (M5 Pro)', 'Mac17,9': 'MacBook Pro 14" (M5 Pro)',
+	'Mac17,10': 'MacBook Pro 16" (M5 Max, PROLED XDR)', 'Mac17,11': 'MacBook Pro 14" (M5 Max, PROLED XDR)',
+	'Mac17,12': 'MacBook Pro 16" (M5 Pro, PROLED XDR)', 'Mac17,13': 'MacBook Pro 14" (M5 Pro, PROLED XDR)',
+	'Mac17,14': 'Mac Studio (M5 Max)', 'Mac17,15': 'Mac Studio (M5 Ultra)', 'Mac17,16': 'Mac mini (M5 Pro)',
 	'MacBookAir10,1': 'MacBook Air (M1)', 'MacBookPro17,1': 'MacBook Pro 13" (M1)',
 	'MacBookPro18,1': 'MacBook Pro 16" (M1 Pro)', 'MacBookPro18,2': 'MacBook Pro 16" (M1 Max)',
 	'MacBookPro18,3': 'MacBook Pro 14" (M1 Pro)', 'MacBookPro18,4': 'MacBook Pro 14" (M1 Max)',
@@ -235,7 +253,7 @@ const HOST_RULES = [
 	[ [ 'pixel-watch', 'pixelwatch' ], 'watch', 'Wear OS', 'watch', 70, 'google' ],
 	[ [ 'pixel' ], 'phone', 'Android', 'android-phone', 70, 'google' ],
 	[ [ 'oneplus', 'redmi', 'xiaomi', '^poco', 'oppo', '^vivo', 'realme', '^moto', 'motorola', '^nokia',
-	    'huawei', '^honor', 'nothing-phone', '^android-', '^android_' ], 'phone', 'Android', 'android-phone', 55, null ],
+	    'huawei', '^honor', 'nothing-phone' ], 'phone', 'Android', 'android-phone', 55, null ],
 	[ [ 'chromecast' ], 'streaming', 'Android TV', 'chromecast', 70, 'google' ],
 	[ [ 'google-home', 'googlehome', 'nest-mini', 'nest-audio', 'nest-hub', 'nestmini', 'nestaudio', 'nesthub' ], 'speaker', null, 'google-nest', 70, 'google' ],
 	[ [ 'nest-cam', 'nestcam', 'nest-doorbell' ], 'camera', null, 'camera', 70, 'google' ],
@@ -416,14 +434,12 @@ const SERVICES = {
 	'_scanner._tcp': [ 'printer', null, 'printer', 70, 0, null ],
 	'_uscan._tcp': [ 'printer', null, 'printer', 70, 0, null ],
 	'_octoprint._tcp': [ 'printer', 'Linux', 'printer', 60, 40, null ],
-	'_googlecast._tcp': [ 'streaming', null, 'chromecast', 55, 0, 'google' ],
+	'_googlecast._tcp': [ 'streaming', null, 'streaming', 55, 0, null ],
 	'_androidtvremote2._tcp': [ 'tv', 'Android TV', 'tv', 65, 70, null ],
 	'_amzn-wplay._tcp': [ 'streaming', 'Fire OS', 'fire-tv', 45, 40, 'amazon' ],
 	'_amzn-alexa._tcp': [ 'speaker', null, 'echo', 55, 0, 'amazon' ],
 	'_sonos._tcp': [ 'speaker', null, 'sonos', 85, 0, 'sonos' ],
-	'_spotify-connect._tcp': [ 'speaker', null, 'speaker', 30, 0, null ],
-	'_raop._tcp': [ 'speaker', null, 'speaker', 30, 0, null ],
-	'_airplay._tcp': [ 'tv', null, 'tv', 25, 0, null ],
+	// Shared playback protocols do not identify the hardware hosting them.
 	'_viziocast._tcp': [ 'tv', null, 'tv', 80, 0, null ],
 	'_sleep-proxy._udp': [ 'streaming', null, 'apple-tv', 40, 0, 'apple' ],
 	'_companion-link._tcp': [ null, null, null, 0, 0, 'apple' ],
@@ -548,16 +564,13 @@ function vote(v, attr, value, weight, src) {
 	if (value == null || weight <= 0)
 		return;
 
-	const e = v[attr][value] ??= { w: 0, src: [] };
-
-	if (index(e.src, src) < 0) {
-		// agreeing independent sources reinforce each other a little
-		e.w = (e.w > 0) ? min(100, max(e.w, weight) + 5) : weight;
+	const e = v[attr][value] ??= { peak: 0, src: [] };
+	if (index(e.src, src) < 0)
 		push(e.src, src);
-	}
-	else if (weight > e.w) {
-		e.w = weight;
-	}
+
+	// Count each source once, even if the highest-ranked fact arrives last.
+	e.peak = max(e.peak, weight);
+	e.w = min(100, e.peak + 5 * (length(e.src) - 1));
 }
 
 function vote4(v, cls, os, icon, brand, w, wos, src) {
@@ -575,14 +588,34 @@ function vote4(v, cls, os, icon, brand, w, wos, src) {
 function best(v, attr) {
 	let k = null, e = null;
 
+	// A tied top score must not depend on packet order.
 	for (let key, val in v[attr]) {
 		if (!e || val.w > e.w) {
 			k = key;
 			e = val;
 		}
+		else if (val.w == e.w)
+			k = null;
 	}
 
 	return k ? [ k, e ] : null;
+}
+
+// Match complete product identifiers, not a vendor prefix or a partial SKU.
+// Keep the observed code for catalog lookup and for the device details.
+function product(v, name, src, weight) {
+	const key = replace(lcs(name), /\.local\.?$/, '');
+	if (match(key, /^(vivo[-_ ])?v2321$/))
+		vote4(v, 'phone', 'Android', 'android-phone', 'vivo', weight, null, src);
+	else if (match(key, /^(lg[-_ ]?g8x([-_ ]thinq)?|lm-g850|901lg)$/))
+		vote4(v, 'phone', 'Android', 'android-phone', 'lg', weight, null, src);
+	else if (match(key, /^mitv-axs(o[012])?$/))
+		vote4(v, 'tv', 'Android TV', 'tv', 'xiaomi', weight, null, src);
+	else
+		return false;
+
+	vote(v, 'model', name, weight, src);
+	return true;
 }
 
 function apply_host(v, name, src) {
@@ -590,6 +623,14 @@ function apply_host(v, name, src) {
 		return;
 
 	const l = lc(name);
+	if (product(v, name, src, 80))
+		return;
+
+	if (match(l, /^umbrel(os)?(\.local\.?)?$/)) {
+		vote4(v, 'server', null, 'server', null, 70, null, src);
+		return;
+	}
+
 	const sp = host_special(l);
 
 	if (sp) {
@@ -632,6 +673,9 @@ function host_model(name) {
 			if (index([ 'pro', 'ultra', 'plus', 'fe', 'xl', 'a' ], x) >= 0)
 				m += ' ' + ((x == 'fe' || x == 'xl') ? uc(x) : uc(substr(x, 0, 1)) + substr(x, 1));
 
+			if (w == 'pixel' && x == 'pro' && lc(t[i + 3] ?? '') == 'xl')
+				m += ' XL';
+
 			return m;
 		}
 
@@ -647,7 +691,7 @@ function host_model(name) {
 //     oui: { vendor, source }, dhcp: {...}, mdns: { host, services, hinfo },
 //     rdns: { fqdn }, nb: { host, group } }
 export function identify(rec) {
-	const v = { class: {}, os: {}, icon: {}, model: {}, brand: {}, oscls: {} };
+	const v = { class: {}, os: {}, icon: {}, model: {}, brand: {}, maker: {}, oscls: {} };
 	const ev = {};
 	const vendor = rec.oui?.vendor;
 	const private_mac = rec.oui?.source == 'private' || is_private_mac(rec.mac);
@@ -702,7 +746,7 @@ export function identify(rec) {
 		vote4(v, 'network', null, 'router', null, 95, 0, 'gateway');
 
 	/* ---- OUI vendor */
-	if (vendor) {
+	if (vendor && !private_mac) {
 		const r = VENDORS[vendor];
 
 		if (r)
@@ -781,7 +825,10 @@ export function identify(rec) {
 		}
 
 		const txt = s.txt ?? {};
-		const am = apple_model(txt.model) ?? apple_model(txt.am) ?? apple_model(txt.rpmd);
+		// Interpret TXT fields only within the service that defines them.
+		const am = (t == '_device-info._tcp' || t == '_airplay._tcp') ? apple_model(txt.model) :
+			(t == '_raop._tcp' ? apple_model(txt.am) :
+			(t == '_companion-link._tcp' ? apple_model(txt.rpmd) : null));
 
 		if (am) {
 			vote4(v, am.class, am.os, am.icon, 'apple', 92, null, 'mdns');
@@ -793,6 +840,9 @@ export function identify(rec) {
 			vote4(v, 'server', 'Linux', null, null, 50, null, 'mdns');
 
 		if (t == '_googlecast._tcp' && txt.md) {
+			if (product(v, txt.md, 'mdns', 90))
+				continue;
+
 			const cm = cast_model(txt.md);
 
 			vote(v, 'model', txt.md, 85, 'mdns');
@@ -802,6 +852,9 @@ export function identify(rec) {
 		}
 
 		if (t == '_ipp._tcp' || t == '_ipps._tcp' || t == '_printer._tcp' || t == '_pdl-datastream._tcp') {
+			if (txt.usb_mfg && txt.usb_mdl)
+				vote(v, 'maker', txt.usb_mfg, 85, 'mdns');
+
 			let pm = txt.ty ?? ((txt.usb_mfg && txt.usb_mdl) ? txt.usb_mfg + ' ' + txt.usb_mdl : txt.product);
 
 			if (pm && starts(pm, '(') && ends(pm, ')'))
@@ -873,10 +926,13 @@ export function identify(rec) {
 	let brand = b ? b[0] : null;
 
 	// An Apple-specific OS can be identified by DHCP even with no OUI or name.
-	if (!brand && index([ 'macOS', 'iOS', 'iPadOS', 'watchOS', 'tvOS', 'audioOS', 'visionOS' ], os) >= 0)
+	if (!length(keys(v.brand)) && index([ 'macOS', 'iOS', 'iPadOS', 'watchOS', 'tvOS', 'audioOS', 'visionOS' ], os) >= 0)
 		brand = 'apple';
 	const mo = best(v, 'model');
 	const model = mo ? mo[0] : null;
+	const maker = cls == 'printer' ? best(v, 'maker') : null;
+	const conflict = (!b && length(keys(v.brand)) > 1) || (!mo && length(keys(v.model)) > 1);
+	const class_conflict = !c && length(keys(v.class)) > 1;
 
 	// OS from class and brand when nothing said it outright
 	if (!os && brand == 'apple') {
@@ -906,10 +962,12 @@ export function identify(rec) {
 		name: name,
 		name_source: name_source,
 		fqdn: rec.rdns?.fqdn ?? dhcp.fqdn ?? (md.host ? md.host + '.local' : null),
-		vendor: (private_mac ? brand_name(brand) : vendor) ?? null,
-		vendor_source: private_mac ? (brand ? 'fingerprint' : 'private') : (rec.oui?.source ?? null),
+		vendor: maker ? maker[0] : ((private_mac ? brand_name(brand) : vendor) ?? null),
+		vendor_source: maker ? 'fingerprint' : (private_mac ? (brand ? 'fingerprint' : 'private') : (rec.oui?.source ?? null)),
 		private_mac: private_mac,
 		brand: brand,
+		identity_conflict: conflict,
+		class_conflict: class_conflict,
 		class: cls,
 		os: os ?? null,
 		model: model,

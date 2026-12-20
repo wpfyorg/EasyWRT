@@ -1,5 +1,12 @@
 # EasyWRT validation plan
 
+## 1.1.0-r6 evidence
+
+- Upgraded a physical OpenWrt 25.12.6 gateway from r4. Verified 45 configuration and pairing file checksums, no pending UCI changes, WAN, firewall syntax, telemetry, DNS counts, and two online APs with five Ethernet ports each and distinct Ethernet and mesh uplinks.
+- Tested authenticated LuCI pages using jsdom over a local SSH tunnel, including update reviews (cancelled), local logos, and switching between remote port tables. This tests the rendered DOM, not visual fidelity or every interaction.
+- OpenWrt 24.10.5 OPKG, 25.12.6 APK and 25.12.7 APK passed installation, upgrade, native page and recovery smoke tests. USB attachment and cloud transfer used offline fixtures only. No firmware, steering, firewall or resolver changes were applied.
+- Before a stable release: test a real USB drive and restore, AdGuard Home with a dedicated login, physical multi-client roaming, and long-running traffic history.
+
 ## 1.1.0-r1 evidence
 
 - OpenWrt armsr/armv8 VMs: 24.10.5 OPKG, 25.12.6 APK and 25.12.7 APK. Checked recovery refusal, simulated persistent storage, r3 upgrade, package listing, repeat installation, failed and successful login, authenticated routes, removal, alternate theme, Bootstrap registration and fallback.

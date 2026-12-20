@@ -4,6 +4,7 @@
 'require uci';
 'require ui';
 'require cortex.data as data';
+'require cortex.accesspoints as accesspoints';
 'require cortex.ui as cui';
 'require rpc';
 'require fs';
@@ -41,6 +42,8 @@ function rate(v, cls, arrow) {
 /* Filter groups, in the 10.6 order: [ id, title, value(client), fixed keys ]
    Fixed keys stay listed with a zero count (e.g. WiFi with radios off). */
 const GROUPS = [
+	[ 'ap', _('Access Point'), (c) => c.ap || (c.wireless ? _('Local WiFi') : null) ],
+	[ 'ssid', _('WiFi Network'), (c) => c.wireless?.iface.ssid ],
 	[ 'status', _('Status'), (c) => c.online ? _('Online') : _('Offline'), [ _('Online'), _('Offline') ] ],
 	[ 'conn', _('Connection'), (c) => c.wireless ? _('WiFi') : _('Wired'), [ _('Wired'), _('WiFi') ] ],
 	[ 'net', _('VLANs'), (c) => c.network ],
@@ -96,9 +99,41 @@ function canLoadDeviceImages(devices) {
 
 const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
 
+async function snapshot(refresh) {
+	const [ s, remote ] = await Promise.all([
+		data.load(refresh),
+		Promise.resolve().then(() => accesspoints.snapshot()).catch(() => null)
+	]);
+	if (!remote?.aps?.length) return s;
+
+	// accesspoints.snapshot already drops conflicting associations during roams.
+	// Keep local identities and counters without changing the shared data cache.
+	const rows = new Map(s.clients.map(c => [ c.mac, c ]));
+	const hidden = new Map((s.llonly || []).map(c => [ c.mac, c ]));
+	for (const ap of remote.aps) {
+		if (!ap.online) continue;
+		for (const sta of ap.clients || []) {
+			const mac = sta.mac;
+			const local = rows.get(mac) || hidden.get(mac);
+			if (!mac || local?.gateway || local?.wireless) continue;
+			const name = ap.name || ap.mac || ap.id;
+			const c = {
+				mac, kind: 'generic', display: sta.name || mac, ipaddrs: [], ip6addrs: [],
+				...local, online: true, llonly: false, port: null, tech: null,
+				ap: name, via: [ name, sta.ssid ].filter(Boolean).join(' · '),
+				signal: sta.signal, wireless: { sta, iface: { ssid: sta.ssid, radio: { channel: sta.channel } } }
+			};
+			c.experience = data.experience(c);
+			rows.set(mac, c);
+			hidden.delete(mac);
+		}
+	}
+	return { ...s, clients: [...rows.values()], llonly: [...hidden.values()] };
+}
+
 return view.extend({
 	load() {
-		return Promise.all([ data.useStyles(), data.load() ]).then((r) => r[1]);
+		return Promise.all([ data.useStyles(), snapshot() ]).then((r) => r[1]);
 	},
 
 	render(snap) {
@@ -158,6 +193,7 @@ return view.extend({
 				[ _('Clear Filters'), () => {
 					search.querySelector('input').value = '';
 					this.query = '';
+					this.showLL = false;
 					this.filters = {};
 					this.draw();
 				} ],
@@ -184,7 +220,7 @@ return view.extend({
 		window.addEventListener('hashchange', syncPanel);
 		window.setTimeout(syncPanel, 0);
 
-		data.poll(() => data.load(true).then((s) => {
+		data.poll(() => snapshot(true).then((s) => {
 			this.snap = s;
 			this.draw();
 
@@ -226,9 +262,9 @@ return view.extend({
 		}));
 
 		const group = ([ id, title, fn, fixed ]) => {
-			const counts = {};
-
+			const counts = Object.create(null);
 			(fixed || []).forEach((k) => counts[k] = 0);
+			for (const k of this.filters[id] || []) counts[k] = 0;
 			searched.forEach((c) => {
 				const v = fn(c);
 				if (v != null) counts[v] = (counts[v] || 0) + 1;
@@ -257,12 +293,16 @@ return view.extend({
 				E('p', { 'class': 'u-muted' }, [ _('Global View lists clients across several sites. This router is a single site.') ]) ]));
 		}
 		else if (this.view == 'visibility') {
-			dom.content(this.viewBox, [ G('status'), G('conn') ]);
+			dom.content(this.viewBox, [
+				cui.toggle(_('IPv6 link-local only devices'), this.showLL, (on) => { this.showLL = on; this.draw(); }),
+				G('status'), G('conn'), G('ap'), G('ssid'),
+				...GROUPS.filter(([ id ]) => this.filters[id] && ![ 'status', 'conn', 'ap', 'ssid' ].includes(id)).map(group)
+			]);
 		}
 		else {
 			dom.content(this.viewBox, [
 				E('div', {}, [ G('status'), cui.ticks([ '1D', '3D', '1W', '2W', '1M', '6M', _('All') ], 0, null, NO_HISTORY) ]),
-				G('conn'),
+				G('conn'), this.filters.ap ? G('ap') : '', this.filters.ssid ? G('ssid') : '',
 				cui.toggle(_('WiFi Usage Diagram'), false, null, radios ? _('Needs WiFi clients.') : _('This router has no WiFi radios.')),
 				cui.group('clients.groups', _('Groups'), [ E('button', { 'type': 'button', 'class': 'u-link', 'disabled': '',
 					'data-tip': _('Client groups are not available on this router.') }, [ _('Create New') ]) ]),
@@ -332,7 +372,7 @@ return view.extend({
 	overview(c) {
 		const w = c.wireless;
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
-		const via = c.via ? E('a', { 'href': w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
+		const via = c.via ? E('a', { 'href': c.ap ? L.url('admin/settings/accesspoints') : w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
 		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
 		const picture = cui.client(c, 80, 'cx-icon u-glyph u-dimg-l');
 		const canEdit = this.snap.identify && !c.gateway && c.mac != '00:00:00:00:00:00';
@@ -366,9 +406,9 @@ return view.extend({
 				[ _('Model'), c.model || c.dev?.name ],
 				[ _('Operating System'), c.os ],
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
-				[ _('Signal'), w ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
+				[ _('Signal'), w?.sta.signal != null ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
 				[ _('Channel'), w ? [ w.iface.radio.band, w.iface.radio.channel ].filter(Boolean).join(' · ') : null ],
-				[ _('Rate ↓/↑'), w ? `${data.fmtRate(c.rxrate)} / ${data.fmtRate(c.txrate)}` : null ],
+				[ _('Rate ↓/↑'), w && !c.ap ? `${data.fmtRate(c.rxrate)} / ${data.fmtRate(c.txrate)}` : null ],
 				[ _('DHCP Lease'), c.lease ? (c.lease.expires > 0 ? `${_('expires in')} ${data.fmtDuration(c.lease.expires)}` : _('static / unlimited')) : null ]
 			]), { id: 'client.details', open: false })
 		];
@@ -416,7 +456,7 @@ return view.extend({
 			}
 
 			close();
-			const snap = await data.load();
+			const snap = await snapshot();
 			this.snap = snap;
 			this.draw();
 			this.open(c.mac, true);
@@ -612,7 +652,7 @@ return view.extend({
 		const done = (text) => () => {
 			this.idMsg = [ text, 'u-ok' ];
 
-			return data.load().then((s) => { this.snap = s; this.draw(); this.open(c.mac, true); });
+			return snapshot().then((s) => { this.snap = s; this.draw(); this.open(c.mac, true); });
 		};
 		const fail = (e) => { dom.content(status, e.message || String(e)); status.className = 'u-acts-msg u-bad'; };
 
@@ -763,7 +803,7 @@ return view.extend({
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
 				cui.quick('activity', _('Ping Test'), null, true, _('Not available on this router.')),
 				cui.quick('ban', _('Block App'), null, true, _('Application blocking needs a DPI engine this router does not have.')),
-				cui.quick('unplug', _('Disconnect'), kick, !(c.wireless && !protectedWhy), c.wireless ? protectedWhy : _('Only WiFi clients can be disconnected.'))
+				cui.quick('unplug', _('Disconnect'), kick, !c.wireless || !!c.ap || !!protectedWhy, c.ap ? _('Manage this client on its access point.') : c.wireless ? protectedWhy : _('Only WiFi clients can be disconnected.'))
 			]) ], { id: 'client.quick' }),
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',

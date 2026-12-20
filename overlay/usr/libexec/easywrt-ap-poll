@@ -1,0 +1,95 @@
+#!/bin/sh
+# Each worker holds its AP directory as cwd, so replacing a device cannot
+# redirect an in-flight connection to another device's credentials.
+umask 077
+root=/etc/easywrt-aps
+cache=/tmp/easywrt-aps
+report=/usr/libexec/easywrt-ap-report.uc
+[ ! -L "$cache" ] && mkdir -p "$cache" && chmod 700 "$cache" || exit 1
+
+valid_id() {
+    [ "${#1}" = 12 ] || return 1
+    case $1 in *[!0-9a-f]*) return 1;; esac
+}
+ready() {
+    [ ! -L "$1" ] && [ ! -L "$1/enabled" ] && [ -f "$1/enabled" ]
+}
+config() {
+    for f in address port key known_hosts; do
+        [ ! -L "$f" ] && [ -s "$f" ] || return 1
+    done
+    address=$(awk -F. '
+        NR != 1 || NF != 4 {exit 1}
+        { for (i=1;i<=4;i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1 }
+        $1==10 || ($1==172 && $2>=16 && $2<=31) || ($1==192 && $2==168) {print; next}
+        {exit 1}' address) && [ -n "$address" ] || return 1
+    port=$(awk 'NR != 1 || !/^[0-9]+$/ || $0+0<1 || $0+0>65535 {exit 1} {print $0+0}' port) && [ -n "$port" ] || return 1
+    awk -v alias="easywrt-$id" 'NR!=1 || $1!=alias || NF<3 {exit 1}' known_hosts
+}
+connect() {
+    # Limit stdout even on builds without the BusyBox timeout applet.
+    (
+        ulimit -f 256 || exit 1
+        exec "$ssh" -F /dev/null -n -T -a -x -i ./key -p "$port" \
+            -o BatchMode=yes -o PreferredAuthentications=publickey \
+            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+            -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes \
+            -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no \
+            -o "HostKeyAlias=easywrt-$id" -o UserKnownHostsFile=./known_hosts \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=4 "root@$address" 'exit 1'
+    ) >"$work/raw" 2>/dev/null &
+    pid=$!
+    ( sleep 8; : >"$work/timeout"; kill -KILL "$pid" 2>/dev/null ) &
+    timer=$!
+    wait "$pid" 2>/dev/null; rc=$?
+    kill "$timer" 2>/dev/null
+    wait "$timer" 2>/dev/null
+    [ "$rc" = 0 ]
+}
+poll() {
+    cd "$dir" && ready "$dir" || return
+    marker=$(ls -id . enabled) || return
+    [ "$marker" = "$(cd "$dir" && ls -id . enabled)" ] || return
+    work=$(mktemp -d "$cache/.poll.XXXXXX") || return
+    trap 'rm -rf "$work"' EXIT
+    error=
+    if ! config; then error=config
+    elif [ -z "$ssh" ]; then error=no_openssh
+    elif ! connect; then
+        error=ssh
+        [ ! -f "$work/timeout" ] || error=timeout
+    elif ! "$report" "$work/raw" >"$work/result" || [ ! -s "$work/result" ]; then
+        error=parser
+    fi
+    if [ -n "$error" ]; then
+        printf '{"ts":%s,"online":false,"error":"%s","clients":[]}\n' "$(date +%s)" "$error" >"$work/result" || return
+    fi
+    ready "$dir" && [ "$marker" = "$(cd "$dir" && ls -id . enabled)" ] || return
+    mv -f "$work/result" "$cache/$id.json"
+}
+cycle() {
+    for file in "$cache"/*.json; do
+        id=${file##*/}; id=${id%.json}
+        valid_id "$id" && ready "$root/$id" || rm -f "$file"
+    done
+    count=0; ssh=; checked=
+    for dir in "$root"/*; do
+        id=${dir##*/}
+        valid_id "$id" && ready "$dir" || continue
+        if [ -z "$checked" ]; then
+            checked=yes
+            for bin in /usr/bin/ssh-openssh /usr/bin/ssh; do
+                [ -x "$bin" ] && version=$("$bin" -V 2>&1) || continue
+                case $version in OpenSSH_*) ssh=$bin; break;; esac
+            done
+        fi
+        poll &
+        count=$((count+1))
+        if [ "$count" = 4 ]; then wait; count=0; fi
+    done
+    wait
+}
+while :; do
+    cycle
+    sleep 10
+done

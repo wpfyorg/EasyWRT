@@ -4,13 +4,13 @@ set -eu
 [ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'Requires Linux x86_64' >&2; exit 1; }
 [ "$(id -u)" != 0 ] || { echo 'Use an unprivileged build account.' >&2; exit 1; }
 root=$(cd "$(dirname "$0")/.." && pwd)
-archive=openwrt-imagebuilder-25.12.6-mediatek-filogic.Linux-x86_64.tar.zst
+archive=openwrt-imagebuilder-25.12.7-mediatek-filogic.Linux-x86_64.tar.zst
 profile=jiorouter_ax6000-jidu6j01
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
-curl -fSL --retry 3 "https://downloads.openwrt.org/releases/25.12.6/targets/mediatek/filogic/$archive" -o builder.tar.zst
-echo '8ce0da1e2fb3d0454ebeb1e3df5705f2145e09ffe6f00d5077c18369719daf83  builder.tar.zst' | sha256sum -c -
+curl -fSL --retry 3 "https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/$archive" -o builder.tar.zst
+echo 'b858d8c0d7d9dce0dd36c462de5c8663729348df3b1e9fb64fe76ce4bda7d632  builder.tar.zst' | sha256sum -c -
 mkdir builder files
 tar --zstd -xf builder.tar.zst --strip-components=1 -C builder
 tar -xzf "$root/dist/easywrt-files.tar.gz" -C files

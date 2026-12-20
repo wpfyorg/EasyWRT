@@ -662,7 +662,7 @@ return baseclass.extend({
 		syncIcons(st.targets || []).then(() => ed.draw());
 
 		dom.content(wrap, [
-			set.info(_('The dashboard shows the latency from this router to these hosts, below the throughput chart. Hosts that do not answer ping (ICMP) are measured by the time a TCP connection to port %d takes. Icons are fetched by the router from each site. Changes apply at once.').format((learn(st), known.tcp_port))),
+			set.info(_('The dashboard shows the latency from this router to these hosts, below the throughput chart. Hosts that do not answer ping (ICMP) are measured by the time a TCP connection to port %d takes. The router fetches a site icon only when you request it. Saving applies these settings immediately.').format((learn(st), known.tcp_port))),
 			ed.node,
 			E('div', { 'class': 'u-sacts u-lat-sacts' }, [ save ])
 		]);

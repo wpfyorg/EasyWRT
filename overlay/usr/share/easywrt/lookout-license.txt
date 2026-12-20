@@ -1,0 +1,46 @@
+MIT License with Attribution
+
+Copyright (c) 2026 Rohit Meshram
+Original project: lookout, https://github.com/TheRohit/lookout
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+1. The above copyright notice, the link to the original project and this
+   permission notice shall be included in all copies or substantial portions
+   of the Software, in source and in binary form.
+
+2. Anyone who distributes the Software or a work derived from it (a fork, a
+   modified version, a package, a firmware image, or a hosted service built on
+   it) must give clear credit to the original project, in this form or
+   similar:
+
+       Based on lookout by Rohit Meshram (https://github.com/TheRohit/lookout)
+
+   The credit must appear where users of the distribution will see it: in the
+   README or main documentation, and on any page, listing or release notes
+   that describe the distribution. It must not be removed, hidden or made
+   misleading.
+
+3. A modified version must say that it has been modified, and must not be
+   presented as the original project or as endorsed by its author.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+The location data that `lookout geo update` downloads (geo.bin) is built from
+third-party databases with their own terms, and is not covered by this licence:
+
+- IP to Country Lite by DB-IP (https://db-ip.com), CC BY 4.0: "IP Geolocation by DB-IP".
+- iptoasn (https://iptoasn.com), public domain (PDDL).

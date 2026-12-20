@@ -1,0 +1,63 @@
+'use strict';
+'require baseclass';
+'require fs';
+'require dom';
+
+const repo = 'https://raw.githubusercontent.com/wpfyorg/EasyWRT/';
+const pkg = 'luci-theme-easywrt';
+const version = /^(\d{1,5})\.(\d{1,5})\.(\d{1,5})-r(\d{1,5})$/;
+function installed(text) {
+	if (text.trim().startsWith('[')) return JSON.parse(text).find(item => item.name === pkg)?.version;
+	const entry = text.split(/\r?\n\r?\n/).find(p => /^Package: luci-theme-easywrt\s*$/m.test(p));
+	return entry?.match(/^Version: (\S+)/m)?.[1];
+}
+function release(text, apk, current) {
+	const before = version.exec(current);
+	if (!before || text.length > 4096) throw new Error();
+	const pattern = apk ? /^([0-9a-f]{64})  (luci-theme-easywrt-([\d.]+-r\d+)\.apk)$/ : /^([0-9a-f]{64})  (luci-theme-easywrt_([\d.]+-r\d+)_all\.ipk)$/;
+	const matches = text.trim().split(/\r?\n/).map(line => pattern.exec(line)).filter(Boolean);
+	if (matches.length !== 1) throw new Error();
+	const [, digest, filename, latest] = matches[0], after = version.exec(latest);
+	if (!after) throw new Error();
+	const diff = after.slice(1).map((n, i) => Number(n) - Number(before[i + 1])).find(n => n !== 0);
+	return { current, latest, newer: diff > 0, filename, digest, url: repo + 'v' + latest + '/packages/' + filename };
+}
+async function get(url) {
+	const signal = new AbortController(), timer = setTimeout(() => signal.abort(), 20000);
+	try {
+		const response = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store', signal: signal.signal });
+		if (!response.ok) throw new Error();
+		return await response.arrayBuffer();
+	} finally { clearTimeout(timer); }
+}
+async function download(r) {
+	const bytes = await get(r.url);
+	const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+	if (Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') !== r.digest) throw new Error();
+	const href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+	E('a', { href, download: r.filename }).click();
+	setTimeout(() => URL.revokeObjectURL(href), 30000);
+}
+function check() {
+	const result = E('div', { role: 'status' });
+	const button = E('button', { type: 'button', class: 'btn', click: async () => {
+		button.disabled = true;
+		result.textContent = _('Checking…');
+		try {
+			const local = installed(await fs.exec_direct('/usr/libexec/package-manager-call', ['list-installed']));
+			const r = release(new TextDecoder().decode(await get(repo + 'main/packages/SHA256SUMS')), L.hasSystemFeature('apk'), local);
+			if (!r.newer) { result.textContent = _('Installed: %s. No newer package published.').format(local); return; }
+			const info = E('p', {}, [r.current + ' → ' + r.latest]);
+			const save = E('button', { type: 'button', class: 'btn', click: async () => {
+				save.disabled = true;
+				try { await download(r); info.textContent = _('Checksum verified. Upload the package in Software.'); }
+				catch (err) { info.textContent = _('Download or checksum verification failed.'); }
+				finally { save.disabled = false; }
+			} }, [_('Download and verify')]);
+			dom.content(result, [info, window.crypto?.subtle ? save : E('p', {}, [_('Use HTTPS or a local tunnel to verify the download.')])]);
+		} catch (err) { result.textContent = _('Could not check the installed version or release.'); }
+		finally { button.disabled = false; }
+	} }, [_('Check GitHub for updates')]);
+	return E('div', {}, [button, result]);
+}
+return baseclass.extend({ installed, release, check });

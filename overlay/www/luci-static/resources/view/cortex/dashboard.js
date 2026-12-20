@@ -10,6 +10,9 @@
 'require cortex.speedtest as speedtest';
 'require cortex.latency as latency';
 'require cortex.dashw as dashw';
+'require cortex.activity as dnsActivity';
+'require cortex.storage as storage';
+'require cortex.accesspoints as accesspoints';
 'require cortex.chanai as chanai';
 'require cortex.radio as radio';
 'require cortex.nlbw as nlbw';
@@ -35,6 +38,7 @@
  */
 
 /* the hourly latency per WAN to the health target (/usr/libexec/cortex-health) */
+const readHealth = rpc.declare({ object: 'easywrt', method: 'health', reject: true });
 const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expect: { '': {} } });
 /* STREAM: cortex-live's period until its first sample names it (older routers do not) */
 const LIVE = 500, STREAM = 250, SPAN = 20000;
@@ -55,20 +59,44 @@ function chainItem(icon, n, label) {
 const upLong = (s) => data.fmtDuration(s, { long: true });
 const upName = (u) => u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
 
-/* the device whose counters stand for Internet traffic (see the header) */
+const sampleLive = rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
+const counter = (v) => (typeof v == 'number' || (typeof v == 'string' && /^\d+$/.test(v))) &&
+	Number.isSafeInteger(+v) && +v >= 0;
+const validPair = (c) => Array.isArray(c) && counter(c[0]) && counter(c[1]);
+const sourceKey = (d) => d ? `${d.name}:${!!d.facing}` : '';
+
+function wanDev(i) {
+	const name = [i?.device, i?.l3_device].find((n) => n && !n.startsWith('@'));
+	return name && { name, label: data.netLabel(i.interface), facing: false };
+}
+
+/* A VPN default route describes the tunnel, not the underlying Internet link. */
+function internetWans(s) {
+	const u = s.uplink, active = u?.kind != 'lan' && u?.iface;
+	const rank = (i) => {
+		const primary = i === active || (active && i.interface === active.interface);
+		const routes = (i.route || []).filter((r) => r.mask == 0 && ['0.0.0.0', '::'].includes(r.target));
+		const route = routes.find((r) => r.target == '0.0.0.0') || routes[0];
+		return [primary ? 0 : 1,
+			route ? (route.target == '::' ? 1 : 0) : 2, +(route?.metric ?? i.metric ?? 0), i.interface == 'wan' ? 0 : 1];
+	};
+	return [active, ...s.wans].filter((i) => i?.up && i.interface != 'lan' &&
+		!['wireguard', 'openvpn', 'tun'].includes(i.proto || s.netcfg?.[i.interface]?.proto) && wanDev(i))
+		.sort((a, b) => {
+			const x = rank(a), y = rank(b);
+			return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3];
+		}).map(wanDev);
+}
+
 function uplinkDev(s) {
-	const u = s.uplink;
-	const w = u && u.kind != 'lan' ? u.iface : s.wans.filter((i) => i.up)[0];
-	const up = s.ports.filter((p) => p.up);
-
-	if (w)
-		return { name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false };
-	if (s.lan && up.length == 1)
+	const w = internetWans(s)[0];
+	if (w) return w;
+	if (s.uplink?.kind != 'lan' || !s.lan) return null;
+	const up = s.ports.filter((p) => p.up && p.device);
+	if (up.length == 1)
 		return { name: up[0].device, label: _('LAN uplink'), facing: false };
-	if (s.lan)
-		return { name: s.lan.l3_device || s.lan.device, label: _('Local LAN bridge'), facing: true };
-
-	return null;
+	const name = s.lan.l3_device || s.lan.device;
+	return name ? { name, label: _('Local LAN bridge'), facing: true } : null;
 }
 
 return view.extend({
@@ -102,7 +130,9 @@ return view.extend({
 		this.dev = uplinkDev(snap);
 		this.names = protos;
 		const savedRange = cui.store('cortex.dash.range');
-		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : '1h';
+		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : 'live';
+		this.liveClock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+		this.recent = [];
 		this.chartView = cui.store('cortex.dash.source-view') == 'wifi' ? 'wifi' : 'internet';
 		this.historyRequest = 0;
 		this.historyTime = new Intl.DateTimeFormat(undefined, data.DATETIME);
@@ -179,7 +209,7 @@ return view.extend({
 						}, 'u-cap-sm'),
 						this.sourceMenu,
 						this.metricMenu,
-						cui.cap(Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })), this.range, (r) => {
+						cui.cap([ { id: 'live', label: _('Live · 5 min') }, ...Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })) ], this.range, (r) => {
 							this.range = r;
 							cui.store('cortex.dash.range', r);
 							this.history();
@@ -194,6 +224,10 @@ return view.extend({
 			])
 		]);
 
+		this.healthCard = E('section', { 'class': 'u-box u-router-health' });
+		this.trends = [[], []];
+		this.refreshHealth();
+		data.poll(() => this.refreshHealth(), 3);
 		this.draw();
 		this.history();
 		this.uptime();
@@ -205,14 +239,21 @@ return view.extend({
 			this.snapAt = Date.now();
 			this.chanai = c;
 			const dev = uplinkDev(s);
-			if (dev?.name != this.dev?.name) { this.dev = dev; this.samples = []; }
+			if (sourceKey(dev) !== sourceKey(this.dev)) {
+				this.clearRate();
+				this.last = {};
+			}
+			this.dev = dev;
 			if (this.updateSources())
 				this.history();
 			this.draw();
 		}), 30);
 		/* data.poll: these were all fetched just now (load(), above) */
 		data.poll(() => this.history(), 60);
-		data.poll(() => this.loadApps().then(() => dashw.draw(this)), 120);
+		data.poll(() => this.loadProtocols().then(() => dashw.draw(this)), 120);
+		data.poll(() => Promise.all([ dnsActivity.snapshot(), accesspoints.snapshot() ]).then(([ activity, ap ]) => {
+			this.activity = activity; this.aps = ap.aps; dashw.draw(this);
+		}), 20);
 		data.poll(() => Promise.all([ latency.status(), data.isp(this.isp) ]).then(([ l, isp ]) => {
 			this.isp = isp;
 			this.latSt = l || this.latSt;
@@ -220,6 +261,7 @@ return view.extend({
 			this.draw();
 		}), 300);
 		this.ispWait();
+		window.setTimeout(() => { if (root.isConnected) storage.prompt(); }, 0);
 
 		return root;
 	},
@@ -239,7 +281,13 @@ return view.extend({
 			this.shown ||= this.root.isConnected;
 			this.busy = true;
 			const t0 = Date.now();
-			this.tick().catch(() => {}).finally(() => {
+			const generation = this.last;
+			const failed = () => {
+				if (generation === this.last) this.missing(this.chartDev());
+			};
+			const timeout = window.setTimeout(failed, 3500);
+			this.tick().catch(failed).finally(() => {
+				window.clearTimeout(timeout);
 				this.busy = false;
 				if (!document.hidden && !this.stream)
 					this.liveTimer = window.setTimeout(this.runPoll, Math.max(200, LIVE - (Date.now() - t0)));
@@ -250,6 +298,7 @@ return view.extend({
 			window.clearTimeout(this.liveTimer);
 			/* the gap is not one sample: start the rates again */
 			this.last = {};
+			this.clearRate();
 			if (document.hidden)
 				this.stopStream();
 			else {
@@ -264,21 +313,43 @@ return view.extend({
 	stopStream() {
 		const s = this.stream;
 
+		window.clearTimeout(this.watchdog);
+		window.clearTimeout(this.streamTimer);
 		this.stream = null;
 		s?.abort();
 	},
 
 	openStream() {
 		this.stopStream();
-		window.clearTimeout(this.streamTimer);
+		if (document.hidden || (this.root.isConnected === false && this.shown)) return;
 		this.last = {};
 		this.tOff = null;
 		this.streamPeriod = null;
 
-		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid || Date.now() < (this.streamRetry || 0))
+		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid)
 			return this.runPoll();
+		const remaining = (this.streamRetry || 0) - Date.now();
+		if (remaining > 0) {
+			this.streamTimer = window.setTimeout(() => this.openStream(), remaining);
+			return this.runPoll();
+		}
 
 		const ctl = this.stream = new AbortController();
+		const fallback = () => {
+			if (this.stream !== ctl) return;
+			this.stopStream();
+			this.streamRetry = Date.now() + 30000;
+			if (this.live != null && Date.now() - this.samples.at(-1)[0] >= 3000) this.clearRate();
+			this.last = {};
+			this.runPoll();
+			this.streamTimer = window.setTimeout(() => this.openStream(), 30000);
+		};
+		/* A successful subscription can still be buffered, silent or missing a device. */
+		const arm = () => {
+			window.clearTimeout(this.watchdog);
+			this.watchdog = window.setTimeout(fallback, 3000);
+		};
+		arm();
 
 		fetch(`${(L.env.ubuspath || '/ubus').replace(/\/+$/, '')}/subscribe/cortex.live`, {
 			headers: { 'Authorization': `Bearer ${L.env.sessionid}` }, cache: 'no-store', signal: ctl.signal
@@ -292,7 +363,11 @@ return view.extend({
 				if (done)
 					throw new Error('event stream ended');
 
-				buf += dec.decode(value, { stream: true });
+				if (this.stream !== ctl) return;
+				this.shown ||= this.root.isConnected;
+				if (!this.root.isConnected && this.shown) return this.stopStream();
+				buf = (buf + dec.decode(value, { stream: true })).replace(/\r\n/g, '\n');
+				if (buf.length > 262144) return fallback();
 
 				for (let k; (k = buf.indexOf('\n\n')) >= 0; ) {
 					const ev = buf.slice(0, k);
@@ -300,7 +375,7 @@ return view.extend({
 
 					buf = buf.slice(k + 2);
 					if (data && this.stream === ctl) {
-						try { this.feed(JSON.parse(data)); }
+						try { if (this.feed(JSON.parse(data))) arm(); }
 						catch {}
 					}
 				}
@@ -309,42 +384,33 @@ return view.extend({
 			});
 
 			return pump();
-		}).catch(() => {
-			if (this.stream !== ctl)
-				return;	/* stopped on purpose */
-
-			this.stream = null;
-			this.streamRetry = Date.now() + 30000;
-			this.last = {};
-			this.runPoll();
-			this.streamTimer = window.setTimeout(() => {
-				if (!document.hidden && !this.stream)
-					this.openStream();
-			}, 30000);
-		});
+		}).catch(fallback);
 	},
 
 	/* one pushed sample: { t: router ms, period: ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
 	feed(msg) {
 		const cd = this.chartDev(), now = Date.now();
 
-		if (msg?.period > 0)
+		if (!counter(msg?.t) || !msg.d) return false;
+		if (counter(msg.period) && +msg.period > 0)
 			this.streamPeriod = +msg.period;
 
 		/* place samples on the browser clock by the router's own spacing:
 		   router time plus the smallest delay seen, so jitter in delivery
 		   does not show as jitter in the chart */
-		if (this.tOff == null || now - msg.t < this.tOff)
+		if (this.tOff == null || now - msg.t < this.tOff || now - msg.t > this.tOff + 3000)
 			this.tOff = now - msg.t;
 
 		dom.content(this.uptimeEl, upLong((this.snap.info?.uptime || 0) + (now - this.snapAt) / 1000));
 
+		let complete = true;
 		for (const n of new Set([ this.dev?.name, cd?.name ].filter(Boolean))) {
 			const c = msg?.d?.[n];
 
-			if (Array.isArray(c))
-				this.count(n, +msg.t, c[0], c[1], +msg.t + this.tOff, cd);
+			if (!validPair(c) || +msg.t <= this.last[n]?.t) complete = false;
+			else this.count(n, +msg.t, c[0], c[1], +msg.t + this.tOff, cd);
 		}
+		return complete;
 	},
 
 	chartDev() {
@@ -360,26 +426,57 @@ return view.extend({
 		if (!names.length)
 			return Promise.resolve();
 
-		return Promise.all(names.map((n) => data.devStatus(n))).then((res) => {
+		const generation = this.last;
+		return Promise.allSettled(names.map((n) => data.devStatus(n))).then(async (res) => {
+			const pairs = res.map(({ value }) => [value?.statistics?.rx_bytes, value?.statistics?.tx_bytes]);
 			const now = Date.now();
-
+			const backup = pairs.every(validPair) ? null : await sampleLive().catch(() => null);
+			const sampledAt = Date.now();
+			if (generation !== this.last) return;
 			names.forEach((n, i) => {
-				const s = res[i]?.statistics;
-
-				if (s)
-					this.count(n, now, s.rx_bytes, s.tx_bytes, now, cd);
+				const native = validPair(pairs[i]);
+				const pair = native ? pairs[i] : backup?.d?.[n];
+				if (validPair(pair))
+					this.count(n, native ? now : sampledAt, pair[0], pair[1], native ? now : sampledAt, cd, native ? 'status' : 'sample');
+				else {
+					delete this.last[n];
+					if (n === this.dev?.name) this.clearRate();
+					if (n === cd?.name) this.markUnavailable();
+				}
 			});
 		});
 	},
 
+	missing(cd) {
+		this.last = {};
+		this.clearRate();
+		if (cd) this.markUnavailable();
+	},
+
+	markUnavailable() {
+		if (this.unavailable) return;
+		this.unavailable = true;
+		if (this.range === 'live') this.drawRecent();
+	},
+
+	clearRate() {
+		this.live = null;
+		this.samples = [];
+		dom.content(this.liveEl, '—');
+		if (!this.testing) this.spark();
+	},
+
 	/* rates from two counter readings `t` ms apart, drawn at browser time `now` */
-	count(n, t, rxb, txb, now, cd) {
+	count(n, t, rxb, txb, now, cd, origin = 'stream') {
 		const l = this.last[n];
-
-		this.last[n] = { t, rx: rxb, tx: txb };
-
-		if (!l || t <= l.t || rxb < l.rx || txb < l.tx)
+		if (!counter(t) || !counter(rxb) || !counter(txb) || (l?.origin === origin && t <= l.t)) return;
+		this.last[n] = { t, rx: +rxb, tx: +txb, origin };
+		if (!l || origin !== l.origin) return;
+		if (rxb < l.rx || txb < l.tx || t - l.t > 5000) {
+			if (n === this.dev?.name) this.clearRate();
+			if (n === cd?.name) this.markUnavailable();
 			return;
+		}
 
 		const dt = (t - l.t) / 1000, rx = (rxb - l.rx) * 8 / dt, tx = (txb - l.tx) * 8 / dt;
 
@@ -394,9 +491,89 @@ return view.extend({
 		if (n == cd?.name) {
 			const row = [ now, ...(cd.facing ? [ tx, rx ] : [ rx, tx ]) ];
 
+			this.unavailable = false;
+			this.recordLive(cd, row);
 			this.tail.push(row);
+			while (this.tail.length > 1500) this.tail.shift();
 			this.drawChart();
 		}
+	},
+
+	async refreshHealth() {
+		const [stat, info] = await Promise.all([L.resolveDefault(readHealth(), {}), L.resolveDefault(data.info(), this.snap.info)]);
+		const prev = this.cpuTicks, mem = info?.memory;
+		this.cpuTicks = stat;
+		const cpu = stat.total > prev?.total && stat.idle >= prev.idle ?
+			Math.max(0, Math.min(100, 100 * (1 - (stat.idle - prev.idle) / (stat.total - prev.total)))) : null;
+		const ram = mem?.total ? 100 * (1 - (mem.available ?? mem.free) / mem.total) : null;
+		const trend = (label, value, k) => {
+			const points = this.trends[k];
+			if (Number.isFinite(value)) points.push(value);
+			if (points.length > 40) points.shift();
+			const svg = data.svgEl('svg', { viewBox: '0 0 120 36', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+			svg.appendChild(data.svgEl('polyline', { points: points.map((v, i) => `${119 - (points.length - 1 - i) * 3},${35 - v * .34}`).join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }));
+			return E('div', {}, [label, E('strong', {}, [Number.isFinite(value) ? `${Math.round(value)}%` : '—']), svg]);
+		};
+		const bar = (label, used, total, caption) => total > 0 && Number.isFinite(used) ? E('div', {}, [
+			E('div', { 'class': 'u-kv' }, [E('span', {}, [label]), E('span', {}, [caption])]),
+			E('progress', { 'aria-label': label, value: used, max: total })
+		]) : '';
+		const disk = (label, d) => d?.total ? bar(label, d.used ?? d.total - d.free, d.total,
+			_('%s free of %s').format(data.fmtBytes((d.avail ?? d.free) * 1024), data.fmtBytes(d.total * 1024))) : '';
+		dom.content(this.healthCard, [ _('Router health'), E('div', { 'class': 'u-rh-stats' }, [
+			trend(_('Processor'), cpu, 0), trend(_('Memory'), ram, 1)
+		]), bar(_('Connections'), stat.connections, stat.limit, `${stat.connections} / ${stat.limit}`),
+		disk(_('Flash storage'), info?.root), disk(_('RAM disk'), info?.tmp) ]);
+	},
+
+	/* One-second buckets, scoped to the selected device and counter direction. */
+	recordLive(cd, [ now, down, up ]) {
+		const key = sourceKey(cd);
+		const t = Math.floor(now / 1000) * 1000;
+		if (key !== this.recentKey || t < this.recent.at(-1)?.t) {
+			this.recentKey = key;
+			this.recent = [];
+		}
+		while (this.recent.length && this.recent[0].t <= t - 300000) this.recent.shift();
+		let b = this.recent.at(-1);
+		if (b?.t !== t) {
+			b = { t, n: 0, avg: [0, 0], peak: [0, 0] };
+			this.recent.push(b);
+		}
+		b.n++;
+		[down, up].forEach((rate, k) => {
+			b.avg[k] += (rate - b.avg[k]) / b.n;
+			b.peak[k] = Math.max(b.peak[k], rate);
+		});
+	},
+
+	drawRecent() {
+		const source = this.chartDev();
+		if (this.unavailable) {
+			this.chart.hide();
+			dom.content(this.chartBody, chartEmpty(_('Live traffic unavailable'), _('Cannot read interface counters. Retrying…')));
+			return;
+		}
+		if (!source || sourceKey(source) !== this.recentKey || !this.recent.length) {
+			this.chart.hide();
+			dom.content(this.chartBody, chartEmpty(_('Waiting for live traffic'), _('Collecting interface counters…')));
+			return;
+		}
+		const end = this.recent.at(-1).t;
+		const times = Array.from({ length: 300 }, (_, i) => end - (299 - i) * 1000);
+		const avg = [Array(300).fill(null), Array(300).fill(null)];
+		const peak = [Array(300).fill(null), Array(300).fill(null)];
+		for (const b of this.recent) {
+			const i = 299 - (end - b.t) / 1000;
+			for (let k = 0; k < 2; k++) {
+				avg[k][i] = b.avg[k];
+				peak[k][i] = b.peak[k];
+			}
+		}
+		const rates = this.metricMenu.value === 'peak' ? peak : avg;
+		if (this.chartBody.firstChild !== this.chart.node) dom.content(this.chartBody, this.chart.node);
+		this.chart.update({ times, values: [...rates, Array(300).fill(null)], detail: { avg, peak, lat: [] },
+			labels: chart.labels(times, 60, this.liveClock) });
 	},
 
 	/* the sparkline: the live samples of the last SPAN, entering on the right */
@@ -465,24 +642,22 @@ return view.extend({
 	},
 
 	updateSources() {
-		const up = this.dev && !this.dev.facing ? [ this.dev ] : [];
-		const wired = this.snap.wans.filter((w) => w.up).map((w) => ({ name: w.device || w.l3_device, label: data.netLabel(w.interface), facing: false }));
-		const lan = this.snap.lan && { name: this.snap.lan.l3_device || this.snap.lan.device, label: _('Local LAN bridge'), facing: true };
+		const up = this.dev ? [ this.dev ] : [];
+		const wired = internetWans(this.snap);
 		const sources = this.chartView == 'wifi' ? this.snap.wifaces.filter((w) => w.up).map((w) => ({
 			name: w.ifname, label: w.ssid || w.ifname, facing: w.mode != 'sta'
-		})) : up.concat(wired, lan ? [ lan ] : []);
+		})) : up.concat(wired);
 		this.sources = new Map();
 		sources.forEach((s) => { if (s.name && !this.sources.has(s.name)) this.sources.set(s.name, s); });
 		const preferred = cui.store(`cortex.dash.source.${this.chartView}`);
-		const catalog = JSON.stringify(Array.from(this.sources.values()));
+		const catalog = JSON.stringify([this.chartView, ...this.sources.values()]);
 		if (catalog === this.sourceCatalog)
 			return false;
 		this.sourceCatalog = catalog;
 		const options = Array.from(this.sources.values(), ({ name, label }) => E('option', { 'value': name }, [ `${label} · ${name}` ]));
 		this.sourceMenu.disabled = !options.length;
 		dom.content(this.sourceMenu, options.length ? options : E('option', { 'value': '' }, [ _('No source available') ]));
-		if (this.sources.has(preferred))
-			this.sourceMenu.value = preferred;
+		this.sourceMenu.value = this.sources.has(preferred) ? preferred : this.sources.keys().next().value || '';
 		return true;
 	},
 
@@ -561,6 +736,12 @@ return view.extend({
 	/* Top Apps and the Application card: the bandwidth monitor's totals per
 	   protocol and port, download (rx of the local hosts) and upload */
 	loadApps() {
+		return Promise.all([ this.loadProtocols(),
+			L.resolveDefault(dnsActivity.snapshot(), null).then(s => { this.activity = s; }),
+			L.resolveDefault(accesspoints.snapshot(), null).then(s => { this.aps = s?.aps || []; }) ]);
+	},
+
+	loadProtocols() {
 		return nlbw.run([ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ]).then((j) => {
 			if (!j || !Array.isArray(j.columns)) {
 				this.apps = null;
@@ -588,17 +769,30 @@ return view.extend({
 		const host = this.snap.board?.hostname;
 		const range = this.range, R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();
+		if (this.selectedKey !== sourceKey(source)) {
+			this.selectedKey = sourceKey(source);
+			this.tail = [];
+			this.recent = [];
+			this.unavailable = false;
+			this.last = {};
+		}
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;
 
 		const lr = this.chartView == 'internet' && { '1h': '1h', '1d': '24h' }[range];
 
+		if (range === 'live' && source) {
+			this.hist = null;
+			this.healthEl.hidden = true;
+			this.drawRecent();
+			return Promise.resolve();
+		}
 		if (!source || !host) {
 			this.hist = null;
 			this.chart.hide();
 			this.healthEl.hidden = true;
 			dom.content(this.chartBody, this.chartView == 'wifi' ? chartEmpty(_('No WiFi Clients Found'), _('Turn on a WiFi radio and add WiFi clients to see performance data.')) :
-				chartEmpty(_('Needs More Data'), _('The router has no interface with traffic counters.')));
+				chartEmpty(_('Internet traffic unavailable'), source ? _('Router history is unavailable.') : _('No active Internet interface was detected.')));
 			return Promise.resolve();
 		}
 
@@ -624,12 +818,14 @@ return view.extend({
 					this.drawHealth(times, h);
 			});
 
-			if (values[0].filter((v) => v != null).length < 5) {
+			const samples = values[0].filter((v) => v != null).length;
+			if (samples < 3) {
 				this.hist = null;
 				this.chart.hide();
 				dom.content(this.chartBody, chartEmpty(_('Needs More Data'),
 					metric == 'peak' && !maximum ? _('This interface does not have a peak-rate archive.') :
-						_('The statistics service keeps available history in RAM and starts again after each reboot.')));
+						!current ? _('No archive for this interface. Check interface collection in Advanced (LuCI) › Statistics.') :
+						_('Waiting for traffic samples (%d of 3). Try the 1h range for recent activity.').format(samples)));
 				return;
 			}
 
@@ -648,6 +844,7 @@ return view.extend({
 
 	/* the history plus one live point: the 500 ms samples since its last row */
 	drawChart(fade) {
+		if (this.range === 'live') return this.drawRecent();
 		const h = this.hist;
 
 		if (!h)
@@ -791,13 +988,14 @@ return view.extend({
 					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
 						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
 					this.testing ? [ _('Speed Test'), this.speed.values ] :
-						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the hardware counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
+						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Live, from the interface counters of %s (%s)').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
 				this.dev || this.testing ? this.sparkEl : '',
 				this.testing ? this.speed.info : '',
 				this.latency.bar,
 				this.speed.node
 			]),
+			this.healthCard,
 			s.radios.length ? E('section', { 'class': 'u-box u-console' }, [
 				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),

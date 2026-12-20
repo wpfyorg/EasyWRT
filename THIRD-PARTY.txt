@@ -1,5 +1,19 @@
 EasyWRT — third-party notices
 
+Additional offline brand paths: see overlay/usr/share/easywrt/brand-notices.txt
+and catalog/brands.md. Product names and identifiers are factual references;
+see docs/identity.md and catalog/android_models.py for sources and selection.
+
+Based on lookout by Rohit Meshram (https://github.com/TheRohit/lookout)
+PR #76, commit 263a6019d347a45df17fbcd8a24f34e06e2f554d.
+Modified for EasyWRT: scoped device rules and bundled marks for LuCI.
+EasyWRT uses its own activity collector and service catalog.
+See overlay/usr/share/easywrt/lookout-license.txt (MIT with Attribution).
+Brand marks belong to their respective owners; no endorsement implied.
+
+Public Suffix List: MPL-2.0, https://publicsuffix.org/list/public_suffix_list.dat
+See overlay/usr/share/easywrt/activity-notices.txt and catalog/README.md.
+
 Adapted from https://github.com/dtechterminal/luci-cortex
 commit 30b5980be6478facccfb70b5119f06dad5d4b429.
 luci-theme-cortex and luci-app-cortex: Apache-2.0, with asset exceptions

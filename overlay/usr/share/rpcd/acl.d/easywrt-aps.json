@@ -1,0 +1,7 @@
+{
+	"easywrt-aps": {
+		"description": "View access points and manage native OpenWrt SSH adoption",
+		"read": { "ubus": { "easywrt.aps": ["list"], "usteer": ["remote_info", "get_clients"] } },
+		"write": { "ubus": { "easywrt.aps": ["prepare", "confirm", "revoke", "remove"] } }
+	}
+}

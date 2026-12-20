@@ -88,16 +88,16 @@ install_easywrt() {
         if installed "$conflict"; then fail "Existing $conflict installation; refusing to replace its files."; fi
     done
     ensure_bootstrap
-    version=1.1.0-r1
+    version=1.1.0-r6
     if installed luci-theme-easywrt; then
         if [ "$pm" = apk ]; then
             old=false
-            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3; do
+            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3 1.1.0-r1 1.1.0-r2 1.1.0-r3 1.1.0-r4 1.1.0-r5; do
                 if installed "luci-theme-easywrt=$release"; then old=true; fi
             done
         else
             old=false
-            if opkg status luci-theme-easywrt | grep -Eq '^Version: 1\.0\.0-r[123]$'; then old=true; fi
+            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r[1-5])$'; then old=true; fi
         fi
         if [ "$old" = false ]; then
             if [ "${EASYWRT_FULL:-0}" = 1 ] && [ -x /usr/libexec/easywrt-services ]; then
@@ -110,11 +110,11 @@ install_easywrt() {
     fi
     if [ "$pm" = apk ]; then
         file=luci-theme-easywrt-$version.apk
-        digest=0ba788310e02c9daa4555a0488248f065a7eb7dfb3738f72e072a27e792c935d
+        digest=e52d5e8bde324ef3fccd0d5a2e1a7a4f256a8c22187826cdf414322194cda954
         remove='apk del'
     else
         file=luci-theme-easywrt_${version}_all.ipk
-        digest=2b35ecdfccd51a327948aa304009a94c087f848dc05dcfde0964a14142ace957
+        digest=968216fc22c2931cc2a08708939007b0c109e00d33eba41c5f797ea78f8d15b3
         remove='opkg remove'
     fi
     dir=$(mktemp -d /tmp/easywrt.XXXXXX) || fail 'Cannot create temporary directory.'

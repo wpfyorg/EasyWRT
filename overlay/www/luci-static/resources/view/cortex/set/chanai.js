@@ -175,17 +175,17 @@ return view.extend({
 		const caps = chanai.caps(r, iw, band, true);
 		const row = (label, node) => node == null || node === '' ? '' : E('div', { 'class': 'u-frow' }, [
 			E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ E('div', { 'class': 'u-fstatic' }, [].concat(node)) ]) ]);
-		const state = r?.state || 'disabled';
+		const state = !st.enabled ? 'off' : !st.running || !r ? 'stopped' : r.state || 'disabled';
 		const stale = !!STALE[state];
 		const now = Date.now() / 1000;
 		let what;
 
-		if (!r || !r.up)
-			what = _('Channel AI starts on this radio when the radio is turned on.');
-		else if (state == 'off')
+		if (state == 'off')
 			what = _('Channel AI is off, so this radio keeps its channel.');
 		else if (state == 'stopped')
 			what = _('Channel AI is not running, so nothing below is live.');
+		else if (!r?.up)
+			what = _('Channel AI starts on this radio when the radio is turned on.');
 		else if (state == 'excluded' && r.uplink)
 			what = _('This radio carries the WiFi Internet connection, so it uses the channel of the network it joined. Channel AI leaves it alone.');
 		else if (state == 'excluded' && r.unsupported)
@@ -225,7 +225,7 @@ return view.extend({
 		const last = lr ? [ when(lr.t), ' · ', chanai.TRIGGER[lr.trigger] || lr.trigger, ' · ',
 			lr.proposed ? _('proposed %s').format(ch(lr.proposed)) : sentence(lr.reason) || _('no better channel'),
 			lr.best && !lr.proposed && lr.best.channel != lr.current?.channel ? E('span', { 'class': 'u-muted' },
-				[ ` (${_('best other: %s, score %s').format(ch(lr.best), score(lr.best.score))})` ]) : '' ] : _('No scan yet.');
+				[ ` (${_('best other: %s, score %s').format(ch(lr.best), score(lr.best.score))})` ]) : '' ] : state == 'confirming' ? _('First scan complete. Confirming the result…') : _('No scan yet.');
 
 		const block = this.optimizeBlock(r);
 		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'disabled': block ? '' : null,
@@ -236,7 +236,7 @@ return view.extend({
 			note,
 			E('div', { 'class': 'u-form' }, [
 				row(_('Status'), [ set.status(r?.up && state != 'excluded' && !stale, chanai.STATE[state] || state), what ? E('div', { 'class': 'u-fhelp' }, [ what ]) : '' ]),
-				row(_('Current'), cur || (r?.up ? '-' : _('Radio off'))),
+				row(_('Current'), cur || (iw?.channel ? _('Ch %d').format(iw.channel) : !r || r.up ? '—' : _('Radio off'))),
 				row(_('Airtime'), air),
 				r?.scan?.supported === false ? row(_('Scanning'), _('Not possible on this radio: its driver cannot scan other channels while the radio broadcasts. Channel AI keeps watching this channel but cannot compare it with others.')) : '',
 				row(_('Last Scan'), last),
@@ -248,7 +248,7 @@ return view.extend({
 				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-fctl' }, [
 					btn,
 					block ? E('div', { 'class': 'u-fhelp u-ai-block' }, [ block ]) : '',
-					E('div', { 'class': 'u-fhelp' }, [ _('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds. A phone call in progress blocks the scan.') ])
+					E('div', { 'class': 'u-fhelp' }, [ _('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds.') ])
 				]) ])
 			])
 		]);
@@ -315,7 +315,7 @@ return view.extend({
 		const band = chanai.BAND[r.band] || r.name;
 
 		this.modal(_('Optimize %s now?').format(band), [
-			_('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds. A phone call in progress blocks the scan.'),
+			_('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds.'),
 			force ? E('div', {}, [ E('br'), _('Devices on this radio are busy. Scanning now may interrupt them.') ]) : ''
 		], force ? _('Scan Anyway') : _('Scan Now'), () => this.send(r.name, 'optimize', chanai.optimize(r.name, force)), !!force);
 	},
@@ -442,7 +442,7 @@ return view.extend({
 			help: _('Off: a move lasts until WiFi restarts. On: a radio with a fixed channel keeps the new one (a radio on Auto stays on Auto). Written to flash at most once every 10 minutes.') });
 		f.check('overlap_2g', _('Overlapping 2.4 GHz Channels'), !!c.overlap_2g, _('Also use 2.4 GHz channels between %s').format(std), { show: (v) => v.enabled,
 			help: _('Off: on 2.4 GHz Channel AI uses only %s (those left on in the channel plan), which do not overlap. Leaving channels out never widens this.').format(std) });
-		f.text(_('Skip While Busy'), lock(_('Always on: Channel AI waits while a phone call is active or devices are busy, also before switching back.')));
+		f.text(_('Skip While Busy'), lock(_('Channel AI checks for busy devices before scanning or switching channels.')));
 		f.text(_('DFS Channels'), lock(c.dfs_locked ? _('Off: not offered on this firmware.') : _('Off')));
 		f.fold();
 		f.input('min_gain', _('Minimum Improvement (%)'), p100(c.min_gain), { adv: true, validate: intIn('min_gain', 100),

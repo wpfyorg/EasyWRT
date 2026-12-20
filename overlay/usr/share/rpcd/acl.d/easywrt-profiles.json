@@ -1,0 +1,7 @@
+{
+	"easywrt-profiles": {
+		"description": "Review and stage EasyWRT resolver, DNS policy and steering settings",
+		"read": { "uci": [ "dhcp", "adblock-fast", "dnsproxy", "https-dns-proxy", "adguardhome", "wireless", "usteer", "firewall" ] },
+		"write": { "uci": [ "dhcp", "adblock-fast", "wireless", "usteer", "firewall" ] }
+	}
+}
