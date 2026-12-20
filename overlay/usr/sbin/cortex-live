@@ -20,7 +20,7 @@ import * as ubus from 'ubus';
 import * as uloop from 'uloop';
 import { lsdir, readfile } from 'fs';
 
-const PERIOD = 250;
+const PERIOD = 1000;
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 
 function now_ms() {

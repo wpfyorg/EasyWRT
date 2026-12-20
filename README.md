@@ -1,4 +1,4 @@
-# EasyWRT
+# <img src="overlay/www/luci-static/easywrt/logo.svg" width="36" height="36" align="absmiddle" alt=""> EasyWRT
 
 EasyWRT is a web interface for OpenWrt. It runs inside LuCI, so you keep your login, permissions and installed apps.
 
@@ -8,17 +8,27 @@ If your connection slows down, check the live graph on the dashboard. Open **Cli
 
 ![EasyWRT dashboard with live download and upload rates, router health, access points, apps and blocked DNS queries](docs/screens/dashboard.png)
 
+## Screenshots
+
+[View all 41 screenshots by feature](docs/screens/README.md)
+
+These are sample networks. The screenshots don’t show real device names or IP addresses. Click an image to open it full size.
+
+| [![Network map showing wired and wireless connections](docs/screens/topology.png)](docs/screens/topology.png) | [![Client list showing connection type, traffic and usage](docs/screens/clients.png)](docs/screens/clients.png) |
+| --- | --- |
+| **Topology** shows the LAN ports and radios your devices use. You can also [add another OpenWrt access point](docs/features.md#access-points). | **Client Devices** lets you filter by network, access point or vendor. [How device identification works](docs/identity.md) |
+| [![Multi-WAN priorities and Ethernet link speeds](docs/screens/internet.png)](docs/screens/internet.png) | [![AdGuard Home protection, DNS totals and filtering controls](docs/screens/protection.png)](docs/screens/protection.png) |
+| **Internet** shows the default WAN. A lower route priority number wins for matching routes in the same table. That alone won’t detect an ISP outage. | **[AdGuard Home](docs/adguard.md)** shows which rule blocked a domain. You can allow it or pause filtering for a saved client. |
+| [![Apps ranked by DNS query count](docs/screens/activity.png)](docs/screens/activity.png) | [![DNS history storage choices and JSON export](docs/screens/storage.png)](docs/screens/storage.png) |
+| **[DNS Activity](docs/features.md#dns-activity)** counts DNS requests. An app can make hundreds of requests in the background without you opening it. | **[Log Storage](docs/storage.md)** keeps counts in memory by default. You can save an hourly copy to internal storage or USB. |
+
+DNS collection is off by default. If you turn it on, EasyWRT reads an existing AdGuard Home or dnsmasq log. You don’t need a cloud account. [Cloudflare uploads](cloudflare/README.md) are optional and send totals only unless you choose to include domain names. Local JSON exports include domain names.
+
 ## Will it work on my router?
 
 **1.1.0-r15 is a testing release.** Your router needs to be running OpenWrt already. The installer adds a LuCI package. It won’t flash firmware.
 
-| OpenWrt | Package manager | What passed in a VM |
-| --- | --- | --- |
-| 24.10.5 | OPKG | Fresh install, upgrades from r6 and r14, removal and theme recovery |
-| 25.12.6 | APK | Fresh install, removal and theme recovery |
-| 25.12.7 | APK | Fresh install, upgrades from r6 and r14, removal and theme recovery |
-
-The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It doesn’t check your router model. The VM tests can’t tell you which Wi-Fi or switch features your hardware supports.
+The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It supports APK and OPKG. Wi-Fi and switch features depend on your hardware.
 
 ## Install or upgrade
 
@@ -49,20 +59,6 @@ EASYWRT_FULL=1 sh /tmp/easywrt-install.sh
 ```
 
 Some packages start services, including local traffic accounting. If a package isn’t available in your OpenWrt feeds, the core stays installed.
-
-## Screenshots
-
-These are sample networks. The screenshots don’t show real device names or IP addresses. Click an image to open it full size.
-
-| [![Network map showing wired and wireless connections](docs/screens/topology.png)](docs/screens/topology.png) | [![Client list showing connection type, traffic and usage](docs/screens/clients.png)](docs/screens/clients.png) |
-| --- | --- |
-| **Topology** shows the LAN ports and radios your devices use. You can also [add another OpenWrt access point](docs/features.md#access-points). | **Client Devices** lets you filter by network, access point or vendor. [How device identification works](docs/identity.md) |
-| [![Multi-WAN priorities and Ethernet link speeds](docs/screens/internet.png)](docs/screens/internet.png) | [![AdGuard Home protection, DNS totals and filtering controls](docs/screens/protection.png)](docs/screens/protection.png) |
-| **Internet** shows the default WAN. A lower route priority number wins for matching routes in the same table. That alone won’t detect an ISP outage. | **[AdGuard Home](docs/adguard.md)** shows which rule blocked a domain. You can allow it or pause filtering for a saved client. |
-| [![Apps ranked by DNS query count](docs/screens/activity.png)](docs/screens/activity.png) | [![DNS history storage choices and JSON export](docs/screens/storage.png)](docs/screens/storage.png) |
-| **[DNS Activity](docs/features.md#dns-activity)** counts DNS requests. An app can make hundreds of requests in the background without you opening it. | **[Log Storage](docs/storage.md)** keeps counts in memory by default. You can save an hourly copy to internal storage or USB. |
-
-DNS collection is off by default. If you turn it on, EasyWRT reads an existing AdGuard Home or dnsmasq log. You don’t need a cloud account. [Cloudflare uploads](cloudflare/README.md) are optional and send totals only unless you choose to include domain names. Local JSON exports include domain names.
 
 ## Help and recovery
 

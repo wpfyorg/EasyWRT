@@ -26,11 +26,9 @@
  * a latency strip and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
- * Live throughput: the cortex.live server-sent event stream (its period
- * comes with each sample),
- * or a network.device status read every 500 ms if it is unavailable; only
- * while the tab is visible. The
- * source is the uplink's own device: the WAN device, or on a router that
+ * Live throughput: one sample per second via cortex.live or, if unavailable,
+ * network.device polling, only while the tab is visible.
+ * The source is the uplink's own device: the WAN device, or on a router that
  * reaches the Internet through its LAN, the one LAN port that is up.
  * Those counters come from the hardware (switch MIB, frame-engine GDM),
  * so flows the PPE forwards are included; the bridge (br-lan) only counts
@@ -40,8 +38,7 @@
 /* the hourly latency per WAN to the health target (/usr/libexec/cortex-health) */
 const readHealth = rpc.declare({ object: 'easywrt', method: 'health', reject: true });
 const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expect: { '': {} } });
-/* STREAM: cortex-live's period until its first sample names it (older routers do not) */
-const LIVE = 500, STREAM = 250, SPAN = 20000;
+const LIVE = 1000, SPAN = 20000;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
 
@@ -266,7 +263,7 @@ return view.extend({
 
 	/*
 	 * Live counters: the cortex.live event stream (uhttpd server-sent events,
-	 * pushed by the router every STREAM ms with its own timestamps), or a LIVE
+	 * pushed by the router with its own timestamps), or a LIVE
 	 * ms poll of network.device status when the stream is unavailable (then
 	 * the stream is tried again every 30 s). Neither runs while the tab is
 	 * hidden; a poll never has two reads in flight.
@@ -533,11 +530,14 @@ return view.extend({
 	/* One-second buckets, scoped to the selected device and counter direction. */
 	recordLive(cd, [ now, down, up ], dt = 1) {
 		const key = sourceKey(cd);
-		const t = Math.floor(now / 1000) * 1000;
-		if (key !== this.recentKey || t < this.recent.at(-1)?.t) {
+		if (key !== this.recentKey || now < this.recent.at(-1)?.t - 150) {
 			this.recentKey = key;
 			this.recent = [];
 		}
+		/* Anchor to the first reading, so a slightly early tick doesn't
+		   merge two samples and leave a hole in the following second. */
+		const start = this.recent[0]?.t ?? now;
+		const t = start + Math.floor((now - start + 150) / LIVE) * LIVE;
 		while (this.recent.length && this.recent[0].t <= t - 300000) this.recent.shift();
 		let b = this.recent.at(-1);
 		if (b?.t !== t) {
@@ -628,7 +628,7 @@ return view.extend({
 	/* how far the sparkline trails real time: one sample and a margin, so
 	   the newest point is already there when it scrolls into view */
 	delay() {
-		return (this.stream ? (this.streamPeriod || STREAM) : LIVE) + 150;
+		return (this.stream && this.streamPeriod || LIVE) + 150;
 	},
 
 	/* every frame while visible: slide the sparkline */

@@ -31,6 +31,17 @@ test('live counters track elapsed time, direction and counter resets', () => {
   }
 });
 
+test('stream and fallback default to one second, with a point per tick despite jitter', () => {
+  const d = dashboard(false);
+  const service = fs.readFileSync(root + '/../../../usr/sbin/cortex-live', 'utf8');
+  assert.match(service, /const PERIOD = 1000;/);
+  assert.equal(d.delay(), 1150); // includes the sparkline's 150 ms rendering delay
+  for (const t of [1001, 2002, 2999, 4001, 6002])
+    d.count('uplink', t, t * 100, t * 10, t, d.dev);
+  assert.deepEqual(d.recent.map(b => b.t), [2002, 3002, 4002, 6002]);
+  assert.deepEqual(d.recent.at(-1).latest, d.live);
+});
+
 test('five-minute chart bounds samples, distinguishes peaks and resets per interface', () => {
   const d = dashboard(false);
   d.recordLive(d.dev, [1000, 20, 60]);
