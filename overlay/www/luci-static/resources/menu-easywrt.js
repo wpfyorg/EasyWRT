@@ -120,12 +120,12 @@ return baseclass.extend({
 						// Menu loading can finish before LuCI initializes its feature cache.
 						// A missing badge must never interrupt the rest of navigation.
 						Promise.resolve().then(() => L.probeSystemFeatures()).then(features => {
-							if (features?.apk) link.appendChild(E('small', {}, ['APK']));
+							if (features) link.appendChild(E('small', {}, [features.apk ? 'APK' : 'OPKG']));
 						}).catch(() => {});
 					}
 					const item = E('li', {}, [link]);
 					list.appendChild(item);
-					links.push({ item, text: [heading.textContent, _(page.title), page.name, page.name === 'package-manager' ? 'apk' : ''].join(' ').toLocaleLowerCase() });
+					links.push({ item, text: [heading.textContent, _(page.title), page.name, page.name === 'package-manager' ? 'apk opkg' : ''].join(' ').toLocaleLowerCase() });
 				}
 				groups.push({ heading, links });
 			}

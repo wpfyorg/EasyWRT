@@ -16,6 +16,9 @@ fetch() {
     echo "$2  $file" | shasum -a 256 -c -
 }
 case "$release" in
+    24.10.5)
+        fetch generic-kernel.bin c3c7276e8cf3108168323523cc58a0c9656e72f59e0014f440be0ab739efc90b
+        fetch rootfs.cpio.gz ca7f273ba6109351bc02dabdc19fafd0d30f701517226c92c667b964c17f7034 ;;
     25.12.6)
         fetch generic-kernel.bin 2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0
         fetch rootfs.cpio.gz 3b2650b0ec84980258a28e45c869d7915d7dc33c2b66d850a01f2b1edc761379 ;;
@@ -34,12 +37,16 @@ trap 'rm -rf "$stage"' EXIT
 gzip -dc "$base-rootfs.cpio.gz" > ram
 (
     cd "$stage"
-    if [[ ${1:-} == apk ]]; then
+    if [[ ${1:-} == apk || ${1:-} == opkg ]]; then
         mkdir etc
-        cp "$root/dist/luci-theme-easywrt-${VERSION:-1.0.0-r2}.apk" easywrt.apk
+        if [[ $1 == opkg ]]; then
+            cp "$root/dist/luci-theme-easywrt_${VERSION:-1.0.0-r3}_all.ipk" easywrt.ipk
+        else
+            cp "$root/dist/luci-theme-easywrt-${VERSION:-1.0.0-r3}.apk" easywrt.apk
+        fi
         cp "$root/verification/apk-guest.sh" etc/rc.local
         cp "$root/install.sh" install.sh
-        if [[ -f "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" ]]; then
+        if [[ $1 == apk && -f "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" ]]; then
             cp "$root/dist/luci-theme-easywrt-1.0.0-r1.apk" previous.apk
         fi
         if [[ -n ${TEST_FEED:-} ]]; then

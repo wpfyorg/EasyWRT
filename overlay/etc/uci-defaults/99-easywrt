@@ -3,7 +3,7 @@
 static=/www/luci-static
 templates=/usr/share/ucode/luci/template/themes
 media=/luci-static/easywrt
-current=$(uci -q get luci.main.mediaurlbase) || exit 1
+current=$(uci -q get luci.main.mediaurlbase) || current=
 
 [ -s "$static/bootstrap/cascade.css" ] &&
 [ -s "$static/resources/menu-bootstrap.js" ] &&
@@ -31,6 +31,10 @@ if ! ready; then
 	exit 1
 fi
 
+# Preserve an existing alternative theme through upgrades and removal.
+if [ -n "$current" ] && [ "$current" != "$media" ]; then
+	uci set "luci.main.easywrt_previous=$current" || exit 1
+fi
 uci set "luci.themes.EasyWRT=$media" &&
 uci set "luci.main.mediaurlbase=$media" &&
 uci commit luci

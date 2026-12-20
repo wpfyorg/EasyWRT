@@ -1,5 +1,5 @@
 #!/bin/sh
-# Only for the throwaway, networkless OpenWrt VM created by apk-vm.sh.
+# Only for the throwaway, networkless OpenWrt VM created by runtime/smoke.sh.
 exec >/dev/console 2>&1
 set -e
 trap 'echo EASYWRT_FAIL' EXIT
@@ -10,20 +10,23 @@ grep -F 'Persistent storage required' /tmp/refusal
 # Simulate only the mount report, download and RAM-install exception. Use the
 # actual VM's APK database, checksum, dependencies, activation and upgrade hooks.
 sed -e 's|^    fs=.*|    fs=squashfs|' -e 's|/proc/mounts|/tmp/test-mounts|g' \
-    -e 's|^    wget -O .*|    cp /easywrt.apk "$dir/$file"|' \
+    -e 's|^install_easywrt() {|wget() { cp /easywrt.* "$4"; }\ninstall_easywrt() {|' \
     -e 's|apk --no-network add |apk --no-network add --force-non-repository |' /install.sh >/tmp/install-test
 echo '/dev/ubi0_1 /overlay ubifs rw,relatime 0 0' >/tmp/test-mounts
 if [ -f /previous.apk ]; then
     apk --no-network add --force-non-repository --allow-untrusted /previous.apk
 fi
 sh /tmp/install-test
-apk info -e 'luci-theme-easywrt=1.0.0-r2'
+if [ -f /easywrt.apk ]; then
+    apk info -e 'luci-theme-easywrt=1.0.0-r3'
+else
+    opkg status luci-theme-easywrt | grep -F 'Version: 1.0.0-r3'
+fi
 sh /tmp/install-test | grep -F 'No changes made.'
-apk info -e luci-theme-easywrt
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
 /usr/libexec/package-manager-call list-installed >/tmp/installed.json
 grep -q luci-theme-easywrt /tmp/installed.json
-echo 'APK installed, activated and visible in Software'
+echo 'EasyWRT installed, activated and visible in Software'
 printf 'EasyVM-247x\nEasyVM-247x\n' | passwd root
 export SERVER_NAME=localhost SERVER_PORT=80 SERVER_PROTOCOL=HTTP/1.1 HTTP_HOST=localhost
 export REMOTE_ADDR=127.0.0.1 SCRIPT_NAME=/cgi-bin/luci PATH_INFO=/admin/status/easywrt
@@ -58,14 +61,23 @@ if [ -f /feed/packages.adb ]; then
     if apk info -e luci-i18n-base-fr; then exit 1; fi
     echo 'Feed package install and removal verified'
 fi
-apk --no-network del luci-theme-easywrt
+remove_theme() {
+    if [ -f /easywrt.apk ]; then apk --no-network del luci-theme-easywrt; else opkg remove luci-theme-easywrt; fi
+}
+remove_theme
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/bootstrap
 PATH_INFO=/admin/status/overview REQUEST_URI=$SCRIPT_NAME/admin/status/overview /www/cgi-bin/luci >/tmp/after
 grep -q menu-bootstrap /tmp/after
 echo 'Removal and fallback verified'
 echo '/dev/vda2 / ext4 rw,relatime 0 0' >/tmp/test-mounts
+uci set luci.main.mediaurlbase=/luci-static/bootstrap-dark
+uci -q delete luci.themes.Bootstrap
+uci commit luci
 sh /tmp/install-test
 uci get luci.main.mediaurlbase | grep -Fx /luci-static/easywrt
-echo 'Fresh install with simulated disk root verified'
+uci get luci.themes.Bootstrap | grep -Fx /luci-static/bootstrap
+remove_theme
+uci get luci.main.mediaurlbase | grep -Fx /luci-static/bootstrap-dark
+echo 'Fresh install from alternate theme, registration repair and rollback verified'
 trap - EXIT
 echo EASYWRT_PASS

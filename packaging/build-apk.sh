@@ -33,7 +33,7 @@ meson setup "$work/build" "$src" -Dlua=disabled -Dhelp=disabled -Dpython=disable
 ninja -C "$work/build" --quiet
 apk=$work/build/src/apk
 name=luci-theme-easywrt
-version=${VERSION:-1.0.0-r2}
+version=${VERSION:-1.0.0-r3}
 file=$name-$version.apk
 mkdir "$work/files" "$work/check"
 tar xzf dist/easywrt-files.tar.gz -C "$work/files"
