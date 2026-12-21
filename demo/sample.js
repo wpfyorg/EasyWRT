@@ -39,12 +39,25 @@ const activity = {
 };
 activity.sites = activity.apps.map(({ name, queries }) => ({ name: name.toLowerCase() + '.com', app: name, queries }));
 activity.domains = activity.sites.map(site => ({ ...site, name: 'www.' + site.name }));
+const hourly = {
+  queries: [819, 734, 602, 486, 412, 510, 830, 1390, 2130, 1930, 2010, 2652, 2340, 1860, 1940, 2220, 2530, 2960, 3710, 4020, 3270, 3120, 1530, 1200],
+  blocked: [128, 144, 83, 67, 63, 54, 110, 181, 360, 420, 451, 388, 290, 238, 216, 235, 362, 580, 542, 732, 620, 576, 330, 202],
+  threats: Array(24).fill(0), adult: Array(24).fill(0)
+};
 const protection = {
+  stats: { queries: hourly.queries.reduce((a, b) => a + b), blocked: hourly.blocked.reduce((a, b) => a + b),
+    threats: 0, adult: 0, history: hourly },
+  topClients: [14580, 8970, 6238, 5310, 3480].map((queries, i) => ({ name: snap.clients[i].ip, queries })),
   protection: true, filtering: true, logging: true, search: false, upstream: 2,
-  allowed: ['docs.example.org'], domains: ['ads.example.org'], lists: [{ name: 'AdGuard DNS filter', enabled: true }],
+  allowed: ['docs.example.org'], domains: ['ads.example.org'], lists: [
+    { name: 'AdGuard DNS filter', url: 'list:1', count: 208290, enabled: true },
+    { name: 'AdAway Default Blocklist', url: 'list:2', count: 6540, enabled: true },
+    { name: 'HaGeZi Threat Intelligence Feeds Mini', url: 'list:3', count: 0, enabled: false },
+    { name: '1Hosts (Xtra)', url: 'list:4', count: 0, enabled: false }
+  ],
   clients: snap.clients.slice(0, 3).map(c => ({ name: c.display, ids: [c.ip], filtering: true })),
   blocks: ['ads', 'telemetry', 'metrics', 'banner', 'tracking', 'pixel'].map((label, i) => ({
-    domain: label + '.example.org', client: snap.clients[i].ip, time: new Date((now - 93 * i) * 1000).toLocaleString(),
+    domain: label + '.example.org', client: snap.clients[i].ip, time: new Date((now - 93 * i) * 1000).toISOString(),
     reason: 'Blocked by filter', rule: `||${label}.example.org^`, filter: 'AdGuard DNS filter' }))
 };
 const speedTests = [318, 296, 311].map((down, i) => ({ time: now - 3600 - 86400 * i, down, up: 87 + i,

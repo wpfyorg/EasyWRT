@@ -79,6 +79,16 @@ case "$*" in
         self.assertEqual(self.cfg.read_text(), CONFIG)
         self.assertFalse(self.access.exists())
 
+    def test_async_stop_on_disconnect(self):
+        self.invoke('create', True)
+        self.executable('init', '''case "$1" in
+    running) test -f running;; start) touch running;; stop) touch stopping;; esac''')
+        self.executable('sleep', 'if test -f stopping; then rm running stopping; fi')
+        self.invoke('remove', True)
+        self.assertEqual(self.cfg.read_text(), CONFIG)
+        self.assertFalse(self.access.exists())
+        self.assertTrue((self.root / 'running').exists())
+
     def test_only_router_owned_private_address(self):
         self.cfg.write_text(CONFIG.replace('0.0.0.0', '192.168.10.2'))
         self.invoke('create')

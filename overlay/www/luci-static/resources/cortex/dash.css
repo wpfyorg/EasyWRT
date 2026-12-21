@@ -111,6 +111,17 @@
 .u-dtop .u-widget-h { flex-wrap: wrap; gap: 4px 12px; color: var(--u-t1); font-size: 13px; font-weight: 500; }
 .u-dtop.apps .u-widget-h a { color: inherit; }
 .u-dtop.apps .u-widget-h a:hover { color: var(--u-blue); }
+.ew-guard { container-type: inline-size; }
+.ew-guard .ew-totals { margin-top: 12px; gap: 16px; }
+.ew-guard .ew-total { gap: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.ew-guard .ew-total-value strong { font-size: 20px; }
+.ew-guard .ew-total-value { font-size: 12px; }
+.ew-guard .ew-spark { height: 22px; gap: 2px; }
+.ew-guard-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; color: var(--u-t2); }
+.ew-guard-footer a { font-size: 12px; }
+@container (max-width: 460px) {
+	.ew-guard .ew-totals:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .ew-guard-title { display: inline-flex; align-items: center; gap: 6px; }
 .ew-guard > a { display: block; margin-top: 8px; }
 .ew-guard .ew-guard-switch { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; padding: 4px 0; min-height: 32px; color: var(--u-t1); background: none; border: 0; font: inherit; cursor: pointer; }

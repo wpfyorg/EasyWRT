@@ -20,7 +20,7 @@
  */
 
 const DEFAULT = [ 'aps', 'clients', 'apps', 'adguard', 'traffic', 'tech', 'channels', 'retries', 'connectivity', 'signal' ];
-const engine = rpc.declare({ object: 'easywrt.protection', method: 'engine' });
+const engine = rpc.declare({ object: 'easywrt.protection', method: 'engine', params: ['summary'] });
 const toggle = rpc.declare({ object: 'easywrt.protection', method: 'toggle', params: ['enabled'] });
 
 function guardMark(home) {
@@ -160,7 +160,7 @@ return baseclass.extend({
 				// Share in-flight reads and cache failures across dashboard redraws.
 				if (!state.busy && Date.now() >= (state.next || 0)) {
 					state.busy = true;
-					engine().catch(() => null).then(info => {
+					engine(true).catch(() => null).then(info => {
 						state.info = info;
 						state.next = Date.now() + 60000;
 						state.busy = false;
@@ -305,6 +305,14 @@ return baseclass.extend({
 				info && !home && !fast ? _('No ad blocker selected') : _('Protection status unavailable')]));
 		if (state.error) body.push(E('div', { role: 'alert' }, [_('Could not change protection. Check settings.')]));
 		if (info && !home) return card();
+		if (Number.isFinite(info?.stats?.queries)) {
+			body.push(dnsActivity.guardTotals(info.stats, true),
+				E('div', { class: 'ew-guard-footer' }, [
+					E('small', {}, [info.stats.history?.queries?.length === 24 ? _('Last 24 hours') : _('AdGuard Home statistics')]),
+					E('a', { href: L.url('admin/settings/protection') }, [_('View details')])
+				]));
+			return card();
+		}
 		const g = activity?.source === 'adguard' && activity.available && !activity.unavailable && !activity.stale && activity.guard;
 		if (!g || !g.queries) {
 			const hint = activity?.source === 'adguard' ? _('Waiting for AdGuard Home logs') : _('Set up DNS activity');

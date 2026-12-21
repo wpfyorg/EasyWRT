@@ -39,10 +39,15 @@ function mock(path, data, method) {
  switch (path) {
  case 'status': return { protection_enabled: true };
  case 'clients': return { clients: [json(sprintf('%J', device))] };
- case 'stats': return { num_dns_queries: 100, num_blocked_filtering: 4, top_clients: ['secret', {'office.example': 17}, {'invalid': -1}] };
+ case 'stats': return { num_dns_queries: 100, num_blocked_filtering: 4, num_replaced_safebrowsing: 2, num_replaced_parental: 1,
+  time_units: 'hours', dns_queries: [1, 2, 3], blocked_filtering: [0, 1], replaced_safebrowsing: [1], replaced_parental: [0, 0],
+  top_clients: ['secret', {'office.example': 17}, {'invalid': -1}] };
  case 'querylog?limit=30&reason=FilteredBlackList&reason=FilteredSafeBrowsing&reason=FilteredParental&reason=FilteredBlockedService':
   return { data: [{ reason: 'NotFilteredWhiteList' }, { reason: 'FilteredBlackList', question: { host: 'ad.example' },
-   client: '192.0.2.1', time: 'now', upstream: 'secret', rules: [{ filter_list_id: 42, text: '||ad.example^' }] }] };
+   client: '192.0.2.1', time: 'now', upstream: 'secret', rules: [{ filter_list_id: 42, text: '||ad.example^' }] },
+   { reason: 'FilteredBlackList', question: { name: 'current.example' }, client: '192.0.2.1', time: 'now' },
+   { reason: 'FilteredBlackList', question: { name: 123, host: 'legacy.example' }, client: '192.0.2.1', time: 'now' },
+   { reason: 'FilteredBlackList', question: { name: {}, host: null }, client: '192.0.2.1', time: 'now' }] };
  case 'filtering/status': return { filters: [{ id: 42, name: 'Ads', url, rules_count: 30, enabled: true }], enabled: false, interval: 12, user_rules: ['! note', '@@||allow.example^', '||ad.example^', '||other.example^$important'] };
  case 'dns_info': return { upstream_dns: ['private'] };
  case 'querylog/config': return { enabled: true, interval: 123, ignored: ['x'] };
@@ -71,7 +76,26 @@ for (let pair in [['add','ad.example'],['add','bad.example^'],['remove','none.ex
 }
 assert(length(writes) == 7);
 assert(state.allowed[0] == 'allow.example' && state.stats.queries == 100 && state.stats.blocked == 4);
-assert(length(state.blocks) == 1 && state.blocks[0].filter == 'Ads' && state.blocks[0].domain == 'ad.example');
+assert(state.stats.threats == 2 && state.stats.adult == 1);
+assert(index(sprintf('%J', totals(mock('stats'))), 'office.example') < 0);
+assert(sprintf('%J', state.stats.history) == sprintf('%J', { queries: [1, 2, 3], blocked: [0, 1], threats: [1], adult: [0, 0] }));
+assert(length(state.blocks) == 4 && state.blocks[0].filter == 'Ads' && state.blocks[0].domain == 'ad.example');
+assert(state.blocks[1].domain == 'current.example' && state.blocks[2].domain == 'legacy.example' && state.blocks[3].domain == null);
+function inspectStats(data) {
+ return inspect(path => path == 'stats' ? data : mock(path));
+}
+let emptyStats = inspectStats({ num_dns_queries: -1, num_blocked_filtering: '4', num_replaced_safebrowsing: null }).stats;
+assert(emptyStats.queries == null && emptyStats.blocked == null && emptyStats.threats == null && emptyStats.adult == null && emptyStats.history == null);
+let days = inspectStats({ time_units: 'days', dns_queries: [1], blocked_filtering: [1], replaced_safebrowsing: [1], replaced_parental: [1] }).stats;
+assert(days.history == null);
+let badSeries = inspectStats({ time_units: 'hours', dns_queries: [1, 2], blocked_filtering: [], replaced_safebrowsing: [-1], replaced_parental: ['1'] }).stats;
+assert(sprintf('%J', badSeries.history) == sprintf('%J', { queries: [1, 2], blocked: null, threats: null, adult: null }));
+let long = [];
+for (let i = 0; i < 25; i++) push(long, i);
+let oversized = inspectStats({ time_units: 'hours', dns_queries: long, blocked_filtering: long, replaced_safebrowsing: long, replaced_parental: long }).stats;
+assert(oversized.history.queries == null && oversized.history.blocked == null && oversized.history.threats == null && oversized.history.adult == null);
+let exact = inspectStats({ time_units: 'hours', dns_queries: slice(long, 0, 24), blocked_filtering: [0], replaced_safebrowsing: [0], replaced_parental: [0] }).stats;
+assert(length(exact.history.queries) == 24 && length(exact.history.blocked) == 1);
 assert(state.lists[0].count == 30 && index(sprintf('%J',state), 'secret') < 0);
 change(mock, 'allow', 'new.example'); assert(writes[7][1].rules[4] == '@@||new.example^');
 change(mock, 'unallow', 'allow.example'); assert(writes[8][1].rules[1] == '||ad.example^');

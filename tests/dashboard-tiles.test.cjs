@@ -25,7 +25,7 @@ env.rpc = {declare: ({method}) => (...args) => api[method](...args)};
 env.window = window;
 env.dom = {content: (node,children) => node.replaceChildren(...children)};
 env.cui.svgEl = env.data.svgEl;
-env.dnsActivity = {message: () => 'No activity'};
+env.dnsActivity = load('activity');
 const widgets = load('dashw');
 test('latency uses bundled marks for known hosts even without a favicon', () => {
   const source = fs.readFileSync(path.join(root, 'latency.js'), 'utf8');
@@ -54,6 +54,15 @@ test('old device widget becomes AdGuard totals without turning missing data into
   assert.equal(card.querySelector('header a'),null);
   assert.equal(card.querySelectorAll('dt svg').length,3);
   assert.equal(widgets.guardCard({source:'adguard',stale:true}).querySelectorAll('dd').length,0);
+});
+test('dashboard uses connected AdGuard totals instead of mixing in logged counts', () => {
+  const stats = {queries: 240, blocked: 60, adult: 0, threats: 1, history: {queries: Array(24).fill(10)}};
+  const card = widgets.guardCard({source:'adguard',available:true,guard:{queries:50,blocked:20}}, {info:{profile:'adguardhome',stats}});
+  assert.deepEqual([...card.querySelectorAll('.ew-total strong')].map(n => n.textContent), ['240','60','1','0']);
+  assert.equal(card.querySelectorAll('.ew-spark span').length,24);
+  assert.equal(card.querySelector('a').getAttribute('href'),'admin/settings/protection');
+  assert.match(card.textContent,/25%/);
+  assert.doesNotMatch(card.textContent,/Logged since/);
 });
 test('dashboard uses local artwork and actual DNS queries rather than invented device counts', () => {
   const apps = ['Google','GitHub','Microsoft','ChatGPT','YouTube','WhatsApp','Apple'].map((name,i)=>({name,queries:i+1}));

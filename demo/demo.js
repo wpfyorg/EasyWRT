@@ -117,6 +117,8 @@ const modules = {
     if (method === 'freqlist') return mac === 'radio0'
       ? [36, 40, 44, 48, 52, 56, 60, 64, 149, 153, 157, 161].map(channel => ({ channel, mhz: 5000 + channel * 5 }))
       : Array.from({ length: 11 }, (_, i) => ({ channel: i + 1, mhz: 2412 + i * 5 }));
+    if (object === 'easywrt.protection' && method === 'engine')
+      return { profile: 'adguardhome', running: true, enabled: true, available: true, managed: true, saved: true, stats: protection.stats };
     if (object === 'easywrt.protection' && method === 'snapshot') return protection;
     if (object === 'easywrt.storage' && method === 'status') return { mode: 'ram', collecting: true, volumes: [] };
     if (object === 'cortex.chanai' && method === 'status') return channels;

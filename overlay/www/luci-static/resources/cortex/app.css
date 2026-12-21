@@ -413,6 +413,19 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-chain-l { flex: 0 0 10px; height: 0; border-top: 1px solid var(--u-n06); }
 .u-chain-l.dot { border-top-style: dotted; }
 
+/* Shared AdGuard Home totals and hourly counts. */
+.ew-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-variant-numeric: tabular-nums; }
+.ew-totals:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ew-totals .ew-total { display: flex; flex-direction: column; gap: 8px; color: var(--u-t2); --accent: var(--u-blue); }
+.ew-totals .blocked { --accent: var(--u-orange); }
+.ew-totals .threats, .ew-totals .adult { --accent: var(--u-red); }
+.ew-total-value { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; font-size: 14px; font-weight: 600; }
+.ew-total-value strong { color: var(--u-t1); font-size: clamp(22px, 3cqi, 28px); line-height: 1.2; }
+.ew-spark { display: flex; align-items: end; gap: 3px; height: 32px; margin-top: auto; }
+.ew-spark span { flex: 1; min-height: 2px; border-radius: 1px; background: var(--accent); }
+.ew-spark .empty { height: 2px; background: var(--u-n04); }
+.ew-rate { color: color-mix(in srgb, var(--accent) 75%, var(--u-t1)); }
+
 .u-widget { min-width: 0; padding: 12px 16px 16px; }
 .u-widget-h { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-bottom: 8px; color: var(--u-t2); font-size: 11px; line-height: 16px; font-weight: 400; }
 .u-widget-h a { font-weight: 400; }

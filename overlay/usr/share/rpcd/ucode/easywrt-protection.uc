@@ -222,8 +222,10 @@ function blocks(log, subscriptions) {
 		let rule = entry.rules?.[0], source = '';
 		for (let item in subscriptions || [])
 			if (item.id === rule?.filter_list_id) source = item.name;
-		let line = rule?.text || '';
-		push(out, { time: entry.time, domain: entry.question?.host, client: entry.client, clientId: entry.client_id,
+		let line = rule?.text || '', question = entry.question;
+		let name = type(question?.name) == 'string' && question.name ? question.name :
+			type(question?.host) == 'string' && question.host ? question.host : null;
+		push(out, { time: entry.time, domain: name, client: entry.client, clientId: entry.client_id,
 			reason: entry.reason, rule: match(line, /^\|\|[a-z0-9.-]+\^$/) ? line : '', filter: source });
 	}
 	return out;
@@ -322,6 +324,27 @@ function topClients(rows) {
 	return out;
 }
 
+function count(value) {
+	return type(value) == 'int' && value >= 0 ? value : null;
+}
+function series(values) {
+	if (type(values) != 'array' || !length(values) || length(values) > 24) return null;
+	for (let value in values) if (count(value) == null) return null;
+	return values;
+}
+function history(stats) {
+	if (stats?.time_units != 'hours') return null;
+	return { queries: series(stats.dns_queries), blocked: series(stats.blocked_filtering),
+		threats: series(stats.replaced_safebrowsing), adult: series(stats.replaced_parental) };
+}
+
+// The read-only dashboard gets aggregate numbers, never clients or query log entries.
+function totals(stats) {
+	if (!stats) return null;
+	return { queries: count(stats.num_dns_queries), blocked: count(stats.num_blocked_filtering),
+		threats: count(stats.num_replaced_safebrowsing), adult: count(stats.num_replaced_parental), history: history(stats) };
+}
+
 function inspect(api) {
 	let status = api('status');
 	if (flag(status?.protection_enabled) == null) die('unsupported');
@@ -335,7 +358,7 @@ function inspect(api) {
 	}
 	return { protection: status.protection_enabled, filtering: type(filters?.interval) == 'int' ? flag(filters.enabled) : null,
 		search: flag(search?.enabled), logging: flag(log?.enabled), domains: rules(filters), allowed: rules(filters, true),
-		stats: stats ? { queries: stats.num_dns_queries, blocked: stats.num_blocked_filtering } : null,
+		stats: totals(stats),
 		blocks: recent, lists: subscriptions, clients, topClients: topClients(stats?.top_clients),
 		upstream: type(dns?.upstream_dns) == 'array' && !dns.upstream_dns_file ? length(dns.upstream_dns) : null };
 }
@@ -415,7 +438,7 @@ function run(args, write) {
 		return { error: index(errors, e.message) >= 0 ? e.message : 'response' };
 	}
 }
-function protection(action, enabled) {
+function protection(action, enabled, summary) {
 	let installed = fs.access('/usr/bin/AdGuardHome', 'x') || fs.access('/etc/init.d/adguardhome', 'x');
 	let data = saved(), running = false;
 	try {
@@ -437,8 +460,12 @@ function protection(action, enabled) {
 	let result = { profile: 'adguardhome', installed: true, running, saved: !!data, managed: !!data?.managed,
 		available: false, enabled: null };
 	try {
-		result.enabled = flag(client({})('status')?.protection_enabled);
+		let api = client({});
+		result.enabled = flag(api('status')?.protection_enabled);
 		result.available = result.enabled != null;
+		if (summary && result.available) {
+			try { result.stats = totals(api('stats')); } catch (e) {}
+		}
 	} catch (e) {
 		// The configured state is informational, not proof of API access.
 		let m = match(config(), /\n  protection_enabled: (true|false)[ \t]*\r?\n/);
@@ -447,7 +474,7 @@ function protection(action, enabled) {
 	return result;
 }
 return { 'easywrt.protection': {
-	engine: { call: () => protection('engine') },
+	engine: { args: { summary: false }, call: req => protection('engine', null, req.args.summary) },
 	toggle: { args: { enabled: false }, call: req => (type(req.args.enabled) == 'bool' || req.args.enabled === 0 || req.args.enabled === 1) ? protection('toggle', !!req.args.enabled) : { error: 'invalid' } },
 	pair: { args: { user: '', password: '' }, call: req => pair(req.args) },
 	unpair: { call: () => unpair() },
