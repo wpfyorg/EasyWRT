@@ -26,8 +26,8 @@
  * a latency strip and the health bar) and the widget cards
  * (cortex/dashw.js). Styles: cortex/dash.css.
  *
- * Live throughput: one sample per second via cortex.live or, if unavailable,
- * network.device polling, only while the tab is visible.
+ * cortex.live keeps five minutes of counters on the router. While visible,
+ * follow the stream every two seconds or poll network.device as a fallback.
  * The source is the uplink's own device: the WAN device, or on a router that
  * reaches the Internet through its LAN, the one LAN port that is up.
  * Those counters come from the hardware (switch MIB, frame-engine GDM),
@@ -38,7 +38,7 @@
 /* the hourly latency per WAN to the health target (/usr/libexec/cortex-health) */
 const readHealth = rpc.declare({ object: 'easywrt', method: 'health', reject: true });
 const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expect: { '': {} } });
-const LIVE = 1000, SPAN = 20000;
+const LIVE = 2000, SPAN = 300000, POINTS = SPAN / LIVE;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
 
@@ -56,6 +56,7 @@ function chainItem(icon, n, label) {
 const upLong = (s) => data.fmtDuration(s, { long: true });
 const upName = (u) => u.kind == 'repeater' ? _('WiFi Repeater') : data.netLabel(u.iface?.interface);
 
+const liveHistory = rpc.declare({ object: 'cortex.live', method: 'history', params: [ 'uplink', 'source' ], nobatch: true, reject: true });
 const sampleLive = rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
 const counter = (v) => (typeof v == 'number' || (typeof v == 'string' && /^\d+$/.test(v))) &&
 	Number.isSafeInteger(+v) && +v >= 0;
@@ -234,12 +235,14 @@ return view.extend({
 			this.snapAt = Date.now();
 			this.chanai = c;
 			const dev = uplinkDev(s);
-			if (sourceKey(dev) !== sourceKey(this.dev)) {
+			const changed = sourceKey(dev) !== sourceKey(this.dev);
+			if (changed) {
+				this.selectedKey = null;
 				this.clearRate();
 				this.last = {};
 			}
 			this.dev = dev;
-			if (this.updateSources())
+			if (this.updateSources() || changed)
 				this.history();
 			this.draw();
 		}), 30);
@@ -319,6 +322,7 @@ return view.extend({
 		this.last = {};
 		this.tOff = null;
 		this.streamPeriod = null;
+		this.backfill();
 
 		if (!window.ReadableStream || !window.AbortController || !L.env.sessionid)
 			return this.runPoll();
@@ -334,13 +338,14 @@ return view.extend({
 			this.stopStream();
 			this.streamRetry = Date.now() + 30000;
 			this.missing(this.chartDev());
+			this.backfill();
 			this.runPoll();
 			this.streamTimer = window.setTimeout(() => this.openStream(), 30000);
 		};
 		/* A successful subscription can still be buffered, silent or missing a device. */
 		const arm = () => {
 			window.clearTimeout(this.watchdog);
-			this.watchdog = window.setTimeout(fallback, 3000);
+			this.watchdog = window.setTimeout(fallback, 2 * LIVE + 1000);
 		};
 		arm();
 
@@ -378,6 +383,50 @@ return view.extend({
 
 			return pump();
 		}).catch(fallback);
+	},
+
+	/* Replay the router's counters once, not one redraw per sample. */
+	async backfill() {
+		const cd = this.chartDev(), generation = this.last;
+		const uplink = this.dev?.name || '', source = cd && cd.name !== uplink ? cd.name : '';
+		if (!uplink && !source) return;
+		const h = await liveHistory(uplink, source).catch(() => null);
+		if (generation !== this.last || !counter(h?.t) || !Array.isArray(h.rows) || h.rows.length < 2) return;
+
+		const offset = this.tOff ??= Date.now() - h.t;
+		for (const [i, n] of [[1, uplink], [2, source]]) {
+			if (!n) continue;
+			const current = this.last[n];
+			let fresh = false;
+			delete this.last[n];
+			if (n === uplink) {
+				this.samples = [];
+				this.live = null;
+			}
+			if (n === cd?.name) this.recent = [];
+			for (const row of h.rows) {
+				const t = row?.[0], c = row?.[i];
+				if (!counter(t) || +t > h.t || !validPair(c)) {
+					delete this.last[n];
+					fresh = false;
+					continue;
+				}
+				fresh = this.count(n, +t, c[0], c[1], +t + offset, cd, 'stream', true);
+			}
+			/* A stream tick may have overtaken the reply. Polling has its own clock. */
+			if (current?.origin === 'stream' && current.t > h.t)
+				fresh = this.count(n, current.t, current.rx, current.tx, current.t + offset, cd, 'stream', true);
+			if (!fresh) {
+				if (n === uplink) this.live = null;
+				if (n === cd?.name) this.unavailable = true;
+			}
+			if (!this.stream) {
+				if (current) this.last[n] = current;
+				else delete this.last[n];
+			}
+		}
+		if (uplink) this.paintRate();
+		if (cd && this.range === 'live') this.drawRecent();
 	},
 
 	/* one pushed sample: { t: router ms, period: ms, d: { netdev: [ rx_bytes, tx_bytes ] } } */
@@ -455,13 +504,17 @@ return view.extend({
 	clearRate() {
 		this.live = null;
 		this.samples = [];
-		dom.content(this.liveEl, '—');
-		if (this.panelRate?.isConnected) dom.content(this.panelRate, '—');
+		this.paintRate();
+	},
+
+	paintRate() {
+		dom.content(this.liveEl, this.live ? this.rate2(this.live) : '—');
+		if (this.panelRate?.isConnected) dom.content(this.panelRate, this.live ? this.rate2(this.live) : '—');
 		if (!this.testing) this.spark();
 	},
 
 	/* rates from two counter readings `t` ms apart, drawn at browser time `now` */
-	count(n, t, rxb, txb, now, cd, origin = 'stream') {
+	count(n, t, rxb, txb, now, cd, origin = 'stream', replay = false) {
 		const l = this.last[n];
 		if (!counter(t) || !counter(rxb) || !counter(txb)) return;
 		if (l?.origin === origin && t <= l.t) {
@@ -475,6 +528,7 @@ return view.extend({
 		this.last[n] = { t, rx: +rxb, tx: +txb, origin };
 		if (!l) return;
 		if (origin !== l.origin || rxb < l.rx || txb < l.tx || t - l.t > 5000) {
+			if (replay) return;
 			if (n === this.dev?.name) this.clearRate();
 			if (n === cd?.name) this.markUnavailable();
 			return;
@@ -484,11 +538,9 @@ return view.extend({
 
 		if (n == this.dev?.name) {
 			this.live = this.dev.facing ? [ tx, rx ] : [ rx, tx ];
-			this.samples = this.samples.filter((p) => p[0] > now - SPAN - LIVE).concat([ [ now, ...this.live ] ]);
-			if (!this.testing)
-				this.spark();
-			dom.content(this.liveEl, this.rate2(this.live));
-			if (this.panelRate?.isConnected) dom.content(this.panelRate, this.rate2(this.live));
+			this.samples.push([ now, ...this.live ]);
+			while (this.samples[0][0] <= now - SPAN - LIVE) this.samples.shift();
+			if (!replay) this.paintRate();
 		}
 
 		if (n == cd?.name) {
@@ -496,8 +548,9 @@ return view.extend({
 
 			this.unavailable = false;
 			this.recordLive(cd, row, dt);
-			if (this.range === 'live') this.drawRecent();
+			if (!replay && this.range === 'live') this.drawRecent();
 		}
+		return true;
 	},
 
 	async refreshHealth() {
@@ -527,7 +580,7 @@ return view.extend({
 		disk(_('Flash storage'), info?.root), disk(_('RAM disk'), info?.tmp) ]);
 	},
 
-	/* One-second buckets, scoped to the selected device and counter direction. */
+	/* Two-second buckets, scoped to the selected device and counter direction. */
 	recordLive(cd, [ now, down, up ], dt = 1) {
 		const key = sourceKey(cd);
 		if (key !== this.recentKey || now < this.recent.at(-1)?.t - 150) {
@@ -535,10 +588,10 @@ return view.extend({
 			this.recent = [];
 		}
 		/* Anchor to the first reading, so a slightly early tick doesn't
-		   merge two samples and leave a hole in the following second. */
+		   merge two samples and leave a hole in the following bucket. */
 		const start = this.recent[0]?.t ?? now;
 		const t = start + Math.floor((now - start + 150) / LIVE) * LIVE;
-		while (this.recent.length && this.recent[0].t <= t - 300000) this.recent.shift();
+		while (this.recent.length && this.recent[0].t <= t - SPAN) this.recent.shift();
 		let b = this.recent.at(-1);
 		if (b?.t !== t) {
 			b = { t, seconds: 0, avg: [0, 0], peak: [0, 0] };
@@ -566,11 +619,11 @@ return view.extend({
 			return;
 		}
 		const end = this.recent.at(-1).t;
-		const times = Array.from({ length: 300 }, (_, i) => end - (299 - i) * 1000);
-		const avg = [Array(300).fill(null), Array(300).fill(null)];
-		const peak = [Array(300).fill(null), Array(300).fill(null)];
+		const times = Array.from({ length: POINTS }, (_, i) => end - (POINTS - 1 - i) * LIVE);
+		const empty = () => Array(POINTS).fill(null);
+		const avg = [empty(), empty()], peak = [empty(), empty()];
 		for (const b of this.recent) {
-			const i = 299 - (end - b.t) / 1000;
+			const i = POINTS - 1 - (end - b.t) / LIVE;
 			for (let k = 0; k < 2; k++) {
 				avg[k][i] = b.avg[k];
 				peak[k][i] = b.peak[k];
@@ -578,7 +631,7 @@ return view.extend({
 		}
 		const rates = this.metricMenu.value === 'peak' ? peak : avg;
 		if (this.chartBody.firstChild !== this.chart.node) dom.content(this.chartBody, this.chart.node);
-		this.chart.update({ times, values: [...rates, Array(300).fill(null)], detail: { avg, peak, lat: [] },
+		this.chart.update({ times, values: [...rates, empty()], detail: { avg, peak, lat: [] },
 			labels: chart.labels(times, 60, this.liveClock) });
 		this.showLegend(this.recent.at(-1).latest);
 	},
@@ -621,8 +674,9 @@ return view.extend({
 		const down = st.down ?? (st.phase == 'download' || st.phase == 'upload' ? avg(st.live?.down) : 0);
 		const up = st.up ?? (st.phase == 'upload' ? avg(st.live?.up) : null);
 
-		this.testRows = this.testRows.filter((r) => r[0] > now - SPAN - 1000).concat([ [ now, down * 1e6, up == null ? null : up * 1e6 ] ]);
-		chart.spark(this.sparkEl, this.testRows, SPAN, now, this.delay());
+		const span = 20000;
+		this.testRows = this.testRows.filter((r) => r[0] > now - span - 1000).concat([ [ now, down * 1e6, up == null ? null : up * 1e6 ] ]);
+		chart.spark(this.sparkEl, this.testRows, span, now, 1150);
 	},
 
 	/* how far the sparkline trails real time: one sample and a margin, so
@@ -792,6 +846,7 @@ return view.extend({
 			/* Changing chart sources must not interrupt the console uplink. */
 			const n = this.dev?.name;
 			this.last = n && this.last[n] ? { [n]: this.last[n] } : {};
+			if (this.runPoll && !document.hidden) this.backfill();
 		}
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;

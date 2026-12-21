@@ -11,7 +11,8 @@
 				"network.device": [ "status" ],
 				"cortex.live": [
 					":subscribe",
-					"sample"
+					"sample",
+					"history"
 				],
 				"cortex.isp": [
 					"status",

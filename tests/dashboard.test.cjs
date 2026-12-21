@@ -31,14 +31,16 @@ test('live counters track elapsed time, direction and counter resets', () => {
   }
 });
 
-test('stream and fallback default to one second, with a point per tick despite jitter', () => {
+test('stream and fallback default to two seconds, with a point per tick despite jitter', () => {
   const d = dashboard(false);
   const service = fs.readFileSync(root + '/../../../usr/sbin/cortex-live', 'utf8');
-  assert.match(service, /const PERIOD = 1000;/);
-  assert.equal(d.delay(), 1150); // includes the sparkline's 150 ms rendering delay
-  for (const t of [1001, 2002, 2999, 4001, 6002])
+  assert.match(service, /const PERIOD = 2000;/);
+  for (const method of ['sample', 'history'])
+    assert.match(service, new RegExp(method + ':\\s*{\\s*args: {[^}]*ubus_rpc_session'));
+  assert.equal(d.delay(), 2150); // includes the sparkline's 150 ms rendering delay
+  for (const t of [1001, 3002, 4999, 7001, 11002])
     d.count('uplink', t, t * 100, t * 10, t, d.dev);
-  assert.deepEqual(d.recent.map(b => b.t), [2002, 3002, 4002, 6002]);
+  assert.deepEqual(d.recent.map(b => b.t), [3002, 5002, 7002, 11002]);
   assert.deepEqual(d.recent.at(-1).latest, d.live);
 });
 
@@ -48,9 +50,9 @@ test('five-minute chart bounds samples, distinguishes peaks and resets per inter
   d.recordLive(d.dev, [1250, 40, 30]);
   assert.deepEqual(d.recent[0].avg, [30, 45]);
   assert.deepEqual(d.recent[0].peak, [40, 60]);
-  for (let i = 2; i <= 305; i++) d.recordLive(d.dev, [1000 * i, i, 1]);
-  assert.equal(d.recent.length, 300);
-  assert.equal(d.recent[0].t, 6000);
+  for (let i = 1; i <= 152; i++) d.recordLive(d.dev, [1000 + 2000 * i, i, 1]);
+  assert.equal(d.recent.length, 150);
+  assert.equal(d.recent[0].t, 7000);
   d.recordLive({ name: 'wlan0', facing: true }, [306000, 8, 16]);
   assert.equal(d.recent.length, 1);
   assert.deepEqual(d.recent[0].avg, [8, 16]);
@@ -106,7 +108,7 @@ test('stalled subscription aborts and falls back to polling; malformed counters 
   assert.equal(d.feed({ t: 10, d: { wan: [200, 50] } }), false);
   assert.equal(d.feed({ t: 510, d: { wan: [200, 50] } }), true);
   assert.deepEqual(d.live, [1600, 320]);
-  timers.get(3000)();
+  timers.get(5000)();
   assert.ok(signal.aborted);
   assert.equal(polls, 1);
   assert.ok(timers.has(30000));
@@ -141,12 +143,78 @@ test('live five-minute chart renders without collectd and leaves gaps empty', as
   Object.assign(d, { range: 'live', metricMenu: { value: 'peak' }, chartBody: {}, healthEl: {},
     chart: { legend: { children: [] }, update(f) { frame = f; } }, historyRequest: 0, selectedKey: 'wan:false' });
   d.recordLive(d.dev, [1000, 1, 2]);
-  d.recordLive(d.dev, [3000, 3, 4]);
-  d.recordLive(d.dev, [3250, 5, 6]);
+  d.recordLive(d.dev, [5000, 3, 4]);
+  d.recordLive(d.dev, [5250, 5, 6]);
   await d.history();
-  assert.equal(frame.times.length, 300);
+  assert.equal(frame.times.length, 150);
   assert.deepEqual(frame.values[0].slice(-3), [1, null, 5]);
   assert.deepEqual(frame.detail.avg[1].slice(-3), [2, null, 5]);
+});
+
+test('router history fills both graphs on resume and rolls forward with the next stream sample', async () => {
+  let end = 300000, draws = 0, spark;
+  const rows = () => Array.from({ length: 151 }, (_, i) => {
+    const t = end - (150 - i) * 2000;
+    return [t, [t, t / 2], [t / 4, t * 2]];
+  });
+  const d = liveMock({
+    Date: { now: () => end + 10000 },
+    rpc: { declare: ({ method }) => async (...args) => {
+      assert.equal(method, 'history');
+      assert.deepEqual(args, ['wan', 'wifi']);
+      return { t: end, rows: rows() };
+    } },
+    chart: { spark(el, points, span) { spark = [points.length, span]; } }
+  });
+  Object.assign(d, { stream: {}, range: 'live', testing: false, chartDev: () => ({ name: 'wifi', facing: true }),
+    drawRecent() { draws++; } });
+  await d.backfill();
+  assert.equal(draws, 1);
+  assert.deepEqual(spark, [150, 300000]);
+  assert.deepEqual(d.live, [8000, 4000]);
+  assert.equal(d.recent.length, 150);
+  assert.deepEqual(d.recent[0].avg, [16000, 2000]);
+
+  d.missing(d.chartDev());
+  end += 600000;
+  d.tOff = null;
+  await d.backfill();
+  assert.equal(d.samples.length, 150);
+  assert.equal(d.last.wan.t, end);
+  const first = d.recent[0].t;
+  const next = { wan: [end + 100, end / 2 + 50], wifi: [end / 4 + 25, end * 2 + 200] };
+  end += 2000;
+  d.feed({ t: end, d: next });
+  assert.deepEqual(d.live, [400, 200]);
+  assert.deepEqual(d.recent.at(-1).latest, [800, 100]);
+  assert.equal(d.recent.length, 150);
+  assert.equal(d.recent[0].t, first + 2000);
+});
+
+test('history ignores stale requests, keeps the polling baseline and skips missing counters', async () => {
+  const d = liveMock({ rpc: { declare: () => async (uplink, source) => {
+    assert.equal(uplink, 'wan');
+    assert.equal(source, '');
+    return { t: 8000, rows: [[0, [0, 0]], [2000, [10, 20]], [4000, null], [6000, [50, 70]], [8000, [70, 80]]] };
+  } } });
+  const stale = d.backfill();
+  d.last = { wan: { origin: 'status', t: 9000, rx: 70, tx: 80 } };
+  await stale;
+  assert.equal(d.samples.length, 0);
+  await d.backfill();
+  assert.equal(d.samples.length, 2);
+  assert.equal(d.recent.length, 2);
+  assert.deepEqual(d.live, [80, 40]);
+  assert.equal(d.last.wan.origin, 'status');
+});
+
+test('a counter reset at the end of history is not shown as the current speed', async () => {
+  const d = liveMock({ rpc: { declare: () => async () => ({
+    t: 4000, rows: [[0, [0, 0]], [2000, [10, 20]], [4000, [0, 0]]]
+  }) } });
+  await d.backfill();
+  assert.equal(d.live, null);
+  assert.equal(d.unavailable, true);
 });
 
 test('live legend tracks the last interval even when averages and peaks differ', () => {

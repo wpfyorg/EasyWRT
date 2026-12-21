@@ -103,6 +103,15 @@ const modules = {
     hideModal: () => document.querySelector('dialog')?.close()
   },
   rpc: { declare: ({ object, method, expect }) => async (mac, range) => {
+    if (object === 'cortex.live' && method === 'history') {
+      const t = Date.now(), totals = [[0, 0], [0, 0]];
+      const rows = Array.from({ length: 151 }, (_, i) => {
+        const time = t - (150 - i) * 2000;
+        return [time, ...[mac, range].map((name, k) => name ? interfaceRates(name, time / 1000)
+          .map((rate, j) => totals[k][j] += Math.round(rate / 4)) : null)];
+      });
+      return { t, rows };
+    }
     if (method === 'dependencies') return { live: [], clients: [], activity: [], history: [], measurements: [], channels: [] };
     if (method === 'countrylist') return [{ iso3166: 'US', country: 'United States' }];
     if (method === 'freqlist') return mac === 'radio0'
@@ -330,21 +339,7 @@ async function start() {
     return { times, cols };
   };
   const view = modules[pages[page][1]];
-  if (page === 'dashboard') {
-    view.cpuTicks = { total: 0, idle: 0 };
-    const draw = view.drawRecent.bind(view);
-    view.drawRecent = () => {
-      const source = view.chartDev();
-      if (view.range === 'live' && source && view.recent.length < 2) {
-        const end = Date.now();
-        for (let t = end - 300000; t < end; t += 1000) {
-          const pair = interfaceRates(source.name, t / 1000);
-          view.recordLive(source, [t, ...(source.facing ? pair.reverse() : pair)]);
-        }
-      }
-      draw();
-    };
-  }
+  if (page === 'dashboard') view.cpuTicks = { total: 0, idle: 0 };
   content(document.querySelector('#view'), await view.render(await view.load()));
   if (page === 'dashboard') modules.poll.add(() => view.latency.refresh(), 3);
 }

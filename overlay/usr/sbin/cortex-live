@@ -2,15 +2,16 @@
 // cortex-live: live traffic counters for the Cortex dashboard, pushed to
 // the browser as server-sent events.
 //
-// Publishes the ubus object cortex.live. While at least one client is
-// subscribed (uhttpd forwards a subscription per browser tab from
+// Publishes the ubus object cortex.live. It samples every PERIOD ms
+// continuously and keeps the last 5 minutes in RAM. While at least one
+// client is subscribed (uhttpd forwards a subscription per browser tab from
 // GET /ubus/subscribe/cortex.live, after checking the session's ACL), it
-// sends a "rates" notification every PERIOD ms:
+// sends a "rates" notification for each sample:
 //   { t: <router monotonic ms>, period: PERIOD, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
 // The browser computes the rates from consecutive samples using t, so the
-// spacing is the router's, not the network's. With no subscriber it does
-// nothing but wait. "sample" returns one sample on request (the polling
-// fallback and tests use it).
+// spacing is the router's, not the network's. "sample" returns one sample on
+// request (the polling fallback and tests use it), and "history" returns the
+// retained snapshots for two interface names.
 //
 // Licensed to the public under the Apache License 2.0.
 
@@ -20,7 +21,9 @@ import * as ubus from 'ubus';
 import * as uloop from 'uloop';
 import { lsdir, readfile } from 'fs';
 
-const PERIOD = 1000;
+const PERIOD = 2000;
+const SPAN = 300000;
+const HISTORY_MAX = SPAN / PERIOD + 1; // one baseline for the first rate
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 
 function now_ms() {
@@ -54,14 +57,17 @@ if (!conn)
 	die('cortex-live: no ubus connection');
 
 let obj, timer = null, next = 0;
+const snapshots = [];
 
 function tick() {
-	if (!obj.subscribed()) {
-		timer = null;
-		return;
-	}
+	const s = sample();
 
-	obj.notify('rates', sample());
+	push(snapshots, s);
+	while (length(snapshots) > HISTORY_MAX || (length(snapshots) > 1 && snapshots[1].t <= s.t - SPAN))
+		shift(snapshots);
+
+	if (obj.subscribed())
+		obj.notify('rates', s);
 
 	/* keep the period steady: aim at the next multiple, never closer than 50 ms */
 	next += PERIOD;
@@ -73,20 +79,32 @@ function tick() {
 	timer.set(next - n);
 }
 
+// uhttpd adds the session to browser calls; ucode rejects undeclared fields.
 obj = conn.publish('cortex.live', {
 	sample: {
+		args: { ubus_rpc_session: '' },
 		call: function(req) {
 			return sample();
 		}
-	}
-}, function() {
-	if (obj.subscribed() && !timer) {
-		next = now_ms();
-		timer = uloop.timer(0, tick);
+	},
+	history: {
+		args: { uplink: '', source: '', ubus_rpc_session: '' },
+		call: function(req) {
+			const uplink = req.args?.uplink ?? '';
+			const source = req.args?.source ?? '';
+			const rows = [];
+
+			for (let s in snapshots)
+				push(rows, [ s.t, s.d[uplink] ?? null, s.d[source] ?? null ]);
+
+			return { t: now_ms(), rows };
+		}
 	}
 });
 
 if (!obj)
 	die(`cortex-live: publish failed: ${ubus.error()}`);
 
+next = now_ms();
+timer = uloop.timer(0, tick);
 uloop.run();

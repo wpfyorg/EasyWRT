@@ -1,6 +1,7 @@
 #!/bin/sh /etc/rc.common
-# Live traffic counters for the Cortex dashboard (ubus cortex.live, pushed
-# to the browser over uhttpd's server-sent events). Idle without viewers.
+# Live traffic counters for the Cortex dashboard (ubus cortex.live, sampled
+# every 2 s into a bounded RAM history and pushed to the browser over uhttpd's
+# server-sent events). Samples even without viewers.
 
 START=96
 USE_PROCD=1
