@@ -32,6 +32,8 @@
 .ew-protection-row { display: grid; grid-template-columns: 22px minmax(0,1fr) auto auto auto; align-items: center; gap: 10px; min-height: 36px; }
 .ew-protection-mark { display: grid; place-items: center; }
 .ew-protection-mark > * { width: 20px; height: 20px; object-fit: contain; }
+.ew-protection-mark span.ew-mark { display: grid; place-items: center; box-sizing: border-box; border-radius: 5px; }
+.ew-protection-mark span.ew-mark svg { width: 100%; height: 100%; }
 .ew-share { color: var(--u-t2); min-width: 3em; text-align: right; }
 .ew-track { width: 8cqi; height: 4px; background: var(--u-n03); border-radius: 2px; overflow: hidden; }
 .ew-track span { display: block; height: 100%; background: var(--u-blue); }
