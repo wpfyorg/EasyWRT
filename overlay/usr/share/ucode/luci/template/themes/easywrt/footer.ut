@@ -4,10 +4,19 @@
  Licensed to the public under the Apache License 2.0.
 -#}
 
-		{% if (!blank_page): %}
+		{% import { stat } from 'fs'; if (!blank_page): %}
 			</div>
 			<ul class="breadcrumb" id="modemenu" style="display:none"></ul>
 		</main>
+		{%
+			/* Direct dashboard updates don't change LuCI's package cache key. */
+			if (ctx.path[1] == 'dashboard') {
+				const dir = http.getenv('DOCUMENT_ROOT') + resource;
+				const updated = max(stat(dir + '/view/cortex/dashboard.js')?.mtime ?? 0, stat(dir + '/cortex/dash.css')?.mtime ?? 0);
+				if (updated > (pkgs_update_time ?? 0))
+					print('<script>L.env.resource_version += "-' + updated + '";</script>');
+			}
+		%}
 		<script>L.require('menu-easywrt')</script>
 		{% endif %}
 	</body>

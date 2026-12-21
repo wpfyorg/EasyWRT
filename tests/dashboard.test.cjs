@@ -191,6 +191,24 @@ test('router history fills both graphs on resume and rolls forward with the next
   assert.equal(d.recent[0].t, first + 2000);
 });
 
+test('history retries a failed wake-up request without interrupting the live stream', async () => {
+  let calls = 0, retry;
+  const d = liveMock({ window: { setTimeout(fn) { retry = fn; } }, document: { hidden: false },
+    rpc: { declare: () => async () => {
+      if (++calls === 1) throw Error('offline');
+      return { t: 4000, rows: [[0, [0, 0]], [2000, [10, 20]], [4000, [30, 40]]] };
+    } } });
+  d.stream = {};
+  const pending = d.backfill();
+  await new Promise(setImmediate);
+  d.feed({ t: 6000, d: { wan: [60, 80] } });
+  retry();
+  await pending;
+  assert.equal(calls, 2);
+  assert.equal(d.recent.length, 3);
+  assert.deepEqual(d.live, [120, 160]);
+});
+
 test('history ignores stale requests, keeps the polling baseline and skips missing counters', async () => {
   const d = liveMock({ rpc: { declare: () => async (uplink, source) => {
     assert.equal(uplink, 'wan');
@@ -228,7 +246,7 @@ test('live legend tracks the last interval even when averages and peaks differ',
   assert.equal(b.avg[0], 544000);
   assert.equal(b.peak[0], 1600000);
   d.showLegend(b.latest);
-  assert.deepEqual(children.map(c => c.lastChild.textContent), ['Now 16000', 'Now 1600', '']);
+  assert.deepEqual(children.map(c => c.lastChild.textContent), ['16000', '1600', '']);
   assert.deepEqual(d.live, b.latest);
   d.showLegend(null);
   assert.equal(children[0].lastChild.textContent, '');

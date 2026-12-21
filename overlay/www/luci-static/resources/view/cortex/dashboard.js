@@ -390,7 +390,13 @@ return view.extend({
 		const cd = this.chartDev(), generation = this.last;
 		const uplink = this.dev?.name || '', source = cd && cd.name !== uplink ? cd.name : '';
 		if (!uplink && !source) return;
-		const h = await liveHistory(uplink, source).catch(() => null);
+		let h = await liveHistory(uplink, source).catch(() => null);
+		/* The stream can reconnect before the history request succeeds on wake. */
+		if (!h && generation === this.last) {
+			await new Promise(resolve => window.setTimeout(resolve, LIVE));
+			if (generation !== this.last || document.hidden) return;
+			h = await liveHistory(uplink, source).catch(() => null);
+		}
 		if (generation !== this.last || !counter(h?.t) || !Array.isArray(h.rows) || h.rows.length < 2) return;
 
 		const offset = this.tOff ??= Date.now() - h.t;
@@ -642,7 +648,7 @@ return view.extend({
 		const legend = this.chart.legend;
 		legend.hidden = false;
 		Array.from(legend.children).forEach((chip, k) => {
-			chip.lastChild.textContent = rates?.[k] == null ? '' : _('Now') + ' ' + data.fmtRate(rates[k]);
+			chip.lastChild.textContent = rates?.[k] == null ? '' : data.fmtRate(rates[k]);
 		});
 	},
 
