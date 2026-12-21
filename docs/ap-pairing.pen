@@ -1,0 +1,3034 @@
+{
+  "version": "2.26",
+  "children": [
+    {
+      "id": "ap252",
+      "type": "page",
+      "name": "Access points",
+      "children": [
+        {
+          "id": "ap53",
+          "type": "frame",
+          "name": "Add by IP",
+          "width": 536,
+          "alignItems": "start",
+          "gap": 18,
+          "children": [
+            {
+              "id": "ap52",
+              "type": "text",
+              "name": "Add by IP",
+              "content": "Add by IP",
+              "fontSize": 18,
+              "fontFamily": "DM Sans",
+              "fontWeight": "600",
+              "fill": "#F9FAFA",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap37",
+              "type": "frame",
+              "name": "Connection",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 16,
+              "children": [
+                {
+                  "id": "ap32",
+                  "type": "frame",
+                  "name": "Field",
+                  "width": "fill_container",
+                  "alignItems": "start",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "id": "ap29",
+                      "type": "text",
+                      "name": "Private IPv4 address",
+                      "content": "Private IPv4 address",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap31",
+                      "type": "frame",
+                      "name": "Input",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap30",
+                          "type": "text",
+                          "name": "10.1.1.22",
+                          "content": "10.1.1.22",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 36,
+                      "padding": [
+                        0,
+                        10
+                      ],
+                      "fill": "#272A2E",
+                      "cornerRadius": 4
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap36",
+                  "type": "frame",
+                  "name": "Field",
+                  "width": 100,
+                  "alignItems": "start",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "id": "ap33",
+                      "type": "text",
+                      "name": "SSH port",
+                      "content": "SSH port",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap35",
+                      "type": "frame",
+                      "name": "Input",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap34",
+                          "type": "text",
+                          "name": "22",
+                          "content": "22",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 36,
+                      "padding": [
+                        0,
+                        10
+                      ],
+                      "fill": "#272A2E",
+                      "cornerRadius": 4
+                    }
+                  ],
+                  "layout": "vertical"
+                }
+              ]
+            },
+            {
+              "id": "ap41",
+              "type": "frame",
+              "name": "Field",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap38",
+                  "type": "text",
+                  "name": "Name (optional)",
+                  "content": "Name (optional)",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                },
+                {
+                  "id": "ap40",
+                  "type": "frame",
+                  "name": "Input",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap39",
+                      "type": "text",
+                      "name": "Office",
+                      "content": "Office",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 36,
+                  "padding": [
+                    0,
+                    10
+                  ],
+                  "fill": "#272A2E",
+                  "cornerRadius": 4
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap46",
+              "type": "frame",
+              "name": "Discovery",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap42",
+                  "type": "text",
+                  "name": "EasyWRT looks up the managemen",
+                  "content": "EasyWRT looks up the management MAC on your LAN.",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap45",
+                  "type": "frame",
+                  "name": "Disclosure",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 4,
+                  "children": [
+                    {
+                      "id": "ap43",
+                      "type": "icon",
+                      "name": "Expand",
+                      "library": "lucide",
+                      "icon": "chevron-right",
+                      "width": 14,
+                      "height": 14,
+                      "fill": "#73AEFF"
+                    },
+                    {
+                      "id": "ap44",
+                      "type": "text",
+                      "name": "Enter MAC manually",
+                      "content": "Enter MAC manually",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap51",
+              "type": "frame",
+              "name": "Actions",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap48",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap47",
+                      "type": "text",
+                      "name": "Cancel",
+                      "content": "Cancel",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap50",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap49",
+                      "type": "text",
+                      "name": "Continue",
+                      "content": "Continue",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "fill": "#3587F2"
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                6,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "x": 0,
+          "y": 0,
+          "padding": 24,
+          "clip": true,
+          "cornerRadius": 8,
+          "fill": "#1C1E21"
+        },
+        {
+          "id": "ap77",
+          "type": "frame",
+          "name": "Connected device",
+          "width": 536,
+          "alignItems": "start",
+          "gap": 18,
+          "children": [
+            {
+              "id": "ap76",
+              "type": "text",
+              "name": "Add access point",
+              "content": "Add access point",
+              "fontSize": 18,
+              "fontFamily": "DM Sans",
+              "fontWeight": "600",
+              "fill": "#F9FAFA",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap62",
+              "type": "frame",
+              "name": "Connection",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 16,
+              "children": [
+                {
+                  "id": "ap57",
+                  "type": "frame",
+                  "name": "Field",
+                  "width": "fill_container",
+                  "alignItems": "start",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "id": "ap54",
+                      "type": "text",
+                      "name": "Private IPv4 address",
+                      "content": "Private IPv4 address",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap56",
+                      "type": "frame",
+                      "name": "Input",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap55",
+                          "type": "text",
+                          "name": "10.1.1.22",
+                          "content": "10.1.1.22",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 36,
+                      "padding": [
+                        0,
+                        10
+                      ],
+                      "fill": "#272A2E",
+                      "cornerRadius": 4
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap61",
+                  "type": "frame",
+                  "name": "Field",
+                  "width": 100,
+                  "alignItems": "start",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "id": "ap58",
+                      "type": "text",
+                      "name": "SSH port",
+                      "content": "SSH port",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap60",
+                      "type": "frame",
+                      "name": "Input",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap59",
+                          "type": "text",
+                          "name": "22",
+                          "content": "22",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 36,
+                      "padding": [
+                        0,
+                        10
+                      ],
+                      "fill": "#272A2E",
+                      "cornerRadius": 4
+                    }
+                  ],
+                  "layout": "vertical"
+                }
+              ]
+            },
+            {
+              "id": "ap66",
+              "type": "frame",
+              "name": "Field",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap63",
+                  "type": "text",
+                  "name": "Name (optional)",
+                  "content": "Name (optional)",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                },
+                {
+                  "id": "ap65",
+                  "type": "frame",
+                  "name": "Input",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap64",
+                      "type": "text",
+                      "name": "Office",
+                      "content": "Office",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 36,
+                  "padding": [
+                    0,
+                    10
+                  ],
+                  "fill": "#272A2E",
+                  "cornerRadius": 4
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap70",
+              "type": "frame",
+              "name": "Field",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap67",
+                  "type": "text",
+                  "name": "Management MAC",
+                  "content": "Management MAC",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                },
+                {
+                  "id": "ap69",
+                  "type": "frame",
+                  "name": "Input",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap68",
+                      "type": "text",
+                      "name": "14:98:77:57:8d:8a",
+                      "content": "14:98:77:57:8d:8a",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 36,
+                  "padding": [
+                    0,
+                    10
+                  ],
+                  "fill": "#272A2E",
+                  "cornerRadius": 4
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap75",
+              "type": "frame",
+              "name": "Actions",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap72",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap71",
+                      "type": "text",
+                      "name": "Cancel",
+                      "content": "Cancel",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap74",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap73",
+                      "type": "text",
+                      "name": "Continue",
+                      "content": "Continue",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "fill": "#3587F2"
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                6,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "x": 0,
+          "y": 430,
+          "padding": 24,
+          "clip": true,
+          "cornerRadius": 8,
+          "fill": "#1C1E21"
+        },
+        {
+          "id": "ap102",
+          "type": "frame",
+          "name": "Pair access point",
+          "width": 536,
+          "alignItems": "start",
+          "gap": 18,
+          "children": [
+            {
+              "id": "ap101",
+              "type": "text",
+              "name": "Pair access point",
+              "content": "Pair access point",
+              "fontSize": 18,
+              "fontFamily": "DM Sans",
+              "fontWeight": "600",
+              "fill": "#F9FAFA",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap80",
+              "type": "frame",
+              "name": "Target",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 1,
+              "children": [
+                {
+                  "id": "ap78",
+                  "type": "text",
+                  "name": "Office",
+                  "content": "Office",
+                  "fontSize": 16,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5
+                },
+                {
+                  "id": "ap79",
+                  "type": "text",
+                  "name": "10.1.1.22   ·   14:98:77:57:8d",
+                  "content": "10.1.1.22   ·   14:98:77:57:8d:8a",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                }
+              ],
+              "layout": "vertical",
+              "padding": [
+                0,
+                0,
+                16,
+                0
+              ],
+              "stroke": "#373B40",
+              "strokeWidth": {
+                "bottom": 1
+              }
+            },
+            {
+              "id": "ap85",
+              "type": "frame",
+              "name": "Trusted session",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 8,
+              "children": [
+                {
+                  "id": "ap81",
+                  "type": "text",
+                  "name": "1. Sign in to the AP over trus",
+                  "content": "1. Sign in to the AP over trusted SSH",
+                  "fontSize": 14,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap84",
+                  "type": "frame",
+                  "name": "SSH command",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap82",
+                      "type": "text",
+                      "name": "ssh root@10.1.1.22",
+                      "content": "ssh root@10.1.1.22",
+                      "fontSize": 13,
+                      "fontFamily": "IBM Plex Mono",
+                      "fontWeight": "400",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap83",
+                      "type": "text",
+                      "name": "Copy",
+                      "content": "Copy",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "justifyContent": "space_between",
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "fill": "#282B2F",
+                  "cornerRadius": 4
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap94",
+              "type": "frame",
+              "name": "Report access",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 9,
+              "children": [
+                {
+                  "id": "ap86",
+                  "type": "text",
+                  "name": "2. Run the setup command on th",
+                  "content": "2. Run the setup command on the AP",
+                  "fontSize": 14,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap87",
+                  "type": "text",
+                  "name": "Run it as root, not on this ro",
+                  "content": "Run it as root, not on this router. It grants read-only access to client and port reports. Keep the command private.",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap93",
+                  "type": "frame",
+                  "name": "Setup",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "id": "ap89",
+                      "type": "frame",
+                      "name": "Action",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap88",
+                          "type": "text",
+                          "name": "Copy command",
+                          "content": "Copy command",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 34,
+                      "cornerRadius": 4,
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "stroke": "#42474D",
+                      "strokeWidth": 1
+                    },
+                    {
+                      "id": "ap92",
+                      "type": "frame",
+                      "name": "Disclosure",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "id": "ap90",
+                          "type": "icon",
+                          "name": "Expand",
+                          "library": "lucide",
+                          "icon": "chevron-right",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#73AEFF"
+                        },
+                        {
+                          "id": "ap91",
+                          "type": "text",
+                          "name": "Show command",
+                          "content": "Show command",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap95",
+              "type": "text",
+              "name": "When the AP prints “Ready to p",
+              "content": "When the AP prints “Ready to pair”, verify the connection.",
+              "fontSize": 13,
+              "fontFamily": "DM Sans",
+              "fontWeight": "400",
+              "fill": "#B8BFC7",
+              "lineHeight": 1.5,
+              "width": "fill_container",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "id": "ap100",
+              "type": "frame",
+              "name": "Actions",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap97",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap96",
+                      "type": "text",
+                      "name": "Cancel",
+                      "content": "Cancel",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap99",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap98",
+                      "type": "text",
+                      "name": "Verify and add",
+                      "content": "Verify and add",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "fill": "#3587F2"
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                6,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "x": 590,
+          "y": 0,
+          "padding": 24,
+          "clip": true,
+          "cornerRadius": 8,
+          "fill": "#1C1E21"
+        },
+        {
+          "id": "ap127",
+          "type": "frame",
+          "name": "Pair · phone",
+          "width": 356,
+          "alignItems": "start",
+          "gap": 18,
+          "children": [
+            {
+              "id": "ap126",
+              "type": "text",
+              "name": "Pair access point",
+              "content": "Pair access point",
+              "fontSize": 18,
+              "fontFamily": "DM Sans",
+              "fontWeight": "600",
+              "fill": "#F9FAFA",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap105",
+              "type": "frame",
+              "name": "Target",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 1,
+              "children": [
+                {
+                  "id": "ap103",
+                  "type": "text",
+                  "name": "Office",
+                  "content": "Office",
+                  "fontSize": 16,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5
+                },
+                {
+                  "id": "ap104",
+                  "type": "text",
+                  "name": "10.1.1.22   ·   14:98:77:57:8d",
+                  "content": "10.1.1.22   ·   14:98:77:57:8d:8a",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                }
+              ],
+              "layout": "vertical",
+              "padding": [
+                0,
+                0,
+                16,
+                0
+              ],
+              "stroke": "#373B40",
+              "strokeWidth": {
+                "bottom": 1
+              }
+            },
+            {
+              "id": "ap110",
+              "type": "frame",
+              "name": "Trusted session",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 8,
+              "children": [
+                {
+                  "id": "ap106",
+                  "type": "text",
+                  "name": "1. Sign in to the AP over trus",
+                  "content": "1. Sign in to the AP over trusted SSH",
+                  "fontSize": 14,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap109",
+                  "type": "frame",
+                  "name": "SSH command",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap107",
+                      "type": "text",
+                      "name": "ssh root@10.1.1.22",
+                      "content": "ssh root@10.1.1.22",
+                      "fontSize": 13,
+                      "fontFamily": "IBM Plex Mono",
+                      "fontWeight": "400",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap108",
+                      "type": "text",
+                      "name": "Copy",
+                      "content": "Copy",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "justifyContent": "space_between",
+                  "padding": [
+                    10,
+                    12
+                  ],
+                  "fill": "#282B2F",
+                  "cornerRadius": 4
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap119",
+              "type": "frame",
+              "name": "Report access",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 9,
+              "children": [
+                {
+                  "id": "ap111",
+                  "type": "text",
+                  "name": "2. Run the setup command on th",
+                  "content": "2. Run the setup command on the AP",
+                  "fontSize": 14,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "600",
+                  "fill": "#F9FAFA",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap112",
+                  "type": "text",
+                  "name": "Run it as root, not on this ro",
+                  "content": "Run it as root, not on this router. It grants read-only access to client and port reports. Keep the command private.",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5,
+                  "width": "fill_container",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "id": "ap118",
+                  "type": "frame",
+                  "name": "Setup",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 14,
+                  "children": [
+                    {
+                      "id": "ap114",
+                      "type": "frame",
+                      "name": "Action",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap113",
+                          "type": "text",
+                          "name": "Copy command",
+                          "content": "Copy command",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 34,
+                      "cornerRadius": 4,
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "stroke": "#42474D",
+                      "strokeWidth": 1
+                    },
+                    {
+                      "id": "ap117",
+                      "type": "frame",
+                      "name": "Disclosure",
+                      "width": "fill_container",
+                      "alignItems": "center",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "id": "ap115",
+                          "type": "icon",
+                          "name": "Expand",
+                          "library": "lucide",
+                          "icon": "chevron-right",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#73AEFF"
+                        },
+                        {
+                          "id": "ap116",
+                          "type": "text",
+                          "name": "Show command",
+                          "content": "Show command",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap120",
+              "type": "text",
+              "name": "When the AP prints “Ready to p",
+              "content": "When the AP prints “Ready to pair”, verify the connection.",
+              "fontSize": 13,
+              "fontFamily": "DM Sans",
+              "fontWeight": "400",
+              "fill": "#B8BFC7",
+              "lineHeight": 1.5,
+              "width": "fill_container",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "id": "ap125",
+              "type": "frame",
+              "name": "Actions",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap122",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap121",
+                      "type": "text",
+                      "name": "Cancel",
+                      "content": "Cancel",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap124",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap123",
+                      "type": "text",
+                      "name": "Verify and add",
+                      "content": "Verify and add",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "fill": "#3587F2"
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                6,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "x": 1180,
+          "y": 0,
+          "padding": 16,
+          "clip": true,
+          "cornerRadius": 8,
+          "fill": "#1C1E21"
+        },
+        {
+          "id": "ap198",
+          "type": "frame",
+          "name": "Access points",
+          "width": 1030,
+          "alignItems": "start",
+          "gap": 0,
+          "children": [
+            {
+              "id": "ap136",
+              "type": "frame",
+              "name": "Page header",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap130",
+                  "type": "frame",
+                  "name": "Inventory",
+                  "width": "fit_content",
+                  "alignItems": "start",
+                  "gap": 3,
+                  "children": [
+                    {
+                      "id": "ap128",
+                      "type": "text",
+                      "name": "Access points",
+                      "content": "Access points",
+                      "fontSize": 20,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "600",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap129",
+                      "type": "text",
+                      "name": "2 online   ·   1 pending",
+                      "content": "2 online   ·   1 pending",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap135",
+                  "type": "frame",
+                  "name": "Add actions",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "id": "ap132",
+                      "type": "frame",
+                      "name": "Action",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap131",
+                          "type": "text",
+                          "name": "Connected devices",
+                          "content": "Connected devices",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 34,
+                      "cornerRadius": 4,
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "stroke": "#42474D",
+                      "strokeWidth": 1
+                    },
+                    {
+                      "id": "ap134",
+                      "type": "frame",
+                      "name": "Action",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "id": "ap133",
+                          "type": "text",
+                          "name": "Add by IP",
+                          "content": "Add by IP",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "height": 34,
+                      "cornerRadius": 4,
+                      "padding": [
+                        0,
+                        16
+                      ],
+                      "fill": "#3587F2"
+                    }
+                  ]
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                0,
+                0,
+                18,
+                0
+              ]
+            },
+            {
+              "id": "ap147",
+              "type": "frame",
+              "name": "Column headings",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap138",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap137",
+                      "type": "text",
+                      "name": "Access point",
+                      "content": "Access point",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap140",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 195,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap139",
+                      "type": "text",
+                      "name": "Connection",
+                      "content": "Connection",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap142",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 165,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap141",
+                      "type": "text",
+                      "name": "Status",
+                      "content": "Status",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap144",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 132,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap143",
+                      "type": "text",
+                      "name": "Clients",
+                      "content": "Clients",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap146",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 142,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap145",
+                      "type": "text",
+                      "name": "",
+                      "content": "",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                }
+              ],
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "height": 36
+            },
+            {
+              "id": "ap163",
+              "type": "frame",
+              "name": "Office",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap157",
+                  "type": "frame",
+                  "name": "Identity",
+                  "width": "fill_container",
+                  "alignItems": "start",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "id": "ap155",
+                      "type": "text",
+                      "name": "Office",
+                      "content": "Office",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "600",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap156",
+                      "type": "text",
+                      "name": "14:98:77:57:8D:8A",
+                      "content": "14:98:77:57:8D:8A",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap159",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 195,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap158",
+                      "type": "text",
+                      "name": "10.1.1.22  ·  SSH",
+                      "content": "10.1.1.22  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap160",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 165,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap150",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap148",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#E79913"
+                        },
+                        {
+                          "id": "ap149",
+                          "type": "text",
+                          "name": "Pending",
+                          "content": "Pending",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "ap161",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 132,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap154",
+                      "type": "text",
+                      "name": "—",
+                      "content": "—",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap162",
+                  "type": "frame",
+                  "name": "Actions",
+                  "width": 142,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap153",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap151",
+                          "type": "text",
+                          "name": "Resume",
+                          "content": "Resume",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap152",
+                          "type": "text",
+                          "name": "Remove",
+                          "content": "Remove",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "end"
+                }
+              ],
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "height": 68
+            },
+            {
+              "id": "ap178",
+              "type": "frame",
+              "name": "Garage",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap172",
+                  "type": "frame",
+                  "name": "Identity",
+                  "width": "fill_container",
+                  "alignItems": "start",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "id": "ap170",
+                      "type": "text",
+                      "name": "Garage",
+                      "content": "Garage",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "600",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap171",
+                      "type": "text",
+                      "name": "98:87:4C:42:CB:9D",
+                      "content": "98:87:4C:42:CB:9D",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap174",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 195,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap173",
+                      "type": "text",
+                      "name": "10.1.1.2  ·  SSH",
+                      "content": "10.1.1.2  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap175",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 165,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap166",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap164",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#37BE5F"
+                        },
+                        {
+                          "id": "ap165",
+                          "type": "text",
+                          "name": "Online",
+                          "content": "Online",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "ap176",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 132,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap169",
+                      "type": "text",
+                      "name": "1 client",
+                      "content": "1 client",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap177",
+                  "type": "frame",
+                  "name": "Actions",
+                  "width": 142,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap168",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap167",
+                          "type": "text",
+                          "name": "Manage",
+                          "content": "Manage",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "end"
+                }
+              ],
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "height": 68
+            },
+            {
+              "id": "ap193",
+              "type": "frame",
+              "name": "Garage-2",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap187",
+                  "type": "frame",
+                  "name": "Identity",
+                  "width": "fill_container",
+                  "alignItems": "start",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "id": "ap185",
+                      "type": "text",
+                      "name": "Garage-2",
+                      "content": "Garage-2",
+                      "fontSize": 14,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "600",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap186",
+                      "type": "text",
+                      "name": "9C:D4:A6:C1:EF:25",
+                      "content": "9C:D4:A6:C1:EF:25",
+                      "fontSize": 12,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap189",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 195,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap188",
+                      "type": "text",
+                      "name": "10.1.1.4  ·  SSH",
+                      "content": "10.1.1.4  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap190",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 165,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap181",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap179",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#37BE5F"
+                        },
+                        {
+                          "id": "ap180",
+                          "type": "text",
+                          "name": "Online",
+                          "content": "Online",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "ap191",
+                  "type": "frame",
+                  "name": "Column",
+                  "width": 132,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap184",
+                      "type": "text",
+                      "name": "0 clients",
+                      "content": "0 clients",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                },
+                {
+                  "id": "ap192",
+                  "type": "frame",
+                  "name": "Actions",
+                  "width": 142,
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap183",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap182",
+                          "type": "text",
+                          "name": "Manage",
+                          "content": "Manage",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "end"
+                }
+              ],
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "height": 68
+            },
+            {
+              "id": "ap197",
+              "type": "frame",
+              "name": "Links",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap196",
+                  "type": "frame",
+                  "name": "Navigation",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 20,
+                  "children": [
+                    {
+                      "id": "ap194",
+                      "type": "text",
+                      "name": "Refresh",
+                      "content": "Refresh",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap195",
+                      "type": "text",
+                      "name": "View topology",
+                      "content": "View topology",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                }
+              ],
+              "padding": [
+                18,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "clip": true,
+          "x": 0,
+          "y": -595,
+          "padding": 24,
+          "fill": "#131416"
+        },
+        {
+          "id": "ap251",
+          "type": "frame",
+          "name": "Access points · phone",
+          "width": 390,
+          "alignItems": "start",
+          "gap": 0,
+          "children": [
+            {
+              "id": "ap205",
+              "type": "frame",
+              "name": "Page header",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap201",
+                  "type": "frame",
+                  "name": "Inventory",
+                  "width": "fit_content",
+                  "alignItems": "start",
+                  "gap": 3,
+                  "children": [
+                    {
+                      "id": "ap199",
+                      "type": "text",
+                      "name": "Access points",
+                      "content": "Access points",
+                      "fontSize": 20,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "600",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap200",
+                      "type": "text",
+                      "name": "2 online   ·   1 pending",
+                      "content": "2 online   ·   1 pending",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "layout": "vertical"
+                },
+                {
+                  "id": "ap204",
+                  "type": "frame",
+                  "name": "Navigation",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 20,
+                  "children": [
+                    {
+                      "id": "ap202",
+                      "type": "text",
+                      "name": "Refresh",
+                      "content": "Refresh",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap203",
+                      "type": "text",
+                      "name": "View topology",
+                      "content": "View topology",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ]
+                }
+              ],
+              "justifyContent": "space_between",
+              "padding": [
+                0,
+                0,
+                18,
+                0
+              ]
+            },
+            {
+              "id": "ap210",
+              "type": "frame",
+              "name": "Add actions",
+              "width": "fit_content",
+              "alignItems": "center",
+              "gap": 8,
+              "children": [
+                {
+                  "id": "ap207",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap206",
+                      "type": "text",
+                      "name": "Connected devices",
+                      "content": "Connected devices",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap209",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap208",
+                      "type": "text",
+                      "name": "Add by IP",
+                      "content": "Add by IP",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "fill": "#3587F2"
+                }
+              ]
+            },
+            {
+              "id": "ap224",
+              "type": "frame",
+              "name": "Office",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap221",
+                  "type": "frame",
+                  "name": "Device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap220",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap218",
+                          "type": "text",
+                          "name": "Office",
+                          "content": "Office",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap219",
+                          "type": "text",
+                          "name": "14:98:77:57:8D:8A",
+                          "content": "14:98:77:57:8D:8A",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap213",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap211",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#E79913"
+                        },
+                        {
+                          "id": "ap212",
+                          "type": "text",
+                          "name": "Pending",
+                          "content": "Pending",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                },
+                {
+                  "id": "ap223",
+                  "type": "frame",
+                  "name": "Connection",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap222",
+                      "type": "text",
+                      "name": "10.1.1.22  ·  SSH",
+                      "content": "10.1.1.22  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap216",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap214",
+                          "type": "text",
+                          "name": "Resume",
+                          "content": "Resume",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap215",
+                          "type": "text",
+                          "name": "Remove",
+                          "content": "Remove",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                }
+              ],
+              "layout": "vertical",
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "padding": [
+                12,
+                0
+              ]
+            },
+            {
+              "id": "ap237",
+              "type": "frame",
+              "name": "Garage",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap234",
+                  "type": "frame",
+                  "name": "Device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap233",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap231",
+                          "type": "text",
+                          "name": "Garage",
+                          "content": "Garage",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap232",
+                          "type": "text",
+                          "name": "98:87:4C:42:CB:9D",
+                          "content": "98:87:4C:42:CB:9D",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap227",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap225",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#37BE5F"
+                        },
+                        {
+                          "id": "ap226",
+                          "type": "text",
+                          "name": "Online",
+                          "content": "Online",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                },
+                {
+                  "id": "ap236",
+                  "type": "frame",
+                  "name": "Connection",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap235",
+                      "type": "text",
+                      "name": "10.1.1.2  ·  SSH",
+                      "content": "10.1.1.2  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap229",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap228",
+                          "type": "text",
+                          "name": "Manage",
+                          "content": "Manage",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                },
+                {
+                  "id": "ap230",
+                  "type": "text",
+                  "name": "1 client",
+                  "content": "1 client",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "500",
+                  "fill": "#73AEFF",
+                  "lineHeight": 1.5
+                }
+              ],
+              "layout": "vertical",
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "padding": [
+                12,
+                0
+              ]
+            },
+            {
+              "id": "ap250",
+              "type": "frame",
+              "name": "Garage-2",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 6,
+              "children": [
+                {
+                  "id": "ap247",
+                  "type": "frame",
+                  "name": "Device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap246",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap244",
+                          "type": "text",
+                          "name": "Garage-2",
+                          "content": "Garage-2",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap245",
+                          "type": "text",
+                          "name": "9C:D4:A6:C1:EF:25",
+                          "content": "9C:D4:A6:C1:EF:25",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap240",
+                      "type": "frame",
+                      "name": "Status",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 7,
+                      "children": [
+                        {
+                          "id": "ap238",
+                          "type": "ellipse",
+                          "name": "Reachability",
+                          "width": 7,
+                          "height": 7,
+                          "fill": "#37BE5F"
+                        },
+                        {
+                          "id": "ap239",
+                          "type": "text",
+                          "name": "Online",
+                          "content": "Online",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                },
+                {
+                  "id": "ap249",
+                  "type": "frame",
+                  "name": "Connection",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap248",
+                      "type": "text",
+                      "name": "10.1.1.4  ·  SSH",
+                      "content": "10.1.1.4  ·  SSH",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap242",
+                      "type": "frame",
+                      "name": "AP actions",
+                      "width": "fit_content",
+                      "alignItems": "center",
+                      "gap": 16,
+                      "children": [
+                        {
+                          "id": "ap241",
+                          "type": "text",
+                          "name": "Manage",
+                          "content": "Manage",
+                          "fontSize": 13,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "500",
+                          "fill": "#73AEFF",
+                          "lineHeight": 1.5
+                        }
+                      ]
+                    }
+                  ],
+                  "justifyContent": "space_between"
+                },
+                {
+                  "id": "ap243",
+                  "type": "text",
+                  "name": "0 clients",
+                  "content": "0 clients",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                }
+              ],
+              "layout": "vertical",
+              "stroke": "#34383D",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "padding": [
+                12,
+                0
+              ]
+            }
+          ],
+          "layout": "vertical",
+          "clip": true,
+          "x": 1080,
+          "y": -595,
+          "padding": 16,
+          "fill": "#131416"
+        },
+        {
+          "id": "ap28",
+          "type": "frame",
+          "name": "Connected devices",
+          "width": 536,
+          "alignItems": "start",
+          "gap": 18,
+          "children": [
+            {
+              "id": "ap27",
+              "type": "text",
+              "name": "Connected devices",
+              "content": "Connected devices",
+              "fontSize": 18,
+              "fontFamily": "DM Sans",
+              "fontWeight": "600",
+              "fill": "#F9FAFA",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap1",
+              "type": "text",
+              "name": "Choose an OpenWrt access point",
+              "content": "Choose an OpenWrt access point on your LAN.",
+              "fontSize": 13,
+              "fontFamily": "DM Sans",
+              "fontWeight": "400",
+              "fill": "#B8BFC7",
+              "lineHeight": 1.5
+            },
+            {
+              "id": "ap3",
+              "type": "frame",
+              "name": "Search",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap2",
+                  "type": "text",
+                  "name": "Search by name, IP or MAC",
+                  "content": "Search by name, IP or MAC",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "400",
+                  "fill": "#B8BFC7",
+                  "lineHeight": 1.5
+                }
+              ],
+              "height": 36,
+              "fill": "#282B2F",
+              "padding": [
+                0,
+                12
+              ],
+              "cornerRadius": 4
+            },
+            {
+              "id": "ap22",
+              "type": "frame",
+              "name": "Results",
+              "width": "fill_container",
+              "alignItems": "start",
+              "gap": 0,
+              "children": [
+                {
+                  "id": "ap9",
+                  "type": "frame",
+                  "name": "Select device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "id": "ap6",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap4",
+                          "type": "text",
+                          "name": "Office",
+                          "content": "Office",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap5",
+                          "type": "text",
+                          "name": "14:98:77:57:8D:8A",
+                          "content": "14:98:77:57:8D:8A",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap7",
+                      "type": "text",
+                      "name": "10.1.1.22",
+                      "content": "10.1.1.22",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap8",
+                      "type": "text",
+                      "name": "Select",
+                      "content": "Select",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 58,
+                  "stroke": "#34383D",
+                  "strokeWidth": {
+                    "bottom": 1
+                  }
+                },
+                {
+                  "id": "ap15",
+                  "type": "frame",
+                  "name": "Select device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "id": "ap12",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap10",
+                          "type": "text",
+                          "name": "Garage",
+                          "content": "Garage",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap11",
+                          "type": "text",
+                          "name": "98:87:4C:42:CB:9D",
+                          "content": "98:87:4C:42:CB:9D",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap13",
+                      "type": "text",
+                      "name": "10.1.1.2",
+                      "content": "10.1.1.2",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap14",
+                      "type": "text",
+                      "name": "Select",
+                      "content": "Select",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 58,
+                  "stroke": "#34383D",
+                  "strokeWidth": {
+                    "bottom": 1
+                  }
+                },
+                {
+                  "id": "ap21",
+                  "type": "frame",
+                  "name": "Select device",
+                  "width": "fill_container",
+                  "alignItems": "center",
+                  "gap": 24,
+                  "children": [
+                    {
+                      "id": "ap18",
+                      "type": "frame",
+                      "name": "Identity",
+                      "width": "fill_container",
+                      "alignItems": "start",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "id": "ap16",
+                          "type": "text",
+                          "name": "Garage-2",
+                          "content": "Garage-2",
+                          "fontSize": 14,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "600",
+                          "fill": "#F9FAFA",
+                          "lineHeight": 1.5
+                        },
+                        {
+                          "id": "ap17",
+                          "type": "text",
+                          "name": "9C:D4:A6:C1:EF:25",
+                          "content": "9C:D4:A6:C1:EF:25",
+                          "fontSize": 12,
+                          "fontFamily": "DM Sans",
+                          "fontWeight": "400",
+                          "fill": "#B8BFC7",
+                          "lineHeight": 1.5
+                        }
+                      ],
+                      "layout": "vertical"
+                    },
+                    {
+                      "id": "ap19",
+                      "type": "text",
+                      "name": "10.1.1.4",
+                      "content": "10.1.1.4",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "400",
+                      "fill": "#B8BFC7",
+                      "lineHeight": 1.5
+                    },
+                    {
+                      "id": "ap20",
+                      "type": "text",
+                      "name": "Select",
+                      "content": "Select",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#73AEFF",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 58,
+                  "stroke": "#34383D",
+                  "strokeWidth": {
+                    "bottom": 1
+                  }
+                }
+              ],
+              "layout": "vertical"
+            },
+            {
+              "id": "ap26",
+              "type": "frame",
+              "name": "Actions",
+              "width": "fill_container",
+              "alignItems": "center",
+              "gap": 10,
+              "children": [
+                {
+                  "id": "ap24",
+                  "type": "frame",
+                  "name": "Action",
+                  "width": "fit_content",
+                  "alignItems": "center",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "id": "ap23",
+                      "type": "text",
+                      "name": "Cancel",
+                      "content": "Cancel",
+                      "fontSize": 13,
+                      "fontFamily": "DM Sans",
+                      "fontWeight": "500",
+                      "fill": "#F9FAFA",
+                      "lineHeight": 1.5
+                    }
+                  ],
+                  "height": 34,
+                  "cornerRadius": 4,
+                  "padding": [
+                    0,
+                    16
+                  ],
+                  "stroke": "#42474D",
+                  "strokeWidth": 1
+                },
+                {
+                  "id": "ap25",
+                  "type": "text",
+                  "name": "Add by IP",
+                  "content": "Add by IP",
+                  "fontSize": 13,
+                  "fontFamily": "DM Sans",
+                  "fontWeight": "500",
+                  "fill": "#73AEFF",
+                  "lineHeight": 1.5
+                }
+              ],
+              "justifyContent": "space_between"
+            }
+          ],
+          "layout": "vertical",
+          "x": 590,
+          "y": 540,
+          "padding": 24,
+          "clip": true,
+          "cornerRadius": 8,
+          "fill": "#1C1E21"
+        }
+      ]
+    }
+  ]
+}

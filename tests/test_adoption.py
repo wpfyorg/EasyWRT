@@ -32,6 +32,12 @@ class AdoptionTest(unittest.TestCase):
                 source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
                 source = source.replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
                 source = source.replace("return { 'easywrt.aps':", "const obj = { 'easywrt.aps':")
+                source = source.replace('/bin/ping', 'false').replace('/proc/net/arp', str(tmp / 'arp'))
+                poll = (SHARE.parent / 'libexec/easywrt-ap-poll').read_text()
+                poll = poll.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
+                (tmp / 'poll').write_text(poll.replace('ssh=/usr/bin/ssh', 'ssh=' + str(tmp / 'ssh')))
+                (tmp / 'poll').chmod(0o700)
+                source = source.replace('/usr/libexec/easywrt-ap-poll', str(tmp / 'poll'))
                 script = tmp / 'pair.uc'
                 script.write_text(source + "\nprint(obj['easywrt.aps'][ARGV[0]].call({args: json(ARGV[1])}));")
 
@@ -43,40 +49,60 @@ class AdoptionTest(unittest.TestCase):
                 for bad in [dict(mac='01:00:00:00:00:00'), dict(address='8.8.8.8'), dict(address='10.1.1.1;'), dict(port=0)]:
                     self.assertEqual(run('prepare', **{**args, **bad}), {'error': 'invalid'})
                 self.assertFalse(base.exists())
-                first = run('prepare', **args)
+                manual = {**args, 'mac': ''}
+                self.assertEqual(run('prepare', **manual), {'error': 'mac'})
+                (tmp / 'arp').write_text(f'192.168.1.2  0x1  0x2  {mac}  *  br-lan\n')
+                first = run('prepare', **manual)
+                self.assertEqual(first['mac'], mac)
                 self.assertEqual(first, run('prepare', **args))
                 for opt in ['no-pty', 'no-port-forwarding', 'no-agent-forwarding', 'command="', 'get_clients']:
                     self.assertIn(opt, first['command'])
                 self.assertNotIn('PRIVATE KEY', str(first))
                 self.assertTrue(run('list')['aps'][0]['pending'])
-                self.assertEqual(run('confirm', mac=mac, hostkey='ssh-ed25519 AAAAinvalid'), {'error': 'hostkey'})
                 directory = base / '02aabbccddee'
                 self.assertFalse((directory / 'enabled').exists())
                 self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
                 self.assertEqual((directory / 'key').stat().st_mode & 0o077, 0)
                 subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(tmp / 'host')], check=True)
                 host = ' '.join((tmp / 'host.pub').read_text().split()[:2])
-                self.assertTrue(run('confirm', mac=mac, hostkey=host)['ok'])
-                self.assertEqual((directory / 'known_hosts').read_text().strip(), 'easywrt-02aabbccddee ' + host)
-                self.assertIn('error', run('confirm', mac=mac, hostkey=host))
-                update = run('prepare', **args)
-                self.assertEqual(update, dict(command=first['command'], paired=True))
-                self.assertIn('error', run('prepare', **{**args, 'port': 23}))
-                self.assertTrue((directory / 'enabled').exists())
-                self.assertEqual((directory / 'known_hosts').read_text().strip(), 'easywrt-02aabbccddee ' + host)
+                # Fake SSH records the negotiated key but only the installed forced command knows the proof.
+                ssh = tmp / 'ssh'
+                ssh.write_text(f"""#!/bin/sh
+for arg do
+    case $arg in UserKnownHostsFile=*) echo 'easywrt-02aabbccddee {host}' > "${{arg#*=}}";; esac
+done
+[ "$arg" = easywrt-pair ] || exit 1
+SSH_ORIGINAL_COMMAND=$arg exec sh {tmp}/forced
+""")
+                ssh.chmod(0o700)
+                (tmp / 'forced').write_text('echo wrong')
+                self.assertEqual(run('confirm', mac=mac), {'error': 'verify'})
+                self.assertFalse((directory / 'known_hosts').exists())
+                self.assertFalse((directory / 'enabled').exists())
                 keys = tmp / 'authorized_keys'
-                install = 'set -eu; umask 077; host=test; keys=' + str(keys) + '\n' + update['command'].split('# Dropbear')[1].split('\n', 1)[1].rsplit(')', 1)[0].replace('/etc/dropbear/', str(tmp) + '/')
+                install = 'set -eu; umask 077; keys=' + str(keys) + '\n' + first['command'][first['command'].index("proof='"):].rsplit(')', 1)[0].replace('/etc/dropbear/', str(tmp) + '/')
                 suffix = install.split("suffix='")[1].split("'")[0]
                 other = 'ssh-ed25519 AAAAother easywrt-ap-02aabbccddee\n'
                 keys.write_text(other + 'command="old",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding' + suffix + '\n')
                 for _ in range(2):
-                    subprocess.check_output(['sh', '-c', install])
+                    self.assertEqual(subprocess.check_output(['sh', '-c', install]), b'Ready to pair\n')
                     lines = keys.read_text().splitlines()
                     self.assertEqual(len(lines), 2)
                     self.assertEqual(lines[0], other.strip())
                     self.assertTrue(lines[1].endswith(suffix))
                     self.assertEqual(lines[1].count('"'), 2)
                     subprocess.run(['sh', '-n', '-c', lines[1].split('"')[1]], check=True)
+                (tmp / 'forced').write_text(lines[1].split('"')[1])
+                self.assertTrue(run('confirm', mac=mac)['ok'])
+                self.assertFalse((directory / 'proof').exists())
+                self.assertEqual(run('confirm', mac=mac), {'error': 'pending'})
+                update = run('prepare', **args)
+                self.assertTrue(update['paired'])
+                self.assertIn("proof=''", update['command'])
+                self.assertIn(suffix, update['command'])
+                self.assertIn('error', run('prepare', **{**args, 'port': 23}))
+                self.assertTrue((directory / 'enabled').exists())
+                self.assertEqual((directory / 'known_hosts').read_text().strip(), 'easywrt-02aabbccddee ' + host)
                 net = tmp / 'net'
                 port = net / 'lan1'
                 (port / 'device').mkdir(parents=True)

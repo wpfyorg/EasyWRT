@@ -70,6 +70,50 @@
 .u-sinfo.warn > .cx-icon { color: var(--u-orange); }
 .u-sinfo .u-link, .u-sinfo a { color: var(--u-blue); }
 
+/* Access point inventory and pairing */
+.u-ap-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; color: var(--u-t2); }
+.u-ap-head h2 { font-size: 20px; margin-bottom: 4px; }
+.u-aps .u-stbl th { color: var(--u-t2); font-size: 12px; font-weight: 500; }
+.u-aps .u-stbl td { height: 64px; white-space: normal; overflow-wrap: anywhere; }
+.u-aps .u-two { gap: 3px; }
+.u-aps .u-two strong { font-size: 14px; font-weight: 600; }
+.u-aps .u-two small { font-size: 12px; color: var(--u-t2); }
+.u-aps td:last-child { text-align: right; }
+.u-aps td .u-slinks { margin: 0; justify-content: flex-end; }
+.u-ap-pending .u-dot { background: var(--u-orange); }
+.modal.u-ap-modal { max-width: 536px; }
+.modal.u-ap-modal > h4:first-child { font-size: 18px; }
+.u-ap-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; color: var(--u-t2); line-height: 20px; overflow-wrap: anywhere; }
+.u-ap-body strong { display: block; color: var(--u-t1); font-size: 14px; margin-bottom: 6px; }
+.u-ap-target { padding-bottom: 16px; border-bottom: 1px solid var(--u-div); }
+.u-ap-target strong { font-size: 16px; margin-bottom: 2px; }
+.u-ap-address { display: grid; grid-template-columns: minmax(0, 1fr) min(32%, 100px); gap: 16px; }
+.u-ap-field { display: grid; gap: 6px; }
+.u-ap-body input { width: 100%; min-width: 0; height: 36px; }
+.u-ap-ssh { display: flex; align-items: center; gap: 8px; background: var(--u-n02); padding: 2px 12px; border-radius: 4px; }
+.u-ap-ssh input[readonly] { font-family: monospace; padding: 0; background: none; color: var(--u-t1); border: 0; }
+.u-ap-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; }
+.u-ap-body summary, .u-ap-command summary { cursor: pointer; color: var(--u-blue); padding: 6px 0; }
+.u-ap-command details[open] { width: 100%; }
+.u-ap-command textarea { box-sizing: border-box; width: 100%; font-family: monospace; }
+.u-ap-results { max-height: 45vh; overflow-y: auto; }
+.u-ap-results button { width: 100%; height: auto; padding: 9px 4px; border: 0; border-bottom: 1px solid var(--u-div); gap: 16px; line-height: 18px; }
+.u-ap-results span:first-child { flex: 1; text-align: left; white-space: normal; }
+.u-ap-results strong { margin-bottom: 2px; }
+.u-ap-results small { color: var(--u-t2); font-size: 12px; }
+.u-ap-results span:last-child { color: var(--u-blue); }
+@media (max-width: 720px) {
+	.u-aps .u-stbl, .u-aps tbody { display: block; }
+	.u-aps thead, .u-aps td:has(.u-ap-none) { display: none; }
+	.u-aps tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; padding: 12px 4px; border-bottom: 1px solid var(--u-div); }
+	.u-aps .u-stbl td { height: auto; padding: 0; border: 0; }
+	.u-aps td:nth-child(3) { grid-area: 1 / 2; text-align: right; max-width: 42vw; }
+	.u-aps td:last-child { grid-area: 2 / 2; }
+	.u-aps td .u-slinks > * + * { margin-left: 8px; padding-left: 8px; }
+	.u-ap-head .btn { padding: 0 12px; }
+	.u-aps .u-link { min-height: 32px; }
+}
+
 /* two-column form: 256 px labels, 345 px controls, 40 px pitch */
 .u-form { padding: 4px 0; }
 .u-frow { display: grid; grid-template-columns: 256px minmax(0, 345px); column-gap: 0; min-height: 40px; }

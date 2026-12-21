@@ -8,9 +8,9 @@ function setup(overrides = {}) {
 	const calls = [];
 	const snapshot = { inventory: true, ready: true, aps: [], candidates: [device], ...overrides };
 	const rpc = { snapshot: async () => snapshot };
-	for (const [method, result] of Object.entries({ prepare: { command: 'setup' }, confirm: { ok: true }, revoke: { remove: 'cleanup' }, remove: { ok: true } }))
+	for (const [method, result] of Object.entries({ prepare: { mac, command: 'setup' }, confirm: { ok: true }, revoke: { remove: 'cleanup' }, remove: { ok: true } }))
 		rpc[method] = async (...args) => { calls.push([method, ...args]); return result; };
-	const E = (tag, attrs = {}, children = []) => ({ tag, ...attrs, style: {}, children });
+	const E = (tag, attrs = {}, children = []) => ({ tag, value: '', focus() {}, ...attrs, style: {}, children });
 	const links = items => (items || []).filter(Boolean).map(([name, click]) => E('button', {click}, [name]));
 	const set = { links, box: (name, icon, body, actions) => [body, links(actions)], status: (_, text) => text,
 		table: (cols, rows) => rows.map(row => cols.map(([, render]) => render(row))) };
@@ -21,39 +21,72 @@ function setup(overrides = {}) {
 	const page = view.render([null, snapshot]);
 	const walk = n => Array.isArray(n) ? n.flatMap(walk) : [n, ...(n?.children ? walk(n.children) : [])];
 	const nodes = tag => walk(modal || page).filter(n => n?.tag === tag);
-	const click = label => nodes('button').find(n => n.children[0] === label).click();
+	const click = label => nodes('button').find(n => n.children[0] === label || n.children.at(-1)?.children?.[0] === label).click();
 	return { calls, click, nodes, rpc, text: () => JSON.stringify(modal || page) };
 }
 
-test('candidate adoption validates address, port and key before sending RPCs', async () => {
-	const { calls, click, nodes } = setup();
-	click('Adopt');
-	const [, , host, port] = nodes('input');
+test('connected devices are searchable and pairing needs no key paste', async () => {
+	const { calls, click, nodes, text } = setup();
+	assert.doesNotMatch(text(), /Office/);
+	click('Connected devices');
+	const search = nodes('input')[0];
+	search.value = 'absent';
+	search.input();
+	assert.match(text(), /No matching devices/);
+	search.value = 'OFF';
+	search.input();
+	click('Select');
+	const [host, port] = nodes('input');
 	for (const address of ['8.8.8.8', '172.32.0.1', '192.168.0.256']) {
 		host.value = address;
-		await click('Prepare command');
+		await click('Continue');
 	}
 	host.value = device.address;
 	port.value = '65536';
-	await click('Prepare command');
+	await click('Continue');
 	assert.deepEqual(calls, []);
-	port.value = '22';
-	await click('Prepare command');
-	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 22]);
-	const [script, key] = nodes('textarea');
-	assert.equal(script.value, 'setup');
-	key.value = 'ssh-rsa AAAA\nssh-ed25519 AAAA';
-	await click('Pin key and adopt');
-	assert.equal(calls.length, 1);
-	key.value = 'ssh-ed25519 AAAA root@ap';
-	await click('Pin key and adopt');
-	assert.deepEqual(calls[1], ['confirm', mac, 'ssh-ed25519 AAAA']);
+	port.value = '2222';
+	await click('Continue');
+	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 2222]);
+	assert.equal(nodes('input')[0].value, 'ssh -p 2222 root@192.168.1.2');
+	assert.deepEqual(nodes('textarea').map(n => n.value), ['setup']);
+	await click('Verify and add');
+	assert.deepEqual(calls[1], ['confirm', mac]);
+});
+
+test('manual add needs only an IP, allows retry on failure and uses the resolved MAC', async () => {
+	const { calls, click, nodes, rpc, text } = setup({ candidates: [] });
+	click('Add by IP');
+	nodes('input')[0].value = device.address;
+	const prepare = rpc.prepare;
+	rpc.prepare = async () => ({ error: 'mac' });
+	await click('Continue');
+	assert.equal(nodes('details')[0].open, true);
+	rpc.prepare = prepare;
+	await click('Continue');
+	assert.deepEqual(calls[0], ['prepare', '', device.address, device.address, 22]);
+	const confirm = rpc.confirm;
+	rpc.confirm = async () => ({ error: 'verify' });
+	await click('Verify and add');
+	assert.match(text(), /Could not verify/);
+	rpc.confirm = confirm;
+	await click('Verify and add');
+	assert.deepEqual(calls[1], ['confirm', mac]);
+});
+
+test('manage keeps reporting updates separate from pairing', async () => {
+	const { click, rpc, text } = setup({ aps: [{ ...device, source: 'native', online: true }] });
+	rpc.prepare = async () => ({ command: 'update', paired: true });
+	click('Manage');
+	await click('Update reporting');
+	assert.match(text(), /update/);
+	assert.doesNotMatch(text(), /Verify and add/);
 });
 
 test('pending entries resume with fixed MAC and require explicit removal after revoke instructions', async () => {
 	const { calls, click, nodes } = setup({ aps: [{ ...device, source: 'native', pending: true }] });
 	click('Resume');
-	assert.equal(nodes('input')[0].readOnly, true);
+	assert.equal(nodes('input')[3].readOnly, true);
 	click('Cancel');
 	await click('Remove');
 	assert.equal(nodes('textarea')[0].value, 'cleanup');
@@ -66,7 +99,7 @@ test('missing dependencies disable adoption but allow forgetting labels', async 
 	const { calls, click, text } = setup({ ready: false, aps: [{ mac, name: 'Office', source: 'inventory' }] });
 	assert.match(text(), /apk add openssh-client openssh-keygen/);
 	assert.match(text(), /opkg install openssh-client openssh-keygen/);
-	assert.doesNotMatch(text(), /Adopt access point/);
+	assert.doesNotMatch(text(), /Add by IP|Connected devices/);
 	await click('Forget label');
 	await click('Forget label');
 	assert.deepEqual(calls, [['remove', mac]]);

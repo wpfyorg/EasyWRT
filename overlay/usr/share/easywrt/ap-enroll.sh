@@ -2,17 +2,11 @@
 set -eu
 umask 077
 keys=/etc/dropbear/authorized_keys
-[ -r /etc/openwrt_release ] && [ -d /etc/dropbear ] && [ ! -L "$keys" ] && command -v dropbearkey >/dev/null && command -v ubus >/dev/null || { echo 'Requires stock OpenWrt with Dropbear and ubus.' >&2; exit 1; }
+[ -r /etc/openwrt_release ] && [ -d /etc/dropbear ] && [ ! -L "$keys" ] && command -v ubus >/dev/null || { echo 'Requires stock OpenWrt with Dropbear and ubus.' >&2; exit 1; }
 awk -F: '$1 == "root" && length($2) > 0 { ok=1 } END { exit !ok }' /etc/shadow || { echo 'Set or lock the root password before adopting this AP.' >&2; exit 1; }
-host=''
-for key in /etc/dropbear/dropbear_ed25519_host_key /etc/dropbear/dropbear_ecdsa_host_key /etc/dropbear/dropbear_rsa_host_key; do
-    [ -s "$key" ] || continue
-    host=$(dropbearkey -y -f "$key" 2>/dev/null | awk '/^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) AAAA/ { print $1, $2; exit }')
-    [ -z "$host" ] || break
-done
-[ -n "$host" ] || { echo 'No supported public SSH host key found.' >&2; exit 1; }
+proof='@PROOF@'
 # Dropbear runs this fixed command instead of anything requested by the controller.
-# Do not interpolate the submitted name, address, or SSH_ORIGINAL_COMMAND.
+# Only compare SSH_ORIGINAL_COMMAND to a fixed string; never run it.
 # One physical authorized_keys line. Keep shell quoting inside the command
 # single-quoted; never evaluate the contents of a device or route field.
 suffix=' @PUBLIC@ easywrt-ap-@ID@'
@@ -46,6 +40,9 @@ exit 0
 REPORT
 }
 report=$(emit_report)
+if [ -n "$proof" ]; then
+    report='case ${SSH_ORIGINAL_COMMAND-} in easywrt-pair) echo '"$proof"'; exit 0;; esac; '"$report"
+fi
 entry='command="'"$report"'",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding'"$suffix"
 [ ! -e "$keys" ] || [ -f "$keys" ] || exit 1
 tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
@@ -55,5 +52,5 @@ if [ -f "$keys" ]; then
 fi
 printf '%s\n' "$entry" >> "$tmp"
 cmp -s "$tmp" "$keys" 2>/dev/null || mv "$tmp" "$keys"
-printf 'Paste this public host key into EasyWRT:\n%s\n' "$host"
+if [ -n "$proof" ]; then echo 'Ready to pair'; else echo 'Reporting updated'; fi
 )

@@ -15,7 +15,7 @@ ready() {
     [ ! -L "$1" ] && [ ! -L "$1/enabled" ] && [ -f "$1/enabled" ]
 }
 config() {
-    for f in address port key known_hosts; do
+    for f in address port key; do
         [ ! -L "$f" ] && [ -s "$f" ] || return 1
     done
     address=$(awk -F. '
@@ -24,7 +24,10 @@ config() {
         $1==10 || ($1==172 && $2>=16 && $2<=31) || ($1==192 && $2==168) {print; next}
         {exit 1}' address) && [ -n "$address" ] || return 1
     port=$(awk 'NR != 1 || !/^[0-9]+$/ || $0+0<1 || $0+0>65535 {exit 1} {print $0+0}' port) && [ -n "$port" ] || return 1
-    awk -v alias="easywrt-$id" 'NR!=1 || $1!=alias || NF<3 {exit 1}' known_hosts
+}
+valid_host() {
+    [ ! -L "$1" ] && [ -s "$1" ] &&
+        awk -v alias="easywrt-$id" 'NR!=1 || $1!=alias || NF!=3 {exit 1}' "$1"
 }
 connect() {
     # Limit stdout even on builds without the BusyBox timeout applet.
@@ -34,12 +37,12 @@ connect() {
             -o BatchMode=yes -o PreferredAuthentications=publickey \
             -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
             -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes \
-            -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o CheckHostIP=no \
-            -o "HostKeyAlias=easywrt-$id" -o UserKnownHostsFile=./known_hosts \
-            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=4 "root@$address" 'exit 1'
+            -o UpdateHostKeys=no -o CheckHostIP=no -o HashKnownHosts=no \
+            -o "HostKeyAlias=easywrt-$id" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=4 "$@"
     ) >"$work/raw" 2>/dev/null &
     pid=$!
-    ( sleep 8; : >"$work/timeout"; kill -KILL "$pid" 2>/dev/null ) &
+    ( sleep 8; : >"$work/timeout"; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
     timer=$!
     wait "$pid" 2>/dev/null; rc=$?
     kill "$timer" 2>/dev/null
@@ -53,9 +56,9 @@ poll() {
     work=$(mktemp -d "$cache/.poll.XXXXXX") || return
     trap 'rm -rf "$work"' EXIT
     error=
-    if ! config; then error=config
+    if ! config || ! valid_host known_hosts; then error=config
     elif [ -z "$ssh" ]; then error=no_openssh
-    elif ! connect; then
+    elif ! connect -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./known_hosts "root@$address" 'exit 1'; then
         error=ssh
         [ ! -f "$work/timeout" ] || error=timeout
     elif ! "$report" "$work/raw" >"$work/result" || [ ! -s "$work/result" ]; then
@@ -89,6 +92,19 @@ cycle() {
     done
     wait
 }
+if [ "$1" = pair ]; then
+    id=$2
+    valid_id "$id" && cd "$root/$id" && [ ! -e enabled ] && [ -s proof ] && config || exit 1
+    work=$(mktemp -d "$cache/.pair.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    ssh=/usr/bin/ssh
+    # Quarantine the presented key. Only the AP that received the setup command
+    # can return the random proof; the controller never sends it over this connection.
+    connect -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$work/host" "root@$address" easywrt-pair &&
+        valid_host "$work/host" && cmp -s proof "$work/raw" && [ ! -e enabled ] &&
+        mv "$work/host" known_hosts || exit 1
+    exit 0
+fi
 while :; do
     cycle
     sleep 10

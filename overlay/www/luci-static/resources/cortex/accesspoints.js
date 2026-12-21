@@ -53,7 +53,7 @@ function merge(saved, radios, clients, hosts) {
 return baseclass.extend({
 	merge,
 	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port']),
-	confirm: call('easywrt.aps', 'confirm', ['mac', 'hostkey']),
+	confirm: call('easywrt.aps', 'confirm', ['mac']),
 	revoke: call('easywrt.aps', 'revoke', ['mac']),
 	remove: call('easywrt.aps', 'remove', ['mac']),
 	async snapshot() {

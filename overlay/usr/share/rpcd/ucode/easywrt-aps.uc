@@ -1,9 +1,8 @@
 'use strict';
 import * as fs from 'fs';
 
-// The only inputs ever passed to the shell are generated fixed-format hex IDs.
 const base = '/etc/easywrt-aps', cache = '/tmp/easywrt-aps';
-const files = ['enabled', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key'];
+const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key'];
 function idof(mac) {
 	if (!match(mac ?? '', /^[0-9a-fA-F][02468aAcCeE](:[0-9a-fA-F]{2}){5}$/) || mac == '00:00:00:00:00:00') return null;
 	return lc(join('', split(mac, ':')));
@@ -13,6 +12,18 @@ function address(v) {
 	if (length(a) != 4) return false;
 	for (let n in a) if (!match(n, /^(0|[1-9][0-9]{0,2})$/) || +n > 255) return false;
 	return a[0] == '10' || (a[0] == '192' && a[1] == '168') || (a[0] == '172' && +a[1] >= 16 && +a[1] <= 31);
+}
+function lookup(ip) {
+	// A single ping populates ARP even when ICMP replies are disabled.
+	system(`/bin/ping -c 1 -W 1 ${ip} >/dev/null 2>&1`);
+	let mac;
+	for (let line in split(fs.readfile('/proc/net/arp') || '', '\n')) {
+		let row = split(line, /[ \t]+/);
+		if (row[0] !== ip || row[2] !== '0x2' || !idof(row[3])) continue;
+		if (mac && mac !== row[3]) return null;
+		mac = row[3];
+	}
+	return mac;
 }
 function ready() {
 	return !!fs.access('/usr/bin/ssh-keygen', 'x') && system('/usr/bin/ssh -V 2>&1 | grep -q ^OpenSSH_') == 0;
@@ -49,11 +60,13 @@ function list() {
 	}
 	return { aps, ready: ready() };
 }
-function script(id, kind) {
+function script(id, kind, proof) {
 	let pub = split(read(base + '/' + id, 'key.pub'), ' ');
 	if (pub[0] != 'ssh-ed25519' || !match(pub[1] || '', /^AAAA[A-Za-z0-9+\/=]{64}$/)) return null;
 	let template = fs.readfile('/usr/share/easywrt/ap-' + kind + '.sh');
-	return template ? replace(replace(template, '@PUBLIC@', 'ssh-ed25519 ' + pub[1]), '@ID@', id) : null;
+	if (!template) return null;
+	template = replace(replace(template, '@PUBLIC@', 'ssh-ed25519 ' + pub[1]), '@ID@', id);
+	return replace(template, '@PROOF@', proof || '');
 }
 function clear(id) {
 	let dir = base + '/' + id;
@@ -62,10 +75,12 @@ function clear(id) {
 	return fs.rmdir(dir);
 }
 function prepare(req) {
-	const a = req.args, id = idof(a.mac), name = trim(a.name || ''), port = a.port;
-	if (!id || !name || length(name) > 64 || match(name, /[[:cntrl:]]/) || !address(a.address || '') ||
+	const a = req.args, name = trim(a.name || '') || a.address, port = a.port;
+	if (!name || length(name) > 64 || match(name, /[[:cntrl:]]/) || !address(a.address || '') ||
 	    type(port) != 'int' || port < 1 || port > 65535) return { error: 'invalid' };
 	if (!ready()) return { error: 'dependencies' };
+	const mac = a.mac || lookup(a.address), id = idof(mac);
+	if (!id) return { error: a.mac ? 'invalid' : 'mac' };
 	if (!fs.access(base) && !fs.mkdir(base, 0700)) return { error: 'write' };
 	if (fs.lstat(base)?.type != 'directory' || !fs.chmod(base, 0700)) return { error: 'write' };
 	const dir = base + '/' + id;
@@ -88,18 +103,25 @@ function prepare(req) {
 		let update = script(id, 'enroll');
 		return update ? { command: update, paired: true } : { error: 'key' };
 	}
+	let proof = read(dir, 'proof');
+	if (!match(proof, /^[0-9a-f]{32}$/) || read(dir, 'address') !== a.address || +read(dir, 'port') !== port) {
+		let random = fs.readfile('/dev/urandom', 16);
+		if (length(random) != 16) return { error: 'keygen' };
+		proof = hexenc(random);
+		if (!put(dir, 'proof', proof)) return { error: 'write' };
+	}
 	if (!put(dir, 'name', name) || !put(dir, 'address', a.address) || !put(dir, 'port', '' + port)) return { error: 'write' };
-	let command = script(id, 'enroll');
-	return command ? { command, remove: script(id, 'revoke') } : { error: 'key' };
+	let command = script(id, 'enroll', proof);
+	return command ? { mac, command, remove: script(id, 'revoke') } : { error: 'key' };
 }
 function confirm(req) {
-	const id = idof(req.args.mac), key = trim(req.args.hostkey || '');
-	if (!id || length(key) > 1536 || !match(key, /^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) AAAA[A-Za-z0-9+\/]+=*$/)) return { error: 'hostkey' };
-	const dir = base + '/' + id;
-	if (!script(id, 'enroll') || fs.access(dir + '/enabled') || !address(read(dir, 'address'))) return { error: 'pending' };
-	if (!put(dir, 'host.pub', key) || system(`/usr/bin/ssh-keygen -l -f ${dir}/host.pub >/dev/null 2>&1`) != 0) return { error: 'hostkey' };
+	const id = idof(req.args.mac), dir = base + '/' + id;
+	if (!id || fs.access(dir + '/enabled') || !match(read(dir, 'proof'), /^[0-9a-f]{32}$/)) return { error: 'pending' };
+	if (!ready()) return { error: 'dependencies' };
+	if (system(['/usr/libexec/easywrt-ap-poll', 'pair', id]) != 0) return { error: 'verify' };
 	fs.unlink(cache + '/' + id + '.json');
-	if (!put(dir, 'known_hosts', 'easywrt-' + id + ' ' + key) || !put(dir, 'enabled', '1')) return { error: 'write' };
+	if (!put(dir, 'enabled', '1')) return { error: 'write' };
+	fs.unlink(dir + '/proof');
 	return { ok: true };
 }
 function revoke(req) {
@@ -113,7 +135,7 @@ function remove(req) {
 return { 'easywrt.aps': {
 	list: { call: list },
 	prepare: { args: { mac: '', name: '', address: '', port: 0 }, call: prepare },
-	confirm: { args: { mac: '', hostkey: '' }, call: confirm },
+	confirm: { args: { mac: '' }, call: confirm },
 	revoke: { args: { mac: '' }, call: revoke },
 	remove: { args: { mac: '' }, call: remove }
 } };
