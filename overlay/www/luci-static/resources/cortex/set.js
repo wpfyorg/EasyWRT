@@ -149,6 +149,7 @@ const Form = baseclass.extend({
 				const show = i.type === 'password';
 				i.type = show ? 'text' : 'password';
 				ev.currentTarget.setAttribute('aria-pressed', String(show));
+				ev.currentTarget.setAttribute('aria-label', show ? _('Hide password') : _('Show password'));
 				dom.content(ev.currentTarget, data.icon(show ? 'eye-off' : 'eye'));
 			}
 		}, [ data.icon('eye') ]) ]) : i;
@@ -535,6 +536,7 @@ return baseclass.extend({
 		const syncActions = () => {
 			const dirty = o.form.dirty();
 			o.form.node.inert = saving;
+			if (o.savingLabel) apply.textContent = saving ? o.savingLabel : (o.applyLabel || _('Apply Changes'));
 			for (const button of [ cancel, headerBack, remove ]) {
 				if (button)
 					button.disabled = saving;
