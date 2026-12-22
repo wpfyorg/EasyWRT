@@ -83,8 +83,8 @@ const ERROR = {
 	clients_busy: _('Devices on this radio are busy right now (one moved more than %s in the last minute).'),
 	possible_call: _('A device on this radio looks like it is on a WiFi call.'),
 	no_plan: _('This proposal is no longer available.'),
-	plan_expired: _('This proposal has expired. Run Optimize Now again.'),
-	stale_plan: _('The radio has changed channel since this proposal. Run Optimize Now again.'),
+	plan_expired: _('This proposal has expired. Scan again.'),
+	stale_plan: _('The radio has changed channel since this proposal. Scan again.'),
 	csa_failed: _('The radio refused the channel switch. Nothing changed.'),
 	scan_failed: _('The scan failed. Nothing changed.'),
 	scan_unsupported: _('This radio\'s driver cannot scan other channels while the radio broadcasts, so Channel AI cannot compare channels on it. Nothing changed.'),
@@ -98,7 +98,7 @@ const ERROR = {
 /* busy clients can be overridden with force; a phone call never */
 const FORCEABLE = { clients_busy: 1, possible_call: 1 };
 
-const TRIGGER = { nightly: _('Nightly'), manual: _('Optimize Now'), radar: _('Radar'), rollback: _('Rollback'), external: _('Outside Channel AI') };
+const TRIGGER = { nightly: _('Nightly'), manual: _('Manual scan'), radar: _('Radar'), rollback: _('Rollback'), external: _('Outside Channel AI') };
 
 const RESULT = {
 	scan: { no_change: _('No better channel'), proposed: _('Change proposed'), deferred: _('Waited'), skipped: _('Skipped'),
@@ -217,12 +217,12 @@ return baseclass.extend({
 			.reduce((n, k) => n?.children?.[k], tree)?.satisfied).catch(() => false);
 	},
 
-	/* WiFi | Channel AI, above both pages */
-	tabs(active) {
-		return cui.cap([ { id: 'wifi', label: _('WiFi Networks') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
-			if (id != active)
-				location.href = id == 'chanai' ? L.url('admin/settings/wifi/chanai') : L.url('admin/settings/wifi');
-		}, 'u-stabs');
+	tabs(active, available = true) {
+		return E('div', { class: 'ew-opt-head' }, [E('h2', {}, [_('Wi-Fi Optimization')]),
+			available ? cui.cap([ { id: 'steering', label: _('Band Steering') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
+				if (id != active) location.href = L.url(id == 'chanai' ? 'admin/settings/wifi/chanai' : 'admin/settings/profiles');
+			}, 'u-stabs') : ''
+		]);
 	},
 
 	/* st: status or settings, for the thresholds the text quotes */

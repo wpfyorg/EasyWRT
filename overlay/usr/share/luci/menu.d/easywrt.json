@@ -149,13 +149,13 @@
 	},
 	"admin/settings/protection": {
 		"title": "AdGuard Home",
-		"order": 6,
+		"order": 7,
 		"action": { "type": "view", "path": "cortex/set/protection" },
 		"depends": { "acl": [ "luci-app-cortex", "easywrt-protection" ] }
 	},
 	"admin/settings/profiles": {
-		"title": "DNS and Wi-Fi",
-		"order": 7,
+		"title": "Wi-Fi Optimization",
+		"order": 3,
 		"action": { "type": "view", "path": "cortex/set/profiles" },
 		"depends": { "acl": [ "luci-app-cortex", "easywrt-profiles" ] }
 	},
@@ -173,13 +173,13 @@
 	},
 	"admin/settings/accesspoints": {
 		"title": "Access Points",
-		"order": 3,
+		"order": 4,
 		"action": { "type": "view", "path": "cortex/set/accesspoints" },
 		"depends": { "acl": [ "luci-app-cortex", "easywrt-aps" ] }
 	},
 	"admin/settings/networks": {
 		"title": "Networks",
-		"order": 4,
+		"order": 5,
 		"action": {
 			"type": "view",
 			"path": "cortex/set/networks"
@@ -192,7 +192,7 @@
 	},
 	"admin/settings/internet": {
 		"title": "Internet",
-		"order": 5,
+		"order": 6,
 		"action": {
 			"type": "view",
 			"path": "cortex/set/internet"

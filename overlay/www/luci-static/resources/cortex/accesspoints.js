@@ -5,6 +5,8 @@
 const call = (object, method, params = []) => rpc.declare({ object, method, params, reject: true });
 const inventory = call('easywrt.aps', 'list');
 const remotes = call('usteer', 'remote_info');
+const local = call('usteer', 'local_info');
+const config = call('usteer', 'get_config');
 const stations = call('usteer', 'get_clients');
 const hints = call('luci-rpc', 'getHostHints');
 const valid = m => /^[\da-f][02468ace](:[\da-f]{2}){5}$/i.test(m);
@@ -52,6 +54,11 @@ function merge(saved, radios, clients, hosts) {
 
 return baseclass.extend({
 	merge,
+	roams: call('easywrt.aps', 'roams'),
+	async steering() {
+		const [here, peers, clients, hosts, saved, live] = await Promise.all([local, remotes, stations, hints, inventory, config].map(fn => L.resolveDefault(fn(), null)));
+		return { here, peers, clients, hosts, saved, live };
+	},
 	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port']),
 	confirm: call('easywrt.aps', 'confirm', ['mac']),
 	revoke: call('easywrt.aps', 'revoke', ['mac']),

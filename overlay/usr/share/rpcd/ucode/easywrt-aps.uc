@@ -60,6 +60,28 @@ function list() {
 	}
 	return { aps, ready: ready() };
 }
+// Lookout is optional. Never send its full snapshot (DNS, flows, etc.) to LuCI.
+function roams() {
+	try {
+		let raw = fs.readfile('/tmp/lookout/state.json', 2097152);
+		if (!raw) return {};
+		let state = json(raw), names = {}, moves = [];
+		if (type(state.ts) != 'int' || state.ts > time() + 5 || type(state.devices) != 'array') return {};
+		for (let n in state.nodes) {
+			if (type(n.id) == 'string' && type(n.name) == 'string') names[n.id] = substr(n.name, 0, 64);
+		}
+		for (let d in state.devices) {
+			if (type(d.mac) != 'string' || !idof(d.mac) || type(d.roams) != 'array') continue;
+			for (let r in slice(d.roams, -50)) {
+				if (type(r) != 'array' || type(r[0]) != 'int' || r[0] <= 0 || r[0] > state.ts ||
+				    type(r[1]) != 'string' || type(r[2]) != 'string' || r[1] == r[2] || !names[r[1]] || !names[r[2]]) continue;
+				push(moves, { ts: r[0], mac: uc(d.mac), from: names[r[1]], to: names[r[2]] });
+			}
+		}
+		sort(moves, (a, b) => b.ts - a.ts);
+		return { ts: state.ts, moves: slice(moves, 0, 100) };
+	} catch (e) { return {}; }
+}
 function script(id, kind, proof) {
 	let pub = split(read(base + '/' + id, 'key.pub'), ' ');
 	if (pub[0] != 'ssh-ed25519' || !match(pub[1] || '', /^AAAA[A-Za-z0-9+\/=]{64}$/)) return null;
@@ -134,6 +156,7 @@ function remove(req) {
 }
 return { 'easywrt.aps': {
 	list: { call: list },
+	roams: { call: roams },
 	prepare: { args: { mac: '', name: '', address: '', port: 0 }, call: prepare },
 	confirm: { args: { mac: '' }, call: confirm },
 	revoke: { args: { mac: '' }, call: revoke },

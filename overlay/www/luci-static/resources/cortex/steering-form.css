@@ -1,0 +1,49 @@
+.ew-opt .ew-steering-form {
+	display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr);
+	max-width: none; padding: 20px; border: 1px solid var(--u-div); border-radius: 8px;
+	background: var(--u-card); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.ew-steer-head, .ew-steer-footer, .ew-steering-form summary {
+	display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+}
+.ew-steer-head strong { font-size: 16px; }
+.ew-steering-form > .ew-setting, .ew-steering-form .ew-actions { margin: 0; padding: 0; border: 0; }
+.ew-steering-form strong { font-weight: 600; }
+.ew-steering-form input[type=number] { width: 7em; }
+.ew-steering-form small { display: block; margin-top: 4px; }
+.ew-steer-presets, .ew-steer-checks, .ew-steering-form .ew-steer-footer, .ew-steering-form details,
+.ew-steering-form.setup .ew-steer-presets + label { padding-top: 16px; border-top: 1px solid var(--u-div); }
+.ew-steer-checks { display: grid; gap: 10px; }
+.ew-steer-checks > div { display: flex; gap: 10px; }
+.ew-steer-checks > div > span {
+	flex: none; width: 18px; height: 18px; text-align: center; font-weight: 600;
+	border-radius: 50%; background: var(--u-green); color: #131416;
+}
+.ew-steer-checks > .warn > span { background: var(--u-orange); }
+.ew-steer-options { display: grid; gap: 8px; margin-top: 10px; }
+.setup .ew-steer-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ew-steer-options label {
+	display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 12px 14px;
+	border: 1px solid var(--u-tint-2); border-radius: 6px; cursor: pointer;
+}
+.ew-steer-options input[type=radio] { flex: none; margin: 1px 0 0; }
+.ew-steer-options label:has(:checked) { border-color: var(--u-blue); background: var(--u-blue-tint); }
+.ew-steer-options .ew-current { display: inline; margin-left: 8px; color: var(--u-blue); }
+.ew-steer-options .ew-steer-risk { color: var(--u-orange); }
+.ew-steering-form details summary { padding: 0; border: 0; min-height: 24px; list-style: none; }
+.ew-steering-form summary::-webkit-details-marker { display: none; }
+.ew-steering-form summary span { color: var(--u-blue); font-size: 12px; }
+.ew-steering-form details[open] summary span:first-of-type, .ew-steering-form details:not([open]) summary span:last-of-type { display: none; }
+.ew-steering-form details[open] summary { margin-bottom: 12px; }
+.modal.ew-steering-review { width: min(600px, 96vw); max-width: 100%; overflow-wrap: anywhere; }
+.ew-review-values { padding: 12px 0; margin-bottom: 8px; border-block: 1px solid var(--u-div); }
+.ew-review-row { display: flex; gap: 12px; justify-content: space-between; align-items: center; min-height: 30px; font-size: 13px; }
+.ew-review-row strong { text-align: right; font-weight: 600; }
+.ew-steering-review summary { cursor: pointer; }
+.ew-review-warning { padding: 10px 12px; background: rgba(245, 165, 36, .12); border-radius: 6px; }
+.ew-steering-review label input[type=checkbox] { width: 16px; }
+@container (max-width: 660px) {
+	.ew-opt .ew-steering-form { padding: 14px; }
+	.setup .ew-steer-options { grid-template-columns: minmax(0, 1fr); }
+	.ew-steering-form summary small { display: none; }
+}

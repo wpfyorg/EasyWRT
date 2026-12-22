@@ -17,7 +17,8 @@ if shutil.which('ucode'):
 class AdoptionTest(unittest.TestCase):
     def test_acl(self):
         acl = json.loads((SHARE / 'rpcd/acl.d/easywrt-aps.json').read_text())['easywrt-aps']
-        self.assertEqual(acl['read']['ubus']['easywrt.aps'], ['list'])
+        self.assertEqual(acl['read']['ubus']['easywrt.aps'], ['list', 'roams'])
+        self.assertEqual(set(acl['read']['ubus']['usteer']), {'local_info', 'remote_info', 'get_clients', 'get_config'})
         self.assertEqual(set(acl['write']['ubus']['easywrt.aps']), {'prepare', 'confirm', 'revoke', 'remove'})
 
     @unittest.skipUnless(BINS and Path('/usr/bin/ssh-keygen').exists(), 'needs ucode and OpenSSH')
@@ -31,6 +32,7 @@ class AdoptionTest(unittest.TestCase):
                 source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
                 source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
                 source = source.replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
+                source = source.replace('/tmp/lookout/state.json', str(tmp / 'state.json'))  # noqa: S108 - replace router path with fixture
                 source = source.replace("return { 'easywrt.aps':", "const obj = { 'easywrt.aps':")
                 source = source.replace('/bin/ping', 'false').replace('/proc/net/arp', str(tmp / 'arp'))
                 poll = (SHARE.parent / 'libexec/easywrt-ap-poll').read_text()
@@ -45,6 +47,10 @@ class AdoptionTest(unittest.TestCase):
                     return json.loads(subprocess.check_output([exe, '-L', str(exe.parent / '*.so'), script, method, json.dumps(args)]))
 
                 mac = '02:aa:bb:cc:dd:ee'
+                self.assertEqual(run('roams'), {})
+                (tmp / 'state.json').write_text(json.dumps({'ts': 20, 'nodes': [{'id': 'a', 'name': 'Office'}, {'id': 'b', 'name': 'Den'}],
+                    'devices': [{'mac': mac, 'dns': 'private', 'roams': [[15, 'a', 'b'], [17, 'a', 'a'], [21, 'b', 'a']]}]}))
+                self.assertEqual(run('roams'), {'ts': 20, 'moves': [{'ts': 15, 'mac': mac.upper(), 'from': 'Office', 'to': 'Den'}]})
                 args = dict(name='Office', mac=mac, address='192.168.1.2', port=22)
                 for bad in [dict(mac='01:00:00:00:00:00'), dict(address='8.8.8.8'), dict(address='10.1.1.1;'), dict(port=0)]:
                     self.assertEqual(run('prepare', **{**args, **bad}), {'error': 'invalid'})

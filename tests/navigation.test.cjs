@@ -74,7 +74,7 @@ const side = '#u-snav-list';
 test('native settings links follow the dispatcher in the sidebar and overview', async () => {
   const config = JSON.parse(read('usr/share/luci/menu.d/easywrt.json'));
   const titles = { accesspoints: 'Access Points', activity: 'DNS Activity', protection: 'AdGuard Home',
-    profiles: 'DNS and Wi-Fi', storage: 'Log Storage' };
+    profiles: 'Wi-Fi Optimization', storage: 'Log Storage' };
   for (const allowed of [true, false]) {
     const tree = menu(true);
     const children = ['overview', ...Object.keys(titles)].map(name => {

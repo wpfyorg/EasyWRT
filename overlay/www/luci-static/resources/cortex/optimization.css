@@ -1,0 +1,92 @@
+.ew-opt [hidden], .ew-opt [role=status]:empty { display: none; }
+.u-set.ew-opt { padding: 0; container-type: inline-size; }
+.u-set.ew-opt .u-sbox { margin-inline: 0; border-radius: 8px; padding: 20px; }
+.ew-opt-head, .ew-between { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.ew-opt-head { margin-bottom: 16px; }
+.ew-opt-head h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.ew-opt-head .u-stabs { margin-bottom: 0; padding: 2px; border-radius: 8px; background: var(--u-tint-2); }
+.ew-opt-head .u-stabs > * { padding: 0 14px; height: 32px; border-radius: 6px; font-size: 13px; }
+.ew-opt-head .u-stabs > .active { background: var(--u-blue-tint); color: var(--u-blue); font-weight: 600; box-shadow: none; }
+.ew-opt .u-sbox-h { height: auto; min-height: 24px; flex-wrap: wrap; margin-bottom: 12px; }
+.ew-opt .u-sbox-h > span { font-size: 16px; font-weight: 600; }
+.ew-opt .u-sbox-b { grid-template-columns: minmax(0, 1fr); }
+.ew-opt select { width: auto; min-width: 0; max-width: 100%; }
+.ew-opt summary { cursor: pointer; }
+.ew-opt small, .ew-opt time, .ew-opt .u-fhelp, .ew-opt .u-sempty { font-size: 12px; color: var(--u-t2); }
+.ew-opt .u-sempty { padding: 6px 0; }
+.ew-opt .u-ap-head .u-stat { color: var(--u-t1); font-size: 15px; font-weight: 600; }
+.ew-opt .u-ap-head .ew-grow { overflow-wrap: anywhere; flex-basis: 22em; font-size: 12px; }
+.ew-opt .ew-actions { min-width: 0; max-width: 100%; }
+.ew-activity-grid { display: grid; grid-template-columns: minmax(0, 15fr) minmax(0, 8fr); gap: 16px; margin-bottom: 16px; }
+.ew-activity-grid .u-sbox { margin-bottom: 0; }
+.ew-activity-grid .u-sbox-h > span { flex: none; }
+.ew-activity-grid .u-sbox-h > :last-child { margin-left: auto; max-width: 52%; }
+.ew-activity-grid .ew-count { padding: 1px 7px; background: var(--u-tint-2); border-radius: 4px; }
+.ew-activity-grid .ew-weak { color: var(--u-orange); }
+.ew-devices .u-stbl-wrap, .ew-log { max-height: 390px; overflow: auto; }
+.ew-devices .u-stbl { table-layout: fixed; }
+.ew-devices th { position: sticky; top: 0; background: var(--u-panel); }
+.ew-devices .ew-ap { width: 21%; }
+.ew-devices .ew-band { width: 14%; }
+.ew-devices .ew-rssi { width: 15%; text-align: right; }
+.ew-opt :is(.ew-devices,.ew-peers) th { color: var(--u-t2); font-size: 12px; font-weight: 600; }
+.ew-opt :is(.ew-devices,.ew-peers) :is(th,td) { padding-inline: 0 10px; }
+.ew-opt :is(.ew-devices,.ew-peers) :is(th,td):last-child { padding-right: 0; }
+.ew-peers td, .ew-devices td { white-space: normal; overflow-wrap: anywhere; height: 46px; }
+.ew-devices td { height: 50px; }
+.ew-identity, .ew-name { display: flex; align-items: center; gap: 10px; }
+.ew-identity { color: var(--u-t1); }
+.ew-identity small, .ew-signal .ew-meter, .ew-opt .ew-long { display: none; }
+.ew-device-icon { flex: none; width: 28px; height: 28px; display: grid; place-items: center; background: var(--u-tint-2); border-radius: 6px; }
+.ew-device-icon :is(.cx-icon,.ew-mark,svg) { width: 16px; height: 16px; }
+.ew-name { flex-wrap: wrap; gap: 0 6px; font-weight: 500; }
+.ew-name span { font-size: 12px; color: var(--u-t2); }
+.ew-signal { font-variant-numeric: tabular-nums; color: var(--u-t1); }
+.ew-meter { flex: none; width: 26%; margin-left: auto; background: var(--u-tint-2); }
+.ew-meter, .ew-meter > div { height: 6px; border-radius: 3px; }
+.ew-meter > div { background: var(--u-blue); }
+.ew-meter.excellent > div { background: var(--u-green); }
+.ew-meter.warn > div { background: var(--u-orange); }
+.ew-meter.bad > div { background: var(--u-red); }
+.ew-signal.warn { color: var(--u-orange); }
+.ew-signal.bad { color: var(--u-red); }
+.ew-opt .ew-signal :is(small, .ew-quality) { color: inherit; }
+.ew-quality { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.ew-log { max-height: 350px; }
+.ew-log:focus-visible { outline: 2px solid var(--u-blue); outline-offset: -2px; }
+.ew-log h4 { margin: 12px 0 0; color: var(--u-t2); font-size: 12px; font-weight: 600; }
+.ew-log h4:first-child { margin-top: 0; }
+.ew-event { display: grid; grid-template-columns: 58px 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--u-div); overflow-wrap: anywhere; }
+.ew-event time { font-variant-numeric: tabular-nums; }
+.ew-event small, .ew-source { display: block; }
+.ew-source { margin-top: 12px; }
+.ew-recommend.ew-keep { background: rgba(var(--u-green-rgb), .06); border-color: rgba(var(--u-green-rgb), .22); }
+.ew-keep strong::before { content: ''; display: inline-block; background: var(--u-green); border-radius: 50%; width: 8px; height: 8px; margin-right: 8px; }
+.ew-recommend strong { font-size: 15px; }
+.ew-recommend p { margin: 6px 0; }
+.ew-peers td small { margin-left: 8px; }
+.ew-peers .ew-channel { color: var(--u-blue); background: var(--u-blue-tint); border-radius: 4px; padding: 2px 8px; font-size: 12px; }
+.ew-peers .ew-guard-note { padding: 10px 12px; background: rgba(var(--u-orange-rgb), .07); border-radius: 6px; font-size: 12px; }
+@container (max-width: 930px) {
+	.ew-activity-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 620px) {
+	.u-set.ew-opt .u-sbox { padding: 16px; }
+	.ew-opt .u-ap-head { gap: 10px; }
+	.ew-opt-head .u-stabs { width: 100%; }
+	.ew-opt-head .u-stabs > * { flex: 1; }
+	.ew-devices .ew-ap, .ew-devices .ew-band, .ew-identity .ew-meter, .ew-opt .ew-compact, .ew-peers thead { display: none; }
+	.ew-opt .ew-long { display: inline; }
+	.ew-devices .ew-rssi { width: 40%; }
+	.ew-identity { gap: 6px; }
+	.ew-identity small { display: block; }
+	.ew-signal { display: flex; flex-wrap: wrap; gap: 3px 6px; font-size: 12px; justify-content: end; }
+	.ew-signal .ew-meter { display: block; width: 100%; }
+	.ew-quality { position: static; clip-path: none; width: auto; height: auto; color: var(--u-t2); }
+	.ew-devices .u-stbl-wrap { max-height: 30rem; }
+	.ew-peers :is(table,tbody) { display: block; }
+	.ew-peers tr { display: flex; flex-wrap: wrap; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--u-div); gap: 8px; }
+	.ew-peers .u-stbl td { padding: 0; height: auto; border: 0; }
+	.ew-peers td:first-child { width: 100%; }
+	.ew-peers td:nth-last-child(-n+2) { order: 1; font-size: 12px; }
+}

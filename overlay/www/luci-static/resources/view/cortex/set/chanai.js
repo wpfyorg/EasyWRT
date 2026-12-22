@@ -9,16 +9,16 @@
 'require cortex.chanai as chanai';
 
 /*
- * Settings › WiFi › Channel AI (package cortex-chanai). Per radio: what
- * Channel AI sees now (channel, width, score, outside airtime), "Optimize
- * Now", a proposed move with Apply / Keep Current, the nearby networks
+ * Settings › Wi-Fi Optimization › Channel AI. Per radio: what
+ * Channel AI sees now (channel, width, score, outside airtime), Scan now,
+ * a proposed move with Apply / Keep Current, the nearby networks
  * from the last scan and the channels it may use; then its settings
  * (staged UCI, applied with Save & Apply) and the history of changes and
  * waits.
  *
  * Channel AI changes the channel only, by a channel switch announcement:
  * never the width or the power, never a WiFi restart. Off-channel scans
- * happen only in the nightly window or after "Optimize Now".
+ * happen only in the nightly window or after "Scan now".
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -43,10 +43,69 @@ const joinList = (l, fmt) => l.length > 1 ? fmt.format(l.slice(0, -1).join(', ')
 
 const ch = (c) => c?.channel != null ? _('Ch %d').format(c.channel) : '-';
 
+const width = v => v ? _('%d MHz').format(v) : '—';
+const facts = rows => E('dl', { class: 'ew-ai-facts' }, rows.map(([label, value]) =>
+	E('div', {}, [E('dt', {}, [label]), E('dd', {}, [String(value ?? '—')])])));
+
+function panel(title, meta, body, id) {
+	const box = set.box(title, null, body, null, id);
+	box.querySelector('.u-sbox-h').appendChild(E('small', {}, [meta]));
+	return box;
+}
+
+function legend(items) {
+	return E('div', { class: 'ew-ai-key' }, items.map(([tone, label]) =>
+		E('span', {}, [E('span', { class: `u-dot ${tone}` }), label])));
+}
+
+function airtime(r) {
+	const samples = (r.samples || []).slice(-60);
+	const peak = Math.max(0, ...samples.map(([,v]) => Number.isFinite(v) ? v : 0));
+	const scale = Math.max(0.6, Math.ceil(peak * 10) / 10);
+	const tone = v => !Number.isFinite(v) ? '' : v < 0.3 ? 'ok' : v <= 0.4 ? 'warn' : 'bad';
+	const span = samples.length > 1 ? samples.at(-1)[0] - samples[0][0] : 0;
+	const duration = span >= 60 ? _('%d min').format(Math.round(span / 60)) : _('%d s').format(span);
+	const ticks = [...new Set([0, Math.floor(samples.length / 2), samples.length - 1])];
+	return panel(_('Outside airtime'), [_('%d samples').format(samples.length), span > 0 && duration].filter(Boolean).join(' · '), [
+		E('div', { class: 'ew-ai-value' }, [E('strong', { class: tone(r.ext_busy) }, [pct(r.ext_busy)]), ago(r.last_sample)]),
+		samples.length > 1 ? E('div', { class: 'ew-ai-chart' }, [
+			E('div', {}, [scale, scale / 2, 0].map(v => E('span', {}, [pct(v)]))),
+			E('div', { class: 'ew-ai-bars' }, samples.map(([time, value]) => E('span', {
+				class: tone(value), title: `${full(time)}: ${pct(value)}`,
+				style: `height:${Number.isFinite(value) ? Math.max(0, value * 100 / scale) : 0}%`
+			}))),
+			E('div', {}, ticks.map(i => E('time', { title: full(samples[i][0]) }, [when(samples[i][0])])))
+		]) : E('small', {}, [_('Waiting for more samples.')]),
+		E('div', { class: 'ew-ai-line' }, [_('Noise %s').format(dbm(r.noise)),
+			r.score != null ? _('Score %s').format(score(r.score)) : '',
+			legend([['ok', _('Low <30%')], ['warn', _('Medium 30–40%')], ['bad', _('High >40%')]])])
+	]);
+}
+
+function comparison(r, compact) {
+	const { current: a, proposed: b } = r.plan;
+	const metric = (label, key, format = v => String(v ?? '—')) => {
+		const better = key === 'channel' || (a[key] != null && b[key] != null && b[key] < a[key]);
+		return [label, format(a[key]), E('strong', { class: better ? 'u-ok' : null }, [format(b[key])])];
+	};
+	const rows = [metric(_('Channel'), 'channel'), metric(_('Width'), 'width', v => width(v || r.width)),
+		metric(_('Outside airtime'), 'ext_busy', pct)];
+	if (!compact) rows.push(metric(_('Overlapping networks'), 'neighbours'), metric(_('Same-channel networks'), 'cochannel'), metric(_('Noise'), 'noise', dbm));
+	rows.push(metric(compact ? _('Channel cost') : _('Score (lower is better)'), 'score', score));
+	const table = set.table([[_('Metric'), row => row[0]], [_('Current'), row => row[1]], [_('Proposed'), row => row[2]]], rows);
+	table.classList.add('ew-ai-compare');
+	return table;
+}
+
+function rollback(p) {
+	return E('div', { class: 'ew-ai-rollback' }, [E('strong', {}, [_('Automatic rollback')]),
+		E('p', {}, [_('Channel AI checks the connection after 1 and 5 minutes. If a check fails, it tries to return to channel %d as soon as it is safe.').format(p.current.channel)])]);
+}
+
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), chanai.status(), chanai.settings(), chanai.history('24h'), set.radios(),
-			uci.load('wireless').catch(() => null) ]);
+			uci.load('wireless').catch(() => null), data.loadCss('optimization'), data.loadCss('chanai') ]);
 	},
 
 	render([ , st, cfg, hist, rinfo ]) {
@@ -57,14 +116,14 @@ return view.extend({
 		this.rinfo = rinfo || {};
 		this.pending = null;
 		this.note = null;
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set ew-opt ew-ai' });
 
 		const radios = this.radios();
 		const m = /^#(\w+)$/.exec(location.hash);
 		const pick = radios.filter((r) => m && r.name == m[1])[0] || radios.filter((r) => r.band == '5g')[0] || radios[0];
 
 		this.sel = pick?.name || null;
-		this.live = E('div');
+		this.live = E('div', { class: 'ew-ai-live' });
 		this.histNode = E('div');
 
 		if (!radios.length) {
@@ -79,17 +138,27 @@ return view.extend({
 			return this.root;
 		}
 
+		const radio = cui.cap(radios.map(r => ({ id: r.name, label: radios.some(x => x !== r && x.band === r.band) ?
+			[chanai.BAND[r.band], r.name].filter(Boolean).join(' · ') : chanai.BAND[r.band] || r.name })), this.sel, id => {
+			this.sel = id;
+			history.replaceState(null, '', `#${this.sel}`);
+			this.note = null;
+			this.drawLive();
+			this.drawHistory();
+		}, 'u-cap-sm');
+		radio.setAttribute('aria-label', _('Radio'));
+		this.current = E('div', { role: 'status' });
+		this.scan = E('button', { type: 'button', class: 'btn', click: () => this.confirmOptimize(chanai.radio(this.st, this.sel)) }, [_('Scan now')]);
+		this.alerts = E('div');
+		this.env = E('div');
+		this.scanKey = null;
+		this.summary = E('div');
+		this.mode = E('span');
+		const settings = panel(_('Scan settings'), this.mode, [this.summary, cfg ? this.settingsBox() : '']);
 		dom.content(this.root, [
-			chanai.tabs('chanai'),
-			radios.length > 1 ? cui.cap(radios.map((r) => ({ id: r.name, label: [ chanai.BAND[r.band], r.name ].filter(Boolean).join(' · ') })), this.sel, (id) => {
-				this.sel = id;
-				history.replaceState(null, '', `#${id}`);
-				this.note = null;
-				this.drawLive();
-			}, 'u-stabs') : '',
-			this.live,
-			cfg ? this.settingsBox() : '',
-			this.histNode
+			chanai.tabs('chanai'), this.alerts,
+			E('div', { class: 'ew-ai-line' }, [this.current, E('div', { class: 'ew-ai-actions' }, [radio, this.scan])]),
+			this.live, E('div', { class: 'ew-ai-grid' }, [this.env, settings]), this.histNode
 		]);
 		this.drawLive();
 		this.drawHistory();
@@ -118,10 +187,9 @@ return view.extend({
 
 	refresh() {
 		return chanai.status().then((st) => {
-			if (!st) return;
-
 			this.st = st;
 			this.drawLive();
+			if (!st) return;
 
 			const sig = this.signature();
 
@@ -133,7 +201,9 @@ return view.extend({
 	},
 
 	loadHistory() {
-		return chanai.history(this.range).then((h) => {
+		const range = this.range;
+		return chanai.history(range).then((h) => {
+			if (range !== this.range) return;
 			this.hist = h;
 			this.drawHistory();
 		});
@@ -157,31 +227,37 @@ return view.extend({
 			this.pending = null;
 		}
 
-		const banner = !st?.enabled ? set.info(_('Channel AI is off. Turn it on under Settings below, then apply the change.')) :
-			!st.running ? set.info(_('Channel AI is not running yet. It starts shortly after it is turned on and applied, and after each restart.')) : '';
-
+		const open = this.live.querySelector('.ew-limits')?.open;
+		this.scan.disabled = !!this.optimizeBlock(r);
+		dom.content(this.current, st ? this.statusBox(r) : set.info(_('Channel AI is not answering. Showing saved settings.')));
+		const active = st?.enabled && st.running && r?.up && !STALE[r.state];
+		dom.content(this.alerts, [this.note?.radio === this.sel ? this.noteNode(r) : '',
+			active && r.enabled_ai && r.plan ? this.planBox(r) : '']);
 		dom.content(this.live, [
-			banner,
-			!this.sel ? set.info(_('This router has no WiFi radios.')) : this.statusBox(r, band),
-			r?.plan ? this.planBox(r) : '',
-			r?.last_run?.neighbours?.length ? this.envBox(r) : '',
-			r?.channels?.length ? this.chanBox(r) : ''
+			active && r.last_sample ? airtime(r) : '',
+			r?.channels?.length ? this.chanBox(r, band, open) : ''
 		]);
+		const scanKey = `${this.sel}:${r?.last_run?.t}`;
+		if (this.scanKey !== scanKey) {
+			dom.content(this.env, this.envBox(r));
+			this.scanKey = scanKey;
+		}
+		if (!st) {
+			dom.content(this.mode, '');
+			dom.content(this.summary, '');
+		}
 	},
 
-	statusBox(r, band) {
+	statusBox(r) {
 		const st = this.st;
 		const iw = this.rinfo[this.sel]?.iwinfo;
-		const caps = chanai.caps(r, iw, band, true);
-		const row = (label, node) => node == null || node === '' ? '' : E('div', { 'class': 'u-frow' }, [
-			E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ E('div', { 'class': 'u-fstatic' }, [].concat(node)) ]) ]);
 		const state = !st.enabled ? 'off' : !st.running || !r ? 'stopped' : r.state || 'disabled';
 		const stale = !!STALE[state];
 		const now = Date.now() / 1000;
 		let what;
 
 		if (state == 'off')
-			what = _('Channel AI is off, so this radio keeps its channel.');
+			what = _('Channel AI is off. Turn it on in Scan settings.');
 		else if (state == 'stopped')
 			what = _('Channel AI is not running, so nothing below is live.');
 		else if (!r?.up)
@@ -192,16 +268,13 @@ return view.extend({
 			what = r.unsupported == 'no_csa' ? _('This hostapd does not support channel switching. Channel AI will not scan or move this radio.') :
 				_('Channel AI requires a dedicated 2.4 or 5 GHz mac80211 access point.');
 		else if (state == 'excluded')
-			what = _('This radio is left out. Include it under Settings below.');
+			what = _('This radio is excluded. Include it in Scan settings.');
 		else if (state == 'deferred')
-			what = r.reason ? _('Waiting because %s. It tries again in a few minutes.').format(chanai.reason(r.reason)) : _('Waiting for a quieter moment.');
-		else if (state == 'idle')
-			what = r.reason == 'daily_limit' ? _('Watching this channel. No automatic move until %s: %s.').format(when(r.next_auto_move) || '-', chanai.reason(r.reason)) :
-				_('Watching this channel once a minute, without leaving it.');
+			what = r.reason ? _('%s. Channel AI will try again in a few minutes.').format(sentence(chanai.reason(r.reason))) : _('Waiting for a quieter moment.');
+		else if (state == 'idle' && r.reason == 'daily_limit')
+			what = _('Watching this channel. No automatic move until %s: %s.').format(when(r.next_auto_move) || '-', chanai.reason(r.reason));
 		else if (state == 'confirming')
 			what = _('A better channel showed up. Channel AI checks again in about a minute before it proposes it.');
-		else if (state == 'proposed')
-			what = _('See the proposed change below.');
 		else if (r.job)
 			what = _('From %s to %s: %s.').format(ch(r.job.from), ch(r.job.to), STAGE[r.job.stage] || r.job.stage) +
 				(r.job.stage == 'rollback_pending' && r.reason ? ' ' + _('Waiting because %s.').format(chanai.reason(r.reason)) : '');
@@ -209,52 +282,34 @@ return view.extend({
 		if (this.pending && this.pending.radio == this.sel)
 			what = _('Request sent. Waiting for Channel AI…');
 
-		const cur = r?.up && !stale && r.channel != null ? [
-			E('strong', {}, [ _('Ch %d').format(r.channel) ]), ` · ${_('%d MHz').format(r.width)}`,
-			r.score != null ? ` · ${_('score %s').format(score(r.score))}` : '',
-			r.last_scan ? ` · ${_('last checked %s').format(when(r.last_scan))}` : ''
-		] : null;
-		const air = r?.up && !stale && r.last_sample ? [
-			_('%s outside airtime').format(pct(r.ext_busy)), ' · ', _('noise %s').format(dbm(r.noise)), ' · ',
-			r.stations == 1 ? _('1 device') : _('%d devices').format(r.stations || 0),
-			E('span', { 'class': 'u-muted' }, [ ` (${ago(r.last_sample)})` ])
-		] : null;
-		const night = st?.nightly ? _('Every night at %s router time (window %s-%s)%s.').format(st.window?.slot || st.window?.start || '-',
-			st.window?.start || '-', st.window?.end || '-', st.nightly_apply ? '' : _(', suggest only')) : _('Nightly optimization is off.');
+		const current = r?.up && !stale ? r : null;
+		const channel = current?.channel ?? iw?.channel;
+		const night = !st.nightly || !r?.enabled_ai || stale ? _('Off') : [st.window?.slot || st.window?.start,
+			st.nightly_apply ? _('Automatic') : _('Suggest only')].filter(Boolean).join(' · ');
 		const lr = r?.last_run;
-		const last = lr ? [ when(lr.t), ' · ', chanai.TRIGGER[lr.trigger] || lr.trigger, ' · ',
-			lr.proposed ? _('proposed %s').format(ch(lr.proposed)) : sentence(lr.reason) || _('no better channel'),
-			lr.best && !lr.proposed && lr.best.channel != lr.current?.channel ? E('span', { 'class': 'u-muted' },
-				[ ` (${_('best other: %s, score %s').format(ch(lr.best), score(lr.best.score))})` ]) : '' ] : state == 'confirming' ? _('First scan complete. Confirming the result…') : _('No scan yet.');
 
 		const block = this.optimizeBlock(r);
-		const btn = E('button', { 'type': 'button', 'class': 'btn cbi-button-action', 'disabled': block ? '' : null,
-			'click': () => this.confirmOptimize(r) }, [ data.icon('scan'), ' ', _('Optimize Now') ]);
-		const note = this.note && this.note.radio == this.sel ? this.noteNode(r) : '';
-
-		return set.box(_('Channel AI'), 'radio-tower', [
-			note,
-			E('div', { 'class': 'u-form' }, [
-				row(_('Status'), [ set.status(r?.up && state != 'excluded' && !stale, chanai.STATE[state] || state), what ? E('div', { 'class': 'u-fhelp' }, [ what ]) : '' ]),
-				row(_('Current'), cur || (iw?.channel ? _('Ch %d').format(iw.channel) : !r || r.up ? '—' : _('Radio off'))),
-				row(_('Airtime'), air),
-				r?.scan?.supported === false ? row(_('Scanning'), _('Not possible on this radio: its driver cannot scan other channels while the radio broadcasts. Channel AI keeps watching this channel but cannot compare it with others.')) : '',
-				row(_('Last Scan'), last),
-				row(_('Schedule'), night),
-				r?.last_move ? row(_('Last Move'), [ when(r.last_move), r.next_auto_move > now ?
-					E('span', { 'class': 'u-muted' }, [ ` · ${_('next automatic move after %s').format(when(r.next_auto_move))}` ]) : '' ]) : '',
-				caps ? row(_('DFS Channels'), caps.dfs.text) : '',
-				caps ? row(_('160 MHz'), caps.w160.text) : '',
-				E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-fctl' }, [
-					btn,
-					block ? E('div', { 'class': 'u-fhelp u-ai-block' }, [ block ]) : '',
-					E('div', { 'class': 'u-fhelp' }, [ _('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds.') ])
-				]) ])
-			])
-		]);
+		const band = chanai.BAND[r?.band] || this.sel;
+		const scanned = when(r?.last_scan || lr?.t);
+		const watching = state == 'idle' || state == 'proposed';
+		const channels = r?.channels || [];
+		this.mode.className = watching ? 'u-ok' : '';
+		dom.content(this.mode, watching ? _('Monitoring') : chanai.STATE[state] || state);
+		dom.content(this.summary, [facts([
+			[_('Last scan'), scanned || _('Not yet')], [_('Nightly scan'), night],
+			[_('Connected devices'), current?.stations != null ? _('%d on %s').format(current.stations, band) : '—'],
+			[_('History range'), this.range == '7d' ? _('Last 7 days') : _('Last 24 hours')],
+			[_('Allowed channels'), channels.length ? _('%d of %d').format(channels.filter(c => c.usable).length, channels.length) : '—']
+		]), r?.last_move ? E('p', {}, [_('Last switch: %s.').format(when(r.last_move)),
+			r.next_auto_move > now ? _(' Next automatic switch after %s.').format(when(r.next_auto_move)) : '']) : '']);
+		return [E('div', { class: 'ew-ai-title' }, [cui.dot(watching ? 'ok' : 'warn'),
+			watching ? _('Channel AI is monitoring') : chanai.STATE[state] || state]),
+			E('small', {}, [[band, channel && _('Ch %d').format(channel), current?.width && width(current.width),
+				scanned && _('Scanned %s').format(scanned)].filter(Boolean).join(' · ')]),
+			what ? E('p', {}, [what]) : '', block && current?.enabled_ai && !busy(r) ? set.info(block) : ''];
 	},
 
-	/* why "Optimize Now" cannot run now, or null */
+	/* Why a manual scan cannot run now, or null. */
 	optimizeBlock(r) {
 		const st = this.st;
 
@@ -285,14 +340,13 @@ return view.extend({
 		]) ]);
 	},
 
-	modal(title, text, label, go, danger) {
+	modal(title, body, label, go, danger, cancel = _('Cancel')) {
 		ui.showModal(title, [
-			E('p', {}, [].concat(text)),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
-				E('button', { 'class': `btn ${danger ? 'cbi-button-negative' : 'cbi-button-positive'} important`, 'click': () => { ui.hideModal(); go(); } }, [ label ])
+			...body, E('div', { class: 'button-row' }, [
+				E('button', { class: 'btn', click: ui.hideModal }, [cancel]),
+				E('button', { class: `btn ${danger ? 'cbi-button-negative' : 'cbi-button-action'} important`, click: () => { ui.hideModal(); go(); } }, [label])
 			])
-		]);
+		], 'ew-ai-modal');
 	},
 
 	/* queue a request; the daemon's answer arrives in status (last_request) */
@@ -314,10 +368,13 @@ return view.extend({
 	confirmOptimize(r, force) {
 		const band = chanai.BAND[r.band] || r.name;
 
-		this.modal(_('Optimize %s now?').format(band), [
-			_('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds.'),
-			force ? E('div', {}, [ E('br'), _('Devices on this radio are busy. Scanning now may interrupt them.') ]) : ''
-		], force ? _('Scan Anyway') : _('Scan Now'), () => this.send(r.name, 'optimize', chanai.optimize(r.name, force)), !!force);
+		this.modal(_('Scan %s now?').format(band), [
+			E('p', {}, [_('Channel AI measures airtime, noise and nearby networks on %s.').format(band)]),
+			facts([[_('Radio'), band], [_('Current channel'), [r.channel, r.width && width(r.width)].filter(Boolean).join(' · ') || '—'],
+				[_('Connected devices'), r.stations]]),
+			E('div', { class: 'ew-ai-warning' }, [force ? _('Devices on this radio are busy. Scanning now may interrupt them.') :
+				_('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds. No channel is changed.')])
+		], force ? _('Scan anyway') : _('Scan now'), () => this.send(r.name, 'optimize', chanai.optimize(r.name, force)), !!force);
 	},
 
 	confirmApply(r, force) {
@@ -325,62 +382,72 @@ return view.extend({
 
 		if (!p) return;
 
-		this.modal(_('Move to channel %d?').format(p.proposed.channel), [
-			_('The radio announces the switch, and devices follow it to channel %d at the same width. Most do not notice. Channel AI checks one and five minutes later that devices stayed connected, and switches back if they did not.').format(p.proposed.channel),
-			force ? E('div', {}, [ E('br'), _('Devices on this radio are busy. Switching now may interrupt them.') ]) : ''
-		], force ? _('Switch Anyway') : _('Apply'), () => this.send(r.name, 'apply', chanai.apply(r.name, p.id, force), p.id), !!force);
+		this.modal(_('Apply channel %d?').format(p.proposed.channel), [
+			E('p', {}, [_('The %s radio moves from channel %d to channel %d at the same width.').format(chanai.BAND[r.band] || r.name, p.current.channel, p.proposed.channel)]),
+			comparison(r, true), rollback(p),
+			force ? E('div', { class: 'ew-ai-warning' }, [_('Devices on this radio are busy. Switching now may interrupt them.')]) : ''
+		], force ? _('Switch anyway') : _('Apply channel %d').format(p.proposed.channel),
+			() => this.send(r.name, 'apply', chanai.apply(r.name, p.id, force), p.id), !!force, _('Keep current'));
 	},
 
 	planBox(r) {
 		const p = r.plan;
-		const a = p.current || {}, b = p.proposed || {};
-		const rows = [
-			[ _('Channel'), ch(a), E('strong', {}, [ ch(b) ]) ],
-			[ _('Width'), _('%d MHz').format(a.width || r.width), _('%d MHz (unchanged)').format(b.width || r.width) ],
-			[ _('Outside Airtime'), pct(a.ext_busy), pct(b.ext_busy) ],
-			[ _('Overlapping Networks'), String(a.neighbours ?? '-'), String(b.neighbours ?? '-') ],
-			[ _('On the Same Channel'), String(a.cochannel ?? '-'), String(b.cochannel ?? '-') ],
-			[ _('Noise'), dbm(a.noise), dbm(b.noise) ],
-			[ _('Score (lower is better)'), score(a.score), score(b.score) ]
-		];
+		const a = p.current, b = p.proposed;
+		const band = chanai.BAND[r.band] || r.name;
+		const saved = a.ext_busy != null && b.ext_busy != null ? Math.round((a.ext_busy - b.ext_busy) * 100) : null;
+		const scanned = when(r.last_run?.t || p.created);
 		const working = busy(r) || (this.pending && this.pending.radio == r.name);
 		const meta = [
-			chanai.TRIGGER[p.trigger] || p.trigger, when(p.created),
-			p.confirmed_by == 'scans' ? _('confirmed by two scans') : p.confirmed_by == 'samples' ? _('confirmed over three minutes') : null,
-			p.expires ? _('valid until %s (router time)').format(when(p.expires)) : null
+			chanai.TRIGGER[p.trigger] || p.trigger,
+			p.confirmed_by == 'scans' ? _('confirmed by two scans') : p.confirmed_by == 'samples' ? _('confirmed over three minutes') : null
 		].filter(Boolean).join(' · ');
 
-		return set.box(_('Proposed Change'), 'circle-check', [
-			E('p', { 'class': 'u-ai-reason' }, [ sentence(p.reason) || _('%s looks quieter than %s.').format(ch(b), ch(a)) ]),
-			p.forced ? set.info(_('The current channel is no longer allowed (by your channel plan or the radio rules), so this move is recommended even without a gain.')) : '',
-			set.table([ [ '', (x) => x[0] ], [ _('Current'), (x) => x[1] ], [ _('Proposed'), (x) => x[2] ] ], rows),
-			E('div', { 'class': 'u-sacts' }, [
-				E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'disabled': working ? '' : null,
-					'click': () => this.confirmApply(r, false) }, [ _('Apply') ]),
-				E('button', { 'type': 'button', 'class': 'btn', 'disabled': working ? '' : null,
-					'click': () => this.send(r.name, 'dismiss', chanai.dismiss(r.name, p.id), p.id) }, [ _('Keep Current') ])
-			]),
-			E('div', { 'class': 'u-fhelp' }, [ meta ])
+		return E('div', { class: 'ew-ai-plan' }, [
+			E('div', { class: 'ew-ai-line' }, [E('div', {}, [
+				E('div', { class: 'ew-ai-title' }, [cui.dot('warn'), p.forced ? _('New channel recommended for %s').format(band) : _('A better channel was found for %s').format(band)]),
+				E('small', {}, [[scanned && _('Scanned %s').format(scanned), p.expires && _('Expires %s').format(when(p.expires))].filter(Boolean).join(' · ')])
+			]), E('div', { class: 'ew-ai-actions' }, [
+				E('button', { type: 'button', class: 'btn', disabled: working ? '' : null,
+					click: () => this.send(r.name, 'dismiss', chanai.dismiss(r.name, p.id), p.id) }, [_('Keep current')]),
+				E('button', { type: 'button', class: 'btn cbi-button-action important', disabled: working ? '' : null,
+					click: () => this.confirmApply(r, false) }, [_('Apply channel %d').format(b.channel)])
+			])]),
+			E('div', { class: 'ew-ai-grid' }, [
+				panel(_('Current and proposed'), [band, width(r.width)].join(' · '), [comparison(r),
+					E('div', { class: 'ew-ai-line' }, [_('Channel width stays the same.'), _('The score estimates channel cost.')])]),
+				panel(_('Why this channel'), band, [
+					E('p', {}, [sentence(p.reason) || (p.forced ? '' : _('%s looks quieter than %s.').format(ch(b), ch(a)))]),
+					p.forced ? set.info(_('The current channel is no longer allowed (by your channel plan or the radio rules), so this move is recommended even without a gain.')) : '',
+					facts([[_('Score'), `${score(a.score)} → ${score(b.score)}`],
+						[_('Outside airtime saved'), saved == null || saved < 0 ? '—' : _('%d points').format(saved)],
+						[_('Scan timestamp'), scanned], [_('Proposal expires'), when(p.expires)]]), rollback(p)
+				])
+			]), E('div', { class: 'ew-ai-next' }, [_('%s devices may briefly reconnect during the move to channel %d.').format(band, b.channel),
+				E('small', {}, [meta])])
 		]);
 	},
 
 	envBox(r) {
-		const n = r.last_run.neighbours;
-
-		return set.box(_('Nearby Networks'), 'binoculars', [
-			E('div', { 'class': 'u-muted u-cp-sub' }, [ _('From the scan %s. Channel and width are what each network announces.').format(when(r.last_run.t)) ]),
+		const lr = r?.last_run;
+		const n = lr?.neighbours || [];
+		const box = panel(_('Nearby networks'), lr?.t ? _('Scanned %s').format(when(lr.t)) : '', [
 			set.table([
-				[ _('Name'), (x) => x.ssid ? E('strong', {}, [ x.ssid ]) : E('span', { 'class': 'u-muted' }, [ _('(hidden)') ]) ],
+				[ _('Network'), (x) => x.ssid ? E('strong', {}, [ x.ssid ]) : E('span', { 'class': 'u-muted' }, [ _('(hidden)') ]) ],
 				[ _('Channel'), (x) => x.channel != null ? String(x.channel) : '-' ],
 				[ _('Width'), (x) => x.width ? _('%d MHz').format(x.width) : '-' ],
-				[ _('Signal'), (x) => x.signal != null ? E('span', { 'class': 'u-stat' }, [ data.signalBars(x.signal), ` ${dbm(x.signal)}` ]) : '-' ]
-			], n.slice(0, 64))
-		], null, 'chanai-env');
+				[ _('Signal'), (x) => dbm(x.signal) ]
+			], n.slice(0, 64), null, lr ? _('No nearby networks found.') : _('No scan results yet.')),
+			lr ? E('small', {}, [[chanai.TRIGGER[lr.trigger] || lr.trigger,
+				lr.proposed ? _('proposed %s').format(ch(lr.proposed)) : sentence(lr.reason) || _('no better channel'),
+				lr.best && !lr.proposed && lr.best.channel != lr.current?.channel ? _('best other: %s, score %s').format(ch(lr.best), score(lr.best.score)) : ''].filter(Boolean).join(' · ')]) : ''
+		], 'chanai-env');
+		box.classList.add('ew-ai-env');
+		return box;
 	},
 
-	chanBox(r) {
+	chanBox(r, band, open) {
 		const chips = r.channels.map((c) => {
-			const now = r.up && c.channel == r.channel;
+			const now = r.running && r.up && c.channel == r.channel;
 			const tip = now ? _('In use now') : c.usable ? _('Channel AI may use this channel') : (chanai.CHAN_REASON[c.reason] || sentence(c.reason) || _('Not usable'));
 
 			return set.chip(String(c.channel), now ? 'u-ai-now' : c.usable ? '' : 'off', { 'title': `${c.channel} (${c.freq} MHz): ${tip}` });
@@ -389,12 +456,20 @@ return view.extend({
 
 		r.channels.forEach((c) => { if (!c.usable && c.reason) (why[c.reason] ??= []).push(c.channel); });
 
-		return set.box(_('Channels Channel AI Can Use'), 'grid-2x2', [
-			E('div', { 'class': 'u-chips-ro u-ai-chans' }, chips),
-			E('ul', { 'class': 'u-ai-why' }, Object.keys(why).map((k) => E('li', {}, [
-				E('strong', {}, [ why[k].join(', ') ]), ': ', chanai.CHAN_REASON[k] || sentence(k) ]))),
-			E('div', { 'class': 'u-fhelp' }, [ _('Channel AI keeps the width at %d MHz and only uses channels whose whole block is allowed and left on in your channel plan.').format(r.width || 20) ])
-		], [ [ _('Edit Channel Plan'), `${L.url('admin/settings/wifi')}#plan` ] ], 'chanai-chans');
+		const caps = chanai.caps(r, this.rinfo[this.sel]?.iwinfo, band, true);
+		return panel(_('Channel plan'), chanai.BAND[band] || r.name, [
+			E('div', { class: 'ew-ai-value' }, [E('strong', {}, [r.up && r.channel ? _('Channel %d').format(r.channel) : ch(r)]),
+				[r.width && width(r.width), r.running && r.up && r.channel && _('in use')].filter(Boolean).join(' · ')]),
+			E('div', { class: 'ew-ai-channels' }, chips),
+			legend([['ok', _('In use')], ['info', _('Allowed')], ['', _('Unavailable')]]),
+			E('div', { class: 'ew-ai-line ew-ai-links' }, [
+				E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
+				E('details', { class: 'ew-limits', open: open ? '' : null }, [E('summary', {}, [_('Channel limits')]),
+					...Object.keys(why).map(k => E('p', {}, [E('strong', {}, [why[k].join(', ')]), ': ', chanai.CHAN_REASON[k] || sentence(k)])),
+					E('p', {}, [_('Only complete %d MHz blocks in the channel plan are available.').format(r.width || 20)]),
+					caps ? E('p', {}, [caps.dfs.text, ' ', caps.w160.text]) : ''])
+			])
+		]);
 	},
 
 	/* ------------------------------------------------------------------
@@ -502,10 +577,10 @@ return view.extend({
 		});
 		f.refresh();
 
-		return set.box(_('Settings'), 'settings', [
-			f.node,
+		return E('details', { class: 'ew-ai-settings', open: c.enabled ? null : '' }, [
+			E('summary', {}, [_('Configure scan settings')]), f.node,
 			E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ])
-		], null, 'chanai-settings');
+		]);
 	},
 
 	/* ------------------------------------------------------------------
@@ -513,7 +588,6 @@ return view.extend({
 	 * --------------------------------------------------------------- */
 
 	drawHistory() {
-		const band = (name) => chanai.BAND[this.radios().filter((r) => r.name == name)[0]?.band] || name;
 		const change = (e) => e.from && e.to ? `${e.from.channel} → ${e.to.channel}` : e.to ? `→ ${e.to.channel}` : e.from ? String(e.from.channel) : '-';
 		const detail = (e) => {
 			const parts = [];
@@ -525,20 +599,22 @@ return view.extend({
 		};
 		const bad = { failed: 1, rolled_back: 1, detected: 1 };
 
-		dom.content(this.histNode, set.box(_('History'), 'history', [
-			cui.cap([ { id: '24h', label: _('24 Hours') }, { id: '7d', label: _('7 Days') } ], this.range, (id) => {
-				this.range = id;
-				this.loadHistory();
-			}, 'u-cap-sm u-ai-range'),
+		const range = cui.cap([ { id: '24h', label: _('24 hours') }, { id: '7d', label: _('7 days') } ], this.range, id => {
+			this.range = id;
+			this.drawLive();
+			this.loadHistory();
+		}, 'u-cap-sm');
+		const box = set.box(_('Channel history'), null, [
 			set.table([
 				[ _('Time'), (e) => E('span', { 'title': full(e.t) }, [ when(e.t) ]) ],
-				[ _('Band'), (e) => band(e.radio) ],
 				[ _('Channel'), (e) => change(e) ],
-				[ _('Started By'), (e) => chanai.TRIGGER[e.trigger] || sentence(e.trigger) ],
+				[ _('Started by'), (e) => chanai.TRIGGER[e.trigger] || sentence(e.trigger) ],
 				[ _('Result'), (e) => E('span', { 'class': bad[e.result] ? 'u-bad' : e.type == 'move' && e.result == 'ok' ? 'u-ok' : null }, [ chanai.result(e) ]) ],
-				[ _('Details'), (e) => E('span', { 'class': 'u-ai-detail' }, [ detail(e) ]), 'hide-sm' ]
-			], this.hist, null, this.range == '7d' ? _('Nothing in the last 7 days.') : _('Nothing in the last 24 hours.'))
-		], null, 'chanai-history'));
+				[ _('Details'), detail ]
+			], this.hist.filter(e => e.radio === this.sel), null, this.range == '7d' ? _('No activity in the last 7 days.') : _('No activity in the last 24 hours.'))
+		]);
+		box.querySelector('.u-sbox-h').appendChild(range);
+		dom.content(this.histNode, box);
 	},
 
 	handleSave: null,
