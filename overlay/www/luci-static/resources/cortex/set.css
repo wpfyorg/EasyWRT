@@ -570,20 +570,75 @@ body.u-wizard #maincontent > .alert-message { margin: 12px 12px 0; }
 .u-upd-auto { display: inline-flex; align-items: center; gap: 8px; }
 .u-upd-hour { width: auto; height: 28px; }
 .u-upd-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
-.u-mgmt > .u-form + .u-form { margin-top: 8px; }
-.u-bk-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-top: 6px; }
-.u-mgmt-pw { margin: 4px 0 8px; }
-.u-mem { display: flex; height: 12px; overflow: hidden; border-radius: 3px; background: var(--u-n02); }
-.u-mem > span { height: 100%; }
-.u-mem-used { background: var(--u-green); }
-.u-mem-cache { background: var(--u-n04); }
-.u-mem-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--u-t2); font-size: 12px; }
-.u-mem-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--u-n02); vertical-align: -1px; }
-.u-mem-key i:not([class]) { display: none; }
-.u-mem-key i.u-mem-used { background: var(--u-green); }
-.u-mem-key i.u-mem-free { background: var(--u-n04); }
-.u-mem-h { margin: 14px 0 6px; color: var(--u-t2); font-size: 12px; font-weight: 600; }
-.u-mem-h:first-child { margin-top: 0; }
+.u-set.u-mgmt { container-type: inline-size; padding: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+:root[data-darkmode="true"] .u-mgmt { --u-card: #171a1d; --u-n03: #262c33; --u-tint: #1d2125; --u-blue: #4d9fff; }
+.u-mgmt, .u-mgmt [data-sec] { scroll-margin-top: calc(var(--u-head-h, 0px) + var(--u-strip-h, 0px) + 16px); }
+.u-mgmt-title { display: flex; justify-content: space-between; align-items: baseline; gap: 2px 14px; color: var(--u-t3); margin-bottom: 20px; }
+.u-mgmt-title h2 { font-size: 20px; line-height: 30px; }
+.u-mgmt-grid { display: grid; grid-template-columns: minmax(0, 1fr) 352px; gap: 28px; }
+.u-mgmt-settings > * + * { margin-top: 24px; }
+.u-mgmt-settings > section:first-child, .u-mgmt .u-sbox { background: var(--u-card); border: 1px solid var(--u-div); border-radius: 10px; padding: 18px; }
+.u-mgmt-line { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.u-mgmt-settings .u-mgmt-line { flex-wrap: wrap; }
+.u-mgmt-toggle { border: 0; background: none; color: var(--u-blue); height: 32px; padding: 0; font-size: 13px; }
+.u-mgmt-toggle:hover { color: var(--u-blue-2); }
+.u-mgmt-settings .u-sinfo { margin: 12px 0 0; }
+.u-mgmt-settings .u-frow { grid-template-columns: 156px minmax(0, 1fr); padding: 3px 0; }
+.u-mgmt-settings .u-fctl > :is(input,select), .u-mgmt-settings .u-pw input { height: 38px; border-radius: 6px; }
+.u-mgmt-settings textarea { padding: 8px 10px; border-radius: 6px; font: inherit; }
+.u-mgmt-settings .u-invalid textarea { border-color: var(--u-red); }
+.u-mgmt-settings .u-fhelp, .u-mgmt-settings .u-ferr { font-size: 12px; line-height: 18px; }
+.u-mgmt-settings .u-ebar { margin-inline: 0; padding-inline: 0; }
+.u-mgmt .u-chips { display: flex; flex-wrap: nowrap; gap: 2px; padding: 3px; background: var(--u-tint); border-radius: 6px; }
+.u-mgmt .u-chips button { flex: 1; border: 0; padding: 0 6px; }
+.u-mgmt .u-chips button[aria-checked="true"] { color: #fff; background: #0664d9; }
+.u-mgmt [role="alert"]:not(:empty) { margin-top: 8px; padding: 8px; background: rgba(var(--u-red-rgb), .08); border-radius: 6px; }
+.u-mgmt-pw { max-width: none; }
+.u-mgmt-pw > p { margin: 10px 0 14px; }
+.u-mgmt-pw .u-form { background: none; border: 0; padding: 0; }
+.u-mgmt-pw .u-frow { grid-template-columns: minmax(0, 1fr); padding: 0 0 12px; }
+.u-mgmt-pw .u-pw input:not(:focus) { border-color: var(--u-n03); }
+.u-mgmt-pw .u-invalid .u-fhelp { display: none; }
+.u-mgmt-pw .btn { height: 38px; border-radius: 6px; --b-bg: #0664d9; --b-bd: var(--b-bg); }
+.u-mgmt-pw .btn:hover { --b-bg: #0558bf; }
+.u-mgmt-pw [role="status"]:not(:empty) { margin-top: 14px; }
+.u-mgmt-side { display: grid; gap: 14px; align-content: start; align-items: start; }
+.u-mgmt .u-sbox { margin: 0; min-width: 0; }
+.u-mgmt .u-sbox-h { height: auto; min-height: 24px; margin: 0; font-size: 16px; font-weight: 600; }
+.u-mgmt .u-sbox-inner > * { margin: 12px 0 0; }
+.u-mgmt .u-sbox-inner > .u-link { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.u-mgmt-side .cx-icon { width: 16px; height: 16px; }
+.u-mgmt-side p { color: var(--u-t3); font-size: 12px; line-height: 18px; }
+.u-mgmt-side .u-mgmt-line { flex-wrap: wrap; }
+.u-mgmt-side .u-mgmt-line > span + span { font-size: 12px; }
+.u-mgmt-side .u-warn { color: var(--u-orange); }
+.u-mgmt-actions { display: flex; gap: 8px; }
+.u-mgmt-side .btn { min-height: 36px; height: auto; padding: 6px 10px; border-radius: 6px; }
+.u-mgmt-actions .btn { flex: 1; white-space: normal; line-height: 18px; text-align: center; }
+.u-mgmt-restart { border-top: 1px solid var(--u-div); padding-top: 14px; }
+.u-mgmt-restart .btn { border-color: rgba(var(--u-red-rgb), .5); }
+.u-mgmt-meter { font-variant-numeric: tabular-nums; }
+.u-mgmt-meter p { margin: 0; }
+.u-mem { display: flex; height: 8px; margin: 6px 0; overflow: hidden; border-radius: 4px; background: var(--u-n03); }
+.u-mem-used { background: var(--u-blue); }
+.u-mem-cache { background: var(--u-n06); }
+@container (max-width: 860px) {
+	.u-mgmt-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+	.u-mgmt-side { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 640px) {
+	.u-mgmt-side { grid-template-columns: minmax(0, 1fr); }
+	.u-mgmt-title { flex-direction: column; font-size: 12px; }
+	.u-mgmt-settings .u-frow { grid-template-columns: minmax(0, 1fr); padding-block: 6px; }
+	.u-mgmt-settings .u-flabel { padding: 0; }
+	.u-mgmt-settings .u-fctl { padding: 4px 0; }
+	.u-mgmt-pw .btn { width: 100%; }
+}
+@media (max-width: 768px) {
+	#maincontent:has(.u-mgmt) > .u-setbar { position: absolute; }
+	.u-set.u-mgmt { padding: 4px 4px 0 0; }
+	.u-mgmt-title { padding-left: 44px; min-height: 48px; justify-content: center; flex-direction: column; }
+}
 
 /* Internet: ISP cell of the WAN table */
 .u-isp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
