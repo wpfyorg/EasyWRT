@@ -60,7 +60,7 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
 const NATIVE_SECTION = { overview: 0, storage: 3, policy: 2, management: 3 };
-const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'settings', networks: 'network', internet: 'globe',
+const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	management: 'server-cog' };
 
@@ -284,7 +284,7 @@ return baseclass.extend({
 	renderSettingsNav(groups, path, native) {
 		const list = byId('u-snav-list');
 		const query = byId('u-snav-q');
-		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
+		const cur = (p) => path.slice(1, 4).join('/') == 'settings/wifi/chanai' ? p.key == 'settings/profiles' : (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
 		let current = null;
 
 		if (!list)
@@ -389,7 +389,7 @@ return baseclass.extend({
 
 				if (!p.kids)
 					return (hit(p.title) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
-						(p.name == 'profiles' && hit(_('Profiles')))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
+						(p.name == 'profiles' && (hit(_('Band Steering')) || hit(_('Channel AI')) || hit(_('Roaming'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
 					return;

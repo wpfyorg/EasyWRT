@@ -1,216 +1,400 @@
 'use strict';
 'require view';
-'require ui';
+'require dom';
 'require uci';
 'require cortex.set as set';
+'require cortex.chanai as chanai';
+'require cortex.profiles as profiles';
+'require cortex.accesspoints as accesspoints';
+'require cortex.data as data';
+'require cortex.ui as cui';
 
-// Plan first. No UCI writes until the user reviews a complete, supported plan.
-const fast = 'adblock-fast', https = 'https-dns-proxy';
-const configs = [ 'dhcp', fast, 'dnsproxy', https, 'adguardhome', 'wireless', 'usteer', 'firewall' ];
-const list = v => v == null ? [] : Array.isArray(v) ? v : [v];
-const sections = (c, t) => uci.sections(c, t);
-const one = (c, t) => sections(c, t).length === 1 ? sections(c, t)[0] : null;
-const sid = s => s['.name'];
-const check = (ok, message) => { if (!ok) throw new Error(message); };
-const text = s => document.createTextNode(String(s));
+const note = s => E('p', { class: 'ew-guard-note' }, [s]);
+const button = (label, click, primary) => E('button', { type: 'button', class: primary ? 'btn primary' : 'btn', click }, [label]);
+const field = (label, input) => E('label', { class: 'ew-setting' }, [E('span', { class: 'ew-grow' }, [label]), input]);
+const toggle = checked => E('input', { type: 'checkbox', role: 'switch', class: 'u-toggle', checked: checked ? '' : null });
+const bands = freq => freq >= 5925 ? '6 GHz' : freq >= 4900 ? '5 GHz' : freq >= 2400 && freq < 2500 ? '2.4 GHz' : '';
+const locationLabel = c => [c.ap, c.band || c.channel].filter(Boolean).join(' · ');
+const stamp = ts => new Date(ts * 1000).toLocaleString();
+const loadClients = () => L.resolveDefault(data.load(true, { bandwidth: false }), null);
+const labels = { normal: _('Normal'), dense: _('Dense'), custom: _('Custom') };
 
-function networks() {
-	const radios = new Map(sections('wireless', 'wifi-device').map(r => [sid(r), r]));
-	const groups = new Map();
-	for (const ap of sections('wireless', 'wifi-iface')) {
-		const r = radios.get(ap.device);
-		if (!ap.ssid || ap.mode !== 'ap' || ap.disabled === '1' || !r || r.disabled === '1') continue;
-		if (!groups.has(ap.ssid)) groups.set(ap.ssid, []);
-		groups.get(ap.ssid).push({ ap, band: r.band });
+function observed(snapshot, localClients, ssid) {
+	const { here, peers, clients, saved } = snapshot;
+	const radios = new Map(), devices = new Map(), hosts = new Map();
+	for (const ap of saved?.aps || []) if (ap.online) {
+		const hints = snapshot.hosts?.[ap.mac];
+		for (const ip of [ap.address, ...(hints?.ip6addrs || [])]) hosts.set(ip, hosts.has(ip) ? null : ap);
 	}
-	return Array.from(groups.values()).filter(group => {
-		const first = group[0].ap;
-		return new Set(group.map(x => x.band)).size === group.length && group.length >= 2 &&
-			group.every(({ ap, band }) => ['2g','5g','6g'].includes(band) && String(ap.network) === 'lan' &&
-				['sae', 'sae-mixed', 'psk2'].includes(ap.encryption) && ap.encryption === first.encryption &&
-				ap.key && ap.key === first.key && ap.ieee80211w === first.ieee80211w);
-	});
+	for (const [key, r] of Object.entries({ ...here, ...peers })) {
+		if (!ssid || r.ssid !== ssid) continue;
+		const host = key.includes('#') ? key.split('#')[0] : '';
+		const peer = hosts.get(host);
+		radios.set(key, { id: peer?.id || host || 'self', ap: host ? peer?.name || host : _('This router'),
+			band: bands(r.freq), freq: r.freq, count: r.n_assoc, arrivals: r.roam_events?.target, departures: r.roam_events?.source });
+	}
+	// Multiple simultaneous reports are not evidence of a move.
+	for (const [addr, links] of Object.entries(clients || {})) {
+		const active = Object.keys(links).filter(k => links[k].connected === true && radios.has(k));
+		const mac = addr.toUpperCase();
+		if (active.length) devices.set(mac, active.length === 1 ? { ...radios.get(active[0]), mac, signal: links[active[0]].signal } : null);
+	}
+	for (const c of localClients) {
+		const w = c.wireless, mac = c.mac?.toUpperCase();
+		if (!mac || !ssid || w?.iface?.ssid !== ssid || w.iface.mode !== 'ap') continue;
+		if (devices.has(mac) && devices.get(mac)?.id !== 'self') devices.set(mac, null);
+		else devices.set(mac, { id: 'self', ap: _('This router'), mac, band: w.iface.radio?.band || devices.get(mac)?.band, signal: w.sta?.signal });
+	}
+	for (const ap of saved?.aps || []) if (ap.online) for (const c of ap.clients || []) {
+		const mac = c.mac.toUpperCase();
+		if (!ssid || c.ssid !== ssid) continue;
+		if (devices.has(mac)) {
+			if (devices.get(mac)?.id !== ap.id) devices.set(mac, null);
+		} else devices.set(mac, { id: ap.id, ap: ap.name, mac, signal: c.signal, channel: c.channel ? _('Ch %d').format(c.channel) : '' });
+	}
+	return { radios: [...radios.values()], devices: [...devices.values()].filter(Boolean) };
 }
 
-function plan(choice) {
-	const edits = [];
-	function update(config, section, values, create) {
-		const delta = Object.entries(values).filter(([key, v]) => JSON.stringify(section[key]) !== JSON.stringify(v));
-		if (delta.length) edits.push({ config, id: sid(section), delta, create });
+function changes(previous, current, ts) {
+	const moves = [];
+	for (const c of current) {
+		const old = previous.find(d => d.mac === c.mac);
+		if (!old || (old.id === c.id && (!old.band || !c.band || old.band === c.band))) continue;
+		moves.push({ mac: c.mac, ts, from: locationLabel(old), to: locationLabel(c), live: true });
 	}
-	if (choice.dns) {
-		const d = one('dhcp', 'dnsmasq'), block = uci.get(fast, 'config');
-		check(d && (d.port || '53') === '53', _('Another service already handles DNS. Keep the current setup and manage filtering in that service.'));
-		const managed = sections(https, https);
-		const proxy = uci.get('dnsproxy', 'global');
-		const agh = sections('adguardhome', 'adguardhome').length;
-		const upstream = list(d.server);
-		const packageOwned = choice.dns === https && upstream.every(v => managed.some(s =>
-				v === '127.0.0.1#' + s.listen_port && (s.listen_addr || '127.0.0.1') === '127.0.0.1'));
-		check(packageOwned || (!upstream.length ? !['1','true'].includes(d.noresolv) : upstream.every(v => /^(127\.0\.0\.1|::1)#5354$/.test(v)) && d.noresolv === '1' && (agh || proxy)),
-			_('Custom, split or externally managed DNS: use the native resolver settings instead.'));
-		check(!managed.length || choice.dns === https, _('Disable automatic https-dns-proxy management first.'));
-		const filter = [fast, https, 'dnsproxy'].includes(choice.dns);
-		if (filter) {
-			check(block && block.dns === 'dnsmasq.servers' && sections(fast, 'file_url').some(s => s.enabled === '1' && s.action === 'block' && s.url),
-				_('Install adblock-fast, select dnsmasq.servers and enable a block source first.'));
-		}
-		if (block) update(fast, block, filter ? { enabled: '1', force_dns: '0' } : { enabled: '0' });
-		if (choice.dns === https) {
-			const main = uci.get(https, 'config');
-			check(packageOwned && main && main.dnsmasq_config_update === '*' && main.force_dns === '0' && managed.length &&
-				managed.every(s => /^https:\/\//.test(s.resolver_url) && s.enabled !== '0'),
-				_('Requires configured HTTPS instances, automatic dnsmasq updates (*) and package force DNS off. The package owns forwarding.'));
-		} else if (choice.dns === 'dnsproxy' || choice.dns === 'adguardhome') {
-			if (choice.dns === 'dnsproxy') {
-				const servers = list(uci.get('dnsproxy', 'servers', 'upstream'));
-				check(!agh && proxy && proxy.enabled === '1' && list(proxy.listen_port).includes('5354') && list(proxy.listen_addr).includes('127.0.0.1') && servers.length && servers.every(s => /^https:\/\//.test(s)),
-					_('Requires dnsproxy with HTTPS upstreams enabled on 127.0.0.1:5354 and no AdGuard Home.'));
-			} else check(agh && !proxy, _('Requires configured AdGuard Home without dnsproxy. Main DNS mode is unsupported.'));
-			if (!upstream.includes('127.0.0.1#5354')) update('dhcp', d, { noresolv: '1', server: ['127.0.0.1#5354'] });
-		} else if (upstream.length) update('dhcp', d, { noresolv: '0', server: undefined });
-	}
-	if (choice.steer) {
-		const u = one('usteer', 'usteer'), group = networks()[choice.group];
-		check(u && group && String(u.network) === 'lan', _('Choose a Wi-Fi network that uses more than one band.'));
-		const ssid = group[0].ap.ssid;
-		check(list(u.ssid_list).every(v => v === ssid), _('Existing usteer SSID scope differs. Review it first.'));
-		for (const { ap } of group) update('wireless', ap, { ieee80211k: '1', bss_transition: '1' });
-		const dense = choice.steer === 'dense';
-		update('usteer', u, { enabled: '1', ssid_list: [ssid], band_steering_interval: '30000',
-			band_steering_min_snr: dense ? '-50' : '-60', roam_scan_snr: dense ? '-60' : '-68',
-			signal_diff_threshold: dense ? '6' : '8', roam_trigger_snr: dense ? '-67' : '-72' });
-	}
-	for (const kind of ['redirect', 'rule']) {
-		if (!choice[kind]) continue;
-		const zone = choice.zone, redirect = kind === 'redirect';
-		check(['lan','guest','iot'].includes(zone) && sections('firewall', 'zone').filter(s => s.name === zone).length === 1,
-			_('Choose the network these rules should apply to.'));
-		const id = 'easywrt_dns_' + kind + '_' + zone, name = 'EasyWRT ' + zone + (redirect ? ' DNS' : ' DoT/DoQ');
-		const existing = uci.get('firewall', id);
-		check(!existing || (existing['.type'] === kind && existing.name === name && existing.src === zone), _('Firewall section name collision.'));
-		if (existing) {
-			check(redirect ? existing.src_dport === '53' && existing.dest_port === '53' && existing.target === 'DNAT' && !existing.dest_ip && !existing.dest && existing.family === 'ipv4'
-				: existing.dest_port === '853' && existing.dest === '*' && existing.target === 'REJECT' && existing.family === 'any', _('Existing EasyWRT rule has been customized. Review Firewall instead.'));
-			update('firewall', existing, { enabled: choice[kind] });
-		}
-		else if (choice[kind] === '1') {
-			const port = redirect ? '53' : '853';
-			check(!sections('firewall', kind).some(s => [zone,'*'].includes(s.src) && list(s.src_dport || s.dest_port).some(p => String(p).split(/\s+/).includes(port))),
-				_('Existing port policy found. Review Firewall before adding another rule.'));
-			update('firewall', { '.name': id }, { name, src: zone, proto: ['tcp','udp'], enabled: '1',
-				...(redirect ? { family: 'ipv4', src_dport: '53', dest_port: '53', target: 'DNAT' }
-					: { family: 'any', dest: '*', dest_port: '853', target: 'REJECT' }) }, kind);
-		}
-	}
-	return edits;
+	return moves;
 }
 
-function stage(edits) {
-	for (const { config, id, delta, create } of edits) {
-		const section = create ? uci.add(config, create, id) : id;
-		for (const [key, value] of delta) {
-			if (value === undefined) uci.unset(config, section, key);
-			else uci.set(config, section, key, value);
+function activityLog(events, names) {
+	if (!events.length) return [note(_('No switches observed.'))];
+	const today = new Date(), yesterday = new Date();
+	yesterday.setDate(today.getDate() - 1);
+	const rows = [];
+	let day;
+	for (const e of events) {
+		const date = new Date(e.ts * 1000);
+		if (day !== date.toDateString()) {
+			day = date.toDateString();
+			rows.push(E('h4', {}, [day === today.toDateString() ? _('Today') : day === yesterday.toDateString() ? _('Yesterday') : date.toLocaleDateString()]));
 		}
+		const name = names.get(e.mac) || e.mac;
+		const message = _('%s switched from %s to %s.').format(name, e.from, e.to);
+		rows.push(E('div', { class: 'ew-event' }, [
+			E('time', { datetime: date.toISOString(), title: stamp(e.ts) }, [date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })]),
+			E('span', {}, [E('span', { class: 'ew-compact' }, [document.createTextNode(`${name} · ${e.from} → ${e.to}`)]),
+				E('span', { class: 'ew-long' }, [document.createTextNode(message)]), e.live ? E('small', {}, [_('This session')]) : ''])
+		]));
 	}
-	return uci.save().then(() => ui.changes.init());
+	return rows;
+}
+
+function radioTable(radios, group) {
+	const aps = new Map();
+	for (const r of radios) {
+		if (!aps.has(r.id)) aps.set(r.id, []);
+		aps.get(r.id).push(r);
+	}
+	const sum = (rows, key) => rows.every(r => Number.isFinite(r[key])) ? String(rows.reduce((n,r) => n + r[key], 0)) : '—';
+	const columns = ['2.4 GHz', '5 GHz', '6 GHz'].filter(b => b !== '6 GHz' || radios.some(r => r.band === b) || group?.some(x => x.band === '6g'));
+	function channel(rows, band) {
+		const channels = rows.filter(r => r.band === band).map(({ freq }) => {
+			const n = freq === 2484 ? 14 : freq === 5935 ? 2 : (freq - (freq < 2500 ? 2407 : freq < 5925 ? 5000 : 5950)) / 5;
+			return n > 0 && Number.isInteger(n) ? _('Ch %d').format(n) : `${freq} MHz`;
+		});
+		if (channels.length) return channels.join(', ');
+		return rows[0].id === 'self' && group.some(x => x.off && data.BAND[x.band] === band) ? _('Off') : '—';
+	}
+	return set.table([
+		[_('Access point'), ([r]) => E('div', {}, [E('strong', {}, [r.ap]), r.id === 'self' ? E('small', {}, [_('Controller')]) : ''])],
+		...columns.map(b => [b, rows => {
+			const value = channel(rows, b);
+			return E('span', { class: rows.some(r => r.band === b) ? 'ew-channel' : '' }, [E('span', { class: 'ew-long' }, [b + ' ']), value]);
+		}]),
+		[_('Devices'), rows => E('span', {}, [sum(rows, 'count'), E('span', { class: 'ew-long' }, [_(' devices')])])],
+		[_('Roams in / out'), rows => E('span', {}, [`${sum(rows, 'arrivals')} / ${sum(rows, 'departures')}`, E('span', { class: 'ew-long' }, [_(' roams')])]), 'ew-roams']
+	], [...aps.values()], null, _('No steering radios reporting for this network.'));
+}
+
+const reading = c => Number.isFinite(c.signal) && c.signal < 0 ? c.signal : null;
+
+function meter(dbm) {
+	if (dbm == null) return '';
+	const width = Math.max(2, Math.min(100, (dbm + 90) * 100 / 70));
+	const tone = dbm >= -60 ? 'excellent' : data.signalLevel(dbm).tone;
+	return E('div', { class: `ew-meter ${tone}`, 'aria-hidden': 'true' }, [E('div', { style: `width:${width}%` })]);
+}
+
+function deviceTable(devices, clients, names) {
+	const remote = document.querySelector('meta[name="cx-remote"]')?.content;
+	const matches = remote ? clients.filter(c => [c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || [])].includes(remote)) : [];
+	const you = matches.length === 1 ? matches[0].mac?.toUpperCase() : null;
+	const byMac = new Map(clients.map(c => [c.mac?.toUpperCase(), c]));
+	function identity(c) {
+		const client = byMac.get(c.mac);
+		return E('div', { class: 'ew-identity' }, [
+			E('span', { class: 'ew-device-icon' }, [client ? cui.client(client, 18) : data.icon('monitor')]),
+			E('div', {}, [E('div', { class: 'ew-name' }, [names.get(c.mac) || c.mac, c.mac === you ? E('span', {}, [_('You')]) : '']),
+				E('small', {}, [locationLabel(c)])]), meter(reading(c))
+		]);
+	}
+	function signal(c) {
+		const dbm = reading(c);
+		if (dbm == null) return '—';
+		const { tone } = data.signalLevel(dbm);
+		return E('div', { class: `ew-signal ${tone}` }, [
+			meter(dbm),
+			E('span', {}, [`−${-dbm} `, E('small', {}, ['dBm'])]),
+			tone === 'ok' ? '' : E('span', { class: 'ew-quality' }, [tone === 'bad' ? _('Poor') : _('Weak')])
+		]);
+	}
+	devices.sort((a,b) => (reading(a) ?? 0) - (reading(b) ?? 0));
+	return set.table([[_('Device'), identity], [_('Access point'), c => c.ap, 'ew-ap'], [_('Band'), c => c.band || c.channel || '—', 'ew-band'], [_('RSSI'), signal, 'ew-rssi']],
+		devices, null, _('No devices reported on this network.'));
+}
+
+function editor(root, state, select, setup, cancel, snapshot) {
+	const groups = profiles.networks(), network = select.cloneNode(true);
+	network.value = select.value;
+	network.disabled = network.hidden = false;
+	network.setAttribute('aria-label', _('Main Wi-Fi network'));
+	const scope = state.scope.join(', ') || _('All networks');
+	const peers = toggle(state.peers), higher = toggle(setup || state.values.band_steering_interval !== '0');
+	const neighbors = toggle(true), transitions = toggle(true);
+	const fields = {}, presets = {};
+	const initial = setup ? profiles.preset('normal') : { ...(state.preset === 'custom' ? {} : profiles.preset(state.preset)), ...state.values };
+	const advanced = E('details', { open: state.preset === 'custom' && !setup ? '' : null }, [E('summary', {}, [
+		E('strong', {}, [_('Advanced settings')]), E('small', { class: 'ew-grow' }, [_('Scan, timeout, minimum signal, higher-band limits')]),
+		E('span', {}, [_('Show 7 values')]), E('span', {}, [_('Hide values')])
+	])]);
+	const choices = E('div', { class: 'ew-steer-options', role: 'radiogroup', 'aria-label': _('Roaming preset') });
+	const setting = (label, hint, control) => field(E('span', {}, [E('strong', {}, [label]), E('small', {}, [hint])]), control);
+	const higherRow = setting(_('Higher-band requests'), _('Ask devices to move to a higher band when the signal is strong.'), higher);
+	const checks = E('div', { class: 'ew-steer-checks', 'aria-live': 'polite' });
+	const submit = button(_('Review changes'), review, true);
+	function sync() {
+		for (const [name, input] of Object.entries(presets)) input.checked = Object.entries(profiles.preset(name)).every(([key,v]) => (key === 'band_steering_interval' && fields[key].disabled) || fields[key].value === v);
+	}
+	for (const [key,label,min,max] of profiles.tuning) {
+		const value = key === 'band_steering_interval' && initial[key] === '0' ? profiles.preset(state.preset)[key] : initial[key];
+		fields[key] = E('input', { type: 'number', value: value ?? '', min, max: key === 'min_snr' ? 0 : max, placeholder: _('Default'), input: sync });
+		advanced.appendChild(field(label, fields[key]));
+	}
+	for (const [name, hint, limits] of [
+		['normal', _('Most homes and multi-AP setups.'), _('Scan −68 dBm · Roam −72 dBm · 8 dB gain · 10 s timeout')],
+		['dense', _('Closely spaced access points with overlap.'), _('Scan −60 dBm · Roam −67 dBm · 6 dB gain · 3 s timeout · Min −80 dBm')]
+	]) {
+		const input = presets[name] = E('input', { type: 'radio', name: 'steering' });
+		input.onchange = () => { for (const [key,v] of Object.entries(profiles.preset(name))) fields[key].value = v; };
+		choices.appendChild(E('label', {}, [input, E('span', {}, [
+			E('strong', {}, [labels[name]]), !setup && state.preset === name ? E('small', { class: 'ew-current' }, [_('Current')]) : '',
+			E('small', {}, [hint]), E('small', {}, [limits, setup ? '' : name === 'normal' ? _(' · Higher band −60 dBm / 120 s') : _(' · Higher band −50 dBm / 30 s')]),
+			name === 'dense' ? E('small', { class: 'ew-steer-risk' }, [_('Weak devices may drop before another access point reaches them.')]) : ''
+		])]));
+	}
+	higher.onchange = () => {
+		fields.band_steering_interval.disabled = fields.band_steering_min_snr.disabled = !higher.checked;
+		sync();
+	};
+	function compatibility() {
+		const group = groups[select.value] || [], ssid = group[0]?.ap.ssid;
+		const active = group.filter(x => !x.off), peer = profiles.hasPeer(snapshot, ssid);
+		const local = !profiles.issues(group).length;
+		if (higherRow.hidden || !local) higher.checked = local;
+		higherRow.hidden = !local;
+		higher.onchange();
+		const problems = profiles.issues(group, peers.checked && peer);
+		if (state.scope.some(name => name !== ssid)) problems.push(_('Existing steering settings cover different networks.'));
+		submit.disabled = !!problems.length;
+		function check(ok, title, hint) {
+			return E('div', { class: ok ? 'ok' : 'warn' }, [E('span', { 'aria-hidden': 'true' }, [ok ? '✓' : '!']),
+				E('div', {}, [E('strong', {}, [document.createTextNode(title)]), E('small', {}, [hint])])]);
+		}
+		checks.replaceChildren(E('strong', {}, [_('Compatibility check')]),
+			check(!!active.length, active.length ? active.map(x => data.bandLabel(x.band)).join(' · ') : _('No active bands'),
+				peer ? _('Another access point reports this network. Check that its security and password match.') : _('No other access point confirmed for this network.')),
+			...problems.map(problem => check(false, problem, E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]))),
+			...(!problems.length ? [check(local, local ? _('Local security and passwords match') : _('Local band switching is unavailable'),
+				local ? _('This router can request band changes.') : E('span', {}, [_('Only multi-AP roaming is available. Higher-band requests will be off. '),
+					E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')])]))] : []),
+			check(true, _('802.11r stays unchanged'), _('Fast roaming keys stay as they are.')));
+	}
+	if (setup) {
+		network.onchange = () => { select.value = network.value; select.onchange?.(); compatibility(); };
+		peers.onchange = compatibility;
+		compatibility();
+	} else {
+		if (!higher.checked) higher.disabled = !groups.some(g => (!state.scope.length || state.scope.includes(g[0].ap.ssid)) && !profiles.issues(g).length);
+		higher.onchange();
+	}
+	function review() {
+		const choice = { tuning: {}, current: state.values }, onOff = input => input.checked ? _('On') : _('Off');
+		const rows = [[_('Multi-AP roaming'), onOff(peers)], [_('Higher-band requests'), onOff(higher)],
+			[_('Roaming preset'), presets.normal.checked ? labels.normal : presets.dense.checked ? labels.dense : labels.custom]];
+		if (setup) {
+			Object.assign(choice, { steer: presets.dense.checked ? 'dense' : 'normal', group: select.value, snapshot,
+				higher: higher.checked, neighbors: neighbors.checked, transitions: transitions.checked });
+			rows.push([_('Neighbor reports (802.11k)'), onOff(neighbors)], [_('Transition requests (802.11v)'), onOff(transitions)]);
+		} else if (!higher.checked && initial.band_steering_interval !== '0') choice.steer = 'off';
+		if (setup || state.peers !== peers.checked) choice.peers = peers.checked;
+		for (const [key,label] of profiles.tuning) {
+			const input = fields[key];
+			if (key === 'band_steering_interval' && input.disabled) {
+				rows.push([label, _('Disabled')]);
+				continue;
+			}
+			rows.push([label, key === 'min_snr' && input.value === '0' ? _('Disabled') : input.value || _('Default')]);
+			if (setup || input.value !== (initial[key] ?? '')) choice.tuning[key] = input.value;
+		}
+		profiles.review(root, choice, _('Review steering changes'), { rows, scope: (setup ? network.selectedOptions[0].textContent : scope) + ' · ' + _('This router') });
+	}
+	return E('div', { class: 'ew-editor ew-steering-form' + (setup ? ' setup' : '') }, [
+		E('div', { class: 'ew-steer-head' }, [E('strong', {}, [setup ? _('Set up band steering') : _('Edit steering settings')]),
+			E('small', {}, [document.createTextNode(setup ? _('Detected from Wi-Fi and access point settings') : scope + ' · ' + _('This router'))])]),
+		setup ? setting(_('Main Wi-Fi network'), _('Steering will manage this network on this router.'), network) : '', setup ? checks : '',
+		setting(_('Multi-AP roaming'), _('Share device and radio information with other access points only on a trusted LAN.'), peers), higherRow,
+		E('div', { class: 'ew-steer-presets' }, [E('strong', {}, [_('Roaming preset')]),
+			E('small', {}, [_('Thresholds for scanning and moving devices. Higher-band requests use their own.')]), choices]),
+		setup ? setting(_('Neighbor reports (802.11k)'), _('Help devices find nearby access points.'), neighbors) : '',
+		setup ? setting(_('Transition requests (802.11v)'), _('Ask a device to move when another access point is better.'), transitions) : '', advanced,
+		E('div', { class: 'ew-steer-footer' }, [E('small', {}, [setup ? _('Review every value before saving.') : _('SSID, Wi-Fi credentials and 802.11r stay unchanged.')]),
+			E('div', { class: 'ew-actions' }, [button(_('Cancel'), cancel), submit])])
+	]);
 }
 
 return view.extend({
-	load() { return Promise.all([set.useStyles(), ...configs.map(c => uci.load(c).catch(() => null))]); },
-	render() {
-		const fields = {}, keep = ['', _('Keep current settings')];
-		function select(key, label, options) {
-			fields[key] = E('select', { style: 'width:100%;max-width:28rem' }, options.map(([value, title]) => E('option', { value }, text(title))));
-			return E('p', {}, E('label', {}, [text(label), E('br'), fields[key]]));
-		}
-		function section(title, hint, controls) {
-			return E('details', { class: 'ew-choice' }, [
-				E('summary', {}, [E('strong', {}, [title])]), E('p', {}, [hint]), ...controls
+	load() {
+		return Promise.all([set.useStyles(), Promise.all([data.loadCss('optimization'), data.loadCss('steering-form')]), set.loadOpt(['wireless', 'usteer']), chanai.available(),
+			L.resolveDefault(accesspoints.roams(), {}), loadClients(), accesspoints.steering()]);
+	},
+	render([,,, available, history, network, snapshot]) {
+		const root = E('div', { class: 'u-set ew-opt' });
+		const groups = profiles.networks(), services = uci.sections('usteer','usteer');
+		const service = services.length === 1 ? services[0] : null;
+		const select = E('select', { 'aria-label': _('Wi-Fi network') }, groups.map(([x], i) => E('option', { value: i }, [document.createTextNode(x.ap.ssid)])));
+		const saved = profiles.steeringState(service, snapshot.live);
+		const preferred = groups.findIndex(g => g.some(x => !x.off) && (!saved.scope.length || saved.scope.includes(g[0].ap.ssid)));
+		if (preferred >= 0) select.selectedIndex = preferred;
+		const summary = E('div'), status = E('div'), form = E('div'), peers = E('div'), advice = E('div'), devices = E('div', { class: 'ew-devices' });
+		const log = E('div', { class: 'ew-log', role: 'region', 'aria-label': _('Steering events'), tabindex: 0 });
+		const updated = E('small'), count = E('small', { class: 'ew-count' }), weak = E('small', { class: 'ew-weak' });
+		const recommendation = E('section', { class: 'u-sbox ew-recommend' });
+		const filter = E('select', { 'aria-label': _('Filter by device') }, [E('option', { value: '' }, [_('All devices')])]);
+		const names = new Map(), options = new Set();
+		let previous = [], moves = [], last = 0;
+		const group = () => groups[select.value];
+		const setup = service?.enabled === '0';
+		const edit = button(setup ? _('Set up') : _('Edit settings'), () => {
+			const cancel = () => {
+				form.replaceChildren();
+				panel.querySelector('[role=status]').textContent = '';
+				select.disabled = select.hidden = edit.hidden = overview.hidden = false;
+				draw();
+				edit.focus();
+			};
+			dom.content(form, editor(root, profiles.steeringState(service, snapshot.live), select, setup, cancel, snapshot));
+			select.disabled = edit.hidden = overview.hidden = true;
+			select.hidden = setup;
+			drawSummary();
+			form.querySelector('select, input')?.focus();
+		});
+		const panel = E('section', {}, [E('div', { class: 'u-ap-head' }, [
+			E('div', { class: 'ew-grow' }, [status, summary]), E('div', { class: 'ew-actions' }, [groups.length ? select : '', edit])
+		]), form, E('p', { role: 'status' })]);
+		const access = E('section', { class: 'u-sbox ew-peers' }, [
+			E('div', { class: 'u-sbox-h' }, [E('span', {}, [_('Access points')]),
+				E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage')]),
+				E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')])]),
+			peers, advice
+		]);
+		function drawSummary() {
+			const state = profiles.steeringState(service, snapshot.live);
+			const interval = state.values.band_steering_interval;
+			const live = !!snapshot.live, usable = service && String(service.network) === 'lan';
+			const selected = group();
+			const problems = selected ? profiles.issues(selected) : [_('Create a Wi-Fi network on the main LAN first.')];
+			const active = selected?.filter(x => !x.off), off = selected?.find(x => x.off);
+			if (active?.length === 1 && off && active[0].band !== off.band)
+				problems[0] = _('Only %s is active. %s is off.').format(data.bandLabel(active[0].band), data.bandLabel(off.band));
+			if (state.scope.length && !state.scope.includes(selected?.[0].ap.ssid)) problems.unshift(_('This network is outside the current steering settings.'));
+			edit.disabled = !usable || (setup && (!groups.length || live)) || root.inert;
+			const missing = active?.some(({ ap }) => ap.ieee80211k !== '1' || ap.bss_transition !== '1');
+			const enable = () => profiles.review(root, { enableKV: true, group: select.value }, _('Enable 802.11k/v?'), [
+				_('Enable neighbor reports and transition requests for %s. Wi-Fi may reload.').format(select.selectedOptions[0].textContent)
 			]);
+			dom.content(status, set.status(live, live ? _('Steering is on') : setup ? _('Steering is off') : _('Live status unavailable')));
+			const details = [state.preset === 'custom' ? _('Custom settings') : _('%s preset').format(labels[state.preset]),
+				state.peers ? _('Multi-AP roaming') : _('Multi-AP roaming off'), state.scope.join(', '),
+				interval === '0' ? _('Higher-band requests off') : ''].filter(Boolean).join(' · ');
+			summary.textContent = !usable ? _('Set up one steering service on the main LAN to edit these settings.') :
+				live && setup ? _('Running now, but disabled in the saved settings. Check pending changes.') :
+				live ? details : setup ? (problems.length ? problems.join(' ') : _('Select a network to set up roaming.')) : _('Saved settings: %s').format(details);
+			dom.content(advice, !setup && problems.length ? note(_('On this router: %s').format(problems.join(' '))) :
+				missing && usable && !setup && !select.disabled ? [note(_('Neighbor reports or transition requests are off on this router.')), button(_('Enable 802.11k/v'), enable)] : '');
 		}
-		const names = { lan: _('Main network (LAN)'), guest: _('Guest network'), iot: _('Smart devices (IoT)') };
-		const zones = sections('firewall','zone').filter(s => Object.hasOwn(names, s.name)).map(s => [s.name, names[s.name]]);
-		const resolver = one('dhcp', 'dnsmasq');
-		const groups = networks().map((g,i) => [String(i), g[0].ap.ssid]);
-		const toggle = [keep, ['1', _('Turn on')], ['0', _('Turn off the EasyWRT rule')]];
-		const services = [keep, ['plain', _('Standard DNS (dnsmasq)')]];
-		if (sections('adguardhome', 'adguardhome').length) services.push(['adguardhome','AdGuard Home']);
-		if (uci.get(fast, 'config')) {
-			services.push([fast, _('Block ads (adblock-fast)')]);
-			if (uci.get('dnsproxy', 'global')) services.push(['dnsproxy', _('Block ads and encrypt DNS (dnsproxy)')]);
-			if (sections(https, https).length) services.push([https, _('Block ads and encrypt DNS (https-dns-proxy)')]);
+		function drawLog() {
+			const events = [...moves, ...(history.moves || [])].sort((a,b) => b.ts - a.ts);
+			for (const { mac } of events) if (!options.has(mac)) {
+				options.add(mac);
+				filter.appendChild(E('option', { value: mac }, [document.createTextNode(names.get(mac) || mac)]));
+			}
+			const top = log.scrollTop;
+			dom.content(log, activityLog(events.filter(e => !filter.value || e.mac === filter.value), names));
+			log.scrollTop = top;
 		}
-		const dnsHint = E('p');
-		const preview = E('p', { style: 'white-space:pre-line;overflow-wrap:anywhere', role: 'status' });
-		const details = E('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' });
-		const confirm = E('input', { type: 'checkbox' });
-		const button = E('button', { type: 'button', 'class': 'btn cbi-button-action' }, _('Save for review'));
-		const actions = E('div', {}, [
-			E('details', {}, [E('summary', {}, [_('Technical details')]), details]),
-			E('p', {}, E('label', {}, [confirm, text(_(' I understand these changes may interrupt my connection.'))])), button
-		]);
-		const read = () => Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value]));
-		const selected = key => fields[key].selectedOptions[0].textContent;
-		function review() {
-			confirm.checked = false;
-			button.disabled = actions.hidden = true;
-			const choice = read();
-			preview.textContent = '';
-			dnsHint.textContent = choice.dns === 'plain' ? _('Switching back to standard DNS can turn off ad blocking.') :
-				['adguardhome', 'dnsproxy'].includes(choice.dns) ? _('Only continue if the service is already listening on 127.0.0.1:5354. Otherwise websites may stop loading.') : '';
-			if (!choice.dns && !choice.redirect && !choice.rule && !choice.steer) return;
-			try {
-				const edits = plan(choice);
-				if (!edits.length) { preview.textContent = _('These settings are already in place.'); return; }
-				const summary = [];
-				if (choice.dns && edits.some(e => e.config === 'dhcp' || e.config === fast)) summary.push(_('DNS service: ') + selected('dns'));
-				if (choice.redirect && edits.some(e => e.id === 'easywrt_dns_redirect_' + choice.zone)) summary.push(selected('zone') + ' · ' + _('Use router DNS: ') + selected('redirect'));
-				if (choice.rule && edits.some(e => e.id === 'easywrt_dns_rule_' + choice.zone)) summary.push(selected('zone') + ' · ' + _('Block private DNS on port 853: ') + selected('rule'));
-				if (choice.steer && edits.some(e => e.config === 'usteer' || e.config === 'wireless')) summary.push(selected('group') + ' · ' + selected('steer'));
-				preview.textContent = summary.join('\n') + '\n' + _('Nothing changes until you choose Save & Apply.');
-				details.textContent = edits.map(e => e.config + ' · ' + e.id + ' · ' + e.delta.map(([k,v]) => k + ': ' + (v ?? _('remove'))).join(', ')).join('\n');
-				actions.hidden = false;
-			} catch (err) { preview.textContent = err.message; }
+		function draw() {
+			drawSummary();
+			const clients = network?.clients || [];
+			for (const [mac,h] of Object.entries(snapshot.hosts || {})) if (h.name) names.set(mac.toUpperCase(), h.name);
+			for (const c of clients) if (c.mac && c.display) names.set(c.mac.toUpperCase(), c.display);
+			const state = observed(snapshot, clients, group()?.[0].ap.ssid);
+			const now = Date.now() / 1000;
+			const weakCount = state.devices.filter(c => reading(c) != null && data.signalLevel(c.signal).tone !== 'ok').length;
+			count.textContent = String(state.devices.length);
+			weak.textContent = weakCount ? _('%d weak').format(weakCount) : '';
+			updated.textContent = snapshot.here && snapshot.peers && snapshot.clients ? _('Updated %s').format(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) : _('Device data may be incomplete.');
+			if (now - last < 25) moves = [...changes(previous, state.devices, now), ...moves].slice(0, 100);
+			previous = state.devices;
+			last = now;
+			dom.content(peers, radioTable(state.radios, group()));
+			const other = new Set(state.radios.map(r => r.id).filter(id => id !== 'self')).size;
+			const config = profiles.steeringState(service, snapshot.live);
+			recommendation.hidden = !snapshot.live || !other || !config.peers || !state.devices.length || !snapshot.clients || !snapshot.here || !state.radios.some(r => r.id === 'self') ||
+				(config.scope.length > 0 && !config.scope.includes(group()?.[0].ap.ssid));
+			if (!recommendation.hidden) {
+				const normal = config.preset === 'normal';
+				const recent = history.moves && history.ts && Math.abs(now - history.ts) < 600;
+				const evidence = [weakCount === 1 ? _('1 weak device') : _('%d weak devices').format(weakCount), _('Other access points: %d').format(other)];
+				if (recent) evidence.push(_('Recorded switches across all networks in 24 h: %d').format(history.moves.filter(e => e.ts > now - 86400).length));
+				recommendation.classList.toggle('ew-keep', normal);
+				dom.content(recommendation, [E('div', { class: 'u-sbox-h' }, [E('span', {}, [_('Recommendation')])]),
+					E('div', { class: 'ew-between' }, [E('div', {}, [E('strong', {}, [normal ? _('Keep Normal') : _('Not enough data to suggest a change')]),
+						E('p', {}, [weakCount ? _('A weak signal alone doesn’t show that another access point has better coverage.') : _('No weak signals reported on this network.')]),
+						E('small', {}, [evidence.join(' · ')])]), review])]);
+				review.disabled = edit.disabled;
+			}
+			const top = devices.firstChild?.scrollTop || 0;
+			dom.content(devices, deviceTable(state.devices, clients, names));
+			devices.firstChild.scrollTop = top;
+			drawLog();
 		}
-		confirm.onchange = () => { button.disabled = !confirm.checked; };
-		button.onclick = async () => {
-			if (!confirm.checked || actions.hidden || button.disabled) return;
-			button.disabled = confirm.disabled = true;
-			for (const field of Object.values(fields)) field.disabled = true;
-			try {
-				await stage(plan(read()));
-				preview.textContent = _('Changes saved for review. Choose Save & Apply to use them or Revert to cancel.');
-			} catch (err) { preview.textContent = err.message + ' ' + _('Check pending changes before reloading.'); }
-			actions.hidden = true;
-		};
-		const root = E('div', { class: 'u-set ew-profiles' }, [
-			E('h2', {}, [_('DNS and Wi-Fi')]),
-			E('p', {}, [_('Want to block ads or allow a website? '), E('a', { class: 'u-link', href: L.url('admin/settings/protection') }, [_('Open AdGuard Home')])]),
-			section(_('Choose how the router looks up websites'), _('DNS turns website names into addresses. Keep your current service unless you’ve set up a replacement.'), [
-				resolver && (resolver.port || '53') === '53' ?
-					select('dns', _('DNS service'), services) :
-					E('p', {}, [_('Another service handles DNS on this router. Use its settings to make changes.')]),
-				dnsHint
-			]),
-			zones.length ? section(_('Keep devices from bypassing your DNS settings'), _('Use this only on a network that can already use the router for DNS. Some devices may lose internet access.'), [
-				select('zone', _('Apply to'), [['', _('Choose a network')], ...zones]),
-				select('redirect', _('Send ordinary DNS requests to the router'), toggle),
-				select('rule', _('Block private DNS on port 853'), toggle),
-				E('p', {}, [_('Some apps and VPNs can still use their own DNS.')]),
-				E('details', {}, [E('summary', {}, [_('Which requests do these rules cover?')]),
-					E('p', {}, [_('The first rule covers IPv4 on port 53. The second blocks TCP and UDP on port 853 for IPv4 and IPv6. Neither blocks DNS over HTTPS or a VPN.')])])
-			]) : '',
-			section(_('Help devices switch Wi-Fi bands'), _('Suggest a better band when a device moves. Each device decides whether to switch.'), groups.length && one('usteer','usteer')?.network === 'lan' ? [
-				select('group', _('Wi-Fi network'), [['', _('Choose a network')], ...groups]),
-				select('steer', _('When to suggest a switch'), [keep, ['normal',_('Balanced')], ['dense',_('Only with a stronger signal')]]),
-				E('p', {}, [_('Devices may briefly disconnect when you apply this change.')])
-			] : [E('p', {}, [_('This needs usteer and a main Wi-Fi network with the same name, password and security on two bands. '), E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Check Wi-Fi settings')])])]),
-			preview, actions
-		]);
-		for (const field of Object.values(fields)) field.onchange = review;
-		review();
+		select.onchange = () => { previous = []; draw(); };
+		filter.onchange = () => { log.scrollTop = 0; drawLog(); };
+		const list = set.box(_('Devices'), null, [devices]);
+		list.querySelector('.u-sbox-h').append(count, weak, updated);
+		const activity = set.box(_('Steering log'), null, [log, E('small', { class: 'ew-source' }, [history.ts ?
+			_('All networks · Lookout snapshot: %s').format(stamp(history.ts)) : _('Only switches observed while this page is open.')])]);
+		const heading = activity.querySelector('.u-sbox-h');
+		dom.content(heading.querySelector('span'), [E('b', { class: 'ew-compact' }, [_('Activity')]), E('b', { class: 'ew-long' }, [_('Steering log')])]);
+		heading.appendChild(filter);
+		const review = button(_('Review settings'), () => edit.click());
+		const overview = E('div', {}, [E('div', { class: 'ew-activity-grid' }, [list, activity]), recommendation, access]);
+		dom.content(root, [chanai.tabs('steering', available), panel, overview]);
+		draw();
+		if (setup && !edit.disabled) edit.click();
+		data.poll(async () => {
+			[network, snapshot] = await Promise.all([loadClients(), accesspoints.steering()]);
+			draw();
+		}, 10);
 		return root;
 	},
 	handleSave: null, handleSaveApply: null, handleReset: null

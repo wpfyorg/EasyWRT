@@ -1,36 +1,35 @@
-# Settings → DNS and Wi-Fi
+# Wi-Fi Optimization
 
-For ad blocking or website exceptions, open [AdGuard Home](adguard.md). You don’t need to change DNS here to connect an existing account.
+Open **Settings → Wi-Fi Optimization**. Band Steering helps devices switch bands or access points. Channel AI looks for a quieter channel on a radio. Neither tab changes DNS or firewall settings.
 
-Open the section for the task you want. Choose **Save for review** to see your pending changes in LuCI. **Save & Apply** activates them, and **Revert** cancels them.
+## Band Steering
 
-This is a UCI planner, not an installer. Start with a backup and no unrelated pending changes. Configure, start and test the chosen services separately. Confirm the proposed changes, stage, then inspect LuCI’s pending changes before applying or reverting. A failed save may leave partial pending changes. After applying, reverting to an exact prior configuration requires the backup. No package install, daemon command, YAML edit, commit or apply is issued by this view.
+The status comes from the running `usteer` service. If it cannot be read, the page labels saved settings separately. A router with one active band can still coordinate roaming with other access points. Switching bands on that router needs two active bands with the same Wi-Fi name, password and security.
 
-## Resolver prerequisites
+- **Edit settings** adjusts the existing service on this router. The network selector filters the device and access point tables, not the scope of these edits. The existing network list and Wi-Fi interfaces stay intact. Higher-band requests and multi-AP coordination are separate settings. Enable coordination only on a trusted LAN.
+- **Set up** is for a disabled service on the main LAN. It needs one installed `usteer` configuration and either compatible bands or another access point reporting the same network for multi-AP roaming. Review neighbor reports (802.11k) and transition requests (802.11v) for the selected network. Setup scopes steering to that network. It does not change 802.11r, install packages or enable the service at boot.
+- Back up first. **Review changes** shows what will change. **Save for review** stages edits. Check LuCI's pending changes, then **Save & Apply** or **Revert**. Applying Wi-Fi changes can disconnect you. If saving fails, check for partial pending changes.
 
-- One dnsmasq on port 53. Custom upstreams, split DNS, multiple instances and AdGuard Home as the port-53 server are outside this planner. None disables adblock-fast and removes recognized loopback forwarding, **not** other filters, service autostart, DHCP options, firewall policies or custom system resolver files.
-- AdGuard Home and dnsproxy are alternatives, not a stack. Independently test `127.0.0.1:5354`, including cold-start bootstrap and loop avoidance. The planner cannot verify listeners, process health, YAML, fallback privacy or upstream reachability. A bad listener can break DNS. For dnsproxy configure HTTPS upstreams first.
-- Filtering profiles require adblock-fast with `dnsmasq.servers` and an enabled block URL. They turn off its built-in force DNS. For https-dns-proxy configure HTTPS instances, automatic dnsmasq updates and force DNS off in the package first. That service, not Profiles, sets the upstreams. To leave it, remove its managed instances and restore normal dnsmasq forwarding first.
-- DNS enforcement is independent and opt-in for one named client zone per staging operation. Verify the zone actually contains trusted clients, DNS input is allowed and no prior firewall rule overrides or conflicts with the new one. IPv4 port 53 redirects locally; forwarded IPv4/IPv6 port 853 is rejected for TCP and UDP. No DoH, tunnel or alternate-port protection. Disable targets only the named EasyWRT rule. Existing package rules are not removed.
+### Roaming presets
 
-## Steering prerequisites
+| Setting | Normal | Dense |
+| --- | ---: | ---: |
+| Start scanning | −68 dBm | −60 dBm |
+| Required improvement | 8 dB | 6 dB |
+| Trigger roaming | −72 dBm | −67 dBm |
+| Roam timeout | 10 s | 3 s |
+| Minimum signal | Off | −80 dBm |
+| Higher-band minimum | −60 dBm | −50 dBm |
+| Higher-band interval | 120 s | 30 s |
 
-One boot-enabled usteer instance on LAN and hostapd with k/v support. Select a shared LAN SSID on distinct enabled 2g/5g/6g AP radios with matching personal security, key and PMF. This is a UCI consistency check, not proof of hardware support. It limits steering to the selected SSID and preserves the current local or peer coordination mode. It does not configure other APs. Clients decide whether to move. Dense changes signal thresholds but does not copy aggressive kick/minimum-signal settings. Existing unrelated tuning remains. 802.11r is deliberately separate.
+Start with **Normal**. **Dense** assumes overlapping coverage. It can disconnect weak devices before another access point is reachable. The recommendation shows weak devices and participating access points. It does not switch presets automatically. Neither channel use nor a weak signal establishes that another access point has better coverage.
 
-## Offline image evidence
+The OpenWrt 25.12.6 first-boot scripts in `adguard.bin` and `no-ad+usteer dense.bin` set the first three thresholds. Dense explicitly overrides the other four. Normal uses the running router's defaults for those four. Other values appear as **Custom**. No firmware or provisioning scripts are imported.
 
-All five supplied SquashFS roots at offset 4347904 identify OpenWrt **25.12.6 r33311-981c978eff** in `/usr/lib/os-release`. Compared package configs, init/boot entries and the conditional first-boot script `/etc/uci-defaults/99-asu-defaults`, not running routers. Stock configs alone are misleading: all share the same basic usteer config; adblock-fast and dnsproxy ship disabled in their package configs.
+### Devices and steering log
 
-| Attachment prefix | Intended first-boot variant |
-|---|---|
-| ef51e9f4 | No added resolver/filter; only image with `DENSE_ENV=1` |
-| 55cdfa91 | adblock-fast |
-| 56cbd81d | https-dns-proxy + adblock-fast |
-| 6ecf6228 | dnsproxy + adblock-fast |
-| 9e8b9c3e | AdGuard Home behind dnsmasq |
+Devices are ordered weakest first. The steering log combines the most recent Lookout snapshot (up to 100 switches across networks) with observed changes while the page is open. The snapshot can be older than the current device list. Without Lookout only current-session changes appear. Conflicting reports and gaps are not counted as switches. A switch does not prove that the router initiated it.
 
-All request single-instance dnsmasq, forced port 53 for LAN and configured guest/IoT zones, and k/v plus **802.11r Fast Transition** (`DOT11R`, SSID-derived mobility domain). No distinct “TR config” or TR-069/CWMP package was identified; do not assume that ambiguous label means remote management. Normal usteer scan/difference/trigger values are −68/8/−72; dense uses −60/6/−67, 30 s band attempts, −50 minimum band signal, 3 s kick delay and −80 minimum signal. Profiles uses a 30 s interval even for balanced mode, rather than claiming to clone the images.
+## Channel AI
 
-The script targets loopback port 5354 for AdGuard Home or dnsproxy, using noresolv and zero dnsmasq cache. AdGuard Home defaults to Quad9, Cloudflare and Google DoH; dnsproxy and https-dns-proxy default to AdGuard DoH. dnsproxy also configures bootstrap addresses as fallback, so encryption is not guaranteed. Package force DNS is disabled in favor of firewall policy. Enabling adblock-fast does not prove an active list or successful download. These images contain private provisioning material: do not redistribute them or import first-boot scripts. Review and rotate embedded credentials if shared outside the trusted group.
-
-Offline tests: `node --test tests/profiles.test.cjs`. No live routing, roaming or firewall behavior was tested.
+Choose a radio to see its channel, outside airtime, scan history and allowed channels. Use **Edit Channel Plan** to change exclusions on the WiFi page. A manual scan may briefly interrupt devices. Review a proposed channel before applying it. **Scan settings** controls the schedule and whether nightly scans suggest changes or switch automatically.
