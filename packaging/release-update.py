@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Build and sign packages/update.json for the EasyWRT in-app updater.
+
+The private signing key is never generated here. Pass an existing OpenWrt
+usign private key with --key and its matching public key with --public-key.
+The signed document lists the new release and the rollback release(s), with
+SHA-256 digests for both APK and IPK packages and the changelog.
+"""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION_RE = re.compile(r'^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})-r([0-9]{1,5})$')
+NAME = 'luci-theme-easywrt'
+
+
+def version_key(v):
+    m = VERSION_RE.fullmatch(v)
+    if not m:
+        raise ValueError(f'Invalid version: {v}')
+    return tuple(int(x) for x in m.groups())
+
+
+def package_name(version, kind):
+    return f'{NAME}-{version}.apk' if kind == 'apk' else f'{NAME}_{version}_all.ipk'
+
+
+def package_entry(path, version, kind):
+    data = Path(path).read_bytes()
+    if not data:
+        raise ValueError(f'Empty package: {path}')
+    if len(data) > 20 * 1024 * 1024:
+        raise ValueError(f'Package too large: {path}')
+    return {
+        'file': package_name(version, kind),
+        'sha256': hashlib.sha256(data).hexdigest(),
+        'size': len(data),
+    }
+
+
+def release_entry(version, apk, ipk):
+    version_key(version)
+    return {
+        'apk': package_entry(apk, version, 'apk'),
+        'ipk': package_entry(ipk, version, 'ipk'),
+    }
+
+
+def find_package(folder, version, kind):
+    path = Path(folder) / package_name(version, kind)
+    if not path.is_file():
+        raise FileNotFoundError(f'Missing rollback package: {path}')
+    return path
+
+
+def build_metadata(version, apk, ipk, changelog, existing=None, rollbacks=(), packages_dir=None):
+    version_key(version)
+    releases = {}
+    if existing:
+        old = json.loads(Path(existing).read_text())
+        if old.get('schema') != 1 or not isinstance(old.get('releases'), dict):
+            raise ValueError('Existing update.json has an unsupported format')
+        for key, entry in old['releases'].items():
+            version_key(key)
+            releases[key] = entry
+    for old_version in rollbacks:
+        folder = Path(packages_dir or ROOT / 'packages')
+        releases[old_version] = release_entry(
+            old_version,
+            find_package(folder, old_version, 'apk'),
+            find_package(folder, old_version, 'ipk'),
+        )
+    releases[version] = release_entry(version, apk, ipk)
+    if len(releases) > 8:
+        keep = sorted(releases, key=version_key, reverse=True)[:8]
+        releases = {k: releases[k] for k in keep}
+    text = Path(changelog).read_text()
+    if not re.search(r'^##\s+\[?' + re.escape(version) + r'\]?(?:\(|\s|$)', text, re.M):
+        raise ValueError(f'Changelog has no release heading for {version}')
+    return {
+        'schema': 1,
+        'latest': version,
+        'releases': releases,
+        'changelog': text,
+    }
+
+
+def sign_and_verify(meta_path, sig_path, key, public_key, usign):
+    for label, path in [('private key', key), ('public key', public_key)]:
+        p = Path(path)
+        if not p.is_file() or not p.read_bytes():
+            raise ValueError(f'Missing {label}: {p}')
+    subprocess.run([usign, '-S', '-m', str(meta_path), '-s', str(key), '-x', str(sig_path)], check=True)
+    subprocess.run([usign, '-V', '-m', str(meta_path), '-p', str(public_key), '-x', str(sig_path)], check=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--version', required=True)
+    ap.add_argument('--apk', default=None)
+    ap.add_argument('--ipk', default=None)
+    ap.add_argument('--rollback-version', action='append', default=[])
+    ap.add_argument('--packages-dir', default=str(ROOT / 'packages'))
+    ap.add_argument('--changelog', default=str(ROOT / 'CHANGELOG.md'))
+    ap.add_argument('--key', required=True, help='existing usign private key (never generated)')
+    ap.add_argument('--public-key', required=True, help='matching usign public key for verification')
+    ap.add_argument('--usign', default='usign')
+    args = ap.parse_args(argv)
+    version_key(args.version)
+    folder = Path(args.packages_dir)
+    for label, path in [('private key', args.key), ('public key', args.public_key)]:
+        p = Path(path)
+        if not p.is_file() or not p.read_bytes():
+            raise ValueError(f'Missing {label}: {p}')
+    apk = args.apk or ROOT / 'dist' / package_name(args.version, 'apk')
+    ipk = args.ipk or ROOT / 'dist' / package_name(args.version, 'ipk')
+    existing = folder / 'update.json'
+    doc = build_metadata(args.version, apk, ipk, args.changelog,
+                         existing=existing if existing.exists() else None,
+                         rollbacks=args.rollback_version, packages_dir=folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    meta_path = existing
+    meta_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + '\n')
+    sig_path = folder / 'update.json.sig'
+    try:
+        sign_and_verify(meta_path, sig_path, args.key, args.public_key, args.usign)
+    except Exception:
+        sig_path.unlink(missing_ok=True)
+        raise
+    print(meta_path)
+    print(sig_path)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print(f'release-update: {exc}', file=sys.stderr)
+        sys.exit(1)

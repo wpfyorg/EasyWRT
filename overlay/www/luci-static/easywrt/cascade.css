@@ -417,6 +417,9 @@ span.u-logo, span.u-login-logo {
 	cursor: pointer;
 }
 
+
+.u-upd-note { position: relative; }
+.u-upd-note::after { content: ''; position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--u-blue); box-shadow: 0 0 0 2px var(--u-header); }
 .u-iconbtn:hover { color: var(--u-t1); }
 .u-iconbtn .cx-icon { width: 24px; height: 24px; stroke-width: 1.25; }
 

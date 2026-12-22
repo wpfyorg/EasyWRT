@@ -1,0 +1,2 @@
+config update 'update'
+	option auto '1'

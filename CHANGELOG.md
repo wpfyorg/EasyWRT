@@ -2,6 +2,17 @@
 
 These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
 
+## [1.1.0-r19](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r19) — 2026-12-22
+
+### Updates
+
+- **Settings → Management → Updates** shows the installed and latest version, the changelog and a manual **Check now** button. Automatic checks are optional and run every 6 hours.
+- A notification appears in the header when a newer signed release is available. EasyWRT only installs when you choose **Update now** and confirm it.
+- EasyWRT verifies the signed release information and downloads both versions before making changes. If the new version fails to start, EasyWRT tries to restore the previous version without needing an internet connection.
+- Updating EasyWRT does not flash OpenWrt firmware.
+
+**Upgrading from r18 or earlier?** Use the [SSH installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r19/README.md#install-or-upgrade) once. Future updates will be available from the web interface.
+
 ## [1.1.0-r18](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) — 2026-12-22
 
 ### Access points and Wi-Fi

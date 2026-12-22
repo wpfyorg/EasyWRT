@@ -37,7 +37,7 @@ with tarfile.open(DIST / 'easywrt-files.tar.gz') as overlay:
 control = f'''Package: {NAME}
 Version: {VERSION}
 Architecture: all
-Depends: luci-base, luci-mod-status, luci-theme-bootstrap, luci-app-package-manager, rpcd-mod-ucode, uhttpd-mod-ubus
+Depends: luci-base, luci-mod-status, luci-theme-bootstrap, luci-app-package-manager, rpcd-mod-ucode, uhttpd-mod-ubus, usign
 Section: luci
 Maintainer: EasyWRT <53978924+wpfyorg@users.noreply.github.com>
 Installed-Size: {sum(len(data) for _, _, data in files)}

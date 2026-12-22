@@ -1,7 +1,7 @@
 'use strict';
 'require baseclass';
 'require ui';
-'require cortex.releases as releases';
+'require rpc';
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
  * the settings navigation that groups every other LuCI page, capsule tabs
@@ -13,6 +13,8 @@
    order: Dashboard, Topology, Devices, Client Devices, Ports, AirView,
    Insights, Admins, then Settings and Logs below the divider. AirView and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
+const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
+
 const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
 	[ 'topology', 'waypoints', _('Topology'), 0 ],
@@ -167,19 +169,14 @@ return baseclass.extend({
 
 		const software = admin.children?.system?.children?.['package-manager'];
 		if (software && !software.readonly && software.satisfied !== false) {
-			const label = _('Check for EasyWRT updates');
-			byId('u-user')?.before(E('button', {
-				type: 'button', class: 'u-iconbtn', title: label, 'aria-label': label, 'aria-haspopup': 'dialog',
-				click: () => ui.showModal(_('EasyWRT updates'), [
-					releases.check(),
-					E('p', {}, [ _('Back up your settings before installing a new package.') ]),
-					E('a', { href: 'https://github.com/wpfyorg/EasyWRT/releases', target: '_blank', rel: 'noopener noreferrer' }, [ _('EasyWRT releases') ]),
-					E('div', { class: 'button-row' }, [
-						E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]),
-						E('a', { class: 'btn cbi-button-action', href: L.url('admin/system/package-manager') + '?query=luci-theme-easywrt' }, [ _('Open Software') ])
-					])
-				])
-			}, [ icon('hard-drive-download') ]));
+			Promise.resolve().then(() => callUpdateStatus()).then((st) => {
+				if (!st?.newer) return;
+				const label = _('EasyWRT %s is available').format(st.latest);
+				byId('u-user')?.before(E('button', {
+					type: 'button', class: 'u-iconbtn u-upd-note', title: label, 'aria-label': label,
+					click: () => { location.href = L.url('admin/settings/management') + '#updates'; }
+				}, [ icon('hard-drive-download') ]));
+			}).catch(() => {});
 		}
 
 		this.renderRail(cats, path, first, admin);

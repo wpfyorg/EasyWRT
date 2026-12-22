@@ -1,0 +1,1455 @@
+{
+  "version": "2.28",
+  "children": [
+    {
+      "type": "page",
+      "id": "page",
+      "name": "Page 1",
+      "children": [
+        {
+          "type": "frame",
+          "id": "kIYXD",
+          "x": 0,
+          "y": 0,
+          "name": "Management — Updates available",
+          "width": 1280,
+          "height": 900,
+          "fill": "#f4f5f7",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "type": "frame",
+              "id": "CndCV",
+              "x": 0,
+              "y": 0,
+              "name": "rail",
+              "width": 64,
+              "height": 900,
+              "fill": "#ffffff",
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "rectangle",
+                  "id": "J63Dp9",
+                  "x": 63,
+                  "y": 0,
+                  "name": "rail divider",
+                  "width": 1,
+                  "height": 900,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "ellipse",
+                  "id": "zSwpU",
+                  "x": 18,
+                  "y": 18,
+                  "name": "brand mark",
+                  "width": 28,
+                  "height": 28,
+                  "fill": "#0664d9"
+                },
+                {
+                  "type": "rectangle",
+                  "id": "ga47l",
+                  "x": 20,
+                  "y": 74,
+                  "name": "rail icon Dashboard",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#dbe9fb",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "q3evK",
+                  "x": 20,
+                  "y": 120,
+                  "name": "rail icon Topology",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#eef0f3",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "wGlNw",
+                  "x": 20,
+                  "y": 166,
+                  "name": "rail icon Devices",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#eef0f3",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "IIxnk",
+                  "x": 20,
+                  "y": 212,
+                  "name": "rail icon Clients",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#eef0f3",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "WE8Dn",
+                  "x": 20,
+                  "y": 258,
+                  "name": "rail icon Ports",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#eef0f3",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "Ck3nO",
+                  "x": 20,
+                  "y": 304,
+                  "name": "rail icon Insights",
+                  "width": 24,
+                  "height": 24,
+                  "fill": "#eef0f3",
+                  "cornerRadius": 6
+                },
+                {
+                  "type": "rectangle",
+                  "id": "tQA7T",
+                  "x": 10,
+                  "y": 760,
+                  "name": "rail settings bg",
+                  "width": 44,
+                  "height": 40,
+                  "fill": "#e8f1fd",
+                  "cornerRadius": 8
+                },
+                {
+                  "type": "rectangle",
+                  "id": "CyM3Z",
+                  "x": 20,
+                  "y": 770,
+                  "name": "rail settings icon",
+                  "width": 24,
+                  "height": 20,
+                  "fill": "#0664d9",
+                  "cornerRadius": 4
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "EEM7J",
+              "x": 64,
+              "y": 0,
+              "name": "settings nav",
+              "width": 212,
+              "height": 900,
+              "fill": "#ffffff",
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "rectangle",
+                  "id": "MAqaC",
+                  "x": 211,
+                  "y": 0,
+                  "name": "nav divider",
+                  "width": 1,
+                  "height": 900,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "LsMu6",
+                  "x": 20,
+                  "y": 18,
+                  "name": "nav title",
+                  "fill": "#1f2328",
+                  "fontFamily": "Inter",
+                  "fontSize": 14,
+                  "fontWeight": "700",
+                  "lineHeight": 1.4,
+                  "content": "Settings"
+                },
+                {
+                  "type": "frame",
+                  "id": "yysse",
+                  "x": 10,
+                  "y": 58,
+                  "name": "nav Overview",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "QU4I9",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Overview",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Overview"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "k1lLi",
+                  "x": 10,
+                  "y": 96,
+                  "name": "nav WiFi",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "amxIS",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label WiFi",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "WiFi"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "vYGmN",
+                  "x": 10,
+                  "y": 134,
+                  "name": "nav Wi-Fi Optimization",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "UK0ZH",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Wi-Fi Optimization",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Wi-Fi Optimization"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "VCISd",
+                  "x": 10,
+                  "y": 172,
+                  "name": "nav Access Points",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "P3rsSS",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Access Points",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Access Points"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ZQc9z",
+                  "x": 10,
+                  "y": 210,
+                  "name": "nav Networks",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "QqL6z",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Networks",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Networks"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "tEZSg",
+                  "x": 10,
+                  "y": 248,
+                  "name": "nav Internet",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "jOe83",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Internet",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Internet"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "m0nheX",
+                  "x": 10,
+                  "y": 286,
+                  "name": "nav AdGuard Home",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "tPc8K",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label AdGuard Home",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "AdGuard Home"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Z0LzCL",
+                  "x": 10,
+                  "y": 324,
+                  "name": "nav Log Storage",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "RJDuD",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Log Storage",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Log Storage"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "GW79z",
+                  "x": 10,
+                  "y": 362,
+                  "name": "nav DNS Activity",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "scyha",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label DNS Activity",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "DNS Activity"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "N5n5R",
+                  "x": 10,
+                  "y": 400,
+                  "name": "nav Policy Engine",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#00000000",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "KECbl",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Policy Engine",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Policy Engine"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "AG5Rq",
+                  "x": 10,
+                  "y": 438,
+                  "name": "nav Management",
+                  "width": 192,
+                  "height": 34,
+                  "fill": "#e8f1fd",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "nrfRc",
+                      "x": 12,
+                      "y": 8,
+                      "name": "nav label Management",
+                      "fill": "#0664d9",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "content": "Management"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "PIEsC",
+              "x": 276,
+              "y": 0,
+              "name": "header",
+              "width": 1004,
+              "height": 56,
+              "fill": "#ffffff",
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "rectangle",
+                  "id": "SuLof",
+                  "x": 0,
+                  "y": 55,
+                  "name": "header divider",
+                  "width": 1004,
+                  "height": 1,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "UFwYc",
+                  "x": 24,
+                  "y": 18,
+                  "name": "crumb",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "500",
+                  "lineHeight": 1.4,
+                  "content": "Settings  ›  Management"
+                },
+                {
+                  "type": "frame",
+                  "id": "ZDjfQ",
+                  "x": 816,
+                  "y": 12,
+                  "name": "header notification",
+                  "width": 164,
+                  "height": 32,
+                  "stroke": "#f5d39b",
+                  "strokeWidth": 1,
+                  "fill": "#fff7e6",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "KMSWy",
+                      "x": 10,
+                      "y": 13,
+                      "name": "notification dot",
+                      "width": 6,
+                      "height": 6,
+                      "fill": "#a15c07"
+                    },
+                    {
+                      "type": "text",
+                      "id": "GoXMP",
+                      "x": 24,
+                      "y": 8,
+                      "name": "notification text",
+                      "fill": "#a15c07",
+                      "fontFamily": "Inter",
+                      "fontSize": 12,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "content": "Update available"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "b1of8F",
+              "x": 296,
+              "y": 76,
+              "name": "page title",
+              "fill": "#1f2328",
+              "fontFamily": "Inter",
+              "fontSize": 20,
+              "fontWeight": "700",
+              "lineHeight": 1.4,
+              "content": "Management"
+            },
+            {
+              "type": "frame",
+              "id": "sw7rV",
+              "x": 296,
+              "y": 122,
+              "name": "Updates card",
+              "width": 660,
+              "height": 548,
+              "stroke": "#e4e7ec",
+              "strokeWidth": 1,
+              "fill": "#ffffff",
+              "cornerRadius": 10,
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Fpm56",
+                  "x": 24,
+                  "y": 22,
+                  "name": "updates heading",
+                  "fill": "#1f2328",
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "600",
+                  "lineHeight": 1.4,
+                  "content": "Updates"
+                },
+                {
+                  "type": "text",
+                  "id": "V7UOC",
+                  "x": 24,
+                  "y": 50,
+                  "name": "updates sub",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "EasyWRT router interface. Firmware is updated separately from the router's OpenWrt pages."
+                },
+                {
+                  "type": "rectangle",
+                  "id": "azTB7",
+                  "x": 24,
+                  "y": 88,
+                  "name": "updates divider",
+                  "width": 612,
+                  "height": 1,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "pZVEh",
+                  "x": 24,
+                  "y": 108,
+                  "name": "installed label",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "500",
+                  "lineHeight": 1.4,
+                  "content": "Installed"
+                },
+                {
+                  "type": "text",
+                  "id": "QTnBU",
+                  "x": 24,
+                  "y": 128,
+                  "name": "installed version",
+                  "fill": "#1f2328",
+                  "fontFamily": "Inter",
+                  "fontSize": 20,
+                  "fontWeight": "700",
+                  "lineHeight": 1.4,
+                  "content": "1.1.0-r18"
+                },
+                {
+                  "type": "text",
+                  "id": "ErGhZ",
+                  "x": 210,
+                  "y": 108,
+                  "name": "latest label",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "500",
+                  "lineHeight": 1.4,
+                  "content": "Latest"
+                },
+                {
+                  "type": "text",
+                  "id": "OmcE5",
+                  "x": 210,
+                  "y": 128,
+                  "name": "latest version",
+                  "fill": "#0664d9",
+                  "fontFamily": "Inter",
+                  "fontSize": 20,
+                  "fontWeight": "700",
+                  "lineHeight": 1.4,
+                  "content": "1.1.0-r19"
+                },
+                {
+                  "type": "text",
+                  "id": "aGkpr",
+                  "x": 360,
+                  "y": 132,
+                  "name": "checked line",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "Checked 12 minutes ago · signed release"
+                },
+                {
+                  "type": "rectangle",
+                  "id": "c3ImpI",
+                  "x": 24,
+                  "y": 172,
+                  "name": "version divider",
+                  "width": 612,
+                  "height": 1,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "Ad8aL",
+                  "x": 24,
+                  "y": 190,
+                  "name": "what changed heading",
+                  "fill": "#1f2328",
+                  "fontFamily": "Inter",
+                  "fontSize": 14,
+                  "fontWeight": "600",
+                  "lineHeight": 1.4,
+                  "content": "What changed in 1.1.0-r19"
+                },
+                {
+                  "type": "frame",
+                  "id": "s8jjU",
+                  "x": 24,
+                  "y": 218,
+                  "name": "change 1",
+                  "width": 612,
+                  "height": 24,
+                  "fill": "#00000000",
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "UnOJl",
+                      "x": 0,
+                      "y": 9,
+                      "name": "change bullet 1",
+                      "width": 5,
+                      "height": 5,
+                      "fill": "#0664d9"
+                    },
+                    {
+                      "type": "text",
+                      "id": "jOypq",
+                      "x": 12,
+                      "y": 2,
+                      "name": "change text 1",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Automatic update checks can run every 6 hours, or only when you ask."
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "S2htW",
+                  "x": 24,
+                  "y": 246,
+                  "name": "change 2",
+                  "width": 612,
+                  "height": 24,
+                  "fill": "#00000000",
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "VdatE",
+                      "x": 0,
+                      "y": 9,
+                      "name": "change bullet 2",
+                      "width": 5,
+                      "height": 5,
+                      "fill": "#0664d9"
+                    },
+                    {
+                      "type": "text",
+                      "id": "xNkcP",
+                      "x": 12,
+                      "y": 2,
+                      "name": "change text 2",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Updates download both the current and new package before installing, and roll back if the router does not come back healthy."
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "MvIJI",
+                  "x": 24,
+                  "y": 274,
+                  "name": "change 3",
+                  "width": 612,
+                  "height": 24,
+                  "fill": "#00000000",
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rA2hk",
+                      "x": 0,
+                      "y": 9,
+                      "name": "change bullet 3",
+                      "width": 5,
+                      "height": 5,
+                      "fill": "#0664d9"
+                    },
+                    {
+                      "type": "text",
+                      "id": "NuMH7",
+                      "x": 12,
+                      "y": 2,
+                      "name": "change text 3",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "EasyWRT updates stay separate from OpenWrt firmware."
+                    }
+                  ]
+                },
+                {
+                  "type": "rectangle",
+                  "id": "EMtOt",
+                  "x": 24,
+                  "y": 316,
+                  "name": "actions divider",
+                  "width": 612,
+                  "height": 1,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "YBZ41",
+                  "x": 24,
+                  "y": 338,
+                  "name": "auto label",
+                  "fill": "#1f2328",
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "500",
+                  "lineHeight": 1.4,
+                  "content": "Check for updates automatically"
+                },
+                {
+                  "type": "text",
+                  "id": "fTMn5",
+                  "x": 522,
+                  "y": 338,
+                  "name": "auto value",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "Every 6 hours"
+                },
+                {
+                  "type": "frame",
+                  "id": "D9XON",
+                  "x": 576,
+                  "y": 332,
+                  "name": "auto switch",
+                  "width": 34,
+                  "height": 20,
+                  "fill": "#0664d9",
+                  "cornerRadius": 10,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "TpEmR",
+                      "x": 16,
+                      "y": 2,
+                      "name": "auto switch knob",
+                      "width": 16,
+                      "height": 16,
+                      "fill": "#ffffff"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "CiP4p",
+                  "x": 24,
+                  "y": 366,
+                  "name": "auto hint",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "The router asks the EasyWRT release site for the latest signed version. No network details are sent."
+                },
+                {
+                  "type": "frame",
+                  "id": "KTqew",
+                  "x": 24,
+                  "y": 412,
+                  "name": "check now",
+                  "width": 108,
+                  "height": 34,
+                  "stroke": "#e4e7ec",
+                  "strokeWidth": 1,
+                  "fill": "#ffffff",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "c3KeXH",
+                      "x": 0,
+                      "y": 8,
+                      "name": "check now label",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "textAlign": "center",
+                      "content": "Check now"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "zsSLR",
+                  "x": 142,
+                  "y": 412,
+                  "name": "update now",
+                  "width": 116,
+                  "height": 34,
+                  "stroke": "#0664d9",
+                  "strokeWidth": 1,
+                  "fill": "#0664d9",
+                  "cornerRadius": 6,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "LMeNK",
+                      "x": 0,
+                      "y": 8,
+                      "name": "update now label",
+                      "fill": "#ffffff",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "textAlign": "center",
+                      "content": "Update now"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "ao9gv",
+                  "x": 272,
+                  "y": 420,
+                  "name": "update note",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "Only installs when you choose Update now."
+                },
+                {
+                  "type": "rectangle",
+                  "id": "R6B8j6",
+                  "x": 24,
+                  "y": 468,
+                  "name": "note divider",
+                  "width": 612,
+                  "height": 1,
+                  "fill": "#e4e7ec"
+                },
+                {
+                  "type": "text",
+                  "id": "ZguoA",
+                  "x": 24,
+                  "y": 486,
+                  "name": "signature note",
+                  "fill": "#667085",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.4,
+                  "content": "Release metadata is verified with the router's OpenWrt usign key before anything is downloaded or installed."
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "a38fm",
+              "x": 976,
+              "y": 122,
+              "name": "side column",
+              "width": 280,
+              "height": 310,
+              "fill": "#00000000",
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "zgxmf",
+                  "x": 0,
+                  "y": 0,
+                  "name": "update status box",
+                  "width": 280,
+                  "height": 152,
+                  "stroke": "#e4e7ec",
+                  "strokeWidth": 1,
+                  "fill": "#ffffff",
+                  "cornerRadius": 10,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "DWAYI",
+                      "x": 18,
+                      "y": 16,
+                      "name": "status heading",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "content": "Update status"
+                    },
+                    {
+                      "type": "ellipse",
+                      "id": "mqLg6",
+                      "x": 18,
+                      "y": 53,
+                      "name": "status dot",
+                      "width": 8,
+                      "height": 8,
+                      "fill": "#0664d9"
+                    },
+                    {
+                      "type": "text",
+                      "id": "O8Vtgm",
+                      "x": 34,
+                      "y": 46,
+                      "name": "status text",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "content": "1.1.0-r19 available"
+                    },
+                    {
+                      "type": "text",
+                      "id": "sA1Tc",
+                      "x": 18,
+                      "y": 78,
+                      "name": "status body",
+                      "fill": "#667085",
+                      "fontFamily": "Inter",
+                      "fontSize": 12,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "Update now downloads, verifies and stages both the running and new version. The router then installs and checks health."
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "e8iF2S",
+                  "x": 0,
+                  "y": 168,
+                  "name": "firmware box",
+                  "width": 280,
+                  "height": 128,
+                  "stroke": "#e4e7ec",
+                  "strokeWidth": 1,
+                  "fill": "#ffffff",
+                  "cornerRadius": 10,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "RT6tV",
+                      "x": 18,
+                      "y": 16,
+                      "name": "firmware heading",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "600",
+                      "lineHeight": 1.4,
+                      "content": "Firmware"
+                    },
+                    {
+                      "type": "text",
+                      "id": "D9aG2X",
+                      "x": 18,
+                      "y": 44,
+                      "name": "firmware body",
+                      "fill": "#667085",
+                      "fontFamily": "Inter",
+                      "fontSize": 12,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "OpenWrt firmware is managed separately under Devices and System. EasyWRT updates do not flash firmware."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "FRNqP",
+          "x": 1380,
+          "y": 0,
+          "name": "Update progress — installing",
+          "width": 1280,
+          "height": 900,
+          "fill": "#f4f5f7",
+          "layout": "none",
+          "clip": true,
+          "children": [
+            {
+              "type": "rectangle",
+              "id": "ziVTd",
+              "x": 0,
+              "y": 0,
+              "name": "dim overlay",
+              "width": 1280,
+              "height": 900,
+              "fill": "#10182866"
+            },
+            {
+              "type": "frame",
+              "id": "dSfsZ",
+              "x": 410,
+              "y": 220,
+              "name": "dialog wrapper",
+              "width": 460,
+              "height": 420,
+              "fill": "#00000000",
+              "layout": "none",
+              "clip": true,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "r1XXn",
+                  "x": 410,
+                  "y": 220,
+                  "name": "Update progress dialog",
+                  "width": 460,
+                  "height": 420,
+                  "stroke": "#e4e7ec",
+                  "strokeWidth": 1,
+                  "fill": "#ffffff",
+                  "cornerRadius": 12,
+                  "layout": "none",
+                  "clip": true,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "N6PDT",
+                      "x": 24,
+                      "y": 24,
+                      "name": "dialog title",
+                      "fill": "#1f2328",
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "700",
+                      "lineHeight": 1.4,
+                      "content": "Updating to 1.1.0-r19"
+                    },
+                    {
+                      "type": "text",
+                      "id": "w8BpTa",
+                      "x": 24,
+                      "y": 54,
+                      "name": "dialog sub",
+                      "fill": "#667085",
+                      "fontFamily": "Inter",
+                      "fontSize": 12,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "You can close this page. The update continues on the router."
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "LLJzA",
+                      "x": 24,
+                      "y": 86,
+                      "name": "dialog divider",
+                      "width": 412,
+                      "height": 1,
+                      "fill": "#e4e7ec"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cNg0s",
+                      "x": 24,
+                      "y": 106,
+                      "name": "step 1",
+                      "width": 412,
+                      "height": 38,
+                      "fill": "#00000000",
+                      "layout": "none",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "ilRWD",
+                          "x": 0,
+                          "y": 5,
+                          "name": "step dot 1",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#1f8a4c"
+                        },
+                        {
+                          "type": "text",
+                          "id": "CGSXT",
+                          "x": 26,
+                          "y": 0,
+                          "name": "step text 1",
+                          "fill": "#1f2328",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "lineHeight": 1.4,
+                          "content": "Download signed release metadata"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "f67NS",
+                      "x": 24,
+                      "y": 152,
+                      "name": "step 2",
+                      "width": 412,
+                      "height": 38,
+                      "fill": "#00000000",
+                      "layout": "none",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "k0Yfn0",
+                          "x": 0,
+                          "y": 5,
+                          "name": "step dot 2",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#1f8a4c"
+                        },
+                        {
+                          "type": "text",
+                          "id": "TF2vC",
+                          "x": 26,
+                          "y": 0,
+                          "name": "step text 2",
+                          "fill": "#1f2328",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "lineHeight": 1.4,
+                          "content": "Download and verify 1.1.0-r19 package"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "jvbSL",
+                      "x": 24,
+                      "y": 198,
+                      "name": "step 3",
+                      "width": 412,
+                      "height": 38,
+                      "fill": "#00000000",
+                      "layout": "none",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "FDRHC",
+                          "x": 0,
+                          "y": 5,
+                          "name": "step dot 3",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#1f8a4c"
+                        },
+                        {
+                          "type": "text",
+                          "id": "XaUaj",
+                          "x": 26,
+                          "y": 0,
+                          "name": "step text 3",
+                          "fill": "#1f2328",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "lineHeight": 1.4,
+                          "content": "Download and verify 1.1.0-r18 rollback package"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "F5a8a4",
+                      "x": 24,
+                      "y": 244,
+                      "name": "step 4",
+                      "width": 412,
+                      "height": 38,
+                      "fill": "#00000000",
+                      "layout": "none",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "a3Y9X",
+                          "x": 0,
+                          "y": 5,
+                          "name": "step dot 4",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#0664d9"
+                        },
+                        {
+                          "type": "text",
+                          "id": "c1Nsb8",
+                          "x": 26,
+                          "y": 0,
+                          "name": "step text 4",
+                          "fill": "#1f2328",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500",
+                          "lineHeight": 1.4,
+                          "content": "Install 1.1.0-r19"
+                        },
+                        {
+                          "type": "text",
+                          "id": "x3hpmj",
+                          "x": 26,
+                          "y": 20,
+                          "name": "step status 3",
+                          "fill": "#667085",
+                          "fontFamily": "Inter",
+                          "fontSize": 11,
+                          "fontWeight": "400",
+                          "lineHeight": 1.4,
+                          "content": "Installing package…"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "k3e4h",
+                      "x": 24,
+                      "y": 290,
+                      "name": "step 5",
+                      "width": 412,
+                      "height": 38,
+                      "fill": "#00000000",
+                      "layout": "none",
+                      "clip": true,
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "h44EjZ",
+                          "x": 0,
+                          "y": 5,
+                          "name": "step dot 5",
+                          "width": 14,
+                          "height": 14,
+                          "fill": "#d0d5dd"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Re411",
+                          "x": 26,
+                          "y": 0,
+                          "name": "step text 5",
+                          "fill": "#667085",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "400",
+                          "lineHeight": 1.4,
+                          "content": "Check health"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "E3raXl",
+                      "x": 24,
+                      "y": 354,
+                      "name": "progress track",
+                      "width": 412,
+                      "height": 6,
+                      "fill": "#e4e7ec",
+                      "cornerRadius": 3
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "r6XeR",
+                      "x": 24,
+                      "y": 354,
+                      "name": "progress fill",
+                      "width": 245,
+                      "height": 6,
+                      "fill": "#0664d9",
+                      "cornerRadius": 3
+                    },
+                    {
+                      "type": "text",
+                      "id": "dloPS",
+                      "x": 24,
+                      "y": 376,
+                      "name": "dialog footnote",
+                      "fill": "#667085",
+                      "fontFamily": "Inter",
+                      "fontSize": 12,
+                      "fontWeight": "400",
+                      "lineHeight": 1.4,
+                      "content": "If the new version does not start or answer, the router puts 1.1.0-r18 back automatically."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "fileToken": "3e7438da-86b3-4252-9366-ab506ff294b6"
+}

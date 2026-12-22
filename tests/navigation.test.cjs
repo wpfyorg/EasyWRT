@@ -27,7 +27,7 @@ function menu(optional) {
   ])]);
 }
 
-async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true })) {
+async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }) {
   function index(node) {
     for (const child of node.children) {
       node.children[child.name] = child;
@@ -40,6 +40,7 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   });
   const { document } = window;
   window.matchMedia = () => ({ matches: true, addEventListener() {} });
+  window.String.prototype.format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
   window.HTMLElement.prototype.scrollIntoView = () => {};
   const errors = [];
   const ui = { menu: { load: async () => tree,
@@ -57,9 +58,9 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   const L = { env: { dispatchpath: route.split('/'), media: '/luci-static/easywrt' },
     probeSystemFeatures: probe,
     url: (...parts) => prefix + parts.join('/') };
-  const releases = { check: () => E('div', {}, ['Checking…']) };
-  const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'releases', source)(
-    { extend: obj => obj }, ui, L, E, s => s, releases);
+  const rpc = { declare: ({ method }) => method === 'status' ? async () => updateStatus : null };
+  const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'rpc', source)(
+    { extend: obj => obj }, ui, L, E, s => s, rpc);
   await module.__init__();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(errors, []);
@@ -71,17 +72,15 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   return { $, routes, window, ui, L, E };
 }
 
-test('EasyWRT checks are next to the profile and require Software access', async () => {
-  const { $, ui } = await mount('admin/devices');
+test('EasyWRT header notification appears only for a newer signed release and needs Software access', async () => {
+  const { $ } = await mount('admin/devices');
   const button = $('#u-user').previousElementSibling;
-  assert.equal(button.getAttribute('aria-label'), 'Check for EasyWRT updates');
-  let modal;
-  ui.showModal = (_, body) => { modal = body; };
-  button.click();
-  assert.equal(modal[0].textContent, 'Checking…');
-  assert.equal(modal.at(-1).querySelector('a').getAttribute('href'), prefix + 'admin/system/package-manager?query=luci-theme-easywrt');
+  assert.equal(button.getAttribute('aria-label'), 'EasyWRT 1.1.0-r19 is available');
+  assert.ok(button.classList.contains('u-upd-note'));
+  const upToDate = await mount('admin/devices', true, menu(true), undefined, { newer: false });
+  assert.equal(upToDate.$('.u-upd-note'), null);
   const restricted = await mount('admin/devices', false);
-  assert.equal(restricted.$('[aria-label="Check for EasyWRT updates"]'), null);
+  assert.equal(restricted.$('.u-upd-note'), null);
 });
 
 test('Devices filters by OpenWrt availability and submits just the confirmed APs', async () => {

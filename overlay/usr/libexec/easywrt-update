@@ -1,0 +1,25 @@
+#!/usr/bin/ucode
+// EasyWRT package updater CLI: used by the procd auto-check service and the
+// detached update job started by rpcd. See cortex.update for the logic.
+'use strict';
+
+import * as upd from 'cortex.update';
+
+let cmd = ARGV[0] ?? 'status';
+let cfg = upd.config();
+
+if (cmd == 'check') {
+	print(sprintf('%J\n', upd.run_check(cfg)));
+}
+else if (cmd == 'status') {
+	print(sprintf('%J\n', upd.view(cfg)));
+}
+else if (cmd == 'daemon') {
+	upd.daemon(cfg);
+}
+else if (cmd == 'run') {
+	upd.run_job(cfg, ARGV[1] ?? '');
+}
+else {
+	exit(2);
+}
