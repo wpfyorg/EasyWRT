@@ -2,6 +2,25 @@
 
 These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
 
+## [1.1.0-r18](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) — 2026-12-22
+
+### Access points and Wi-Fi
+
+- Add an access point by IP address or pick it from the connected devices list. You no longer need to copy SSH keys back and forth.
+- Open **Devices** to see who’s connected to each access point, spot weak signals and check radio channels, wired ports and uptime. You can also ping an access point, read its logs or restart it.
+- Set up a Wi-Fi network once and send it to one access point or a group. Review the changes before applying them. EasyWRT backs up each access point’s Wi-Fi settings first so you can restore them if needed.
+- **Wi-Fi Optimization** brings band steering and Channel AI together. You can review channel suggestions across paired access points and choose which changes to apply.
+- Check for OpenWrt updates in **Devices**. Firmware updates are a separate permission, so managing Wi-Fi doesn’t give the controller permission to upgrade an access point.
+
+**Already paired?** Your current permissions stay the same. For the new reports and controls, go to **Settings → Access Points → Manage**, choose the permissions you want and select **Get command**. Run the command over SSH on each access point, not on the main router. Applying Wi-Fi changes may briefly disconnect clients.
+
+### Around the router
+
+- The dashboard shows the last five minutes of traffic as soon as you open it, including on mobile.
+- AdGuard Home setup and statistics are easier to follow. When you disconnect it, EasyWRT waits for the service to stop.
+- **Log Storage** shows where logs will go before you save, adds safeguards for USB drives and walks you through Cloudflare setup.
+- **Management** lets you set the router password on the page. Router settings and system controls now fit smaller screens.
+
 ## [1.1.0-r17](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) — 2026-12-20
 
 - Internet Latency now uses bundled Google, Microsoft and Cloudflare icons for known targets, even without a cached favicon.

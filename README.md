@@ -4,7 +4,7 @@ EasyWRT is a web interface for OpenWrt. It runs inside LuCI, so you keep your lo
 
 If your connection slows down, check the live graph on the dashboard. Open **Client Devices** and sort by **Download** to see which device is using the bandwidth. **Topology** shows whether it’s on Wi-Fi or plugged into a LAN port.
 
-[Install or upgrade](#install-or-upgrade) · [Download APK or IPK](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) · [Changelog](CHANGELOG.md) · [Recovery](#help-and-recovery)
+[Install or upgrade](#install-or-upgrade) · [Download APK or IPK](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) · [Changelog](CHANGELOG.md) · [Recovery](#help-and-recovery)
 
 ![EasyWRT dashboard with live download and upload rates, router health, access points, apps and blocked DNS queries](docs/screens/dashboard.png)
 
@@ -40,7 +40,7 @@ DNS collection is off by default. If you turn it on, EasyWRT reads an existing A
 
 ## Will it work on my router?
 
-**1.1.0-r17 is a testing release.** Your router needs to be running OpenWrt already. The installer adds a LuCI package. It won’t flash firmware.
+**1.1.0-r18 is a testing release.** Your router needs to be running OpenWrt already. The installer adds a LuCI package. It won’t flash firmware.
 
 The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It supports APK and OPKG. Wi-Fi and switch features depend on your hardware.
 
@@ -50,12 +50,12 @@ Back up your settings, set a root password and keep a wired SSH connection open.
 
 Check free space with `df -h /overlay /tmp`. The core package takes about 2.7 MB unpacked. Apply or revert pending LuCI changes before you start.
 
-The packages are unsigned. The [installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r17/install.sh) checks the download against the SHA-256 it ships with, so make sure you trust the script before running it as root.
+The packages are unsigned. The [installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r18/install.sh) checks the download against the SHA-256 it ships with, so make sure you trust the script before running it as root.
 
 Run this over SSH for a fresh install or an upgrade:
 
 ```sh
-wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r17/install.sh && sh /tmp/easywrt-install.sh
+wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r18/install.sh && sh /tmp/easywrt-install.sh
 ```
 
 Sign out, hard-refresh the router page and sign back in. You should see the EasyWRT dashboard. Your other apps are under **Settings → Advanced (LuCI)**.
