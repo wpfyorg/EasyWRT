@@ -59,7 +59,8 @@ return baseclass.extend({
 		const [here, peers, clients, hosts, saved, live] = await Promise.all([local, remotes, stations, hints, inventory, config].map(fn => L.resolveDefault(fn(), null)));
 		return { here, peers, clients, hosts, saved, live };
 	},
-	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port']),
+	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port', 'updates', 'chanai']),
+	upgrade: call('easywrt.aps', 'upgrade', ['mac', 'current', 'target']),
 	confirm: call('easywrt.aps', 'confirm', ['mac']),
 	revoke: call('easywrt.aps', 'revoke', ['mac']),
 	remove: call('easywrt.aps', 'remove', ['mac']),

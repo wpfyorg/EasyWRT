@@ -28,6 +28,16 @@ def main():
             tar.addfile(info, BytesIO(data))
     print(output)
 
+    # Stock OpenWrt satellites need the local scanner, not the controller UI.
+    satellite = output.with_name('easywrt-channel-ap.tar.gz')
+    with tarfile.open(output) as source, GzipFile(str(satellite), 'wb', mtime=0) as gz, tarfile.open(fileobj=gz, mode='w') as tar:
+        for name in ('etc/config/cortex-chanai', 'etc/init.d/cortex-chanai', 'usr/sbin/cortex-chanai',
+                     'usr/share/rpcd/ucode/cortex-chanai.uc', 'usr/share/ucode/cortex/common.uc',
+                     'usr/share/ucode/cortex/chanai.uc', 'usr/share/ucode/cortex/chanai/sys.uc',
+                     'usr/share/ucode/cortex/chanai/engine.uc'):
+            tar.addfile(source.getmember(name), source.extractfile(name))
+    print(satellite)
+
 
 if __name__ == '__main__':
     main()

@@ -14,7 +14,17 @@ function counter(s) {
 function network(lines, report) {
 	let gateway, bridge, learned, ambiguous = false, links = {};
 	for (let line in lines) {
+		if (line == 'AI') { report.chanai = true; continue; }
 		let a = split(line, ' '), tag = a[0], device = a[1];
+		if (tag == 'V' && length(a) == 5 && match(device, /^[0-9]{2}\.[0-9]{2}\.[0-9]{1,3}$/) &&
+		    match(a[2], /^(readonly|ready|running|failed)$/) && match(a[3], /^[a-z0-9_-]+\/[a-z0-9_-]+$/) &&
+		    match(a[4], /^[a-zA-Z0-9,._+-]{1,128}$/)) {
+			report.version = device;
+			report.upgrade = a[2];
+			report.target = a[3];
+			report.board = a[4];
+			continue;
+		}
 		if (!match(device ?? '', /^[a-zA-Z0-9_.-]{1,15}$/)) continue;
 		if (tag == 'P' && length(a) == 8 && match(a[2], /^[01]$/)) {
 			let up = a[2] == '1', speed = counter(a[3]);
@@ -70,6 +80,7 @@ function parse(raw, report) {
 		    status.channel < 1 || status.channel > 255 ||
 		    type(reply) != 'object' || type(reply.clients) != 'object')
 			die('invalid radio');
+		if (index(report.channels, status.channel) < 0) push(report.channels, status.channel);
 		for (let addr, sta in reply.clients) {
 			if (!match(addr, /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/) ||
 			    type(sta) != 'object' || type(sta.assoc) != 'bool')
@@ -88,7 +99,7 @@ function parse(raw, report) {
 
 let report;
 try {
-	report = { ts: time(), online: true, ports: [] };
+	report = { ts: time(), online: true, ports: [], channels: [] };
 	report.clients = parse(readfile(ARGV[0], 262145), report);
 } catch (e) {
 	report = { ts: time(), online: false, error: 'malformed', clients: [] };

@@ -49,6 +49,14 @@ function list() {
 					ap.online = r.online === true;
 					ap.error = ap.online ? '' : (r.error || 'offline');
 					ap.clients = ap.online ? r.clients : [];
+					ap.chanai = ap.online && r.chanai === true;
+					ap.channels = ap.online ? (r.channels ?? []) : [];
+					if (ap.online && r.version) {
+						ap.version = r.version;
+						ap.upgrade = r.upgrade;
+						ap.target = r.target;
+						ap.board = r.board;
+					}
 					if (ap.online && type(r.ports) == 'array') {
 						ap.ports = r.ports;
 						if (r.uplink?.confirmed === true) ap.uplink = r.uplink;
@@ -82,12 +90,14 @@ function roams() {
 		return { ts: state.ts, moves: slice(moves, 0, 100) };
 	} catch (e) { return {}; }
 }
-function script(id, kind, proof) {
+function script(id, kind, proof, updates, chanai) {
 	let pub = split(read(base + '/' + id, 'key.pub'), ' ');
 	if (pub[0] != 'ssh-ed25519' || !match(pub[1] || '', /^AAAA[A-Za-z0-9+\/=]{64}$/)) return null;
 	let template = fs.readfile('/usr/share/easywrt/ap-' + kind + '.sh');
 	if (!template) return null;
 	template = replace(replace(template, '@PUBLIC@', 'ssh-ed25519 ' + pub[1]), '@ID@', id);
+	template = replace(template, '@UPDATES@', updates === true ? '1' : '0');
+	template = replace(template, '@CHANAI@', chanai === true ? '1' : '0');
 	return replace(template, '@PROOF@', proof || '');
 }
 function clear(id) {
@@ -122,7 +132,7 @@ function prepare(req) {
 	if (fs.access(dir + '/enabled')) {
 		if (name !== read(dir, 'name') || a.address !== read(dir, 'address') || port !== +read(dir, 'port'))
 			return { error: 'adopted' };
-		let update = script(id, 'enroll');
+		let update = script(id, 'enroll', null, a.updates, a.chanai);
 		return update ? { command: update, paired: true } : { error: 'key' };
 	}
 	let proof = read(dir, 'proof');
@@ -133,7 +143,7 @@ function prepare(req) {
 		if (!put(dir, 'proof', proof)) return { error: 'write' };
 	}
 	if (!put(dir, 'name', name) || !put(dir, 'address', a.address) || !put(dir, 'port', '' + port)) return { error: 'write' };
-	let command = script(id, 'enroll', proof);
+	let command = script(id, 'enroll', proof, false, a.chanai);
 	return command ? { mac, command, remove: script(id, 'revoke') } : { error: 'key' };
 }
 function confirm(req) {
@@ -146,9 +156,40 @@ function confirm(req) {
 	fs.unlink(dir + '/proof');
 	return { ok: true };
 }
+function upgrade(req) {
+	const a = req.args, id = idof(a.mac), version = /^([0-9]{2}\.[0-9]{2})\.([0-9]{1,3})$/;
+	let before = match(a.current || '', version), after = match(a.target || '', version);
+	if (!id || !before || !after || before[1] !== after[1] || +after[2] <= +before[2]) return { error: 'version' };
+	let state = list(), ap = filter(state.aps, p => p.id === id)[0];
+	if (!state.ready || !ap?.online || ap.version !== a.current || !(ap.upgrade in ['ready', 'failed']))
+		return { error: 'unavailable' };
+	if (system(['/usr/libexec/easywrt-ap-poll', 'upgrade', id, a.current, a.target]) != 0) return { error: 'ssh' };
+	return { ok: true };
+}
 function revoke(req) {
 	let id = idof(req.args.mac), cmd = id && script(id, 'revoke');
 	return cmd ? { remove: cmd } : { error: 'unknown' };
+}
+function channel(req, write) {
+	let a = req.args, id = idof(a.mac), cmd = a.action;
+	if (!id || !length(filter(list().aps, ap => ap.id == id && ap.chanai))) return { error: 'unavailable' };
+	if (write) {
+		if (!(cmd in ['optimize', 'apply', 'dismiss']) || !match(a.radio || '', /^radio[0-9]{1,3}$/)) return { error: 'invalid' };
+		cmd += ':' + a.radio;
+		if (a.action != 'optimize') {
+			if (!match(a.plan_id || '', /^radio[0-9]{1,3}-[0-9]{1,12}$/) || split(a.plan_id, '-')[0] != a.radio) return { error: 'invalid' };
+			cmd += ':' + a.plan_id;
+		}
+	} else if (!(cmd in ['status', '24h', '7d'])) return { error: 'invalid' };
+	let p = fs.popen(`/usr/libexec/easywrt-ap-poll chanai ${id} ${cmd}`, 'r');
+	if (!p) return { error: 'ssh' };
+	let raw = p.read('all');
+	if (p.close() || !raw || length(raw) > 262144) return { error: 'ssh' };
+	try {
+		let reply = json(raw);
+		if (type(reply) == 'object') return reply;
+	} catch (e) {}
+	return { error: 'malformed' };
 }
 function remove(req) {
 	let id = idof(req.args.mac);
@@ -157,7 +198,10 @@ function remove(req) {
 return { 'easywrt.aps': {
 	list: { call: list },
 	roams: { call: roams },
-	prepare: { args: { mac: '', name: '', address: '', port: 0 }, call: prepare },
+	prepare: { args: { mac: '', name: '', address: '', port: 0, updates: false, chanai: false }, call: prepare },
+	channel_read: { args: { mac: '', action: '' }, call: req => channel(req, false) },
+	channel_write: { args: { mac: '', action: '', radio: '', plan_id: '' }, call: req => channel(req, true) },
+	upgrade: { args: { mac: '', current: '', target: '' }, call: upgrade },
 	confirm: { args: { mac: '' }, call: confirm },
 	revoke: { args: { mac: '' }, call: revoke },
 	remove: { args: { mac: '' }, call: remove }

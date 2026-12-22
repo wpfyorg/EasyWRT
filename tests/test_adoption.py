@@ -10,8 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SHARE = ROOT / 'overlay/usr/share'
 BINS = [p for p in (ROOT / '.work').glob('ctest*/ucode') if p.is_file()]
-if shutil.which('ucode'):
-    BINS.append(Path(shutil.which('ucode')))
+if ucode := shutil.which('ucode'):
+    BINS.append(Path(ucode))
 
 
 class AdoptionTest(unittest.TestCase):
@@ -19,7 +19,74 @@ class AdoptionTest(unittest.TestCase):
         acl = json.loads((SHARE / 'rpcd/acl.d/easywrt-aps.json').read_text())['easywrt-aps']
         self.assertEqual(acl['read']['ubus']['easywrt.aps'], ['list', 'roams'])
         self.assertEqual(set(acl['read']['ubus']['usteer']), {'local_info', 'remote_info', 'get_clients', 'get_config'})
-        self.assertEqual(set(acl['write']['ubus']['easywrt.aps']), {'prepare', 'confirm', 'revoke', 'remove'})
+        self.assertEqual(set(acl['write']['ubus']['easywrt.aps']), {'prepare', 'confirm', 'upgrade', 'revoke', 'remove'})
+
+    def test_ap_upgrade_command(self):
+        # Exercise the actual Dropbear command with a fake release and owut, without ucode or SSH.
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            keys, owut, lock = tmp / 'keys', tmp / 'owut', tmp / 'lock'
+            (tmp / 'release').write_text('DISTRIB_ID=OpenWrt\nDISTRIB_RELEASE=25.12.6\nDISTRIB_TARGET=mediatek/filogic\n')
+            (tmp / 'board').write_text('vendor,ap\n')
+            owut.write_text('#!/bin/sh\necho "$@" > "$PWD/called"\nexit 1\n')
+            owut.chmod(0o700)
+            template = (SHARE / 'easywrt/ap-enroll.sh').read_text()
+            install = 'set -eu; keys=' + str(keys) + '\n' + template[template.index("proof='"):].rsplit(')', 1)[0]
+            install = (install.replace('@PROOF@', '').replace('@ID@', '02aabbccddee').replace('@PUBLIC@', 'ssh-ed25519 ' + 'A'*68)
+                       .replace('/etc/dropbear/', folder + '/').replace('/usr/bin/owut', './owut')
+                       .replace('/usr/libexec/easywrt-ap-poll', './controller'))
+
+            def setup(updates):
+                subprocess.check_output(['sh', '-c', install.replace('@UPDATES@', str(updates))], cwd=tmp)
+                entry = keys.read_text()
+                self.assertEqual(len(entry.splitlines()), 1)
+                original = entry.replace('./owut', '/usr/bin/owut').replace('./controller', '/usr/libexec/easywrt-ap-poll')
+                self.assertLessEqual(len(original), 3000)
+                self.assertEqual(entry.count('"'), 2)
+                return (entry.split('"')[1].replace('/bin/ubus', 'true').replace('/sys/class/net', './none')
+                        .replace('/etc/openwrt_release', './release').replace('/tmp/sysinfo/board_name', './board')  # noqa: S108 - router fixture
+                        .replace('/tmp/easywrt-owut', './lock').replace('ip -4 route show default', 'true'))  # noqa: S108 - router fixture
+
+            def run(command='exit 1'):
+                return subprocess.run(['sh', '-c', forced], cwd=tmp, env={'PATH': '/bin:/usr/bin', 'SSH_ORIGINAL_COMMAND': command},
+                                      capture_output=True, text=True, timeout=3)
+
+            ubus = tmp / 'ubus'
+            ubus.write_text('#!/bin/sh\necho "$@"\n')
+            ubus.chmod(0o700)
+            original_install = install
+            install = install.replace('@CHANAI@', '1').replace('/bin/ubus', './ubus')
+            forced = setup(0)
+            self.assertIn('cortex.chanai status', run('easywrt-ai:status').stdout)
+            self.assertIn('cortex.chanai optimize', run('easywrt-ai:optimize:radio0').stdout)
+            self.assertIn('"plan_id":"radio1-123"', run('easywrt-ai:apply:radio1:radio1-123').stdout)
+            for bad in ['apply:radio0:radio1-123', 'optimize:radio0;id', 'set_settings:radio0', 'apply:radio0:radio0-123:force']:
+                self.assertNotEqual(run('easywrt-ai:' + bad).returncode, 0)
+            install = original_install
+            valid = 'easywrt-upgrade:25.12.6:25.12.7'
+            forced = setup(0)
+            self.assertIn('V 25.12.6 readonly mediatek/filogic vendor,ap', run(valid).stdout)
+            self.assertNotIn('owut', forced)
+            forced = setup(1)
+            self.assertIn('V 25.12.6 ready', run().stdout)
+            for bad in ['25.12.6:25.12.5', '25.12.6:25.12.6', '25.12.5:25.12.7', '25.12.6:26.01.1', '25.12.6:25.12.7;true']:
+                self.assertNotEqual(run('easywrt-upgrade:' + bad).returncode, 0)
+            lock.mkdir()
+            self.assertNotEqual(run(valid).returncode, 0)
+            self.assertIn('V 25.12.6 running', run().stdout)
+            lock.rmdir()
+            self.assertFalse((tmp / 'called').exists())
+            self.assertEqual(run(valid).stdout, 'STARTED\n')
+            for _ in range(100):
+                if not lock.exists():
+                    break
+                time.sleep(0.01)
+            self.assertEqual((tmp / 'called').read_text(), 'upgrade --version-to 25.12.7\n')
+            self.assertIn('V 25.12.6 failed', run().stdout)
+            (tmp / 'controller').touch()
+            self.assertNotEqual(run(valid).returncode, 0)
+            self.assertIn('V 25.12.6 readonly', run().stdout)
+            self.assertNotIn('owut', setup(0))
 
     @unittest.skipUnless(BINS and Path('/usr/bin/ssh-keygen').exists(), 'needs ucode and OpenSSH')
     def test_pair(self):
@@ -90,6 +157,7 @@ SSH_ORIGINAL_COMMAND=$arg exec sh {tmp}/forced
                 suffix = install.split("suffix='")[1].split("'")[0]
                 other = 'ssh-ed25519 AAAAother easywrt-ap-02aabbccddee\n'
                 keys.write_text(other + 'command="old",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding' + suffix + '\n')
+                lines = []
                 for _ in range(2):
                     self.assertEqual(subprocess.check_output(['sh', '-c', install]), b'Ready to pair\n')
                     lines = keys.read_text().splitlines()
@@ -106,6 +174,12 @@ SSH_ORIGINAL_COMMAND=$arg exec sh {tmp}/forced
                 self.assertTrue(update['paired'])
                 self.assertIn("proof=''", update['command'])
                 self.assertIn(suffix, update['command'])
+                self.assertIn("updates='0'", update['command'])
+                self.assertIn("updates='1'", run('prepare', updates=True, **args)['command'])
+                request = {'mac': mac, 'current': '25.12.6', 'target': '25.12.7'}
+                self.assertEqual(run('upgrade', **request), {'error': 'unavailable'})
+                for bad in ['25.12.6', '25.12.7;', '25.12.5', '26.01.1']:
+                    self.assertEqual(run('upgrade', **{**request, 'target': bad}), {'error': 'version'})
                 self.assertIn('error', run('prepare', **{**args, 'port': 23}))
                 self.assertTrue((directory / 'enabled').exists())
                 self.assertEqual((directory / 'known_hosts').read_text().strip(), 'easywrt-02aabbccddee ' + host)
@@ -131,6 +205,23 @@ SSH_ORIGINAL_COMMAND=$arg exec sh {tmp}/forced
                     self.assertEqual(len(ap['clients']), int(age == 0))
                     self.assertEqual(len(ap['ports']), int(age == 0))
                     self.assertEqual('uplink' in ap, age == 0)
+                raw = tmp / 'raw'
+                parser = SHARE.parent / 'libexec/easywrt-ap-report.uc'
+                for state in ['readonly', 'running', 'ready']:
+                    raw.write_text(f'EMPTY\nNET\nV 25.12.6 {state} mediatek/filogic vendor,ap\n')
+                    report.write_bytes(subprocess.check_output([exe, '-L', str(exe.parent / '*.so'), parser, raw]))
+                    ap = run('list')['aps'][0]
+                    self.assertEqual([ap[k] for k in ('version', 'upgrade', 'target', 'board')],
+                                     ['25.12.6', state, 'mediatek/filogic', 'vendor,ap'])
+                    if state != 'ready':
+                        self.assertEqual(run('upgrade', **request), {'error': 'unavailable'})
+                self.assertEqual(run('upgrade', **{**request, 'current': '25.12.4'}), {'error': 'unavailable'})
+                ssh.write_text('#!/bin/sh\necho "$@" > ' + str(tmp / 'args') + '\necho STARTED\n')
+                self.assertEqual(run('upgrade', **request), {'ok': True})
+                args = (tmp / 'args').read_text()
+                self.assertIn('StrictHostKeyChecking=yes', args)
+                self.assertIn('UserKnownHostsFile=./known_hosts', args)
+                self.assertTrue(args.strip().endswith('root@192.168.1.2 easywrt-upgrade:25.12.6:25.12.7'))
                 self.assertEqual(run('revoke', mac=mac)['remove'], first['remove'])
                 self.assertTrue(run('remove', mac=mac)['ok'])
                 self.assertFalse(directory.exists())

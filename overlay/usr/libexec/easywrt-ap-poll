@@ -49,6 +49,9 @@ connect() {
     wait "$timer" 2>/dev/null
     [ "$rc" = 0 ]
 }
+pinned() {
+    connect -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./known_hosts "root@$address" "$1"
+}
 poll() {
     cd "$dir" && ready "$dir" || return
     marker=$(ls -id . enabled) || return
@@ -58,7 +61,7 @@ poll() {
     error=
     if ! config || ! valid_host known_hosts; then error=config
     elif [ -z "$ssh" ]; then error=no_openssh
-    elif ! connect -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./known_hosts "root@$address" 'exit 1'; then
+    elif ! pinned 'exit 1'; then
         error=ssh
         [ ! -f "$work/timeout" ] || error=timeout
     elif ! "$report" "$work/raw" >"$work/result" || [ ! -s "$work/result" ]; then
@@ -92,6 +95,26 @@ cycle() {
     done
     wait
 }
+if [ "$1" = chanai ]; then
+    id=$2
+    case $3 in ''|*[!a-z0-9:-]*) exit 1;; esac
+    valid_id "$id" && cd "$root/$id" && ready . && config && valid_host known_hosts || exit 1
+    work=$(mktemp -d "$cache/.chanai.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    ssh=/usr/bin/ssh
+    pinned "easywrt-ai:$3" && ready . && cat "$work/raw" || exit 1
+    exit 0
+fi
+if [ "$1" = upgrade ]; then
+    id=$2
+    case $3$4 in *[!0-9.]*) exit 1;; esac
+    valid_id "$id" && cd "$root/$id" && ready . && config && valid_host known_hosts || exit 1
+    work=$(mktemp -d "$cache/.upgrade.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    ssh=/usr/bin/ssh
+    pinned "easywrt-upgrade:$3:$4" && [ "$(cat "$work/raw")" = STARTED ] || exit 1
+    exit 0
+fi
 if [ "$1" = pair ]; then
     id=$2
     valid_id "$id" && cd "$root/$id" && [ ! -e enabled ] && [ -s proof ] && config || exit 1

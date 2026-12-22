@@ -1,8 +1,24 @@
 # Device updates
 
-In Devices, select **Eligible for updates** to show online routers with an available LuCI update page. This filter respects search and other filters. It does not check for newer versions. Access points are read-only: verify the address under **Manage access points**, then use the AP’s own administration interface.
+## OpenWrt
 
-- **Update EasyWRT** opens a review. **Check GitHub for updates** reads the installed version and requests the public checksum list from the browser, with no device identifiers. Over HTTPS or localhost, a newer matching APK or IPK can be downloaded and checked against that SHA-256 before opening Software. This trusts the project repository, not a separate signing key. Check Updates for `luci-theme-easywrt` if your feed carries it. Otherwise verify the release APK or IPK against its trusted SHA-256 before upload. LuCI may reject unsigned packages; use the [documented installer](../README.md) instead of disabling verification.
-- **Update OpenWrt** opens a review, then Backup / Flash Firmware. Download a configuration backup and remove EasyWRT before flashing. Return to System → Backup / Flash Firmware in the restored theme. Verify the model and image checksum, review settings retention and confirm in LuCI. Expect downtime. A configuration backup does not include installed packages.
+**Devices → OpenWrt update available** shows online devices with a newer patch in their current stable or oldstable series and a matching sysupgrade image. The browser checks the official OpenWrt release and target indexes when you open Devices or choose **Check again**. It sends no AP names, addresses or board IDs. A missing report, an unsupported release or a failed check does not mean a device is up to date.
 
-Opening either page does not install anything.
+### Access points
+
+Pairing installs a restricted SSH key, not EasyWRT. For previously paired APs, go to **Settings → Access Points → Manage**:
+
+- For version checks only, choose **Update reporting** and run the command on the AP over trusted SSH.
+- To allow updates, choose **Enable OpenWrt updates**, install OpenWrt’s `owut` on that AP and run the displayed command there. This lets the controller start same-series upgrades and reboot the AP. To withdraw permission, run the command under **Switch to reporting only**.
+
+Wait for a fresh report, then open **Devices**. Filter the list and select individual APs or **Select all updatable APs**. Choose **Update selected**, check each address and version, then **Start updates**. Only online, opted-in APs are selectable. Each AP sends its hardware profile and installed package list to its configured OpenWrt build service. Back up every AP first. Restarts can overlap, so update in smaller groups if you need continuous Wi-Fi. Keep power connected.
+
+**Started** means the AP accepted the request, not that flashing finished. Check the installed version after it reconnects. If starting an update was not confirmed, check the AP before retrying.
+
+### Gateway
+
+The gateway is never part of a bulk update. Open its details and choose **Review firmware update**. Download a configuration backup and remove EasyWRT before flashing. In the restored theme open **System → Backup / Flash Firmware**, verify the model and image checksum, review settings retention and confirm in LuCI. A configuration backup does not include installed packages.
+
+## EasyWRT
+
+With Software write access, use the download icon beside the profile menu. It checks the controller’s installed package against the project’s public GitHub checksum list. Over HTTPS or localhost, **Download and verify** checks the matching APK or IPK against the published SHA-256. This trusts the project repository, not a separate signing key. Back up settings first. Use **Open Software** or the [documented installer](../README.md#install-or-upgrade) if LuCI rejects unsigned packages. Checking or downloading does not install anything.

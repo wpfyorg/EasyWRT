@@ -1,8 +1,8 @@
 # Wi-Fi Optimization
 
-Open **Settings → Wi-Fi Optimization**. Band Steering helps devices switch bands or access points. Channel AI looks for a quieter channel on a radio. Neither tab changes DNS or firewall settings.
+Open **Settings → Wi-Fi Optimization**. Steering & Roaming helps devices switch bands or access points. Channel AI looks for a quieter channel on a radio. Neither tab changes DNS or firewall settings.
 
-## Band Steering
+## Steering & Roaming
 
 The status comes from the running `usteer` service. If it cannot be read, the page labels saved settings separately. A router with one active band can still coordinate roaming with other access points. Switching bands on that router needs two active bands with the same Wi-Fi name, password and security.
 
@@ -31,5 +31,18 @@ The OpenWrt 25.12.6 first-boot scripts in `adguard.bin` and `no-ad+usteer dense.
 Devices are ordered weakest first. The steering log combines the most recent Lookout snapshot (up to 100 switches across networks) with observed changes while the page is open. The snapshot can be older than the current device list. Without Lookout only current-session changes appear. Conflicting reports and gaps are not counted as switches. A switch does not prove that the router initiated it.
 
 ## Channel AI
+
+**Access Points → Add → Allow Channel AI** grants the controller status, scan history, manual scans and permission to apply or dismiss a specific AP proposal. For an existing AP choose **Manage → Allow Channel AI** and run the updated pairing command there. Without that permission it only reports primary channels. Switching to reporting only removes both Channel AI and firmware update access.
+
+For a stock OpenWrt AP without Channel AI, `python3 build.py` produces `dist/easywrt-channel-ap.tar.gz`. Copy it to `/tmp` on the AP. Use only on a fresh installation with ucode, nl80211, uloop, ubus, uci and rpcd ucode support. Back up first; do not overwrite an existing installation. On the AP:
+
+```sh
+tar -C / -xzf /tmp/easywrt-channel-ap.tar.gz &&
+uci set cortex-chanai.settings.enabled=1 && uci commit cortex-chanai &&
+/etc/init.d/cortex-chanai enable && /etc/init.d/cortex-chanai start &&
+/etc/init.d/rpcd reload
+```
+
+Check `ubus call cortex.chanai status` before pairing. The satellite keeps its own safety checks, schedule and rollback. Nightly changes are off by default. **Scan network** queues one eligible radio at a time while the page stays open. It skips pending proposals and stops on a failed request. Select each AP to review its own proposals. Shared primary channels and nearby 2.4 GHz channels are flagged; this does not measure coverage or rule out overlap between wide channel blocks.
 
 Choose a radio to see its channel, outside airtime, scan history and allowed channels. Use **Edit Channel Plan** to change exclusions on the WiFi page. A manual scan may briefly interrupt devices. Review a proposed channel before applying it. **Scan settings** controls the schedule and whether nightly scans suggest changes or switch automatically.

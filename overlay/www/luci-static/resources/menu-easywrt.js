@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require ui';
+'require cortex.releases as releases';
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
  * the settings navigation that groups every other LuCI page, capsule tabs
@@ -163,6 +164,23 @@ return baseclass.extend({
 		const native = pages.filter((p) => p.cat == 'settings');
 		const groups = this.groupPages(pages.filter((p) => p.cat != 'settings'));
 		const first = native[0] || (groups.length ? groups[0].pages[0] : null);
+
+		const software = admin.children?.system?.children?.['package-manager'];
+		if (software && !software.readonly && software.satisfied !== false) {
+			const label = _('Check for EasyWRT updates');
+			byId('u-user')?.before(E('button', {
+				type: 'button', class: 'u-iconbtn', title: label, 'aria-label': label, 'aria-haspopup': 'dialog',
+				click: () => ui.showModal(_('EasyWRT updates'), [
+					releases.check(),
+					E('p', {}, [ _('Back up your settings before installing a new package.') ]),
+					E('a', { href: 'https://github.com/wpfyorg/EasyWRT/releases', target: '_blank', rel: 'noopener noreferrer' }, [ _('EasyWRT releases') ]),
+					E('div', { class: 'button-row' }, [
+						E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]),
+						E('a', { class: 'btn cbi-button-action', href: L.url('admin/system/package-manager') + '?query=luci-theme-easywrt' }, [ _('Open Software') ])
+					])
+				])
+			}, [ icon('hard-drive-download') ]));
+		}
 
 		this.renderRail(cats, path, first, admin);
 
@@ -389,7 +407,7 @@ return baseclass.extend({
 
 				if (!p.kids)
 					return (hit(p.title) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
-						(p.name == 'profiles' && (hit(_('Band Steering')) || hit(_('Channel AI')) || hit(_('Roaming'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
+						(p.name == 'profiles' && (hit(_('Steering & Roaming')) || hit(_('Band Steering')) || hit(_('Channel AI'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
 					return;

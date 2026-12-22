@@ -8,7 +8,7 @@ function page(name) {
 	const identity = x => x;
 	const env = {
 		ui: { showModal: (_, body) => { env.location.modal = body; }, hideModal() {} },
-		releases: { check: () => null }, view: { extend: identity }, _: identity, L: { url: identity },
+		view: { extend: identity }, _: identity, L: { url: identity },
 		E: (tag, attrs, children) => ({ tag, attrs, children }),
 		dom: { content: (node, children) => { node.children = children; } },
 		cui: { section: (title, rows) => ({ title, rows }), kv: identity },
@@ -25,17 +25,15 @@ function page(name) {
 	});
 }
 
-test('only available router workflows can navigate after explicit review', () => {
+test('gateway flashing stays separate and requires permission and explicit review', () => {
 	const v = page('devices');
 	const router = { id: 'self', online: true };
 	v.row = () => router;
-	v.systemPages = { flash: { readonly: true }, 'package-manager': {} };
-	assert.deepEqual(v.updatePaths(router), ['package-manager']);
-	assert.deepEqual(v.updatePaths({ ...router, ap: {} }), []);
-	assert.deepEqual(v.updatePaths(v.inventory()[1]), []);
-	v.reviewUpdate('flash');
+	v.flash = { readonly: true };
+	v.reviewFirmware();
 	assert.equal(v.location.modal, undefined);
-	v.reviewUpdate('package-manager');
+	v.flash = {};
+	v.reviewFirmware();
 	assert.equal(v.location.href, undefined);
 	const proceed = () => v.location.modal.at(-1).children.at(-1).attrs.click();
 	router.online = false;
@@ -43,11 +41,29 @@ test('only available router workflows can navigate after explicit review', () =>
 	assert.equal(v.location.href, undefined);
 	router.online = true;
 	proceed();
-	assert.equal(v.location.href, 'admin/system/package-manager?query=luci-theme-easywrt');
-	v.systemPages.flash = {};
-	v.reviewUpdate('flash');
-	proceed();
 	assert.equal(v.location.href, 'admin/system/flash');
+});
+
+test('only verified, writable, online APs with unchanged firmware can be selected', () => {
+	const v = page('devices');
+	const release = { current: '25.12.6', board: 'vendor,ap', target: 'mediatek/filogic', latest: '25.12.7' };
+	v.row = () => ({ id: 'self', online: true, ...release });
+	v.updates = new Map([['self', release], ['ap:a:1', release]]);
+	const ap = { ...v.snap.aps[0], source: 'native', version: release.current, target: release.target, board: release.board, upgrade: 'ready' };
+	v.snap.aps = [ap];
+	v.snap.sshReady = true;
+	assert.ok(!v.inventory()[1].selectable);
+	v.manageAPs = true;
+	assert.ok(!v.inventory()[0].selectable);
+	assert.equal(v.inventory()[1].selectable, true);
+	for (const change of [{online:false}, {pending:true}, {source:'usteer'}, {board:'other'}, {target:'other'},
+		{version:'25.12.7'}, {upgrade:'running'}, {upgrade:'readonly'}]) {
+		v.snap.aps = [{...ap, ...change}];
+		assert.ok(!v.inventory()[1].selectable);
+	}
+	v.snap.aps = [ap];
+	v.stale = true;
+	assert.ok(v.inventory().every(row => !row.selectable));
 });
 
 test('device inventory keeps AP overview separate from router settings across refresh', () => {
