@@ -5,8 +5,9 @@ keys=/etc/dropbear/authorized_keys
 [ -r /etc/openwrt_release ] && [ -d /etc/dropbear ] && [ ! -L "$keys" ] && command -v ubus >/dev/null || { echo 'Requires stock OpenWrt with Dropbear and ubus.' >&2; exit 1; }
 awk -F: '$1 == "root" && length($2) > 0 { ok=1 } END { exit !ok }' /etc/shadow || { echo 'Set or lock the root password before adopting this AP.' >&2; exit 1; }
 proof='@PROOF@'
-# Dropbear runs this fixed command instead of anything requested by the controller.
-# Only compare SSH_ORIGINAL_COMMAND to a fixed string; never run it.
+updates='@UPDATES@'
+chanai='@CHANAI@'
+# Dropbear runs a fixed command. Never evaluate SSH_ORIGINAL_COMMAND.
 # One physical authorized_keys line. Keep shell quoting inside the command
 # single-quoted; never evaluate the contents of a device or route field.
 suffix=' @PUBLIC@ easywrt-ap-@ID@'
@@ -17,6 +18,8 @@ for ap in $radios; do case $ap in hostapd.*) ;; *) continue;; esac;
  /bin/ubus -S call $ap get_status; /bin/ubus -S call $ap get_clients; seen=y;
 done; [ x$seen = xy ] || echo EMPTY;
 set +e; exec 2>/dev/null; echo NET;
+if [ -r /etc/openwrt_release ]; then . /etc/openwrt_release;
+ [ x$DISTRIB_ID != xOpenWrt ] || echo V $DISTRIB_RELEASE $mode $DISTRIB_TARGET $(cat /tmp/sysinfo/board_name); fi;
 set +f; set -- /sys/class/net/*; set -f;
 for d do n=${d##*/}; case $n in *[!a-zA-Z0-9_.-]*) continue;; esac;
  if [ -d $d/phy80211 ]; then
@@ -39,11 +42,65 @@ bridge fdb show | awk -v m=$1 -v b=$b -v v=$v -v t=F '$1==m && $2~/^dev$/ && !/p
 exit 0
 REPORT
 }
-report=$(emit_report)
+emit_upgrade() {
+tr '\n' ' ' <<'UPGRADE'
+set -ef; lock=/tmp/easywrt-owut; mode=ready;
+[ ! -d $lock.failed ] || mode=failed; [ ! -d $lock ] || mode=running;
+[ -x /usr/bin/owut ] && [ ! -e /usr/libexec/easywrt-ap-poll ] || mode=readonly;
+case ${SSH_ORIGINAL_COMMAND-} in easywrt-upgrade:*)
+ . /etc/openwrt_release; v=${SSH_ORIGINAL_COMMAND#easywrt-upgrade:};
+ case $v in *[!0-9.:]*) exit 1;; esac;
+ [ x$DISTRIB_ID = xOpenWrt ] && [ x${v%:*} = x$DISTRIB_RELEASE ] && [ $mode != readonly ] || exit 1;
+ v=${v#*:}; echo $v | grep -Eq '^[0-9]{2}[.][0-9]{2}[.][0-9]{1,3}$' || exit 1;
+ [ x${v%.*} = x${DISTRIB_RELEASE%.*} ] && [ ${v##*.} -gt ${DISTRIB_RELEASE##*.} ] || exit 1;
+ umask 077; mkdir $lock; rmdir $lock.failed 2>/dev/null || :;
+ (trap '' HUP; /usr/bin/owut upgrade --version-to $v && sleep 120; mkdir -p $lock.failed; rmdir $lock) </dev/null >/dev/null 2>&1 &
+ echo STARTED; exit 0;; esac;
+UPGRADE
+}
+if [ "$updates" = 1 ]; then
+    [ -x /usr/bin/owut ] && [ ! -e /usr/libexec/easywrt-ap-poll ] || { echo 'Requires owut on an AP without EasyWRT.' >&2; exit 1; }
+    report="$(emit_upgrade)$(emit_report)"
+else
+    report="mode=readonly; $(emit_report)"
+fi
+# Keep the extra commands out of Dropbear's length-limited key line.
+helper=/etc/dropbear/easywrt-ai-@ID@-$updates
+if [ "$chanai" = 1 ]; then
+    /bin/ubus -S call cortex.chanai status >/dev/null || { echo 'Install Channel AI on this AP first.' >&2; exit 1; }
+    tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    cat > "$tmp" <<'AI'
+set -ef
+case ${SSH_ORIGINAL_COMMAND-} in
+    easywrt-ai:status) exec /bin/ubus -S call cortex.chanai status;;
+    easywrt-ai:24h|easywrt-ai:7d)
+        exec /bin/ubus -S call cortex.chanai history "{\"range\":\"${SSH_ORIGINAL_COMMAND#*:}\",\"limit\":50}";;
+    easywrt-ai:*)
+        cmd=${SSH_ORIGINAL_COMMAND#*:}
+        case $cmd in *[!a-z0-9:-]*) exit 1;; esac
+        method=${cmd%%:*}; args=${cmd#*:}; radio=${args%%:*}
+        printf '%s\n' "$radio" | grep -Eq '^radio[0-9]{1,3}$' || exit 1
+        case $method in
+            optimize) [ "$args" = "$radio" ] || exit 1
+                exec /bin/ubus -S call cortex.chanai optimize "{\"radio\":\"$radio\"}";;
+            apply|dismiss) plan=${args#*:}
+                printf '%s\n' "$plan" | grep -Eq "^$radio-[0-9]{1,12}$" || exit 1
+                exec /bin/ubus -S call cortex.chanai "$method" "{\"radio\":\"$radio\",\"plan_id\":\"$plan\"}";;
+            *) exit 1;;
+        esac;;
+esac
+AI
+    printf '%s\n' "$report" | sed 's/echo NET;/echo NET; echo AI;/' >> "$tmp"
+    mv "$tmp" "$helper"
+    report="exec /bin/sh $helper"
+fi
 if [ -n "$proof" ]; then
     report='case ${SSH_ORIGINAL_COMMAND-} in easywrt-pair) echo '"$proof"'; exit 0;; esac; '"$report"
 fi
 entry='command="'"$report"'",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding'"$suffix"
+# Dropbear ignores authorized_keys lines over 3000 bytes.
+[ "${#entry}" -lt 3000 ] || { echo 'Reporting command too long.' >&2; exit 1; }
 [ ! -e "$keys" ] || [ -f "$keys" ] || exit 1
 tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
@@ -52,5 +109,6 @@ if [ -f "$keys" ]; then
 fi
 printf '%s\n' "$entry" >> "$tmp"
 cmp -s "$tmp" "$keys" 2>/dev/null || mv "$tmp" "$keys"
-if [ -n "$proof" ]; then echo 'Ready to pair'; else echo 'Reporting updated'; fi
+if [ "$chanai" = 1 ]; then echo 'Channel AI access enabled'; else rm -f /etc/dropbear/easywrt-ai-@ID@-0 /etc/dropbear/easywrt-ai-@ID@-1; fi
+if [ -n "$proof" ]; then echo 'Ready to pair'; elif [ "$updates" = 1 ]; then echo 'OpenWrt updates enabled'; else echo 'Reporting only'; fi
 )

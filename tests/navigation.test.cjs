@@ -57,8 +57,9 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   const L = { env: { dispatchpath: route.split('/'), media: '/luci-static/easywrt' },
     probeSystemFeatures: probe,
     url: (...parts) => prefix + parts.join('/') };
-  const module = window.Function('baseclass', 'ui', 'L', 'E', '_', source)(
-    { extend: obj => obj }, ui, L, E, s => s);
+  const releases = { check: () => E('div', {}, ['Checking…']) };
+  const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'releases', source)(
+    { extend: obj => obj }, ui, L, E, s => s, releases);
   await module.__init__();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(errors, []);
@@ -69,6 +70,80 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   });
   return { $, routes, window, ui, L, E };
 }
+
+test('EasyWRT checks are next to the profile and require Software access', async () => {
+  const { $, ui } = await mount('admin/devices');
+  const button = $('#u-user').previousElementSibling;
+  assert.equal(button.getAttribute('aria-label'), 'Check for EasyWRT updates');
+  let modal;
+  ui.showModal = (_, body) => { modal = body; };
+  button.click();
+  assert.equal(modal[0].textContent, 'Checking…');
+  assert.equal(modal.at(-1).querySelector('a').getAttribute('href'), prefix + 'admin/system/package-manager?query=luci-theme-easywrt');
+  const restricted = await mount('admin/devices', false);
+  assert.equal(restricted.$('[aria-label="Check for EasyWRT updates"]'), null);
+});
+
+test('Devices filters by OpenWrt availability and submits just the confirmed APs', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', satisfied: true, title: 'Settings', children: [
+    {name:'accesspoints', satisfied:true, title:'Access Points', children:[]}] });
+  const { $, window, ui, L, E } = await mount('admin/devices', true, tree);
+  window.String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); };
+  const dom = {content: (node, children) => node.replaceChildren(...[children].flat())};
+  const data = { icon: () => E('i'), store() {}, useStyles() {}, poll() {}, BAND: {}, load: async () => ({
+    board: {hostname:'Gateway', board_name:'vendor,ap', release:{distribution:'OpenWrt', version:'25.12.6', target:'mediatek/filogic'}},
+    clients: [], radios: [] }) };
+  const extend = obj => obj.__init__ ? class { constructor(...args) { Object.assign(this, obj); this.__init__(...args); } } : obj;
+  const cui = window.Function('baseclass','dom','data','E','_', read('www/luci-static/resources/cortex/ui.js'))({extend},dom,data,E,s=>s);
+  const aps = ['Hall', 'Study', 'Office', 'Current', 'Legacy'].map((name, i) => ({id:name, name, mac:`a${i}`, address:`10.1.1.${i + 2}`,
+    source:'native', online:true, clients:[], upgrade:i === 4 ? 'readonly' : 'ready', version:i === 3 ? '25.12.7' : '25.12.6'}));
+  const calls = [];
+  const accesspoints = { snapshot: async () => ({ready:true, aps}), upgrade: async (...args) => { calls.push(args); return {ok:args[0] === 'a0'}; } };
+  const releases = {openwrt: async rows => ({updates: new Map(rows.filter(d => d.current === '25.12.6').map(d => [d.id, {...d,latest:'25.12.7'}]))})};
+  const view = window.Function('view','ui','L','dom','data','cui','E','_','accesspoints','releases', read('www/luci-static/resources/view/cortex/devices.js'))(
+    {extend},ui,L,dom,data,cui,E,s=>s,accesspoints,releases);
+  window.document.body.append(view.render(await view.load()));
+  await new Promise(resolve => setImmediate(resolve));
+  const labels = () => [...view.groupsBox.querySelectorAll('label')];
+  assert.doesNotMatch(view.groupsBox.textContent, /Eligible for updates|Update EasyWRT|Update OpenWrt/);
+  const filter = labels().find(l => l.textContent.startsWith('OpenWrt update available'));
+  assert.match(filter.textContent, /\(5\)/);
+  filter.querySelector('input').click();
+  assert.equal(view.table.rows.length, 5);
+  assert.equal($('tbody').querySelectorAll('input').length, 3);
+  $('input[aria-label="Select Hall"]').click();
+  assert.ok(view.selectAll.indeterminate);
+  assert.ok(!view.panel.isOpen);
+  view.selectAll.click();
+  assert.equal(view.selection.size, 3);
+  view.query = 'hall';
+  view.draw();
+  assert.equal(view.selection.size, 1);
+  view.query = '';
+  view.draw();
+  view.selectAll.click();
+  const modal = E('div');
+  ui.showModal = (_, body) => modal.replaceChildren(...body);
+  view.updateButton.click();
+  assert.deepEqual(calls, []);
+  assert.doesNotMatch(modal.textContent, /Gateway|Legacy|Current/);
+  assert.match(modal.textContent, /25.12.6 → 25.12.7/);
+  aps[1].online = false;
+  view.draw();
+  const submit = modal.querySelector('.cbi-button-action');
+  submit.click();
+  submit.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [['a0','25.12.6','25.12.7'], ['a2','25.12.6','25.12.7']]);
+  assert.match(modal.textContent, /Started.*Skipped.*not confirmed/);
+  assert.equal(view.selection.size, 0);
+  releases.openwrt = async () => { throw Error('offline'); };
+  await view.checkOpenWrt();
+  assert.match(view.checkStatus.textContent, /Could not check/);
+  assert.equal(view.selection.size, 0);
+  assert.ok(view.bulk.hidden);
+});
 
 const side = '#u-snav-list';
 test('native settings links follow the dispatcher in the sidebar and overview', async () => {

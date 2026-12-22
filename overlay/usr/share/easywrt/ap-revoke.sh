@@ -7,5 +7,6 @@ tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
 trap 'rm -f "$tmp"' EXIT
 awk -v suffix=' @PUBLIC@ easywrt-ap-@ID@' '$0 !~ /^command="[^"]*",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding / || length($0) < length(suffix) || substr($0,length($0)-length(suffix)+1) != suffix' "$keys" > "$tmp"
 mv "$tmp" "$keys"
+rm -f /etc/dropbear/easywrt-ai-@ID@-0 /etc/dropbear/easywrt-ai-@ID@-1
 echo 'EasyWRT reporting key removed.'
 )

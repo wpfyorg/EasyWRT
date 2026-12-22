@@ -7,6 +7,7 @@
 'require cortex.ui as cui';
 'require cortex.set as set';
 'require cortex.chanai as chanai';
+'require rpc';
 
 /*
  * Settings › Wi-Fi Optimization › Channel AI. Per radio: what
@@ -102,13 +103,33 @@ function rollback(p) {
 		E('p', {}, [_('Channel AI checks the connection after 1 and 5 minutes. If a check fails, it tries to return to channel %d as soon as it is safe.').format(p.current.channel)])]);
 }
 
+const inventory = rpc.declare({ object: 'easywrt.aps', method: 'list', reject: true });
+const remoteRead = rpc.declare({ object: 'easywrt.aps', method: 'channel_read', params: ['mac', 'action'], reject: true });
+const remoteWrite = rpc.declare({ object: 'easywrt.aps', method: 'channel_write', params: ['mac', 'action', 'radio', 'plan_id'], reject: true });
+const paired = () => inventory().then(x => (x.aps || []).filter(a => a.source === 'native' && !a.pending)).catch(() => []);
+const status = ap => ap ? remoteRead(ap.mac, 'status').then(s => Array.isArray(s?.radios) ? s : null).catch(() => null) : chanai.status();
+const events = (ap, range) => ap ? remoteRead(ap.mac, range).then(x => Array.isArray(x?.events) ? x.events : []).catch(() => []) : chanai.history(range);
+
+// Reports without channel width can only establish primary-channel overlap.
+function conflicts(nodes, owner, channel) {
+	return nodes.filter(n => n.id !== owner && n.channels.some(c => c === channel ||
+		(c <= 14 && channel <= 14 && Math.abs(c - channel) < 5))).map(n => n.name);
+}
+
 return view.extend({
-	load() {
-		return Promise.all([ set.useStyles(), chanai.status(), chanai.settings(), chanai.history('24h'), set.radios(),
-			uci.load('wireless').catch(() => null), data.loadCss('optimization'), data.loadCss('chanai') ]);
+	async load() {
+		this.aps = await paired();
+		const target = new URLSearchParams(location.search).get('ap');
+		this.ap = this.aps.find(a => a.id === target && a.chanai);
+		this.invalidTarget = target && !this.ap;
+		return Promise.all([ set.useStyles(), status(this.ap), this.ap ? null : chanai.settings(), events(this.ap, '24h'), this.ap ? {} : set.radios(),
+			uci.load('wireless').catch(() => null), data.loadCss('optimization'), data.loadCss('chanai'), this.ap ? chanai.status() : null ]);
 	},
 
-	render([ , st, cfg, hist, rinfo ]) {
+	render([ , st, cfg, hist, rinfo, , , , local ]) {
+		this.local = local;
+		this.map = E('div');
+		this.chooser = this.networkChooser();
 		this.st = st;
 		this.cfg = cfg;
 		this.hist = hist || [];
@@ -126,13 +147,14 @@ return view.extend({
 		this.live = E('div', { class: 'ew-ai-live' });
 		this.histNode = E('div');
 
-		if (!radios.length) {
-			dom.content(this.root, [ chanai.tabs('chanai'), set.info(_('No WiFi radios were detected.')) ]);
+		if (this.invalidTarget || !radios.length) {
+			this.drawMap();
+			dom.content(this.root, [ chanai.tabs('chanai'), this.chooser, set.info(this.invalidTarget || this.ap ? _('This AP is unavailable. Check Channel AI access on the Access Points page.') : _('No WiFi radios were detected.')), this.map ]);
 			return this.root;
 		}
 
 		if (!st && !cfg) {
-			dom.content(this.root, [ chanai.tabs('chanai'),
+			dom.content(this.root, [ chanai.tabs('chanai'), this.chooser,
 				set.info(_('Channel AI is not answering. It may still be starting; reload this page in a minute.')) ]);
 
 			return this.root;
@@ -156,9 +178,9 @@ return view.extend({
 		this.mode = E('span');
 		const settings = panel(_('Scan settings'), this.mode, [this.summary, cfg ? this.settingsBox() : '']);
 		dom.content(this.root, [
-			chanai.tabs('chanai'), this.alerts,
+			chanai.tabs('chanai'), this.chooser, this.alerts,
 			E('div', { class: 'ew-ai-line' }, [this.current, E('div', { class: 'ew-ai-actions' }, [radio, this.scan])]),
-			this.live, E('div', { class: 'ew-ai-grid' }, [this.env, settings]), this.histNode
+			this.map, this.live, E('div', { class: 'ew-ai-grid' }, [this.env, settings]), this.histNode
 		]);
 		this.drawLive();
 		this.drawHistory();
@@ -168,11 +190,88 @@ return view.extend({
 		return this.root;
 	},
 
+	networkChooser() {
+		if (!this.aps?.length && !this.invalidTarget) return '';
+		const picker = E('select', { 'aria-label': _('Access point') }, [E('option', { value: '' }, [_('This router')]),
+			...this.aps.map(a => E('option', { value: a.id, disabled: a.chanai ? null : '' }, [a.name, a.chanai ? '' : a.online ? _(' (reporting only)') : _(' (offline)')]))]);
+		picker.value = this.invalidTarget ? '-' : this.ap?.id || '';
+		picker.onchange = () => {
+			const url = new URL(location.href);
+			url.hash = '';
+			if (picker.value) url.searchParams.set('ap', picker.value);
+			else url.searchParams.delete('ap');
+			location.assign(url.href);
+		};
+		this.progress = E('span', { role: 'status' });
+		const scan = E('button', { type: 'button', class: 'btn', click: () => this.modal(_('Scan the network?'), [
+			E('p', {}, [_('Scans run one at a time on this router and participating APs. Devices may pause briefly. No changes are applied. Keep this page open until the scans finish.')])
+		], _('Scan network'), () => this.scanNetwork(scan, picker)) }, [_('Scan network')]);
+		return E('div', { class: 'ew-ai-line' }, [E('label', {}, [_('Access point'), ' ', picker]),
+			this.aps.some(a => a.chanai) ? scan : '', this.progress,
+			E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage access points')])]);
+	},
+
+	async scanNetwork(button, picker) {
+		if (this.scanning) return;
+		this.scanning = button.disabled = picker.disabled = true;
+		this.drawLive();
+		let count = 0;
+		try {
+			for (const ap of [null, ...this.aps.filter(a => a.chanai)]) {
+				const st = await status(ap);
+				if (!st) throw new Error();
+				if (!st.running || !st.enabled) continue;
+				for (const r of st.radios) {
+					if (!this.root.isConnected) return;
+					if (!r.up || !r.enabled_ai || busy(r) || r.plan || r.scan?.supported === false) continue;
+					this.progress.textContent = _('Scanning %s · %s').format(ap?.name || _('This router'), chanai.BAND[r.band] || r.name);
+					const result = ap ? await remoteWrite(ap.mac, 'optimize', r.name, '') : await chanai.optimize(r.name, false);
+					if (!result?.queued || !result.id) throw new Error();
+					const deadline = Date.now() + 90000;
+					for (;;) {
+						await new Promise(resolve => setTimeout(resolve, 3000));
+						if (!this.root.isConnected) return;
+						const latest = chanai.radio(await status(ap), r.name);
+						if (!latest || Date.now() > deadline) throw new Error();
+						if (latest.last_request?.id !== result.id || busy(latest)) continue;
+						if (!latest.last_request.ok) throw new Error();
+						count++;
+						break;
+					}
+				}
+			}
+			this.progress.textContent = count ? _('Radios scanned: %d. Select an AP to review.').format(count) : _('No eligible radios. Check for pending proposals.');
+		} catch {
+			this.progress.textContent = _('Scan sequence stopped. Check the AP’s scan history before retrying.');
+		} finally {
+			this.scanning = button.disabled = picker.disabled = false;
+			this.drawLive();
+		}
+	},
+
+	nodes() {
+		const channels = s => (s?.radios || []).filter(r => r.up && r.channel).map(r => r.channel);
+		return [{ id: '', name: _('This router'), channels: channels(this.ap ? this.local : this.st) },
+			...(this.aps || []).map(a => ({ ...a, channels: !a.online ? [] : a.id === this.ap?.id && this.st ? channels(this.st) :
+				[...new Set(a.channels || a.clients.map(c => c.channel).filter(Boolean))] }))];
+	},
+
+	drawMap() {
+		if (!this.aps?.length) return dom.content(this.map, '');
+		const nodes = this.nodes();
+		const shared = a => a.channels.filter(c => conflicts(nodes, a.id, c).length);
+		dom.content(this.map, panel(_('Network channels'), '', [set.table([
+			[_('Access point'), a => a.name], [_('Primary channels'), a => a.channels.join(', ') || '—'],
+			[_('Recommendation'), a => a.online === false ? _('Offline') : !a.channels.length ? _('No channel report') :
+				shared(a).length ? _('Check overlap on %s').format(shared(a).join(', ')) : _('No primary overlap')]
+		], nodes), E('p', { class: 'u-fhelp' }, [_('Wide channels can overlap even with different primary channels. Scan one access point at a time.')])]));
+	},
+
 	/* every radio: the daemon's list, then wireless radios it has not reported */
 	radios() {
 		const out = (this.st?.radios || []).map((r) => ({ name: r.name, band: r.band }));
 
-		uci.sections('wireless', 'wifi-device').forEach((d) => {
+		if (!this.ap && !this.invalidTarget) uci.sections('wireless', 'wifi-device').forEach((d) => {
 			if (!out.some((r) => r.name == d['.name']))
 				out.push({ name: d['.name'], band: data.bandOf(d, this.rinfo) });
 		});
@@ -186,7 +285,9 @@ return view.extend({
 	},
 
 	refresh() {
-		return chanai.status().then((st) => {
+		return Promise.all([status(this.ap), paired(), this.ap ? chanai.status() : null]).then(([st, aps, local]) => {
+			this.aps = aps;
+			this.local = local;
 			this.st = st;
 			this.drawLive();
 			if (!st) return;
@@ -202,7 +303,7 @@ return view.extend({
 
 	loadHistory() {
 		const range = this.range;
-		return chanai.history(range).then((h) => {
+		return events(this.ap, range).then((h) => {
 			if (range !== this.range) return;
 			this.hist = h;
 			this.drawHistory();
@@ -214,6 +315,7 @@ return view.extend({
 	 * --------------------------------------------------------------- */
 
 	drawLive() {
+		this.drawMap();
 		const st = this.st;
 		const r = chanai.radio(st, this.sel);
 		const band = this.radios().filter((x) => x.name == this.sel)[0]?.band;
@@ -228,7 +330,7 @@ return view.extend({
 		}
 
 		const open = this.live.querySelector('.ew-limits')?.open;
-		this.scan.disabled = !!this.optimizeBlock(r);
+		this.scan.disabled = this.scanning || !!this.optimizeBlock(r);
 		dom.content(this.current, st ? this.statusBox(r) : set.info(_('Channel AI is not answering. Showing saved settings.')));
 		const active = st?.enabled && st.running && r?.up && !STALE[r.state];
 		dom.content(this.alerts, [this.note?.radio === this.sel ? this.noteNode(r) : '',
@@ -330,7 +432,7 @@ return view.extend({
 	/* the last request failed: say why; busy devices may be overridden */
 	noteNode(r) {
 		const n = this.note;
-		const again = chanai.FORCEABLE[n.error] && (n.cmd == 'optimize' || (n.cmd == 'apply' && r?.plan?.id == n.plan_id));
+		const again = !this.ap && chanai.FORCEABLE[n.error] && (n.cmd == 'optimize' || (n.cmd == 'apply' && r?.plan?.id == n.plan_id));
 
 		return E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [
 			n.cmd == 'apply' ? _('The channel was not changed. %s').format(chanai.error(n.error, n.message, this.st)) :
@@ -350,8 +452,9 @@ return view.extend({
 	},
 
 	/* queue a request; the daemon's answer arrives in status (last_request) */
-	send(radio, cmd, p, plan_id) {
+	send(radio, cmd, local, plan_id) {
 		this.note = null;
+		const p = this.ap ? remoteWrite(this.ap.mac, cmd, radio, plan_id || '').catch(() => ({ error: 'unavailable' })) : local();
 
 		return p.then((res) => {
 			if (res.ok)
@@ -366,7 +469,7 @@ return view.extend({
 	},
 
 	confirmOptimize(r, force) {
-		const band = chanai.BAND[r.band] || r.name;
+		const band = [this.ap?.name, chanai.BAND[r.band] || r.name].filter(Boolean).join(' · ');
 
 		this.modal(_('Scan %s now?').format(band), [
 			E('p', {}, [_('Channel AI measures airtime, noise and nearby networks on %s.').format(band)]),
@@ -374,7 +477,7 @@ return view.extend({
 				[_('Connected devices'), r.stations]]),
 			E('div', { class: 'ew-ai-warning' }, [force ? _('Devices on this radio are busy. Scanning now may interrupt them.') :
 				_('Scanning briefly takes this radio off its channel. Connected devices may pause for a few seconds. No channel is changed.')])
-		], force ? _('Scan anyway') : _('Scan now'), () => this.send(r.name, 'optimize', chanai.optimize(r.name, force)), !!force);
+		], force ? _('Scan anyway') : _('Scan now'), () => this.send(r.name, 'optimize', () => chanai.optimize(r.name, force)), !!force);
 	},
 
 	confirmApply(r, force) {
@@ -382,12 +485,15 @@ return view.extend({
 
 		if (!p) return;
 
+		const overlap = conflicts(this.nodes(), this.ap?.id || '', p.proposed.channel);
 		this.modal(_('Apply channel %d?').format(p.proposed.channel), [
+			E('strong', {}, [this.ap?.name || _('This router')]),
+			overlap.length ? set.info(_('Proposed channel overlaps %s. Keep the current channel unless a scan confirms better performance.').format(overlap.join(', '))) : '',
 			E('p', {}, [_('The %s radio moves from channel %d to channel %d at the same width.').format(chanai.BAND[r.band] || r.name, p.current.channel, p.proposed.channel)]),
 			comparison(r, true), rollback(p),
 			force ? E('div', { class: 'ew-ai-warning' }, [_('Devices on this radio are busy. Switching now may interrupt them.')]) : ''
 		], force ? _('Switch anyway') : _('Apply channel %d').format(p.proposed.channel),
-			() => this.send(r.name, 'apply', chanai.apply(r.name, p.id, force), p.id), !!force, _('Keep current'));
+			() => this.send(r.name, 'apply', () => chanai.apply(r.name, p.id, force), p.id), !!force, _('Keep current'));
 	},
 
 	planBox(r) {
@@ -396,7 +502,7 @@ return view.extend({
 		const band = chanai.BAND[r.band] || r.name;
 		const saved = a.ext_busy != null && b.ext_busy != null ? Math.round((a.ext_busy - b.ext_busy) * 100) : null;
 		const scanned = when(r.last_run?.t || p.created);
-		const working = busy(r) || (this.pending && this.pending.radio == r.name);
+		const working = this.scanning || busy(r) || (this.pending && this.pending.radio == r.name);
 		const meta = [
 			chanai.TRIGGER[p.trigger] || p.trigger,
 			p.confirmed_by == 'scans' ? _('confirmed by two scans') : p.confirmed_by == 'samples' ? _('confirmed over three minutes') : null
@@ -408,7 +514,7 @@ return view.extend({
 				E('small', {}, [[scanned && _('Scanned %s').format(scanned), p.expires && _('Expires %s').format(when(p.expires))].filter(Boolean).join(' · ')])
 			]), E('div', { class: 'ew-ai-actions' }, [
 				E('button', { type: 'button', class: 'btn', disabled: working ? '' : null,
-					click: () => this.send(r.name, 'dismiss', chanai.dismiss(r.name, p.id), p.id) }, [_('Keep current')]),
+					click: () => this.send(r.name, 'dismiss', () => chanai.dismiss(r.name, p.id), p.id) }, [_('Keep current')]),
 				E('button', { type: 'button', class: 'btn cbi-button-action important', disabled: working ? '' : null,
 					click: () => this.confirmApply(r, false) }, [_('Apply channel %d').format(b.channel)])
 			])]),
@@ -463,7 +569,7 @@ return view.extend({
 			E('div', { class: 'ew-ai-channels' }, chips),
 			legend([['ok', _('In use')], ['info', _('Allowed')], ['', _('Unavailable')]]),
 			E('div', { class: 'ew-ai-line ew-ai-links' }, [
-				E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
+				this.ap ? '' : E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
 				E('details', { class: 'ew-limits', open: open ? '' : null }, [E('summary', {}, [_('Channel limits')]),
 					...Object.keys(why).map(k => E('p', {}, [E('strong', {}, [why[k].join(', ')]), ': ', chanai.CHAN_REASON[k] || sentence(k)])),
 					E('p', {}, [_('Only complete %d MHz blocks in the channel plan are available.').format(r.width || 20)]),

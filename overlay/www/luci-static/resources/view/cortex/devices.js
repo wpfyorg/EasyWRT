@@ -14,7 +14,7 @@
 'require cortex.vlanui as vui';
 
 /*
- * Gateway and read-only access point inventory. Licensed to the public under the Apache License 2.0.
+ * Gateway and access point inventory. Licensed to the public under the Apache License 2.0.
  */
 
 function speedCls(p) {
@@ -59,14 +59,17 @@ async function snapshot(refresh) {
 		data.load(refresh, { bandwidth: false }),
 		accesspoints.snapshot().catch(() => ({ aps: [] }))
 	]);
-	return { ...snap, aps: inventory.aps };
+	return { ...snap, aps: inventory.aps, sshReady: inventory.ready };
 }
 
 return view.extend({
 	load() {
 		return Promise.all([ data.useStyles(), snapshot(false), ui.menu.load().catch(() => null) ])
 			.then(([, snap, tree]) => {
-				this.systemPages = tree?.children?.admin?.children?.system?.children || {};
+				const admin = tree?.children?.admin?.children;
+				this.flash = admin?.system?.children?.flash;
+				const aps = admin?.settings?.children?.accesspoints;
+				this.manageAPs = aps && !aps.readonly && aps.satisfied !== false;
 				return snap;
 			});
 	},
@@ -75,15 +78,32 @@ return view.extend({
 		this.snap = snap;
 		this.query = '';
 		this.rates = null;
+		this.selection = new Set();
+		this.started = new Map();
+		this.selectAll = E('input', { type: 'checkbox', change: (ev) => {
+			this.selection = new Set(ev.target.checked ? this.candidates.map(d => d.id) : []);
+			this.draw();
+		} });
+		this.updateButton = E('button', { type: 'button', class: 'btn cbi-button-action', click: () => this.reviewAPs() });
+		this.bulk = E('div', {}, [ E('div', { class: 'u-chart-bar' }, [
+			E('label', { class: 'u-check' }, [ this.selectAll, _('Select all updatable APs') ]), this.updateButton
+		]) ]);
 
 		this.table = new cui.Table([
-			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (d) => cui.dot(d.online ? 'ok' : '') },
+			{ key: 'online', title: '', cls: 'u-c-select', fixed: true, phone: true, render: (d) => d.selectable ? E('input', {
+				type: 'checkbox', 'aria-label': _('Select %s').format(d.name), 'data-table-focus': `select:${d.id}`,
+				checked: this.selection.has(d.id) ? '' : null, click: (ev) => ev.stopPropagation(),
+				change: (ev) => {
+					if (ev.target.checked) this.selection.add(d.id); else this.selection.delete(d.id);
+					this.updateSelection();
+				}
+			}) : cui.dot(d.online ? 'ok' : '') },
 			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: (d) => d.ap ? data.icon('wifi') : cui.glyph('gateway') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
 				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
 			]) },
-			{ key: 'app', title: _('Application') },
-			{ key: 'status', title: _('Status'), phone: true, render: (d) => d.ap?.pending ? _('Pending Adoption') : d.online ? E('span', { 'class': 'u-ok' }, [ _('Online') ]) : _('Offline') },
+			{ key: 'app', title: _('Application'), render: (d) => d.latest ? `${d.app} → ${d.latest}` : d.app },
+			{ key: 'status', title: _('Status'), phone: true, render: (d) => this.status(d) },
 			{ key: 'ip', title: _('IP Address') },
 			{ key: 'uplink', title: _('Uplink'), render: (d) => d.uplink ? E('span', { 'class': 'u-ok' }, [ d.uplink ]) : null },
 			{ key: 'parent', title: _('Parent Device') },
@@ -114,12 +134,11 @@ return view.extend({
 		ranges();
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		this.lastPaths = null;
-		this.updateLinks = E('div');
+		this.checkStatus = E('div', { role: 'status' });
+		this.checkButton = E('button', { type: 'button', class: 'u-link', click: () => this.checkOpenWrt() }, [ _('Check again') ]);
 		const phonebar = cui.side([
 			search,
 			cui.toggle(_('Sort by Topology'), false, (on) => { this.topo = on; this.draw(); }),
-			this.updateLinks,
 			this.groupsBox,
 			this.rangeBox,
 			cui.links([
@@ -129,9 +148,9 @@ return view.extend({
 			])
 		]);
 
-		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
+		const root = E('div', { 'class': 'u-list' }, [ phonebar, this.bulk, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
-		this.draw();
+		this.checkOpenWrt();
 
 		const id = new URLSearchParams(location.hash.slice(1)).get('device');
 		if (id)
@@ -184,6 +203,7 @@ return view.extend({
 			model: b.model,
 			app: b.release ? `${b.release.distribution} ${b.release.version}` : 'OpenWrt',
 			version: b.release ? b.release.description : null,
+			current: b.release?.distribution === 'OpenWrt' ? b.release.version : null, target: b.release?.target, board: b.board_name,
 			ip: lan ? (lan['ipv4-address'] || [])[0]?.address : null,
 			uplink: gw ? [ gw.via, gw.tech ].filter(Boolean).join(' ') :
 				s.uplink?.kind == 'wifi' ? [ _('WiFi'), s.uplink.wifi?.ssid ].filter(Boolean).join(' · ') :
@@ -198,44 +218,111 @@ return view.extend({
 	},
 
 	inventory() {
-		return [ this.row(), ...this.snap.aps.map((ap) => ({
+		const rows = [ this.row(), ...this.snap.aps.map((ap) => ({
 			id: 'ap:' + ap.id, ap, type: _('Access Point'), name: ap.name || ap.address || ap.mac || ap.id,
 			ip: ap.address, online: !this.stale && !ap.pending && ap.online,
-			app: ap.source === 'native' ? 'EasyWRT' : ap.source,
+			app: ap.source === 'native' ? [ 'OpenWrt', ap.version ].filter(Boolean).join(' ') : ap.source,
+			current: ap.source === 'native' ? ap.version : null, version: ap.version, target: ap.target, board: ap.board,
 			clients: ap.online && !ap.pending ? String(ap.clients.length) : null,
 			uplink: ap.uplink?.confirmed ? ap.uplink.kind : null,
 			parent: ap.uplink?.confirmed ? ap.uplink.peer : null
 		})) ];
-	},
-	updatePaths(d) {
-		if (!d || d.id !== 'self' || d.ap || !d.online)
-			return [];
-		return [ 'package-manager', 'flash' ].filter(key => {
-			const page = this.systemPages?.[key];
-			return page && !page.readonly && page.satisfied !== false;
-		});
+		for (const d of rows) {
+			const update = this.updates?.get(d.id);
+			d.running = d.ap?.upgrade === 'running' || this.started?.get(d.id) > Date.now();
+			if (!d.online || !update || d.current !== update.current || d.target !== update.target || d.board !== update.board) continue;
+			d.latest = update.latest;
+			d.selectable = d.ap?.source === 'native' && this.manageAPs && this.snap.sshReady && !d.running &&
+				[ 'ready', 'failed' ].includes(d.ap.upgrade);
+		}
+		return rows;
 	},
 
-	reviewUpdate(key) {
+	status(d) {
+		if (d.ap?.pending) return _('Pending Adoption');
+		if (d.running) return _('Updating…');
+		if (!d.online) return _('Offline');
+		if (d.ap?.upgrade === 'failed') return _('Update failed');
+		if (d.latest) return _('Update available');
+		return E('span', { class: 'u-ok' }, [ _('Online') ]);
+	},
+
+	async checkOpenWrt() {
+		this.checkButton.disabled = true;
+		this.checkStatus.textContent = _('Checking OpenWrt releases…');
+		this.draw();
+		try {
+			const result = await releases.openwrt(this.inventory().filter(d => d.online && d.current));
+			this.updates = result.updates;
+			this.checkStatus.textContent = result.failed ? _('Some firmware checks failed.') : '';
+		} catch {
+			this.updates = null;
+			this.checkStatus.textContent = _('Could not check OpenWrt releases.');
+		}
+		this.checkButton.disabled = false;
+		this.draw();
+	},
+
+	updateSelection() {
+		const n = this.selection.size;
+		this.bulk.hidden = !this.candidates.length;
+		this.selectAll.checked = n > 0 && n === this.candidates.length;
+		this.selectAll.indeterminate = n > 0 && !this.selectAll.checked;
+		this.updateButton.disabled = !n || this.submitting;
+		this.updateButton.textContent = n ? _('Update selected (%d)').format(n) : _('Update selected');
+	},
+
+	reviewAPs() {
+		const selected = this.candidates.filter(d => this.selection.has(d.id));
+		if (!selected.length || this.submitting) return;
+		const states = selected.map(() => E('span', { role: 'status' }));
+		const close = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const submit = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+			if (submit.disabled) return;
+			this.submitting = submit.disabled = close.disabled = true;
+			this.updateSelection();
+			for (const [i, d] of selected.entries()) {
+				const live = this.candidates.find(x => x.id === d.id && x.current === d.current && x.latest === d.latest && x.ip === d.ip);
+				if (!live || !this.selection.has(d.id)) { states[i].textContent = _('Skipped: device changed'); continue; }
+				states[i].textContent = _('Starting…');
+				try {
+					const result = await accesspoints.upgrade(d.ap.mac, d.current, d.latest);
+					if (!result?.ok) throw new Error();
+					// Bridge the gap until the next AP report shows the running update.
+					this.started.set(d.id, Date.now() + 30000);
+					states[i].textContent = _('Started');
+				} catch { states[i].textContent = _('Start not confirmed. Check the AP before retrying.'); }
+			}
+			this.selection.clear();
+			this.submitting = close.disabled = false;
+			close.textContent = _('Close');
+			submit.remove();
+			this.draw();
+		} }, [ _('Start updates') ]);
+		ui.showModal(_('Update OpenWrt on selected APs?'), [
+			E('p', {}, [ _('Back up each AP first. Updates can restart several APs at once and disconnect Wi-Fi clients. Keep power connected.') ]),
+			E('p', {}, [ _('Each AP sends its model and installed package list to its OpenWrt build service.') ]),
+			E('ul', {}, selected.map((d, i) => E('li', {}, [ `${d.name} (${d.ip}) · ${d.current} → ${d.latest} `, states[i] ]))),
+			E('div', { class: 'button-row' }, [ close, submit ])
+		]);
+	},
+
+	canFlash() {
+		return this.flash && !this.flash.readonly && this.flash.satisfied !== false && this.row().online;
+	},
+
+	reviewFirmware() {
+		if (!this.canFlash()) return;
 		const router = this.row();
-		if (!this.updatePaths(router).includes(key))
-			return;
-
-		const firmware = key === 'flash';
-		ui.showModal(firmware ? _('Review OpenWrt firmware update') : _('Review EasyWRT update'), [
+		ui.showModal(_('Review OpenWrt firmware update'), [
 			E('p', {}, [ [ router.name, router.model, router.ip, router.app ].filter(Boolean).join(' · ') ]),
-			E('p', {}, [ firmware
-				? _('Back up your configuration and remove EasyWRT before flashing. Verify the image matches your model and check its checksum. The router will restart and disconnect users.')
-				: _('Back up your settings before installing a new package.') ]),
-			firmware ? '' : releases.check(),
-			firmware ? '' : E('p', {}, [E('a', { href: 'https://github.com/wpfyorg/EasyWRT/releases', target: '_blank', rel: 'noopener noreferrer' }, [ _('EasyWRT releases') ])]),
+			E('p', {}, [ _('Back up your configuration and remove EasyWRT before flashing. Verify the image matches your model and check its checksum. The router will restart and disconnect users.') ]),
 			E('div', { class: 'right' }, [
 				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]), ' ',
 				E('button', { type: 'button', class: 'btn cbi-button-action', click: () => {
 					ui.hideModal();
-					if (this.updatePaths(this.row()).includes(key))
-						location.href = L.url('admin/system/' + key) + (firmware ? '' : '?query=luci-theme-easywrt');
-				} }, [ firmware ? _('Open Backup / Flash Firmware') : _('Open Software') ])
+					if (this.canFlash()) location.href = L.url('admin/system/flash');
+				} }, [ _('Open Backup / Flash Firmware') ])
 			])
 		]);
 	},
@@ -243,9 +330,9 @@ return view.extend({
 	draw() {
 		const q = this.query;
 		const status = (x) => x.ap?.pending ? _('Pending Adoption') : x.online ? _('Online') : _('Offline');
-		const eligible = (x) => this.updatePaths(x).length ? _('Eligible for updates') : null;
+		const available = _('OpenWrt update available');
 		const groups = [
-			[ 'updates', _('Updates'), eligible, [ _('Eligible for updates') ] ],
+			[ 'updates', _('Updates'), (x) => x.latest ? available : null, [ available ] ],
 			[ 'status', _('Status'), status, [ _('Pending Adoption'), _('Online'), _('Offline') ] ],
 			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), _('Access Point') ] ],
 			[ 'model', _('Models'), (x) => x.model, null ]
@@ -256,14 +343,10 @@ return view.extend({
 		const rows = searched.filter((x) => groups.every(([ id, , fn ]) => !this.filters[id]?.length || this.filters[id].indexOf(fn(x)) >= 0) &&
 			(!x.ap || (!lo && hi == UPTIME.length - 1)) && (x.uptime ?? 0) >= UPTIME[lo] && (hi == UPTIME.length - 1 || (x.uptime ?? 0) <= UPTIME[hi]));
 
-		const paths = this.updatePaths(rows.find(x => x.id === 'self'));
-		if (this.lastPaths !== paths.join()) {
-			this.lastPaths = paths.join();
-			dom.content(this.updateLinks, [ paths.length ? cui.links([
-				paths.includes('package-manager') && [ _('Update EasyWRT'), () => this.reviewUpdate('package-manager') ],
-				paths.includes('flash') && [ _('Update OpenWrt'), () => this.reviewUpdate('flash') ]
-			]) : E('div', { class: 'u-snote' }, [ _('No matching router can be updated.') ]) ]);
-		}
+		this.candidates = rows.filter(d => d.selectable);
+		for (const id of this.selection)
+			if (!this.candidates.some(d => d.id === id)) this.selection.delete(id);
+		this.updateSelection();
 
 		dom.content(this.groupsBox, [
 			...groups.map(([ id, title, fn, fixed ]) => {
@@ -272,14 +355,20 @@ return view.extend({
 				(fixed || []).forEach((k) => counts[k] = 0);
 				searched.forEach((x) => { const v = fn(x); if (v != null) counts[v] = (counts[v] || 0) + 1; });
 
-				return Object.keys(counts).length ? cui.group(`devices.${id}`, title, Object.keys(counts).map((k) =>
+				const checks = Object.keys(counts).map((k) =>
 					cui.check(k, counts[k], (this.filters[id] || []).indexOf(k) >= 0, (on) => {
 						const f = (this.filters[id] || []).filter((x) => x != k);
 
 						if (on) f.push(k);
 						if (f.length) this.filters[id] = f; else delete this.filters[id];
 						this.draw();
-					}))) : '';
+					}));
+				if (id === 'updates') {
+					checks.push(this.checkStatus, this.checkButton);
+					if (this.manageAPs && searched.some(d => d.online && d.ap?.source === 'native' && (!d.current || d.latest && d.ap.upgrade === 'readonly')))
+						checks.push(E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [ _('Set up AP updates') ]));
+				}
+				return checks.length ? cui.group(`devices.${id}`, title, checks) : '';
 			}),
 			cui.group('devices.recovery', _('Device Auto-Recovery'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('This router has no PoE ports.') }, [
 				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('PoE Recovery') ]), E('span', { 'class': 'u-cnt' }, [ '(0)' ]) ]) ]),
@@ -294,16 +383,17 @@ return view.extend({
 	apOverview(d) {
 		const ap = d.ap;
 		const count = d.online ? ap.ports?.length : 0;
+		const setup = d.online && ap.source === 'native' && (!ap.upgrade || ap.upgrade === 'readonly') && this.manageAPs;
 		return E('div', {}, [
-			cui.section(_('Access Point · Read only'), cui.kv([
-				[ _('Status'), ap.pending ? _('Pending Adoption') : d.online ? _('Online') : _('Offline') ],
+			cui.section(_('Access Point'), cui.kv([
+				[ _('Status'), this.status(d) ], [ _('Firmware'), d.current ], [ _('Available version'), d.latest ],
 				[ _('IP Address'), d.ip ], [ _('MAC Address'), ap.mac ], [ _('Connected'), d.clients ],
 				[ _('Uplink'), d.uplink ], [ _('Parent Device'), d.parent ]
 			])),
-			E('p', {}, [ _('For firmware updates, sign in to the access point’s own management interface.') ]),
+			setup || !count ? E('p', {}, [ E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Manage access points') ]),
+				setup ? _(' → Manage → Enable OpenWrt updates. Choose Update reporting for version checks only.') : '' ]) : '',
 			count ? E('a', { 'href': L.url('admin/ports') + '#ap=' + encodeURIComponent(ap.id) },
-				[ _('View ports (%d)').format(count) ]) : E('a', { 'href': L.url('admin/settings/accesspoints') },
-				[ _('Manage access points') ])
+				[ _('View ports (%d)').format(count) ]) : ''
 		]);
 	},
 
@@ -356,8 +446,9 @@ return view.extend({
 				[ _('IP Address'), d.ip ],
 				[ _('MAC Address'), br?.mac ? br.mac.toUpperCase() : null ],
 				[ _('Uptime'), data.fmtDuration(d.uptime) ],
-				[ _('Firmware'), d.version ]
+				[ _('Firmware'), d.version ], [ _('Available version'), d.latest ]
 			])),
+			d.latest && this.canFlash() ? cui.cardAction('hard-drive-download', _('Review firmware update'), () => this.reviewFirmware()) : '',
 			cui.section(_('Uplink Activity'), cui.kv([
 				[ _('Download'), this.rates ? E('span', { 'class': 'u-down' }, [ '↓ ', data.fmtRate(this.rates[0]) ]) : '-' ],
 				[ _('Upload'), this.rates ? E('span', { 'class': 'u-up' }, [ '↑ ', data.fmtRate(this.rates[1]) ]) : '-' ]
@@ -525,7 +616,7 @@ return view.extend({
 					E('input', { 'type': 'checkbox', 'checked': '', 'disabled': '' }), E('span', {}, [ _('LED') ]) ]),
 				manage(_('Set Replacement Device'), null, _('Not available: there is no controller to move settings between devices.')),
 				manage(_('Load Configuration'), L.url('admin/system/flash'), _('Restore a configuration backup (Backup / Flash Firmware).')),
-				this.updatePaths(this.row()).includes('flash') ? manage(_('Manual Firmware Update'), () => this.reviewUpdate('flash'), _('Review firmware and backup options.')) : '',
+				this.canFlash() ? manage(_('Manual Firmware Update'), () => this.reviewFirmware(), _('Review firmware and backup options.')) : '',
 				manage(_('Locate'), null, _('Not available on this router.')),
 				manage(_('Restart'), L.url('admin/settings/management') + '#maintenance', _('Restart from Settings › Management › Controls, with a confirmation.'))
 			], { id: 'device.manage' })

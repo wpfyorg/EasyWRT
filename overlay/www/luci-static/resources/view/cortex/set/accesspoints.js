@@ -126,7 +126,7 @@ return view.extend({
 				]),
 				E('div', {}, [
 					E('strong', {}, [_('2. Run the setup command on the AP')]),
-					_('Run it as root, not on this router. It grants read-only access to client and port reports. Keep the command private.'),
+					ap.chanai ? _('Run on the AP as root. Grants reporting, scans and channel proposal control. Keep the command private.') : _('Run it as root, not on this router. It grants read-only access to firmware, client and port reports. Keep the command private.'),
 					commandBox(command)
 				]),
 				E('div', {}, [_('When the AP prints “Ready to pair”, verify the connection.')])
@@ -144,11 +144,13 @@ return view.extend({
 			const address = input(ap.address, '192.168.1.2', 15);
 			const port = input(ap.port || 22, '22', 5);
 			port.inputMode = 'numeric';
+			const ai = E('input', { type: 'checkbox' });
 			const macField = field(_('Management MAC'), mac);
 			const manual = !ap.mac && E('details', {}, [E('summary', {}, [_('Enter MAC manually')]), macField]);
 			dialog(ap.mac ? _('Add access point') : _('Add by IP'), [
 				E('div', { class: 'u-ap-address' }, [field(_('Private IPv4 address'), address), field(_('SSH port'), port)]),
 				field(_('Name (optional)'), name),
+				E('label', {}, [ai, _(' Allow Channel AI to read scans, scan radios and apply or dismiss proposals. Requires Channel AI on this AP.')]),
 				ap.mac ? macField : E('div', {}, [_('EasyWRT looks up the management MAC on your LAN.'), manual])
 			], _('Continue'), async () => {
 				const id = mac.value.trim().toLowerCase(), host = address.value.trim(), label = name.value.trim() || host, ssh = port.value.trim();
@@ -156,11 +158,11 @@ return view.extend({
 				if (!/^\d+$/.test(ssh) || +ssh < 1 || +ssh > 65535) throw new Error(_('SSH port must be between 1 and 65535.'));
 				if (new TextEncoder().encode(label).length > 64) throw new Error(_('Enter a name of up to 64 bytes.'));
 				if ((ap.mac || id) && (!/^[\da-f][02468ace](?::[\da-f]{2}){5}$/.test(id) || id === '00:00:00:00:00:00')) throw new Error(_('Enter a unicast management MAC such as 02:11:22:33:44:55.'));
-				const result = await accesspoints.prepare(id, label, host, +ssh);
+				const result = await accesspoints.prepare(id, label, host, +ssh, false, ai.checked);
 				if (manual && result?.error === 'mac') manual.open = true;
 				if (result?.paired) throw new Error(explain('adopted'));
 				const command = checked(result, 'command');
-				pair({ mac: result.mac || id, name: label, address: host, port: +ssh }, command);
+				pair({ mac: result.mac || id, name: label, address: host, port: +ssh, chanai: ai.checked }, command);
 				refresh();
 			});
 		};
@@ -182,13 +184,18 @@ return view.extend({
 			], 'u-ap-modal');
 			search.focus();
 		};
-		const update = async ap => {
+		const update = async (ap, updates = false, ai = false) => {
 			try {
-				const result = await accesspoints.prepare(ap.mac, ap.name, ap.address, ap.port);
+				const result = await accesspoints.prepare(ap.mac, ap.name, ap.address, ap.port, updates, ai);
 				const command = checked(result, 'command');
 				if (!result.paired) return pair(ap, command);
-				ui.showModal(_('Update reporting command'), [
-					E('p', {}, [_('Run as root over trusted SSH on '), ap.address, _(' to enable port reporting. Your pairing and pinned host key stay unchanged.')]),
+				ui.showModal(ai ? _('Allow Channel AI') : updates ? _('Enable OpenWrt updates') : _('Update reporting command'), [
+					E('p', {}, [ai ? _('Channel AI must be installed on this AP. The controller can read scan history, scan radios and apply or dismiss proposals.') : _('No Channel AI access.')]),
+				E('p', {}, [updates
+						? _('This lets the controller start firmware updates and restart this AP. Install owut on the AP first:')
+						: _('This reports firmware, clients and ports. It removes permission to start updates.')]),
+					updates ? E('p', {}, [E('code', {}, ['apk --update-cache add owut']), ' ', _('or'), ' ', E('code', {}, ['opkg update && opkg install owut'])]) : '',
+					E('p', {}, [_('Run the command as root over trusted SSH on '), ap.address, '.']),
 					commandBox(command),
 					E('div', { class: 'right' }, [button(_('Close'), () => ui.hideModal(), 'btn')])
 				]);
@@ -198,7 +205,9 @@ return view.extend({
 			E('p', {}, [ap.address, ' · ', ap.mac]),
 			E('div', { class: 'button-row' }, [
 				button(_('Close'), () => ui.hideModal(), 'btn'),
-				enabled ? button(_('Update reporting'), () => update(ap), 'btn') : '',
+				enabled && !ap.chanai ? button(_('Allow Channel AI'), () => update(ap, !!ap.upgrade && ap.upgrade !== 'readonly', true), 'btn') : '',
+				enabled ? button(ap.chanai || ap.upgrade && ap.upgrade !== 'readonly' ? _('Switch to reporting only') : _('Update reporting'), () => update(ap), 'btn') : '',
+				enabled && (!ap.upgrade || ap.upgrade === 'readonly') ? button(_('Enable OpenWrt updates'), () => update(ap, true, !!ap.chanai), 'btn') : '',
 				button(_('Remove'), () => forget(ap), 'btn cbi-button-negative')
 			])
 		]);

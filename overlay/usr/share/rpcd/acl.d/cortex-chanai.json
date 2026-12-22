@@ -3,12 +3,14 @@
 		"description": "Grant access to Channel AI (status, history, settings, optimize, apply or dismiss a channel plan, channel plan)",
 		"read": {
 			"ubus": {
+				"easywrt.aps": [ "channel_read" ],
 				"cortex.chanai": [ "status", "history", "get_settings", "environment" ]
 			},
 			"uci": [ "cortex-chanai", "wireless" ]
 		},
 		"write": {
 			"ubus": {
+				"easywrt.aps": [ "channel_write" ],
 				"cortex.chanai": [ "set_settings", "optimize", "apply", "dismiss", "set_plan" ]
 			},
 			"uci": [ "cortex-chanai", "wireless" ]

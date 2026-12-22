@@ -10,7 +10,7 @@ function setup(overrides = {}) {
 	const rpc = { snapshot: async () => snapshot };
 	for (const [method, result] of Object.entries({ prepare: { mac, command: 'setup' }, confirm: { ok: true }, revoke: { remove: 'cleanup' }, remove: { ok: true } }))
 		rpc[method] = async (...args) => { calls.push([method, ...args]); return result; };
-	const E = (tag, attrs = {}, children = []) => ({ tag, value: '', focus() {}, ...attrs, style: {}, children });
+	const E = (tag, attrs = {}, children = []) => ({ tag, value: '', checked: false, focus() {}, ...attrs, style: {}, children });
 	const links = items => (items || []).filter(Boolean).map(([name, click]) => E('button', {click}, [name]));
 	const set = { links, box: (name, icon, body, actions) => [body, links(actions)], status: (_, text) => text,
 		table: (cols, rows) => rows.map(row => cols.map(([, render]) => render(row))) };
@@ -46,8 +46,10 @@ test('connected devices are searchable and pairing needs no key paste', async ()
 	await click('Continue');
 	assert.deepEqual(calls, []);
 	port.value = '2222';
+	nodes('input').find(n => n.type === 'checkbox').checked = true;
 	await click('Continue');
-	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 2222]);
+	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 2222, false, true]);
+	assert.match(text(), /channel proposal control/);
 	assert.equal(nodes('input')[0].value, 'ssh -p 2222 root@192.168.1.2');
 	assert.deepEqual(nodes('textarea').map(n => n.value), ['setup']);
 	await click('Verify and add');
@@ -64,7 +66,7 @@ test('manual add needs only an IP, allows retry on failure and uses the resolved
 	assert.equal(nodes('details')[0].open, true);
 	rpc.prepare = prepare;
 	await click('Continue');
-	assert.deepEqual(calls[0], ['prepare', '', device.address, device.address, 22]);
+	assert.deepEqual(calls[0], ['prepare', '', device.address, device.address, 22, false, false]);
 	const confirm = rpc.confirm;
 	rpc.confirm = async () => ({ error: 'verify' });
 	await click('Verify and add');
@@ -76,17 +78,22 @@ test('manual add needs only an IP, allows retry on failure and uses the resolved
 
 test('manage keeps reporting updates separate from pairing', async () => {
 	const { click, rpc, text } = setup({ aps: [{ ...device, source: 'native', online: true }] });
-	rpc.prepare = async () => ({ command: 'update', paired: true });
+	rpc.prepare = async (...args) => ({ command: args[4] ? 'allow firmware' : 'report only', paired: true });
 	click('Manage');
 	await click('Update reporting');
-	assert.match(text(), /update/);
+	assert.match(text(), /report only/);
 	assert.doesNotMatch(text(), /Verify and add/);
+	click('Close');
+	click('Manage');
+	await click('Enable OpenWrt updates');
+	assert.match(text(), /allow firmware/);
+	assert.match(text(), /opkg install owut/);
 });
 
 test('pending entries resume with fixed MAC and require explicit removal after revoke instructions', async () => {
 	const { calls, click, nodes } = setup({ aps: [{ ...device, source: 'native', pending: true }] });
 	click('Resume');
-	assert.equal(nodes('input')[3].readOnly, true);
+	assert.equal(nodes('input').find(n => n.value === mac).readOnly, true);
 	click('Cancel');
 	await click('Remove');
 	assert.equal(nodes('textarea')[0].value, 'cleanup');
