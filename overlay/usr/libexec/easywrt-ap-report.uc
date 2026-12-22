@@ -59,11 +59,62 @@ function network(lines, report) {
 	report.uplink = { device, kind: link.kind, peer, confirmed: true };
 }
 
+function parseStats(line, report) {
+	let a = split(line, ' ');
+	if (length(a) != 11 || a[0] != 'S' || !match(a[1], /^[0-9]{1,12}$/) ||
+	    !match(a[2], /^[0-9]{1,12}$/) || !match(a[3], /^[0-9]{1,12}$/) ||
+	    !match(a[4], /^[0-9]+(\.[0-9]+)?$/) || !match(a[5], /^[0-9]+(\.[0-9]+)?$/) ||
+	    !match(a[6], /^[0-9]+(\.[0-9]+)?$/) ||
+	    !match(a[7], /^[0-9]{1,12}$/) || !match(a[8], /^[0-9]{1,12}$/) ||
+	    !match(a[9], /^[0-9]{1,12}$/) || !match(a[10], /^[0-9]{1,12}$/)) return;
+	report.stats = {
+		uptime: +a[1],
+		memory: { total: +a[2] * 1024, available: +a[3] * 1024 },
+		load: [ +a[4], +a[5], +a[6] ],
+		root: { used: +a[7] * 1024, total: +a[8] * 1024 },
+		tmp: { used: +a[9] * 1024, total: +a[10] * 1024 }
+	};
+}
+function parseRadio(line, report) {
+	let a = split(line, ' ');
+	if (length(a) != 6 || a[0] != 'R' || !match(a[1], /^[a-zA-Z0-9_]{1,16}$/) ||
+	    !(a[2] in { '2g': true, '5g': true, '6g': true, '-': true }) ||
+	    !(a[3] == '-' || a[3] == 'auto' || (match(a[3], /^[0-9]{1,3}$/) && +a[3] >= 1 && +a[3] <= 255)) ||
+	    !(a[4] == '-' || match(a[4], /^[A-Za-z0-9_-]{1,16}$/)) || !match(a[5], /^[01]$/)) return;
+	if (type(report.radios) != 'array') report.radios = [];
+	if (length(report.radios) >= 16) return;
+	for (let r in report.radios) if (r.name == a[1]) return;
+	push(report.radios, { name: a[1], band: a[2] == '-' ? null : a[2],
+		channel: a[3] == '-' || a[3] == 'auto' ? null : +a[3], htmode: a[4] == '-' ? null : a[4],
+		disabled: a[5] == '1', ssids: [] });
+}
+function parseIface(line, report) {
+	let m = match(line, /^I ([a-zA-Z0-9_]{1,16}) ([01]) (.+)$/);
+	if (!m || type(report.radios) != 'array') return;
+	let ssid = m[3];
+	if (length(ssid) > 32 || index(ssid, '\n') >= 0 || index(ssid, '\t') >= 0 || index(ssid, '\x00') >= 0) return;
+	for (let r in report.radios) if (r.name == m[1]) {
+		if (length(r.ssids) < 16) push(r.ssids, { ssid, disabled: m[2] == '1' });
+		return;
+	}
+}
+function metadata(lines, report) {
+	let keep = [];
+	for (let line in lines) {
+		if (line == 'CTL 1') { report.manage = true; continue; }
+		if (match(line, /^S /)) { parseStats(line, report); continue; }
+		if (match(line, /^R /)) { parseRadio(line, report); continue; }
+		if (match(line, /^I /)) { parseIface(line, report); continue; }
+		push(keep, line);
+	}
+	return keep;
+}
 function parse(raw, report) {
 	if (!raw || length(raw) > 262144 || index(raw, '\x00') >= 0)
 		die('invalid report');
 	let lines = split(raw, '\n');
 	if (lines[-1] == '') pop(lines);
+	lines = metadata(lines, report);
 	let marker = index(lines, 'NET');
 	if (marker >= 0) {
 		network(slice(lines, marker + 1), report);
@@ -90,8 +141,14 @@ function parse(raw, report) {
 			let signal = sta.signal ?? null;
 			if (signal !== null && (type(signal) != 'int' || signal < -128 || signal > 0))
 				die('invalid signal');
+			let rate = sta.rate && type(sta.rate) == 'object' ? sta.rate : null;
+			let rx = rate && type(rate.rx) == 'int' && rate.rx >= 0 && rate.rx <= 100000000 ? rate.rx : null;
+			let tx = rate && type(rate.tx) == 'int' && rate.tx >= 0 && rate.tx <= 100000000 ? rate.tx : null;
 			seen[mac] = true;
-			push(clients, { mac, name: mac, ssid: status.ssid, channel: status.channel, signal });
+			let client = { mac, name: mac, ssid: status.ssid, channel: status.channel, signal };
+			if (rx !== null) client.rx_rate = rx;
+			if (tx !== null) client.tx_rate = tx;
+			push(clients, client);
 		}
 	}
 	return clients;

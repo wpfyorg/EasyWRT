@@ -31,15 +31,27 @@ valid_host() {
 }
 connect() {
     # Limit stdout even on builds without the BusyBox timeout applet.
+    input=
+    if [ "$1" = --input ]; then input=$2; shift 2; fi
     (
         ulimit -f 256 || exit 1
-        exec "$ssh" -F /dev/null -n -T -a -x -i ./key -p "$port" \
-            -o BatchMode=yes -o PreferredAuthentications=publickey \
-            -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
-            -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes \
-            -o UpdateHostKeys=no -o CheckHostIP=no -o HashKnownHosts=no \
-            -o "HostKeyAlias=easywrt-$id" -o GlobalKnownHostsFile=/dev/null \
-            -o ConnectTimeout=4 "$@"
+        if [ -n "$input" ]; then
+            exec "$ssh" -F /dev/null -T -a -x -i ./key -p "$port" \
+                -o BatchMode=yes -o PreferredAuthentications=publickey \
+                -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+                -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes \
+                -o UpdateHostKeys=no -o CheckHostIP=no -o HashKnownHosts=no \
+                -o "HostKeyAlias=easywrt-$id" -o GlobalKnownHostsFile=/dev/null \
+                -o ConnectTimeout=4 "$@" < "$input"
+        else
+            exec "$ssh" -F /dev/null -n -T -a -x -i ./key -p "$port" \
+                -o BatchMode=yes -o PreferredAuthentications=publickey \
+                -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+                -o IdentitiesOnly=yes -o IdentityAgent=none -o ClearAllForwardings=yes \
+                -o UpdateHostKeys=no -o CheckHostIP=no -o HashKnownHosts=no \
+                -o "HostKeyAlias=easywrt-$id" -o GlobalKnownHostsFile=/dev/null \
+                -o ConnectTimeout=4 "$@"
+        fi
     ) >"$work/raw" 2>/dev/null &
     pid=$!
     ( sleep 8; : >"$work/timeout"; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
@@ -95,6 +107,43 @@ cycle() {
     done
     wait
 }
+if [ "$1" = manage ]; then
+    id=$2; action=$3; file=${4-}
+    valid_id "$id" && cd "$root/$id" && ready . && config && valid_host known_hosts || exit 1
+    work=$(mktemp -d "$cache/.manage.XXXXXX") || exit 1
+    trap 'rm -rf "$work"' EXIT
+    ssh=/usr/bin/ssh
+    case $action in
+        log)
+            pinned 'easywrt-ctl:log' && cat "$work/raw" && exit 0
+            exit 1;;
+        reboot)
+            pinned 'easywrt-ctl:reboot' && [ "$(tr -d '\r\n' < "$work/raw")" = STARTED ] && echo STARTED && exit 0
+            exit 1;;
+        backup)
+            pinned 'easywrt-ctl:backup' && [ -s "$work/raw" ] && [ "$(wc -c < "$work/raw")" -le 65536 ] && cat "$work/raw" && exit 0
+            exit 1;;
+        apply)
+            case $file in "$cache"/.req-*) ;; *) exit 1;; esac
+            [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+            size=$(wc -c < "$file")
+            [ "$size" -gt 0 ] && [ "$size" -le 8192 ] || exit 1
+            connect --input "$file" 'easywrt-ctl:apply' || exit 1
+            grep -Eq '^OK [0-9]+ [0-9]+$' "$work/raw" || exit 1
+            cat "$work/raw"
+            exit 0;;
+        rollback)
+            case $file in "$root"/backups/"$id"/*.conf) ;; *) exit 1;; esac
+            [ -f "$file" ] && [ ! -L "$file" ] || exit 1
+            size=$(wc -c < "$file")
+            [ "$size" -gt 0 ] && [ "$size" -le 65536 ] || exit 1
+            connect --input "$file" 'easywrt-ctl:rollback' || exit 1
+            [ "$(tr -d '\r\n' < "$work/raw")" = OK ] || exit 1
+            echo OK
+            exit 0;;
+        *) exit 1;;
+    esac
+fi
 if [ "$1" = chanai ]; then
     id=$2
     case $3 in ''|*[!a-z0-9:-]*) exit 1;; esac

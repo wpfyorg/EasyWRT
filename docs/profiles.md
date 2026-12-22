@@ -32,7 +32,7 @@ Devices are ordered weakest first. The steering log combines the most recent Loo
 
 ## Channel AI
 
-**Access Points → Add → Allow Channel AI** grants the controller status, scan history, manual scans and permission to apply or dismiss a specific AP proposal. For an existing AP choose **Manage → Allow Channel AI** and run the updated pairing command there. Without that permission it only reports primary channels. Switching to reporting only removes both Channel AI and firmware update access.
+**Access Points → Add → Allow Channel AI** grants the controller status, scan history, manual scans and permission to apply or dismiss a specific AP proposal. For an existing AP choose **Manage → Channel AI → Get command** and run the updated pairing command there. Without that permission it only reports primary channels. Clear all permissions for reporting only.
 
 For a stock OpenWrt AP without Channel AI, `python3 build.py` produces `dist/easywrt-channel-ap.tar.gz`. Copy it to `/tmp` on the AP. Use only on a fresh installation with ucode, nl80211, uloop, ubus, uci and rpcd ucode support. Back up first; do not overwrite an existing installation. On the AP:
 

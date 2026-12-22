@@ -48,7 +48,7 @@ test('connected devices are searchable and pairing needs no key paste', async ()
 	port.value = '2222';
 	nodes('input').find(n => n.type === 'checkbox').checked = true;
 	await click('Continue');
-	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 2222, false, true]);
+	assert.deepEqual(calls[0], ['prepare', mac, 'Office', device.address, 2222, false, true, false]);
 	assert.match(text(), /channel proposal control/);
 	assert.equal(nodes('input')[0].value, 'ssh -p 2222 root@192.168.1.2');
 	assert.deepEqual(nodes('textarea').map(n => n.value), ['setup']);
@@ -66,7 +66,7 @@ test('manual add needs only an IP, allows retry on failure and uses the resolved
 	assert.equal(nodes('details')[0].open, true);
 	rpc.prepare = prepare;
 	await click('Continue');
-	assert.deepEqual(calls[0], ['prepare', '', device.address, device.address, 22, false, false]);
+	assert.deepEqual(calls[0], ['prepare', '', device.address, device.address, 22, false, false, false]);
 	const confirm = rpc.confirm;
 	rpc.confirm = async () => ({ error: 'verify' });
 	await click('Verify and add');
@@ -77,17 +77,35 @@ test('manual add needs only an IP, allows retry on failure and uses the resolved
 });
 
 test('manage keeps reporting updates separate from pairing', async () => {
-	const { click, rpc, text } = setup({ aps: [{ ...device, source: 'native', online: true }] });
+	const { click, rpc, text, nodes } = setup({ aps: [{ ...device, source: 'native', online: true }] });
 	rpc.prepare = async (...args) => ({ command: args[4] ? 'allow firmware' : 'report only', paired: true });
 	click('Manage');
-	await click('Update reporting');
+	await click('Get command');
 	assert.match(text(), /report only/);
 	assert.doesNotMatch(text(), /Verify and add/);
 	click('Close');
 	click('Manage');
-	await click('Enable OpenWrt updates');
+	nodes('input')[2].checked = true;
+	await click('Get command');
 	assert.match(text(), /allow firmware/);
 	assert.match(text(), /opkg install owut/);
+});
+
+test('device management is an explicit opt-in and keeps other permissions', async () => {
+	const { click, rpc, text, nodes } = setup({ aps: [{ ...device, source: 'native', online: true, upgrade: 'ready', chanai: true }] });
+	rpc.prepare = async (...args) => { assert.deepEqual(args.slice(4), [true, true, true]); return { command: 'manage command', paired: true }; };
+	click('Manage');
+	assert.deepEqual(nodes('input').map(n => n.checked), [false, true, true]);
+	nodes('input')[0].checked = true;
+	await click('Get command');
+	assert.match(text(), /manage command/);
+	assert.match(text(), /Device management · Channel AI · OpenWrt updates/);
+	click('Close');
+	rpc.prepare = async (...args) => { assert.deepEqual(args.slice(4), [false, false, false]); return { command: 'report only', paired: true }; };
+	click('Manage');
+	for (const box of nodes('input')) box.checked = false;
+	await click('Get command');
+	assert.match(text(), /report only/);
 });
 
 test('pending entries resume with fixed MAC and require explicit removal after revoke instructions', async () => {

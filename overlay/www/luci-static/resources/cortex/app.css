@@ -1052,3 +1052,12 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ts-url { align-self: center; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 /* WAN editor: Detect MTU */
 .u-mtudet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+
+/* Access point details and provisioning in Devices */
+.u-ap-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.u-ap-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.u-ap-log { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; font-size: 12px; background: var(--u-n02); padding: 12px; border-radius: 4px; }
+.u-ap-summary { display: grid; gap: 2px; }
+.u-ap-name { font-size: 18px; font-weight: 600; }
+.u-ap-meta { color: var(--u-t2); font-size: 12px; }
+.u-ap-conflicts { margin: 0 0 8px; padding-left: 18px; color: var(--u-orange); font-size: 13px; }

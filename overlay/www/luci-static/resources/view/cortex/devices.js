@@ -54,6 +54,44 @@ function portMap(snap) {
 /* Uptime filter steps in seconds: Min, 1D, 3D, 1W, 1M, All. */
 const UPTIME = [ 0, 86400, 259200, 604800, 2592000, Infinity ];
 
+function apError(code) {
+	return ({
+		confirm: _('Confirm this action first.'), invalid: _('Enter valid values.'), not_found: _('Not found. Refresh and try again.'),
+		unavailable: _('This access point is offline or has not allowed device management.'),
+		save: _('Could not save the change.'), key: _('Enter a valid Wi-Fi password.'), limit: _('Too many entries.'),
+		too_large: _('The Wi-Fi configuration is too large.'), backup: _('Could not back up the AP first. Nothing was changed.'),
+		apply: _('The AP did not confirm the change. Use Rollback if needed.'), no_bands: _('No matching radio band on this AP.'),
+		ssh: _('The AP did not answer over SSH.'), pending: _('This access point is still pending adoption.'),
+		offline: _('The access point is offline.'), permission: _('Allow device management for this AP first.'),
+		not_adopted: _('This is not a paired OpenWrt access point.')
+	})[code] || code;
+}
+
+function apBand(band) {
+	return ({ '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' })[band] || band || '-';
+}
+
+function apEncName(enc) {
+	return ({ psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open') })[enc] || enc;
+}
+
+function apTime(ts) {
+	return ts ? new Date(ts * 1000).toLocaleString() : '-';
+}
+
+function apTable(headers, rows, empty) {
+	if (!rows.length)
+		return E('div', { class: 'u-sempty' }, [ empty || _('Nothing yet.') ]);
+	return E('div', { class: 'u-stbl-wrap' }, E('table', { class: 'u-stbl' }, [
+		E('thead', {}, E('tr', {}, headers.map((h) => E('th', {}, [ h ])))),
+		E('tbody', {}, rows.map((cells) => E('tr', {}, cells.map((c) => E('td', {}, [ c == null ? '-' : c ])))))
+	]));
+}
+
+function apActionRow(buttons) {
+	return E('div', { class: 'u-ap-actions' }, buttons.filter(Boolean));
+}
+
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
 		data.load(refresh, { bandwidth: false }),
@@ -176,10 +214,13 @@ return view.extend({
 			this.snap = s;
 			this.draw();
 
-			/* live tabs follow the poll; the Settings form is never rebuilt
-			   under the user (it would lose what they typed, and reload) */
-			if (this.panel.isOpen && this.panel.active != 'settings')
+			/* live tabs follow the poll; forms and AP management tabs are never
+			   rebuilt under the user (they would lose input or refetch logs) */
+			if (this.panel.isOpen && this.panel.active != 'settings') {
+				if (String(this.table.selected || '').startsWith('ap:') && this.panel.active != 'overview')
+					return;
 				this.open(this.table.selected, true);
+			}
 		}), 5);
 
 		return root;
@@ -380,23 +421,6 @@ return view.extend({
 		this.table.update(rows, q || Object.keys(this.filters).length || lo > 0 || hi < UPTIME.length - 1);
 	},
 
-	apOverview(d) {
-		const ap = d.ap;
-		const count = d.online ? ap.ports?.length : 0;
-		const setup = d.online && ap.source === 'native' && (!ap.upgrade || ap.upgrade === 'readonly') && this.manageAPs;
-		return E('div', {}, [
-			cui.section(_('Access Point'), cui.kv([
-				[ _('Status'), this.status(d) ], [ _('Firmware'), d.current ], [ _('Available version'), d.latest ],
-				[ _('IP Address'), d.ip ], [ _('MAC Address'), ap.mac ], [ _('Connected'), d.clients ],
-				[ _('Uplink'), d.uplink ], [ _('Parent Device'), d.parent ]
-			])),
-			setup || !count ? E('p', {}, [ E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Manage access points') ]),
-				setup ? _(' → Manage → Enable OpenWrt updates. Choose Update reporting for version checks only.') : '' ]) : '',
-			count ? E('a', { 'href': L.url('admin/ports') + '#ap=' + encodeURIComponent(ap.id) },
-				[ _('View ports (%d)').format(count) ]) : ''
-		]);
-	},
-
 	open(id, refresh) {
 		const d = this.inventory().find((x) => x.id === id);
 		if (!d)
@@ -409,8 +433,11 @@ return view.extend({
 
 		if (d.ap)
 			return this.panel.open(d.name, [
-				{ id: 'overview', label: _('Overview'), render: () => this.apOverview(d) }
-			], 'overview');
+				{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.apOverview(d) },
+				{ id: 'wifi', icon: 'wifi', label: _('Wi-Fi'), render: () => this.apWifi(d) },
+				{ id: 'logs', icon: 'scroll-text', label: _('Logs'), render: () => this.apLogs(d) },
+				{ id: 'backups', icon: 'history', label: _('Backups'), render: () => this.apBackups(d) }
+			], refresh ? this.panel.active : 'overview');
 
 		this.panel.open(d.name, [
 			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(d) },
@@ -419,11 +446,481 @@ return view.extend({
 		], refresh ? this.panel.active : 'overview');
 	},
 
-	/*
-	 * Overview (G10/DV05), the 10.6 cards: identity with the port map and
-	 * Port Manager, then the connection rows. Radios and live uplink
-	 * activity follow as their own sections.
-	 */
+	openAPTab(d, tab) {
+		this.panel.active = tab;
+		this.panel.draw();
+	},
+
+	apOverview(d) {
+		const ap = d.ap;
+		const stats = ap.stats || null;
+		const canManage = d.online && ap.manage;
+		const count = d.online ? ap.ports?.length : 0;
+		const setup = d.online && ap.source === 'native' && (!ap.upgrade || ap.upgrade === 'readonly') && this.manageAPs;
+		const radios = ap.radios || [];
+		const clients = d.online ? ap.clients || [] : [];
+		const ports = d.online ? ap.ports || [] : [];
+		const signalWord = (dbm) => {
+			if (dbm == null) return null;
+			if (data.signalLevel) return data.signalLevel(dbm)?.word || null;
+			return dbm >= -70 ? null : _('Weak');
+		};
+		const weak = clients.filter((c) => c.signal != null && (data.signalLevel
+			? data.signalLevel(c.signal)?.tone !== 'ok' : c.signal < -70)).length;
+		const clientRadio = new Map();
+		for (const c of clients) {
+			const r = radios.find((x) => x.channel != null && x.channel === c.channel && (x.ssids || []).some((w) => w.ssid === c.ssid)) ||
+				radios.find((x) => (x.ssids || []).some((w) => w.ssid === c.ssid)) ||
+				radios.find((x) => x.channel != null && x.channel === c.channel);
+			if (r) clientRadio.set(c, r.name);
+		}
+		const radioClients = (r) => clients.filter((c) => clientRadio.get(c) === r.name).length;
+		const rate = (c) => {
+			const r = Math.max(c.rx_rate || 0, c.tx_rate || 0);
+			if (!r) return '-';
+			const mbps = r / 1000;
+			return (mbps >= 10 ? mbps.toFixed(0) : mbps.toFixed(1)) + ' Mbps';
+		};
+		const bandOf = (c) => {
+			const r = radios.find((x) => x.channel != null && x.channel === c.channel && (x.ssids || []).some((w) => w.ssid === c.ssid)) ||
+				radios.find((x) => (x.ssids || []).some((w) => w.ssid === c.ssid)) ||
+				radios.find((x) => x.channel != null && x.channel === c.channel);
+			return r ? apBand(r.band) : '-';
+		};
+		const actions = apActionRow([
+			E('button', { type: 'button', class: 'btn', click: () => this.pingAP(d) }, [ _('Ping') ]),
+			E('button', { type: 'button', class: 'btn', disabled: canManage ? null : '', click: () => canManage && this.openAPTab(d, 'logs') }, [ _('Logs') ]),
+			E('button', { type: 'button', class: 'btn', disabled: canManage ? null : '', click: () => canManage && this.rebootAP(d) }, [ _('Restart') ]),
+			E('button', { type: 'button', class: 'btn', disabled: canManage ? null : '', click: () => canManage && this.backupAP(d) }, [ _('Back up') ]),
+			E('button', { type: 'button', class: 'btn', disabled: canManage ? null : '', click: () => canManage && this.openAPTab(d, 'backups') }, [ _('Roll back') ])
+		]);
+		const memory = stats?.memory?.total ? `${data.fmtBytes(stats.memory.total - (stats.memory.available || 0))} / ${data.fmtBytes(stats.memory.total)}` : null;
+		const memoryPct = stats?.memory?.total ? Math.round((stats.memory.total - (stats.memory.available || 0)) / stats.memory.total * 100) + '%' : null;
+		const storage = stats?.root?.total ? `${data.fmtBytes(stats.root.used)} / ${data.fmtBytes(stats.root.total)}` : null;
+		const tmp = stats?.tmp?.total ? `${data.fmtBytes(stats.tmp.used)} / ${data.fmtBytes(stats.tmp.total)}` : null;
+		const load = stats?.load ? stats.load.map((v) => Number(v).toFixed(2)).join(' · ') : null;
+		const uptime = stats ? data.fmtDuration(stats.uptime) : null;
+		const lastReport = ap.updated ? (data.ago ? data.ago(ap.updated, '-') : apTime(ap.updated)) : null;
+		const connection = ap.source === 'native'
+			? [ 'SSH', ap.address ? ap.address + (ap.port && ap.port !== 22 ? ':' + ap.port : '') : null ].filter(Boolean).join(' · ')
+			: ap.source || '-';
+		const uplink = ap.uplink?.confirmed
+			? [ ap.uplink.kind, ap.uplink.device, ap.uplink.peer ].filter(Boolean).join(' · ')
+			: d.uplink;
+		const radioRows = radios.map((r) => [
+			apBand(r.band), r.name,
+			r.disabled ? E('span', { class: 'u-muted' }, [ _('Off') ]) : (r.channel ? String(r.channel) : _('Auto')),
+			r.htmode || '-',
+			(r.ssids || []).length ? r.ssids.map((w) => w.ssid + (w.disabled ? ' (' + _('off') + ')' : '')).join(', ') : '-',
+			r.disabled ? '0' : String(radioClients(r))
+		]);
+		const clientRows = clients.map((c) => [
+			c.name || c.mac,
+			bandOf(c),
+			c.ssid || '-',
+			E('span', {}, [ (c.signal != null ? c.signal + ' dBm' : '-'), signalWord(c.signal) ? ' · ' + signalWord(c.signal) : '' ]),
+			rate(c)
+		]);
+		const portRows = ports.map((p) => [
+			p.label || p.device,
+			p.up ? E('span', { class: 'u-ok' }, [ _('Connected') ]) : E('span', { class: 'u-muted' }, [ _('Disconnected') ]),
+			p.up ? (data.linkSpeed ? data.linkSpeed(p.speed) : (p.speed ? p.speed + ' Mb/s' : '-')) : '-',
+			p.rx_bytes != null ? data.fmtBytes(p.rx_bytes) : '-',
+			p.tx_bytes != null ? data.fmtBytes(p.tx_bytes) : '-'
+		]);
+		const normBand = (b) => b === '2.4 GHz' ? '2g' : b === '5 GHz' ? '5g' : b === '6 GHz' ? '6g' : b;
+		const peers = (this.snap.aps || []).filter((a) => a.id !== ap.id && a.online && a.source === 'native');
+		const local = (this.snap.radios || []).map((r) => ({ name: this.snap.board?.hostname || _('This router'),
+			band: normBand(r.bandId || r.band), channel: +r.channel || null }));
+		const conflicts = [];
+		for (const r of radios) {
+			if (r.disabled || !r.band || !+r.channel) continue;
+			const names = [];
+			for (const peer of peers)
+				for (const pr of peer.radios || [])
+					if (!pr.disabled && pr.band === r.band && +pr.channel === +r.channel) names.push(peer.name);
+			for (const lr of local)
+				if (lr.band === r.band && lr.channel === +r.channel) names.push(lr.name);
+			if (names.length)
+				conflicts.push(`${apBand(r.band)} ${_('Channel')} ${r.channel}: ${names.join(', ')}`);
+		}
+		const clientHeading = clients.length
+			? `${clients.length} ${clients.length === 1 ? _('client') : _('clients')}` + (weak ? ` · ${weak} ${_('weak')}` : '')
+			: null;
+		return [
+			cui.section(null, [
+				E('div', { class: 'u-ap-summary' }, [
+					E('strong', { class: 'u-ap-name' }, [ d.name ]),
+					E('span', { class: 'u-ap-meta' }, [ [ ap.board || d.model, d.ip ].filter(Boolean).join(' · ') ]),
+					E('span', { class: 'u-ap-meta' }, [ [ ap.version || d.current, uptime ? _('Uptime') + ' ' + uptime : null,
+						memoryPct ? _('Memory') + ' ' + memoryPct : null ].filter(Boolean).join(' · ') ])
+				]),
+				actions,
+				!ap.manage ? E('p', { class: 'u-muted' }, [ _('Allow device management for logs, restart, Wi-Fi provisioning and backups in Settings › Access Points.') ]) : '',
+				setup ? E('p', {}, [ E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Manage access points') ]),
+					_(' → Manage → OpenWrt updates → Get command.') ]) : '',
+				cui.kv([
+					[ _('Status'), this.status(d) ], [ _('Connection'), connection ], [ _('Last report'), lastReport ],
+					[ _('Uplink'), uplink ], [ _('Parent Device'), d.parent ],
+					[ _('Firmware'), d.current ], [ _('Available version'), d.latest ],
+					[ _('Uptime'), uptime ], [ _('Memory'), memory ], [ _('Load Average'), load ],
+					[ _('Storage'), storage ], [ _('Temporary'), tmp ],
+					[ _('IP Address'), d.ip ], [ _('MAC Address'), ap.mac ]
+				])
+			], { cls: 'u-dv-id' }),
+			cui.section(_('Radios'), radioRows.length ? apTable([ _('Band'), _('Radio'), _('Channel'), _('Width'), _('SSIDs'), _('Clients') ], radioRows) :
+				[ cui.note(_('This access point has not reported radios yet.')) ], { id: 'device.ap.radios' }),
+			cui.section(_('Clients'), [
+				clientHeading ? E('div', { class: 'u-ap-meta' }, [ clientHeading ]) : '',
+				clientRows.length ? apTable([ _('Client'), _('Band'), _('SSID'), _('Signal'), _('Link speed') ], clientRows) :
+					cui.note(d.online ? _('No clients connected.') : _('The access point is offline.'))
+			], { id: 'device.ap.clients' }),
+			cui.section(_('Wired ports'), portRows.length ? apTable([ _('Port'), _('State'), _('Speed'), _('Received'), _('Sent') ], portRows) :
+				[ cui.note(d.online ? _('No Ethernet ports reported.') : _('The access point is offline.')) ],
+				count ? { id: 'device.ap.ports', extra: E('a', { href: L.url('admin/ports') + '#ap=' + encodeURIComponent(ap.id) }, [ _('Port Manager') ]) } : { id: 'device.ap.ports' }),
+			cui.section(_('Channels and roaming'), [
+				conflicts.length ? E('ul', { class: 'u-ap-conflicts' }, conflicts.map((t) => E('li', {}, [ t ]))) :
+					(radios.some((r) => !r.disabled && r.channel) ? cui.note(_('No shared channels with other access points.')) : ''),
+				E('p', {}, [ E('a', { href: L.url('admin/settings/profiles') }, [ _('Wi-Fi Optimization') ]), ' · ',
+					E('a', { href: L.url('admin/clients') }, [ _('Client Devices') ]), ' · ',
+					E('a', { href: L.url('admin/settings/activity') }, [ _('DNS Activity') ]) ])
+			], { id: 'device.ap.roaming' })
+		];
+	},
+	pingAP(d) {
+		const ap = d.ap;
+		const out = E('pre', { class: 'u-ap-log' }, [ _('Pinging…') ]);
+		ui.showModal(_('Ping %s').format(d.name), [
+			E('p', {}, [ d.ip || ap.address || ap.mac ]), out,
+			E('div', { class: 'right' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
+		]);
+		accesspoints.ping(ap.mac).then((r) => {
+			out.textContent = (r?.output || '') + (r?.ok ? '\n' + _('Reply received.') : '\n' + _('No reply.'));
+		}).catch((e) => { out.textContent = e.message || String(e); });
+	},
+
+	rebootAP(d) {
+		const ap = d.ap;
+		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
+		const close = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const submit = E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
+			close.disabled = submit.disabled = true;
+			error.style.display = 'none';
+			try {
+				const r = await accesspoints.reboot(ap.mac, true);
+				if (r?.error) throw new Error(apError(r.error));
+				ui.hideModal();
+			} catch (e) {
+				error.textContent = e.message || String(e);
+				error.style.display = 'block';
+				close.disabled = submit.disabled = false;
+			}
+		} }, [ _('Restart AP') ]);
+		ui.showModal(_('Restart %s?').format(d.name), [
+			E('p', {}, [ _('The AP will restart and Wi-Fi clients will disconnect for a minute or two.') ]),
+			error, E('div', { class: 'button-row' }, [ close, submit ])
+		]);
+	},
+
+	backupAP(d) {
+		const ap = d.ap;
+		const out = E('p', { role: 'status' }, [ _('Backing up…') ]);
+		ui.showModal(_('Back up %s').format(d.name), [
+			E('p', {}, [ _('Saves the AP wireless configuration on this router. It contains Wi-Fi passwords.') ]), out,
+			E('div', { class: 'right' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
+		]);
+		accesspoints.backup(ap.mac).then((r) => {
+			if (r?.error) throw new Error(apError(r.error));
+			out.textContent = _('Backup saved.');
+		}).catch((e) => { out.textContent = e.message || String(e); });
+	},
+
+	apWifi(d) {
+		const box = E('div', {}, [ cui.section(null, [ E('span', { class: 'u-muted' }, [ _('Loading…') ]) ]) ]);
+		const load = () => Promise.all([
+			accesspoints.wifiList().catch(() => ({ definitions: [] })),
+			accesspoints.groupsList().catch(() => ({ groups: [] }))
+		]).then(([ w, g ]) => {
+			this.wifiDefs = w.definitions || [];
+			this.groups = g.groups || [];
+			dom.content(box, this.apWifiView(d, load));
+		}).catch((e) => dom.content(box, cui.section(null, [ E('span', { class: 'u-bad' }, [ e.message || String(e) ]) ])));
+		load();
+		return box;
+	},
+
+	apWifiView(d, reload) {
+		const ap = d.ap;
+		const defs = this.wifiDefs || [], groups = this.groups || [];
+		const aps = (this.snap.aps || []).filter((a) => a.source === 'native' && !a.pending);
+		const apName = (id) => (this.snap.aps || []).find((a) => a.id === id)?.name || id;
+		const defRows = defs.map((x) => [
+			x.name, x.ssid, apEncName(x.encryption), (x.bands || []).map(apBand).join(' + '), x.network,
+			E('span', {}, [
+				E('button', { type: 'button', class: 'u-link', click: () => this.definitionDialog(x, reload) }, [ _('Edit') ]), ' ',
+				E('button', { type: 'button', class: 'u-link u-bad', click: () => this.removeDefinition(x, reload) }, [ _('Remove') ])
+			])
+		]);
+		const groupRows = groups.map((g) => [
+			g.name, (g.members || []).map(apName).join(', '),
+			E('span', {}, [
+				E('button', { type: 'button', class: 'u-link', click: () => this.groupDialog(g, reload) }, [ _('Edit') ]), ' ',
+				E('button', { type: 'button', class: 'u-link u-bad', click: () => this.removeGroup(g, reload) }, [ _('Remove') ])
+			])
+		]);
+		const selectedDefs = new Set(defs.map((x) => x.id));
+		const selectedGroups = new Set();
+		const selectedAps = new Set(ap.manage ? [ ap.mac ] : []);
+		const checks = (items, set, label) => items.map((x) => E('label', { class: 'u-check' }, [
+			E('input', { type: 'checkbox', checked: set.has(x.value) ? '' : null, change: (ev) => {
+				if (ev.target.checked) set.add(x.value); else set.delete(x.value);
+			} }),
+			E('span', {}, [ label(x) ])
+		]));
+		const deploy = () => {
+			const args = [ [ ...selectedDefs ], [ ...selectedGroups ], [ ...selectedAps ] ];
+			if (!args[0].length || (!args[1].length && !args[2].length))
+				return this.apNotice(_('Choose at least one Wi-Fi definition and one target.'));
+			accesspoints.deployPreview(...args).then((r) => {
+				if (r?.error) throw new Error(apError(r.error));
+				this.reviewDeploy(d, r, args, reload);
+			}).catch((e) => this.apNotice(e.message || String(e)));
+		};
+		return [
+			!ap.manage ? E('p', {}, [ _('Allow device management for this AP in '), E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Settings › Access Points') ]),
+				_(' to provision Wi-Fi and keep backups.') ]) : '',
+			cui.section(_('Wi-Fi definitions'), [
+				apTable([ _('Name'), _('SSID'), _('Security'), _('Bands'), _('Network'), '' ], defRows, _('No Wi-Fi definitions yet.')),
+				apActionRow([ E('button', { type: 'button', class: 'btn', click: () => this.definitionDialog(null, reload) }, [ _('Add definition') ]) ])
+			], { id: 'device.ap.defs' }),
+			cui.section(_('Deploy Wi-Fi'), [
+				E('div', { class: 'u-flabel' }, [ _('Definitions') ]), E('div', { class: 'u-ap-checks' }, checks(defs.map((x) => ({ value: x.id })), selectedDefs, (x) => {
+					const def = defs.find((y) => y.id === x.value);
+					return def ? def.name : x.value;
+				})),
+				E('div', { class: 'u-flabel' }, [ _('Groups') ]), groups.length ? E('div', { class: 'u-ap-checks' }, checks(groups.map((x) => ({ value: x.id })), selectedGroups, (x) => {
+					const g = groups.find((y) => y.id === x.value);
+					return g ? `${g.name} (${g.members.length})` : x.value;
+				})) : E('p', { class: 'u-muted' }, [ _('No groups yet.') ]),
+				E('div', { class: 'u-flabel' }, [ _('Access points') ]), E('div', { class: 'u-ap-checks' }, checks(aps.map((x) => ({ value: x.mac })), selectedAps, (x) => {
+					const a = aps.find((y) => y.mac === x.value);
+					return a ? `${a.name}${a.online ? '' : ' · ' + _('Offline')}${a.manage ? '' : ' · ' + _('management off')}` : x.value;
+				})),
+				apActionRow([ E('button', { type: 'button', class: 'btn cbi-button-action', click: deploy }, [ _('Preview deployment') ]) ]),
+				E('p', { class: 'u-muted' }, [ _('Only selected definitions are updated; other interfaces and radio settings stay as they are. The AP backs up its wireless configuration first. Passwords stay on this router and are sent over SSH.') ])
+			], { id: 'device.ap.deploy' }),
+			cui.section(_('Groups'), [
+				apTable([ _('Name'), _('Access points'), '' ], groupRows, _('No groups yet.')),
+				apActionRow([ E('button', { type: 'button', class: 'btn', click: () => this.groupDialog(null, reload) }, [ _('Add group') ]) ])
+			], { id: 'device.ap.groups' })
+		];
+	},
+
+	apNotice(message) {
+		ui.showModal(_('Could not continue'), [
+			E('p', { role: 'alert', class: 'u-bad' }, [ message ]),
+			E('div', { class: 'right' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
+		]);
+	},
+
+	definitionDialog(def, reload) {
+		const name = E('input', { type: 'text', value: def?.name || '', maxlength: 64 });
+		const ssid = E('input', { type: 'text', value: def?.ssid || '', maxlength: 32 });
+		const enc = E('select', {}, [ [ 'psk2', 'WPA2' ], [ 'sae', 'WPA3' ], [ 'sae-mixed', 'WPA2/WPA3' ], [ 'psk-mixed', 'WPA/WPA2' ], [ 'owe', _('Enhanced Open') ], [ 'none', _('Open') ] ].map(([ v, t ]) =>
+			E('option', { value: v, selected: (def?.encryption || 'psk2') === v ? '' : null }, [ t ])));
+		const key = E('input', { type: 'password', value: '', placeholder: def?.has_key ? _('Leave blank to keep current password') : '', autocomplete: 'new-password' });
+		const network = E('input', { type: 'text', value: def?.network || 'lan', maxlength: 15 });
+		const bands = [ '2g', '5g', '6g' ].map((b) => E('label', { class: 'u-check' }, [
+			E('input', { type: 'checkbox', checked: (def?.bands || [ '2g', '5g' ]).includes(b) ? '' : null }), E('span', {}, [ apBand(b) ])
+		]));
+		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
+		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const save = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+			cancel.disabled = save.disabled = true; error.style.display = 'none';
+			try {
+				const chosen = [ '2g', '5g', '6g' ].filter((b, i) => bands[i].querySelector('input').checked);
+				const r = await accesspoints.wifiSave(def?.id || '', name.value.trim(), ssid.value, enc.value, key.value, network.value.trim(), chosen);
+				if (r?.error) throw new Error(apError(r.error));
+				ui.hideModal(); reload();
+			} catch (e) {
+				error.textContent = e.message || String(e); error.style.display = 'block';
+				cancel.disabled = save.disabled = false;
+			}
+		} }, [ _('Save definition') ]);
+		const field = (label, input) => E('label', { class: 'u-ap-field' }, [ label, input ]);
+		ui.showModal(def ? _('Edit Wi-Fi definition') : _('Add Wi-Fi definition'), [
+			E('div', { class: 'u-ap-body' }, [
+				field(_('Name'), name), field(_('SSID'), ssid), field(_('Security'), enc), field(_('Password'), key),
+				field(_('Network'), network), E('div', { class: 'u-ap-checks' }, bands)
+			]), error, E('div', { class: 'button-row' }, [ cancel, save ])
+		]);
+	},
+
+	removeDefinition(def, reload) {
+		ui.showModal(_('Remove %s?').format(def.name), [
+			E('p', {}, [ _('Removes this definition from the controller. Access points keep their current Wi-Fi; use Roll back on an AP to restore an earlier configuration.') ]),
+			E('div', { class: 'button-row' }, [
+				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]),
+				E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
+					const r = await accesspoints.wifiRemove(def.id).catch((e) => ({ error: e.message }));
+					if (r?.error) return this.apNotice(apError(r.error));
+					ui.hideModal(); reload();
+				} }, [ _('Remove definition') ])
+			])
+		]);
+	},
+
+	groupDialog(group, reload) {
+		const name = E('input', { type: 'text', value: group?.name || '', maxlength: 64 });
+		const aps = (this.snap.aps || []).filter((a) => a.source === 'native' && !a.pending);
+		const boxes = aps.map((a) => E('label', { class: 'u-check' }, [
+			E('input', { type: 'checkbox', checked: (group?.members || []).includes(a.id) ? '' : null }), E('span', {}, [ a.name || a.mac ])
+		]));
+		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
+		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const save = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
+			cancel.disabled = save.disabled = true; error.style.display = 'none';
+			try {
+				const members = aps.filter((a, i) => boxes[i].querySelector('input').checked).map((a) => a.mac);
+				const r = await accesspoints.groupSave(group?.id || '', name.value.trim(), members);
+				if (r?.error) throw new Error(apError(r.error));
+				ui.hideModal(); reload();
+			} catch (e) {
+				error.textContent = e.message || String(e); error.style.display = 'block';
+				cancel.disabled = save.disabled = false;
+			}
+		} }, [ _('Save group') ]);
+		ui.showModal(group ? _('Edit group') : _('Add group'), [
+			E('div', { class: 'u-ap-body' }, [
+				E('label', { class: 'u-ap-field' }, [ _('Name'), name ]),
+				E('div', { class: 'u-flabel' }, [ _('Access points') ]),
+				E('div', { class: 'u-ap-checks' }, boxes.length ? boxes : [ E('span', { class: 'u-muted' }, [ _('No paired access points.') ]) ])
+			]), error, E('div', { class: 'button-row' }, [ cancel, save ])
+		]);
+	},
+
+	removeGroup(group, reload) {
+		ui.showModal(_('Remove %s?').format(group.name), [
+			E('p', {}, [ _('Removes this group. Access points and their Wi-Fi settings are not changed.') ]),
+			E('div', { class: 'button-row' }, [
+				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]),
+				E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
+					const r = await accesspoints.groupRemove(group.id).catch((e) => ({ error: e.message }));
+					if (r?.error) return this.apNotice(apError(r.error));
+					ui.hideModal(); reload();
+				} }, [ _('Remove group') ])
+			])
+		]);
+	},
+
+	reviewDeploy(d, preview, args, reload) {
+		const plan = preview.plan || { targets: [], definitions: [] };
+		const targets = plan.targets || [];
+		const eligible = targets.filter((t) => t.eligible);
+		const reason = (t) => t.eligible ? '' : ' · ' + apError(t.reason);
+		const lines = targets.map((t) => E('li', {}, [
+			`${t.name}${t.address ? ' (' + t.address + ')' : ''}`,
+			t.eligible
+				? ' · ' + _('%d SSIDs').format((t.sections || []).length) +
+				  ((t.changes?.added?.length || 0) + (t.changes?.changed?.length || 0)
+					? ' · ' + _('added %d, changed %d').format(t.changes.added.length, t.changes.changed.length)
+					: '') + ' · ' + _('backup first')
+				: reason(t)
+		]));
+		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
+		const results = E('div', {});
+		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const deploy = E('button', { type: 'button', class: 'btn cbi-button-action', disabled: eligible.length ? null : '', click: async () => {
+			cancel.disabled = deploy.disabled = true; error.style.display = 'none';
+			try {
+				const r = await accesspoints.deployApply(args[0], args[1], args[2], true);
+				if (r?.error) throw new Error(apError(r.error));
+				dom.content(results, (r.results || []).map((x) => E('p', { class: x.ok ? '' : 'u-bad' }, [
+					x.name + ': ' + (x.ok ? _('Applied') + (x.backup ? ' · ' + _('backup saved') : '') : apError(x.error))
+				])));
+				deploy.remove();
+				cancel.textContent = _('Close');
+				reload();
+			} catch (e) {
+				error.textContent = e.message || String(e); error.style.display = 'block';
+				cancel.disabled = deploy.disabled = false;
+			}
+		} }, [ eligible.length ? _('Deploy to %d access points').format(eligible.length) : _('Deploy') ]);
+		ui.showModal(_('Review Wi-Fi deployment'), [
+			E('p', {}, [ _('%d definitions · %d targets · %d ready').format((plan.definitions || []).length, targets.length, eligible.length) ]),
+			E('p', {}, [ _('Each AP saves its current wireless configuration first. Only the selected interfaces are updated; other SSIDs stay as they are. Passwords are not shown.') ]),
+			E('ul', {}, lines), results, error,
+			E('div', { class: 'button-row' }, [ cancel, deploy ])
+		]);
+	},
+
+	apLogs(d) {
+		const ap = d.ap;
+		const box = E('div', {});
+		const load = () => {
+			dom.content(box, [ cui.section(_('System log'), [ E('span', { class: 'u-muted' }, [ _('Loading…') ]) ]) ]);
+			accesspoints.log(ap.mac).then((r) => {
+				if (r?.error) throw new Error(apError(r.error));
+				dom.content(box, [ cui.section(_('System log'), [
+					E('pre', { class: 'u-ap-log' }, [ r.log || _('No log lines.') ]),
+					apActionRow([ E('button', { type: 'button', class: 'btn', click: load }, [ _('Refresh') ]) ])
+				]) ]);
+			}).catch((e) => dom.content(box, [ cui.section(_('System log'), [
+				E('p', { role: 'alert', class: 'u-bad' }, [ e.message || String(e) ]),
+				apActionRow([ E('button', { type: 'button', class: 'btn', click: load }, [ _('Refresh') ]) ])
+			]) ]));
+		};
+		load();
+		return box;
+	},
+
+	apBackups(d) {
+		const ap = d.ap;
+		const box = E('div', {});
+		const load = () => {
+			accesspoints.backups(ap.mac).then((r) => {
+				if (r?.error) throw new Error(apError(r.error));
+				const rows = (r.backups || []).map((b) => [
+					apTime(b.ts), data.fmtBytes(b.size),
+					E('button', { type: 'button', class: 'u-link', click: () => this.rollbackAP(d, b, load) }, [ _('Restore') ])
+				]);
+				dom.content(box, [
+					cui.section(_('Wireless configuration backups'), [
+						apTable([ _('Saved'), _('Size'), '' ], rows, _('No backups yet.')),
+						apActionRow([ E('button', { type: 'button', class: 'btn', click: () => this.backupAP(d) }, [ _('Back up now') ]) ]),
+						E('p', { class: 'u-muted' }, [ _('Restoring writes the saved wireless configuration to the AP and reloads Wi-Fi. Clients may disconnect.') ])
+					])
+				]);
+			}).catch((e) => dom.content(box, [ cui.section(_('Wireless configuration backups'), [
+				E('p', { role: 'alert', class: 'u-bad' }, [ e.message || String(e) ]),
+				apActionRow([ E('button', { type: 'button', class: 'btn', click: load }, [ _('Refresh') ]) ])
+			]) ]));
+		};
+		load();
+		return box;
+	},
+
+	rollbackAP(d, backup, reload) {
+		const ap = d.ap;
+		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
+		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
+		const submit = E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
+			cancel.disabled = submit.disabled = true; error.style.display = 'none';
+			try {
+				const r = await accesspoints.rollback(ap.mac, backup.ts, true);
+				if (r?.error) throw new Error(apError(r.error));
+				ui.hideModal(); reload?.();
+			} catch (e) {
+				error.textContent = e.message || String(e); error.style.display = 'block';
+				cancel.disabled = submit.disabled = false;
+			}
+		} }, [ _('Restore backup') ]);
+		ui.showModal(_('Restore %s?').format(d.name), [
+			E('p', {}, [ _('Restore the wireless backup from %s? Wi-Fi clients may disconnect.').format(apTime(backup.ts)) ]),
+			error, E('div', { class: 'button-row' }, [ cancel, submit ])
+		]);
+	},
+
 	overview(d) {
 		const s = this.snap;
 		const lan = s.lan;

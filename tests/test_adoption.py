@@ -17,9 +17,12 @@ if ucode := shutil.which('ucode'):
 class AdoptionTest(unittest.TestCase):
     def test_acl(self):
         acl = json.loads((SHARE / 'rpcd/acl.d/easywrt-aps.json').read_text())['easywrt-aps']
-        self.assertEqual(acl['read']['ubus']['easywrt.aps'], ['list', 'roams'])
+        self.assertEqual(set(acl['read']['ubus']['easywrt.aps']),
+                         {'list', 'roams', 'ping', 'backups', 'wifi_list', 'groups_list', 'deploy_preview'})
         self.assertEqual(set(acl['read']['ubus']['usteer']), {'local_info', 'remote_info', 'get_clients', 'get_config'})
-        self.assertEqual(set(acl['write']['ubus']['easywrt.aps']), {'prepare', 'confirm', 'upgrade', 'revoke', 'remove'})
+        self.assertEqual(set(acl['write']['ubus']['easywrt.aps']),
+                         {'prepare', 'confirm', 'upgrade', 'revoke', 'remove', 'log', 'reboot', 'backup', 'rollback',
+                          'wifi_save', 'wifi_remove', 'group_save', 'group_remove', 'deploy_apply'})
 
     def test_ap_upgrade_command(self):
         # Exercise the actual Dropbear command with a fake release and owut, without ucode or SSH.
@@ -33,8 +36,8 @@ class AdoptionTest(unittest.TestCase):
             template = (SHARE / 'easywrt/ap-enroll.sh').read_text()
             install = 'set -eu; keys=' + str(keys) + '\n' + template[template.index("proof='"):].rsplit(')', 1)[0]
             install = (install.replace('@PROOF@', '').replace('@ID@', '02aabbccddee').replace('@PUBLIC@', 'ssh-ed25519 ' + 'A'*68)
-                       .replace('/etc/dropbear/', folder + '/').replace('/usr/bin/owut', './owut')
-                       .replace('/usr/libexec/easywrt-ap-poll', './controller'))
+                       .replace('@MANAGE@', '0').replace('/etc/dropbear/', folder + '/')
+                       .replace('/usr/bin/owut', './owut').replace('/usr/libexec/easywrt-ap-poll', './controller'))
 
             def setup(updates):
                 subprocess.check_output(['sh', '-c', install.replace('@UPDATES@', str(updates))], cwd=tmp)
@@ -43,9 +46,11 @@ class AdoptionTest(unittest.TestCase):
                 original = entry.replace('./owut', '/usr/bin/owut').replace('./controller', '/usr/libexec/easywrt-ap-poll')
                 self.assertLessEqual(len(original), 3000)
                 self.assertEqual(entry.count('"'), 2)
-                return (entry.split('"')[1].replace('/bin/ubus', 'true').replace('/sys/class/net', './none')
-                        .replace('/etc/openwrt_release', './release').replace('/tmp/sysinfo/board_name', './board')  # noqa: S108 - router fixture
-                        .replace('/tmp/easywrt-owut', './lock').replace('ip -4 route show default', 'true'))  # noqa: S108 - router fixture
+                helper = tmp / 'easywrt-report-02aabbccddee'
+                helper.write_text(helper.read_text().replace('/bin/ubus', 'true').replace('/sys/class/net', './none')
+                                  .replace('/etc/openwrt_release', './release').replace('/tmp/sysinfo/board_name', './board')  # noqa: S108 - router fixture
+                                  .replace('/tmp/easywrt-owut', './lock').replace('ip -4 route show default', 'true'))  # noqa: S108 - router fixture
+                return entry.split('"')[1]
 
             def run(command='exit 1'):
                 return subprocess.run(['sh', '-c', forced], cwd=tmp, env={'PATH': '/bin:/usr/bin', 'SSH_ORIGINAL_COMMAND': command},
@@ -55,7 +60,7 @@ class AdoptionTest(unittest.TestCase):
             ubus.write_text('#!/bin/sh\necho "$@"\n')
             ubus.chmod(0o700)
             original_install = install
-            install = install.replace('@CHANAI@', '1').replace('/bin/ubus', './ubus')
+            install = install.replace('@CHANAI@', '1').replace('@MANAGE@', '0').replace('/bin/ubus', './ubus')
             forced = setup(0)
             self.assertIn('cortex.chanai status', run('easywrt-ai:status').stdout)
             self.assertIn('cortex.chanai optimize', run('easywrt-ai:optimize:radio0').stdout)
@@ -191,12 +196,22 @@ SSH_ORIGINAL_COMMAND=$arg exec sh {tmp}/forced
                                     'statistics/rx_bytes': '123', 'statistics/tx_bytes': '456', 'address': mac}.items():
                     (port / name).write_text(value)
                 (tmp / 'arp').write_text('192.168.1.1 0x1 0x2 02:11:22:33:44:55 * br-lan\n')
-                forced = lines[1].split('"')[1].replace('/bin/ubus', 'true').replace('/sys/class/net', str(net))
-                forced = forced.replace('/proc/net/arp', str(tmp / 'arp'))
-                mocks = "ip() { echo default via 192.168.1.1 dev br-lan; }; bridge() { echo 02:11:22:33:44:55 dev lan1 master br-lan; }; "
-                output = subprocess.check_output(['sh', '-c', mocks + forced], text=True)
-                self.assertEqual(output.splitlines(), ['EMPTY', 'NET', 'P lan1 1 1000 full 123 456 ' + mac,
-                                                       'G br-lan 02:11:22:33:44:55', 'F lan1'])
+                forced = lines[1].split('"')[1]
+                helper = tmp / 'easywrt-report-02aabbccddee'
+                helper.write_text(helper.read_text().replace('/bin/ubus', 'true').replace('/sys/class/net', str(net))
+                                  .replace('/proc/net/arp', str(tmp / 'arp')))
+                ip = tmp / 'ip'
+                ip.write_text('#!/bin/sh\necho default via 192.168.1.1 dev br-lan\n')
+                ip.chmod(0o700)
+                bridge = tmp / 'bridge'
+                bridge.write_text('#!/bin/sh\necho 02:11:22:33:44:55 dev lan1 master br-lan\n')
+                bridge.chmod(0o700)
+                helper.write_text(helper.read_text().replace('ip -4 route show default', str(ip)).replace('bridge fdb show', str(bridge)))
+                output = subprocess.check_output(['sh', '-c', forced], text=True, env={'PATH': str(tmp) + ':/bin:/usr/bin'})
+                lines_out = output.splitlines()
+                lines_out = [l for l in lines_out if not l.startswith(('S ', 'R ', 'I '))]
+                self.assertEqual(lines_out, ['EMPTY', 'NET', 'P lan1 1 1000 full 123 456 ' + mac,
+                                             'G br-lan 02:11:22:33:44:55', 'F lan1'])
                 report = cache / '02aabbccddee.json'
                 for age in (0, 120):
                     report.write_text(json.dumps(dict(ts=int(time.time())-age, online=True, ports=[dict(device='lan1')], uplink=dict(confirmed=True), clients=[dict(mac='02:00:00:00:00:01')])))

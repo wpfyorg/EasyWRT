@@ -2,7 +2,9 @@
 import * as fs from 'fs';
 
 const base = '/etc/easywrt-aps', cache = '/tmp/easywrt-aps';
-const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key'];
+const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key', 'deployed', 'deployed.json'];
+const wifiFile = base + '/wifi.json', groupsFile = base + '/groups.json', backupRoot = base + '/backups';
+const ENC = [ 'none', 'owe', 'psk2', 'sae', 'sae-mixed', 'psk-mixed' ];
 function idof(mac) {
 	if (!match(mac ?? '', /^[0-9a-fA-F][02468aAcCeE](:[0-9a-fA-F]{2}){5}$/) || mac == '00:00:00:00:00:00') return null;
 	return lc(join('', split(mac, ':')));
@@ -32,6 +34,178 @@ function read(dir, key) { return trim(fs.readfile(dir + '/' + key, 2048) || '');
 function put(dir, key, value) {
 	return fs.writefile(dir + '/' + key, value + '\n') == length(value) + 1;
 }
+function ensureBase() {
+	if (!fs.access(base) && !fs.mkdir(base, 0700)) return false;
+	return fs.lstat(base)?.type == 'directory' && !!fs.chmod(base, 0700);
+}
+function ensureCache() {
+	if (!fs.access(cache) && !fs.mkdir(cache, 0700)) return false;
+	return fs.lstat(cache)?.type == 'directory' && !!fs.chmod(cache, 0700);
+}
+function readJson(path, fallback) {
+	try {
+		let raw = fs.readfile(path, 262144);
+		if (!raw) return fallback;
+		let value = json(raw);
+		return type(value) == 'object' ? value : fallback;
+	} catch (e) { return fallback; }
+}
+function writePrivate(path, data) {
+	let tmp = path + '.new';
+	fs.unlink(tmp);
+	let f = fs.open(tmp, 'wx', 0o600);
+	if (!f) return false;
+	let ok = f.write(data) == length(data);
+	f.close();
+	if (!ok || fs.lstat(tmp)?.size != length(data) || !fs.chmod(tmp, 0o600) || !fs.rename(tmp, path)) {
+		fs.unlink(tmp);
+		return false;
+	}
+	return true;
+}
+function writeJson(path, obj) { return writePrivate(path, sprintf('%J\n', obj)); }
+function cleanName(v, max) {
+	return type(v) == 'string' && length(v) >= 1 && length(v) <= max && !match(v, /[[:cntrl:]]/);
+}
+function cleanSsid(v) {
+	return type(v) == 'string' && length(v) >= 1 && length(v) <= 32 && trim(v) != '' && !match(v, /[[:cntrl:]]/);
+}
+function validKey(k, enc) {
+	if (enc == 'none' || enc == 'owe') return k == null || k == '';
+	if (type(k) != 'string') return false;
+	if (length(k) == 64 && match(k, /^[0-9a-fA-F]{64}$/)) return true;
+	return length(k) >= 8 && length(k) <= 63 && match(k, /^[ -~]+$/);
+}
+function wifiAll() {
+	let doc = readJson(wifiFile, {}), out = [];
+	for (let x in (type(doc.items) == 'array' ? doc.items : []))
+		if (type(x) == 'object' && match(x.id ?? '', /^[a-z0-9_]{1,16}$/)) push(out, x);
+	return out;
+}
+function publicWifi(x) {
+	return { id: x.id, name: x.name, ssid: x.ssid, encryption: x.encryption, network: x.network, bands: x.bands, has_key: !!x.key };
+}
+function wifiList() { return { definitions: map(wifiAll(), publicWifi) }; }
+function wifiNext(doc, items) {
+	let next = type(doc.next) == 'int' && doc.next >= 1 ? doc.next : 1;
+	for (let x in items) {
+		let m = match(x.id ?? '', /^wifi([0-9]{1,6})$/);
+		if (m && +m[1] >= next) next = +m[1] + 1;
+	}
+	return next;
+}
+function wifiSave(req) {
+	let a = req.args, doc = readJson(wifiFile, {}), items = wifiAll(), id = trim(a.id || ''), name = trim(a.name || '');
+	let nextId = wifiNext(doc, items);
+	let ssid = a.ssid, enc = a.encryption, network = trim(a.network || 'lan');
+	if (id && !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	if (!cleanName(name, 64) || !cleanSsid(ssid) || !(enc in ENC) || !match(network, /^[a-zA-Z0-9_]{1,15}$/)) return { error: 'invalid' };
+	let bands = [];
+	for (let b in (type(a.bands) == 'array' ? a.bands : []))
+		if ((b in [ '2g', '5g', '6g' ]) && index(bands, b) < 0) push(bands, b);
+	if (!length(bands)) return { error: 'invalid' };
+	let existing = id ? filter(items, x => x.id == id)[0] : null;
+	if (id && !existing) return { error: 'not_found' };
+	let key = type(a.key) == 'string' ? a.key : '';
+	if (enc == 'none' || enc == 'owe') key = '';
+	else if (!key && existing && existing.encryption == enc) key = existing.key || '';
+	if (!validKey(key, enc)) return { error: 'key' };
+	if (!id) {
+		if (length(items) >= 32) return { error: 'limit' };
+		while (length(filter(items, x => x.id == 'wifi' + nextId))) nextId = nextId + 1;
+		id = 'wifi' + nextId;
+		nextId = nextId + 1;
+	}
+	let def = { id, name, ssid, encryption: enc, key, network, bands };
+	let next = [];
+	for (let x in items) if (!existing || x.id != id) push(next, x);
+	push(next, def);
+	if (!ensureBase() || !writeJson(wifiFile, { items: next, next: nextId })) return { error: 'save' };
+	return { ok: true, definition: publicWifi(def) };
+}
+function wifiRemove(req) {
+	let id = req.args.id;
+	if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	let doc = readJson(wifiFile, {}), items = wifiAll(), nextId = wifiNext(doc, items), found = false, next = [];
+	for (let x in items) { if (x.id == id) found = true; else push(next, x); }
+	if (!found) return { error: 'not_found' };
+	if (!ensureBase() || !writeJson(wifiFile, { items: next, next: nextId })) return { error: 'save' };
+	return { ok: true };
+}
+function groupsAll() {
+	let doc = readJson(groupsFile, {}), out = [];
+	for (let x in (type(doc.groups) == 'array' ? doc.groups : []))
+		if (type(x) == 'object' && match(x.id ?? '', /^[a-z0-9_]{1,16}$/) && type(x.members) == 'array') push(out, x);
+	return out;
+}
+function groupsList() { return { groups: groupsAll() }; }
+function groupSave(req) {
+	let a = req.args, items = groupsAll(), id = trim(a.id || ''), name = trim(a.name || '');
+	if (id && !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	if (!cleanName(name, 64)) return { error: 'invalid' };
+	let members = [];
+	for (let m in (type(a.members) == 'array' ? a.members : [])) {
+		let mid = idof(m);
+		if (!mid) return { error: 'invalid' };
+		if (index(members, mid) < 0) push(members, mid);
+	}
+	if (!length(members) || length(members) > 32) return { error: length(members) ? 'limit' : 'invalid' };
+	let existing = id ? filter(items, x => x.id == id)[0] : null;
+	if (id && !existing) return { error: 'not_found' };
+	if (!id) {
+		if (length(items) >= 32) return { error: 'limit' };
+		let n = 1;
+		while (length(filter(items, x => x.id == 'group' + n))) n = n + 1;
+		id = 'group' + n;
+	}
+	let group = { id, name, members };
+	let next = [];
+	for (let x in items) if (!existing || x.id != id) push(next, x);
+	push(next, group);
+	if (!ensureBase() || !writeJson(groupsFile, { groups: next })) return { error: 'save' };
+	return { ok: true, group };
+}
+function groupRemove(req) {
+	let id = req.args.id;
+	if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	let items = groupsAll(), found = false, next = [];
+	for (let x in items) { if (x.id == id) found = true; else push(next, x); }
+	if (!found) return { error: 'not_found' };
+	if (!ensureBase() || !writeJson(groupsFile, { groups: next })) return { error: 'save' };
+	return { ok: true };
+}
+function backupDir(id) { return backupRoot + '/' + id; }
+function listBackups(id) {
+	let dir = backupDir(id), out = [];
+	for (let f in (fs.lsdir(dir) || [])) {
+		let m = match(f, /^([0-9]{9,12})\.conf$/);
+		if (!m) continue;
+		let st = fs.lstat(dir + '/' + f);
+		if (!st || st.type != 'file' || st.size <= 0 || st.size > 65536) continue;
+		push(out, { ts: +m[1], size: st.size });
+	}
+	sort(out, (a, b) => b.ts - a.ts);
+	return out;
+}
+function storeBackup(id, raw) {
+	if (!ensureBase()) return null;
+	if (!fs.access(backupRoot) && !fs.mkdir(backupRoot, 0700)) return null;
+	if (fs.lstat(backupRoot)?.type != 'directory' || !fs.chmod(backupRoot, 0700)) return null;
+	let dir = backupDir(id);
+	if (!fs.access(dir) && !fs.mkdir(dir, 0700)) return null;
+	if (fs.lstat(dir)?.type != 'directory' || !fs.chmod(dir, 0700)) return null;
+	let ts = time();
+	while (fs.access(dir + '/' + ts + '.conf')) ts++;
+	return writePrivate(dir + '/' + ts + '.conf', raw) ? ts : null;
+}
+function pollRead(args, limit) {
+	let p = fs.popen('/usr/libexec/easywrt-ap-poll ' + args, 'r');
+	if (!p) return null;
+	let raw = p.read('all');
+	let rc = p.close();
+	if (rc || raw == null || length(raw) > limit) return null;
+	return raw;
+}
 function list() {
 	let aps = [];
 	for (let id in (fs.lsdir(base) || [])) {
@@ -46,10 +220,12 @@ function list() {
 				let raw = fs.readfile(cache + '/' + id + '.json', 262144);
 				let r = raw ? json(raw) : null;
 				if (r && type(r.ts) == 'int' && r.ts <= time() + 5 && time() - r.ts < 90 && type(r.clients) == 'array') {
+					ap.updated = r.ts;
 					ap.online = r.online === true;
 					ap.error = ap.online ? '' : (r.error || 'offline');
 					ap.clients = ap.online ? r.clients : [];
 					ap.chanai = ap.online && r.chanai === true;
+					ap.manage = r.manage === true;
 					ap.channels = ap.online ? (r.channels ?? []) : [];
 					if (ap.online && r.version) {
 						ap.version = r.version;
@@ -57,6 +233,8 @@ function list() {
 						ap.target = r.target;
 						ap.board = r.board;
 					}
+					if (ap.online && r.stats && type(r.stats) == 'object') ap.stats = r.stats;
+					if (ap.online && type(r.radios) == 'array') ap.radios = r.radios;
 					if (ap.online && type(r.ports) == 'array') {
 						ap.ports = r.ports;
 						if (r.uplink?.confirmed === true) ap.uplink = r.uplink;
@@ -90,7 +268,7 @@ function roams() {
 		return { ts: state.ts, moves: slice(moves, 0, 100) };
 	} catch (e) { return {}; }
 }
-function script(id, kind, proof, updates, chanai) {
+function script(id, kind, proof, updates, chanai, manage) {
 	let pub = split(read(base + '/' + id, 'key.pub'), ' ');
 	if (pub[0] != 'ssh-ed25519' || !match(pub[1] || '', /^AAAA[A-Za-z0-9+\/=]{64}$/)) return null;
 	let template = fs.readfile('/usr/share/easywrt/ap-' + kind + '.sh');
@@ -98,12 +276,16 @@ function script(id, kind, proof, updates, chanai) {
 	template = replace(replace(template, '@PUBLIC@', 'ssh-ed25519 ' + pub[1]), '@ID@', id);
 	template = replace(template, '@UPDATES@', updates === true ? '1' : '0');
 	template = replace(template, '@CHANAI@', chanai === true ? '1' : '0');
+	template = replace(template, '@MANAGE@', manage === true ? '1' : '0');
 	return replace(template, '@PROOF@', proof || '');
 }
 function clear(id) {
 	let dir = base + '/' + id;
 	for (let key in files) fs.unlink(dir + '/' + key);
 	fs.unlink(cache + '/' + id + '.json');
+	let bdir = backupDir(id);
+	for (let f in (fs.lsdir(bdir) || [])) fs.unlink(bdir + '/' + f);
+	fs.rmdir(bdir);
 	return fs.rmdir(dir);
 }
 function prepare(req) {
@@ -113,8 +295,7 @@ function prepare(req) {
 	if (!ready()) return { error: 'dependencies' };
 	const mac = a.mac || lookup(a.address), id = idof(mac);
 	if (!id) return { error: a.mac ? 'invalid' : 'mac' };
-	if (!fs.access(base) && !fs.mkdir(base, 0700)) return { error: 'write' };
-	if (fs.lstat(base)?.type != 'directory' || !fs.chmod(base, 0700)) return { error: 'write' };
+	if (!ensureBase()) return { error: 'write' };
 	const dir = base + '/' + id;
 	for (let other in (fs.lsdir(base) || [])) {
 		if (other != id && read(base + '/' + other, 'address') == a.address && +read(base + '/' + other, 'port') == port)
@@ -132,7 +313,7 @@ function prepare(req) {
 	if (fs.access(dir + '/enabled')) {
 		if (name !== read(dir, 'name') || a.address !== read(dir, 'address') || port !== +read(dir, 'port'))
 			return { error: 'adopted' };
-		let update = script(id, 'enroll', null, a.updates, a.chanai);
+		let update = script(id, 'enroll', null, a.updates, a.chanai, a.manage);
 		return update ? { command: update, paired: true } : { error: 'key' };
 	}
 	let proof = read(dir, 'proof');
@@ -143,7 +324,7 @@ function prepare(req) {
 		if (!put(dir, 'proof', proof)) return { error: 'write' };
 	}
 	if (!put(dir, 'name', name) || !put(dir, 'address', a.address) || !put(dir, 'port', '' + port)) return { error: 'write' };
-	let command = script(id, 'enroll', proof, false, a.chanai);
+	let command = script(id, 'enroll', proof, false, a.chanai, a.manage);
 	return command ? { mac, command, remove: script(id, 'revoke') } : { error: 'key' };
 }
 function confirm(req) {
@@ -191,6 +372,217 @@ function channel(req, write) {
 	} catch (e) {}
 	return { error: 'malformed' };
 }
+function findAp(id) {
+	let state = list();
+	return { state, ap: filter(state.aps, p => p.id === id)[0] };
+}
+function ping(req) {
+	let id = idof(req.args.mac);
+	if (!id) return { error: 'invalid' };
+	let ap = findAp(id).ap;
+	if (!ap || !ap.address || !address(ap.address)) return { error: 'unavailable' };
+	let p = fs.popen('/bin/ping -c 3 -W 1 ' + ap.address, 'r');
+	if (!p) return { error: 'ping' };
+	let out = p.read('all');
+	let rc = p.close();
+	if (out == null) out = '';
+	if (length(out) > 16384) out = substr(out, 0, 16384);
+	return { ok: rc == 0, output: out };
+}
+function apLog(req) {
+	let id = idof(req.args.mac);
+	if (!id) return { error: 'invalid' };
+	let ap = findAp(id).ap;
+	if (!ap || !ap.online || !ap.manage) return { error: 'unavailable' };
+	let raw = pollRead('manage ' + id + ' log', 140000);
+	if (raw == null) return { error: 'ssh' };
+	return { log: raw };
+}
+function reboot(req) {
+	let id = idof(req.args.mac);
+	if (!id) return { error: 'invalid' };
+	if (req.args.confirm !== true) return { error: 'confirm' };
+	let ap = findAp(id).ap;
+	if (!ap || !ap.online || !ap.manage) return { error: 'unavailable' };
+	let raw = pollRead('manage ' + id + ' reboot', 64);
+	if (!raw || trim(raw) != 'STARTED') return { error: 'ssh' };
+	return { ok: true };
+}
+function backup(req) {
+	let id = idof(req.args.mac);
+	if (!id) return { error: 'invalid' };
+	let ap = findAp(id).ap;
+	if (!ap || !ap.online || !ap.manage) return { error: 'unavailable' };
+	let raw = pollRead('manage ' + id + ' backup', 65536);
+	if (!raw || length(raw) > 65536 || index(raw, '\x00') >= 0 || index(raw, 'config wifi-device') < 0)
+		return { error: 'ssh' };
+	let ts = storeBackup(id, raw);
+	return ts ? { ok: true, backup: { ts, size: length(raw) } } : { error: 'save' };
+}
+function backups(req) {
+	let id = idof(req.args.mac);
+	if (!id || fs.lstat(base + '/' + id)?.type != 'directory') return { error: 'unknown' };
+	return { backups: listBackups(id) };
+}
+function rollback(req) {
+	let a = req.args, id = idof(a.mac);
+	if (!id) return { error: 'invalid' };
+	if (a.confirm !== true) return { error: 'confirm' };
+	let ts = type(a.ts) == 'int' ? '' + a.ts : a.ts;
+	if (type(ts) != 'string' || !match(ts, /^[0-9]{9,12}$/)) return { error: 'invalid' };
+	let file = backupDir(id) + '/' + ts + '.conf';
+	let st = fs.lstat(file);
+	if (!st || st.type != 'file' || st.size <= 0 || st.size > 65536) return { error: 'not_found' };
+	let ap = findAp(id).ap;
+	if (!ap || !ap.online || !ap.manage) return { error: 'unavailable' };
+	let raw = pollRead('manage ' + id + ' rollback ' + file, 64);
+	if (!raw || trim(raw) != 'OK') return { error: 'ssh' };
+	return { ok: true };
+}
+function resolveTargets(a) {
+	let defs = [], defIds = [];
+	for (let id in (type(a.defs) == 'array' ? a.defs : [])) {
+		if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+		if (index(defIds, id) >= 0) continue;
+		let d = filter(wifiAll(), x => x.id == id)[0];
+		if (!d) return { error: 'not_found' };
+		push(defIds, id); push(defs, d);
+	}
+	if (!length(defs)) return { error: 'invalid' };
+	if (length(defs) > 16) return { error: 'limit' };
+	let ids = [], state = list();
+	for (let m in (type(a.aps) == 'array' ? a.aps : [])) {
+		let id = idof(m) || (type(m) == 'string' && match(m, /^[a-f0-9]{12}$/) ? m : null);
+		if (!id) return { error: 'invalid' };
+		if (!filter(state.aps, p => p.id === id)[0]) return { error: 'not_found' };
+		if (index(ids, id) < 0) push(ids, id);
+	}
+	let groupIds = [], groups = groupsAll();
+	for (let gid in (type(a.groups) == 'array' ? a.groups : [])) {
+		if (type(gid) != 'string' || !match(gid, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+		let g = filter(groups, x => x.id == gid)[0];
+		if (!g) return { error: 'not_found' };
+		if (index(groupIds, gid) < 0) push(groupIds, gid);
+		for (let m in g.members) if (index(ids, m) < 0) push(ids, m);
+	}
+	if (!length(ids)) return { error: 'invalid' };
+	if (length(ids) > 32) return { error: 'limit' };
+	let targets = [];
+	for (let id in ids) {
+		let ap = filter(state.aps, p => p.id === id)[0];
+		if (!ap) {
+			push(targets, { id, mac: uc(join(':', match(id, /../g))), name: id, missing: true, eligible: false,
+				reason: 'not_found', definitions: [], sections: [], changes: { added: [], changed: [], removed: [] }, warnings: [] });
+			continue;
+		}
+		let eligible = ap.source == 'native' && !ap.pending && ap.online && ap.manage === true;
+		let reason = eligible ? '' : ap.pending ? 'pending' : ap.source != 'native' ? 'not_adopted' : !ap.online ? 'offline' : 'permission';
+		let radios = type(ap.radios) == 'array' ? ap.radios : [];
+		let radioBands = {};
+		for (let r in radios) if (r.band) radioBands[r.band] = true;
+		let sections = [], defsOut = [], warnings = [];
+		if (!length(radios) && eligible) push(warnings, 'radios');
+		for (let d in defs) {
+			let bands = [];
+			for (let b in d.bands) if (!length(radios) || radioBands[b]) push(bands, b);
+			if (!length(bands) && length(radios)) push(warnings, 'band:' + d.id);
+			push(defsOut, { id: d.id, name: d.name, ssid: d.ssid, encryption: d.encryption, network: d.network, bands });
+			for (let b in bands) push(sections, { section: 'ew_' + d.id + '_' + b, def: d.id, band: b,
+				ssid: d.ssid, encryption: d.encryption, network: d.network });
+		}
+		let deployed = readJson(base + '/' + id + '/deployed.json', null);
+		let prev = deployed && type(deployed.sections) == 'array' ? deployed.sections : [];
+		let prevMap = {};
+		for (let s in prev) if (type(s.section) == 'string') prevMap[s.section] = s;
+		let added = [], changed = [];
+		for (let s in sections) {
+			let p = prevMap[s.section];
+			if (!p) push(added, s.section);
+			else if (p.ssid != s.ssid || p.encryption != s.encryption || p.network != s.network) push(changed, s.section);
+		}
+		push(targets, { id, mac: ap.mac, name: ap.name || ap.address || ap.mac, address: ap.address,
+			eligible, reason, online: !!ap.online, pending: !!ap.pending, source: ap.source,
+			definitions: defsOut, sections, changes: { added, changed }, warnings,
+			deployed: deployed ? deployed.ts : null });
+	}
+	return { defs, defIds, groupIds, targets };
+}
+function deployPreview(req) {
+	let r = resolveTargets(req.args || {});
+	if (r.error) return r;
+	return { ok: true, plan: { definitions: map(r.defs, publicWifi), targets: r.targets },
+		eligible: length(filter(r.targets, t => t.eligible)), total: length(r.targets) };
+}
+function deployApply(req) {
+	let a = req.args || {};
+	if (a.confirm !== true) return { error: 'confirm' };
+	let r = resolveTargets(a);
+	if (r.error) return r;
+	let keys = {};
+	for (let d in r.defs) keys[d.id] = d;
+	let results = [];
+	for (let t in r.targets) {
+		if (!t.eligible) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: t.reason || 'unavailable' });
+			continue;
+		}
+		if (!length(t.sections)) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'no_bands' });
+			continue;
+		}
+		let raw = pollRead('manage ' + t.id + ' backup', 65536);
+		if (!raw || length(raw) > 65536 || index(raw, '\x00') >= 0 || index(raw, 'config wifi-device') < 0) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'backup' });
+			continue;
+		}
+		let ts = storeBackup(t.id, raw);
+		if (!ts) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save' });
+			continue;
+		}
+		let lines = ['EASYWRT-WIFI 1'];
+		for (let s in t.sections) {
+			let d = keys[s.def];
+			let key = (d.encryption == 'none' || d.encryption == 'owe') ? '' : (d.key || '');
+			push(lines, join('\t', ['D', d.id, s.band, d.network, d.encryption, d.ssid, key]));
+		}
+		let payload = join('\n', lines) + '\n';
+		if (length(payload) > 8192) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'too_large', backup: ts });
+			continue;
+		}
+		if (!ensureCache()) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save', backup: ts });
+			continue;
+		}
+		let uuid = '';
+		try { uuid = trim(fs.readfile('/proc/sys/kernel/random/uuid', 64) || ''); } catch (e) {}
+		if (!match(uuid, /^[a-f0-9-]{36}$/)) uuid = time() + '-' + t.id;
+		let tmp = cache + '/.req-' + uuid;
+		if (!writePrivate(tmp, payload)) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save', backup: ts });
+			continue;
+		}
+		let out = pollRead('manage ' + t.id + ' apply ' + tmp, 1024);
+		fs.unlink(tmp);
+		if (!out || !match(trim(out), /^OK [0-9]+ [0-9]+$/)) {
+			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'apply', backup: ts });
+			continue;
+		}
+		let previous = readJson(base + '/' + t.id + '/deployed.json', null);
+		let merged = {};
+		if (previous && type(previous.sections) == 'array')
+			for (let s in previous.sections) if (type(s.section) == 'string') merged[s.section] = s;
+		for (let s in t.sections) merged[s.section] = { section: s.section, def: s.def, band: s.band,
+			ssid: s.ssid, encryption: s.encryption, network: s.network };
+		let kept = [];
+		for (let key in merged) push(kept, merged[key]);
+		writeJson(base + '/' + t.id + '/deployed.json', { ts: time(), sections: kept });
+		push(results, { id: t.id, mac: t.mac, name: t.name, ok: true, backup: ts, result: trim(out) });
+	}
+	let failed = length(filter(results, x => !x.ok));
+	return { ok: failed == 0, results, failed };
+}
 function remove(req) {
 	let id = idof(req.args.mac);
 	return id && clear(id) ? { ok: true } : { error: 'unknown' };
@@ -198,11 +590,25 @@ function remove(req) {
 return { 'easywrt.aps': {
 	list: { call: list },
 	roams: { call: roams },
-	prepare: { args: { mac: '', name: '', address: '', port: 0, updates: false, chanai: false }, call: prepare },
+	prepare: { args: { mac: '', name: '', address: '', port: 0, updates: false, chanai: false, manage: false }, call: prepare },
 	channel_read: { args: { mac: '', action: '' }, call: req => channel(req, false) },
 	channel_write: { args: { mac: '', action: '', radio: '', plan_id: '' }, call: req => channel(req, true) },
 	upgrade: { args: { mac: '', current: '', target: '' }, call: upgrade },
 	confirm: { args: { mac: '' }, call: confirm },
 	revoke: { args: { mac: '' }, call: revoke },
-	remove: { args: { mac: '' }, call: remove }
+	remove: { args: { mac: '' }, call: remove },
+	ping: { args: { mac: '' }, call: ping },
+	log: { args: { mac: '' }, call: apLog },
+	reboot: { args: { mac: '', confirm: false }, call: reboot },
+	backup: { args: { mac: '' }, call: backup },
+	backups: { args: { mac: '' }, call: backups },
+	rollback: { args: { mac: '', ts: '', confirm: false }, call: rollback },
+	wifi_list: { call: wifiList },
+	wifi_save: { args: { id: '', name: '', ssid: '', encryption: '', key: '', network: '', bands: [] }, call: wifiSave },
+	wifi_remove: { args: { id: '' }, call: wifiRemove },
+	groups_list: { call: groupsList },
+	group_save: { args: { id: '', name: '', members: [] }, call: groupSave },
+	group_remove: { args: { id: '' }, call: groupRemove },
+	deploy_preview: { args: { defs: [], groups: [], aps: [] }, call: deployPreview },
+	deploy_apply: { args: { defs: [], groups: [], aps: [], confirm: false }, call: deployApply }
 } };

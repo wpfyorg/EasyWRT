@@ -96,3 +96,69 @@ cat "$BASE/data"
                 self.assertIsNone(run(mode='remove'))
                 cache.touch()
                 self.assertIsNone(run())
+
+@unittest.skipUnless(BUILDS, 'requires local ucode builds with fs.so')
+class ManagePollTest(unittest.TestCase):
+    def test_manage_actions_and_path_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ap = base / 'aps' / AP
+            ap.mkdir(parents=True, mode=0o700)
+            cache = base / 'cache'
+            cache.mkdir()
+            (ap / 'enabled').touch()
+            for name, value in dict(address='192.168.1.5', port='22', key='test',
+                                    known_hosts=f'easywrt-{AP} ssh-ed25519 AAAA').items():
+                (ap / name).write_text(value)
+            ssh = base / 'mock'
+            ssh.write_text('''#!/bin/sh
+if [ "$1" = -V ]; then echo "$VERSION" >&2; exit; fi
+echo "$@" >> "$BASE/log"
+case "$*" in
+    *easywrt-ctl:backup) printf "config wifi-device 'radio0'\n";;
+    *easywrt-ctl:log) printf "log line\n";;
+    *easywrt-ctl:reboot) echo STARTED;;
+    *easywrt-ctl:apply) cat > "$BASE/stdin"; echo "OK 1 0";;
+    *easywrt-ctl:rollback) cat > "$BASE/stdin"; echo OK;;
+    *) exit 1;;
+esac
+''')
+            ssh.chmod(0o700)
+            script = (LIB / 'easywrt-ap-poll').read_text().split('while :; do')[0]
+            script = (script.replace('/etc/easywrt-aps', str(base / 'aps'))
+                      .replace('/tmp/easywrt-aps', str(cache))
+                      .replace('/usr/bin/ssh', str(ssh)))
+            poll = base / 'poll'
+            poll.write_text(script)
+            poll.chmod(0o700)
+            env = dict(os.environ, BASE=tmp, VERSION='OpenSSH_9')
+
+            def run(*args):
+                return subprocess.run(['sh', str(poll), *args], capture_output=True, text=True, timeout=5, env=env)
+
+            out = run('manage', AP, 'backup')
+            self.assertEqual(out.returncode, 0)
+            self.assertIn("config wifi-device 'radio0'", out.stdout)
+            self.assertEqual(run('manage', AP, 'log').stdout, 'log line\n')
+            self.assertEqual(run('manage', AP, 'reboot').stdout, 'STARTED\n')
+            payload = cache / '.req-test'
+            payload.write_text('EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpks2\tOffice\tpassword1\n')
+            out = run('manage', AP, 'apply', str(payload))
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn('OK 1 0', out.stdout)
+            self.assertEqual((base / 'stdin').read_text(), payload.read_text())
+            # Apply only accepts request files under the cache directory.
+            bad = base / 'outside'
+            bad.write_text(payload.read_text())
+            self.assertNotEqual(run('manage', AP, 'apply', str(bad)).returncode, 0)
+            # Rollback only accepts saved backups for this AP.
+            bdir = base / 'aps' / 'backups' / AP
+            bdir.mkdir(parents=True)
+            backup = bdir / '123456789.conf'
+            backup.write_text("config wifi-device 'radio0'\n")
+            out = run('manage', AP, 'rollback', str(backup))
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout, 'OK\n')
+            self.assertNotEqual(run('manage', AP, 'rollback', str(bad)).returncode, 0)
+            self.assertNotEqual(run('manage', AP, 'apply', str(backup)).returncode, 0)
+            self.assertNotEqual(run('manage', AP, 'bogus').returncode, 0)
