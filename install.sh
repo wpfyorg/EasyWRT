@@ -2,7 +2,7 @@
 # Run over SSH on persistent OpenWrt. No firmware or board changes.
 set -eu
 
-version=1.1.0-r18
+version=1.1.0-r19
 if [ "${1:-}" = --version ]; then
     echo "$version"
     exit 0
@@ -82,7 +82,7 @@ install_easywrt() {
     else
         grep -Eq ' / (ext[234]|f2fs|jffs2|ubifs|btrfs|xfs|bcachefs) rw[, ]' /proc/mounts || fail 'No writable persistent root filesystem.'
     fi
-    for dep in luci-base luci-mod-status luci-app-package-manager rpcd-mod-ucode uhttpd-mod-ubus; do
+    for dep in luci-base luci-mod-status luci-app-package-manager rpcd-mod-ucode uhttpd-mod-ubus usign; do
         installed "$dep" || fail "Missing OpenWrt package: $dep"
     done
     for path in /www/luci-static/resources/luci.js /www/luci-static/resources/view/package-manager.js \
@@ -98,12 +98,12 @@ install_easywrt() {
         if [ "$pm" = apk ]; then
             old=false
             for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3 1.1.0-r1 1.1.0-r2 1.1.0-r3 1.1.0-r4 1.1.0-r5 \
-                1.1.0-r6 1.1.0-r7 1.1.0-r8 1.1.0-r9 1.1.0-r10 1.1.0-r11 1.1.0-r12 1.1.0-r13 1.1.0-r14 1.1.0-r15 1.1.0-r16; do
+                1.1.0-r6 1.1.0-r7 1.1.0-r8 1.1.0-r9 1.1.0-r10 1.1.0-r11 1.1.0-r12 1.1.0-r13 1.1.0-r14 1.1.0-r15 1.1.0-r16 1.1.0-r17 1.1.0-r18; do
                 if installed "luci-theme-easywrt=$release"; then old=true; fi
             done
         else
             old=false
-            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r([1-9]|1[0-6]))$'; then old=true; fi
+            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r([1-9]|1[0-8]))$'; then old=true; fi
         fi
         if [ "$old" = false ]; then
             if [ "${EASYWRT_FULL:-0}" = 1 ] && [ -x /usr/libexec/easywrt-services ]; then
@@ -116,11 +116,11 @@ install_easywrt() {
     fi
     if [ "$pm" = apk ]; then
         file=luci-theme-easywrt-$version.apk
-        digest=6146fee0ba5ba006702e3673a402dad8f34baaf9399c1d765d2e737c773c3593
+        digest=51f5fd593049ec4c809e165504304ea38616fa220d449ab13aae772c32ac0f4f
         remove='apk del'
     else
         file=luci-theme-easywrt_${version}_all.ipk
-        digest=1dd3fbcc6b906c16b9eaf40efc433eb9310093752272b09060367e0503f459f5
+        digest=63f0a3d992ffffd144ff2de934b25cd4a3a31eca719328bcd6537f33c0e36a9d
         remove='opkg remove'
     fi
     dir=$(mktemp -d /tmp/easywrt.XXXXXX) || fail 'Cannot create temporary directory.'

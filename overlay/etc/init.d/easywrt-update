@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+# Optional EasyWRT release checks every 6 hours. Manual checks use rpcd.
+START=98
+USE_PROCD=1
+
+start_service() {
+	[ "$(uci -q get easywrt.update.auto)" = "0" ] && return 0
+	procd_open_instance
+	procd_set_param command /usr/bin/ucode /usr/libexec/easywrt-update daemon
+	procd_set_param respawn 3600 5 5
+	procd_set_param term_timeout 10
+	procd_close_instance
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "easywrt"
+}

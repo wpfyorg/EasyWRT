@@ -32,6 +32,7 @@ Files are under `tests/` unless noted. Run a single file by replacing the Node g
 | Area | Tests | Checks |
 | --- | --- | --- |
 | Installation | `test_installer.py`, `test_overlay.py` | Optional feed packages, Bootstrap recovery, archive contents, menu and ACL references |
+| EasyWRT updates | `test_update.py`, `updates.test.cjs` | Version/revision ordering, signed metadata schema, changelog parsing, check state, release signing tool, Management updates UI |
 | LuCI | `navigation.test.cjs`, `releases.test.cjs` | Navigation, native tabs, update eligibility and review |
 | Dashboard | `dashboard.test.cjs`, `dashboard-tiles.test.cjs` | Module imports, WAN counters, sampling and fallback, chart labels, widgets and protection switches |
 | APs | `test_adoption.py`, `test_ap_poll.py`, `test_ap_controller.py`, `ap-inventory.test.cjs`, `apview.test.cjs` | Pairing, permissions, polling, inventory, AP details/actions, Wi-Fi provisioning, groups, backups and rollback |
@@ -65,6 +66,8 @@ OPENWRT_RELEASE=25.12.7 runtime/smoke.sh apk
 Run without the `1.0.0-r3` package in `dist/` for fresh installation. Repeat with its matching APK or IPK there for upgrade coverage. The guest checks refusal on temporary storage, simulates persistent mounts and downloads, then exercises real package installation, LuCI authentication, native pages, removal and theme restoration. Look for `EASYWRT_PASS` in `.work/runtime/console.log` before the next run.
 
 Optional APK fixtures: `EASYWRT_FEED` points to an absolute signed feed tree for `verification/load-feed.sh`; `TEST_FEED` supplies `packages.adb` and `luci-i18n-base-fr-*.apk` for a package-manager install/remove check. Neither exercises the full online optional-package transaction.
+
+For the updater, `runtime/update-smoke.sh apk` and `runtime/update-smoke.sh opkg` boot isolated OpenWrt 25.12.6 and 24.10.5 VMs with local r18/r19 packages and local signed r19→r20→r21 fixtures. They check the r18→r19 package upgrade, RPC registration, signed metadata acceptance, tampered-signature rejection, a detached update surviving an rpcd reload, health checks and automatic rollback after a deliberately broken r21 package. The fixtures live under `.work/update-fixture/` and use a throwaway usign key generated inside the VM; nothing is published or run on a real router.
 
 ## Target and hardware checks
 

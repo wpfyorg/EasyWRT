@@ -3,6 +3,7 @@
 		"description": "EasyWRT dashboard, network statistics, logs and network settings (administrator access)",
 		"read": {
 			"ubus": {
+				"easywrt.update": [ "status" ],
 				"system": [
 					"board",
 					"info"
@@ -107,6 +108,7 @@
 		},
 		"write": {
 			"ubus": {
+				"easywrt.update": [ "check", "install", "set_auto" ],
 				"iwinfo": [ "scan" ],
 				"uci": [
 					"add",

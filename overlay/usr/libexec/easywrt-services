@@ -17,6 +17,10 @@ start_one() {
 }
 case "${1:-}" in
     start)
+        if [ -x /etc/init.d/easywrt-update ]; then
+            /etc/init.d/easywrt-update enable
+            /etc/init.d/easywrt-update restart 2>/dev/null || echo "EasyWRT: update checks not started" >&2
+        fi
         if [ -x /etc/init.d/easywrt-cloud ]; then
             /etc/init.d/easywrt-cloud enable
             if [ -s /etc/easywrt-cloud/config.json ]; then
@@ -40,6 +44,10 @@ case "${1:-}" in
         start_one chanai uloop nl80211
         ;;
     stop)
+        if [ -x /etc/init.d/easywrt-update ]; then
+            /etc/init.d/easywrt-update stop || :
+            /etc/init.d/easywrt-update disable || :
+        fi
         if [ -x /etc/init.d/easywrt-cloud ]; then
             /etc/init.d/easywrt-cloud stop || :
             /etc/init.d/easywrt-cloud disable || :

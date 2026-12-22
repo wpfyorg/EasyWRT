@@ -12,14 +12,19 @@
 
 const dependencies = rpc.declare({ object: 'easywrt', method: 'dependencies', expect: { missing: {} } });
 const callIspSet = rpc.declare({ object: 'cortex.isp', method: 'set_settings', params: [ 'enabled' ], expect: { '': {} } });
+const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
+const callUpdateCheck = rpc.declare({ object: 'easywrt.update', method: 'check' });
+const callUpdateInstall = rpc.declare({ object: 'easywrt.update', method: 'install' });
+const callUpdateAuto = rpc.declare({ object: 'easywrt.update', method: 'set_auto', params: [ 'enabled' ] });
 
 return view.extend({
 	load() {
-		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), set.countries(), data.info(), data.board(), data.isp(null), L.resolveDefault(dependencies(), {}) ]);
+		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), set.countries(), data.info(), data.board(), data.isp(null), L.resolveDefault(dependencies(), {}), L.resolveDefault(callUpdateStatus(), null) ]);
 	},
 
-	render([ , , zones, cl, info, board, isp, missing ]) {
+	render([ , , zones, cl, info, board, isp, missing, updateStatus ]) {
 		this.missing = missing;
+		this.upd = { status: updateStatus || null, checking: false, saving: false, error: null, poll: null, busy: false };
 		this.zones = zones || {};
 		this.isp = typeof isp?.enabled == 'boolean' ? isp : null;
 		this.info = info || {};
@@ -48,6 +53,7 @@ return view.extend({
 						E('div', { class: 'u-mgmt-line' }, [ E('h2', {}, [ _('Administrator password') ]), this.pwToggle ]),
 						this.warning || '', this.pw
 					]),
+					this.updates(),
 					this.general(),
 					E('section', {}, [ E('h2', {}, [ _('Preferences') ]), this.preferences() ])
 				]),
@@ -75,7 +81,7 @@ return view.extend({
 			return;
 		}
 
-		const id = { '#backups': 'backups', '#maintenance': 'controls' }[location.hash];
+		const id = { '#backups': 'backups', '#maintenance': 'controls', '#updates': 'updates' }[location.hash];
 		if (!this.pw.hidden && (id || !this.warning)) {
 			this.showPassword(false);
 			if (!id) this.pwToggle.focus();
@@ -384,6 +390,232 @@ return view.extend({
 		]);
 		box.dataset.sec = 'controls';
 		return box;
+	},
+
+
+	/* Settings > Management > Updates. Separate from OpenWrt firmware. */
+	updates() {
+		this.updBody = E('div', { class: 'u-upd' });
+		const sec = E('section', { 'data-sec': 'updates', id: 'updates' }, [
+			E('div', { class: 'u-mgmt-line' }, [ E('h2', {}, [ _('Updates') ]) ]),
+			this.updBody
+		]);
+		this.drawUpdates();
+		return sec;
+	},
+
+	updError(code) {
+		const text = {
+			no_key: _('Updates need the release public key on this router.'),
+			signature: _('The release signature could not be verified.'),
+			invalid_metadata: _('The release metadata is invalid.'),
+			unreachable: _('Could not reach the EasyWRT release site.'),
+			too_large: _('The release metadata is too large.'),
+			storage: _('Could not save the update state.'),
+			no_current: _('The running version is not in the signed release list, so it cannot be put back automatically.'),
+			current: _('The installed EasyWRT version could not be read.'),
+			running: _('An update is already running.'),
+			spawn: _('The update could not start.'),
+			stopped: _('The update stopped before it finished.'),
+			rollback_failed: _('The previous version could not be restored.')
+		};
+		return text[code] || _('The update failed.');
+	},
+
+	updAgo(ts) {
+		if (!ts) return '';
+		const d = Math.max(0, Math.round((Date.now() / 1000) - ts));
+		if (d < 60) return _('just now');
+		if (d < 3600) return _('%d minutes ago').format(Math.round(d / 60));
+		if (d < 86400) return _('%d hours ago').format(Math.round(d / 3600));
+		return _('%d days ago').format(Math.round(d / 86400));
+	},
+
+	updNotes(notes, more) {
+		if (!Array.isArray(notes) || !notes.length) return '';
+		const inline = (s) => String(s ?? '').replace(/\*\*([^*]+)\*\*/g, '$1');
+		return E('div', { class: 'u-upd-notes' }, notes.map((r) => E('div', { class: 'u-upd-release' }, [
+			E('h3', {}, [ r.version, r.title ? E('span', { class: 'u-muted' }, [ ' · ' + r.title ]) : '' ]),
+			r.intro ? E('p', {}, [ inline(r.intro) ]) : '',
+			...(r.sections || []).map((sec) => E('div', {}, [
+				sec.h ? E('h4', {}, [ inline(sec.h) ]) : '',
+				sec.p ? E('p', {}, [ inline(sec.p) ]) : '',
+				sec.items?.length ? E('ul', {}, sec.items.map((item) => E('li', {}, [ inline(item) ]))) : ''
+			])),
+			r.more ? E('p', { class: 'u-muted' }, [ _('%d more changes').format(r.more) ]) : ''
+		])).concat(more ? [ E('p', { class: 'u-muted' }, [ _('%d earlier releases in the changelog').format(more) ]) ] : []));
+	},
+
+	updSteps(job) {
+		return E('ol', { class: 'u-upd-steps' }, (job.steps || []).map((s) => E('li', { class: `u-upd-step is-${s.status}` }, [
+			E('span', { class: 'u-upd-dot', 'aria-hidden': 'true' }),
+			E('div', {}, [
+				E('strong', {}, [ s.text ]),
+				s.detail ? E('span', {}, [ s.detail ]) : ''
+			])
+		])));
+	},
+
+	drawUpdates() {
+		if (!this.updBody) return;
+		const st = this.upd.status, job = st?.job || null;
+		const running = !!(job && !job.done);
+		const newer = !!(st && st.newer);
+		const rows = [];
+
+		rows.push(E('p', { class: 'u-muted' }, [ _('EasyWRT web interface. OpenWrt firmware is updated separately.') ]));
+		if (!st) {
+			rows.push(E('p', {}, [ _('Update status is unavailable.') ]));
+			this.updBody.replaceChildren(...rows);
+			return;
+		}
+
+		const statusText = () => {
+			if (running) return _('Updating to %s…').format(job.to);
+			if (job && job.done && job.ok && st.current == job.to) return _('Updated to %s').format(st.current);
+			if (job && job.done && !job.ok && job.to == st.latest && newer) return _('The update to %s did not finish').format(job.to);
+			if (this.upd.checking) return _('Checking…');
+			if (st.status == 'error') return _('Could not check');
+			if (st.status == 'never') return _('Not checked yet');
+			if (newer) return _('%s available').format(st.latest);
+			return _('Up to date');
+		};
+		const statusClass = running ? '' : st.status == 'error' ? 'u-warn' : newer ? 'u-upd-new' : 'u-ok';
+		rows.push(E('div', { class: 'u-upd-ver' }, [
+			E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Installed') ]), E('strong', {}, [ st.current || _('Unknown') ]) ]),
+			E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Latest') ]), E('strong', {}, [ st.latest || _('Unknown') ]) ]),
+			E('div', { class: 'u-upd-state' }, [
+				E('span', { class: statusClass }, [ statusText() ]),
+				st.checked ? E('span', { class: 'u-muted' }, [ _('Checked %s').format(this.updAgo(st.checked)) ]) : ''
+			])
+		]));
+
+		if (st.status == 'error')
+			rows.push(E('p', { class: 'u-warn' }, [ this.updError(st.error) ]));
+		if (newer && st.can_install === false && st.why && st.why != 'running' && st.why != 'no_update')
+			rows.push(E('p', { class: 'u-warn' }, [ this.updError(st.why) ]));
+
+		if (running || (job && job.done && !job.ok && job.to == st.latest && newer) || (job && job.done && job.ok && st.current == job.to)) {
+			rows.push(E('div', { class: 'u-upd-progress' }, [
+				running ? E('p', {}, [ _('You can close this page. The update continues on the router.') ]) : '',
+				job && job.done && !job.ok ? E('p', { class: job.rolled_back && st.current == job.from ? 'u-ok' : 'u-warn' }, [
+					job.rolled_back && st.current == job.from
+						? _('%s was put back and is running.').format(job.from)
+						: job.unchanged ? _('%s is still running.').format(job.from)
+						: job.reason || this.updError(job.error)
+				]) : '',
+				job && job.done && job.ok && st.current == job.to
+					? E('p', { class: 'u-ok' }, [ _('Reload the page to use the new version.'), ' ', E('button', { type: 'button', class: 'btn', click: () => location.reload() }, [ _('Reload') ]) ])
+					: '',
+				this.updSteps(job)
+			]));
+		}
+
+		const notes = this.updNotes(st.notes, st.more);
+		if (notes) rows.push(notes);
+
+		if (st.status == 'ok' || st.status == 'error' || st.status == 'never') {
+			const sw = E('input', { type: 'checkbox', class: 'u-toggle', role: 'switch', 'aria-label': _('Check for updates automatically'),
+				checked: st.auto ? '' : null, disabled: this.upd.saving ? '' : null,
+				change: async (ev) => {
+					const on = ev.currentTarget.checked;
+					this.upd.saving = true;
+					try {
+						const r = await callUpdateAuto(on);
+						if (!r?.ok) throw new Error();
+						st.auto = on;
+						this.upd.error = null;
+					} catch (e) {
+						ev.currentTarget.checked = !on;
+						this.upd.error = _('Could not save this setting.');
+					} finally {
+						this.upd.saving = false;
+						this.drawUpdates();
+					}
+				} });
+			rows.push(E('div', { class: 'u-upd-auto' }, [
+				E('span', {}, [ E('strong', {}, [ _('Check for updates automatically') ]), E('span', { class: 'u-muted' }, [ _('Every 6 hours') ]) ]),
+				E('label', { class: 'u-fcheck u-ftoggle' }, [ sw ])
+			]));
+			rows.push(E('p', { class: 'u-muted' }, [ _('The router asks the EasyWRT release site for the latest signed version. No network details are sent.') ]));
+			if (this.upd.error) rows.push(E('p', { class: 'u-warn' }, [ this.upd.error ]));
+
+			const actions = [];
+			actions.push(E('button', { type: 'button', class: 'btn', disabled: this.upd.checking || running ? '' : null, click: () => this.checkUpdates() },
+				[ this.upd.checking ? _('Checking…') : _('Check now') ]));
+			if (newer && st.can_install && !running && !this.upd.checking) {
+				actions.push(E('button', { type: 'button', class: 'btn cbi-button-action', click: () => this.confirmUpdate() }, [ _('Update now') ]));
+			}
+			actions.push(E('span', { class: 'u-muted' }, [ _('Only installs when you choose Update now.') ]));
+			rows.push(E('div', { class: 'u-upd-actions' }, actions));
+		}
+		rows.push(E('p', { class: 'u-muted u-upd-foot' }, [ _('Release metadata is verified with the router\'s OpenWrt usign key before anything is downloaded or installed.') ]));
+
+		this.updBody.replaceChildren(...rows);
+		this.scheduleUpdatePoll(running);
+	},
+
+	scheduleUpdatePoll(running) {
+		if (this.upd.poll) { clearTimeout(this.upd.poll); this.upd.poll = null; }
+		if (!running) return;
+		this.upd.poll = setTimeout(() => { this.upd.poll = null; this.refreshUpdates(); }, 1500);
+	},
+
+	async refreshUpdates() {
+		if (this.upd.busy) return;
+		this.upd.busy = true;
+		try {
+			const st = await callUpdateStatus();
+			if (st) this.upd.status = st;
+		} catch (e) {
+			this.upd.error = _('Could not read the update status.');
+		} finally {
+			this.upd.busy = false;
+			this.drawUpdates();
+		}
+	},
+
+	async checkUpdates() {
+		if (this.upd.checking) return;
+		this.upd.checking = true;
+		this.upd.error = null;
+		this.drawUpdates();
+		try {
+			const st = await callUpdateCheck();
+			if (st) this.upd.status = st;
+		} catch (e) {
+			this.upd.error = _('Could not check for updates.');
+		} finally {
+			this.upd.checking = false;
+			this.drawUpdates();
+		}
+	},
+
+	confirmUpdate() {
+		const st = this.upd.status;
+		if (!st?.can_install) return;
+		const start = E('button', { type: 'button', class: 'btn cbi-button-action', click: async (ev) => {
+			ev.currentTarget.disabled = true;
+			try {
+				const r = await callUpdateInstall();
+				if (!r?.ok) throw new Error(r?.error || 'install');
+				ui.hideModal();
+				this.upd.status = await callUpdateStatus();
+				this.drawUpdates();
+			} catch (e) {
+				ui.hideModal();
+				this.upd.error = this.updError(e?.message || 'install');
+				this.drawUpdates();
+			}
+		} }, [ _('Update to %s').format(st.latest) ]);
+		ui.showModal(_('Update EasyWRT to %s?').format(st.latest), [
+			E('p', {}, [ _('The web interface restarts during the update, so this page loses its connection for a moment. Your settings are kept.') ]),
+			E('p', {}, [ _('If the new version does not start or answer, the router puts %s back automatically.').format(st.current) ]),
+			E('div', { class: 'button-row' }, [
+				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]),
+				start
+			])
+		]);
 	},
 
 	handleSave: null,
