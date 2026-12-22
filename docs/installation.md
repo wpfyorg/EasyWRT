@@ -1,6 +1,6 @@
 # Installation and recovery
 
-Start with the [SSH installer](../README.md#install-or-upgrade). These instructions cover the [published testing release](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17), not a development build.
+Start with the [SSH installer](../README.md#install-or-upgrade). These instructions cover the [published testing release](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18), not a development build.
 
 ## Requirements and upgrades
 
@@ -12,12 +12,12 @@ The package name is still `luci-theme-easywrt`. You do not need to remove a supp
 
 ## Offline installation and recovery
 
-Download the [APK or IPK and SHA256SUMS](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) on another machine and copy them to `/tmp` if the router cannot reach GitHub. Ensure prerequisites including Bootstrap are installed and registered first. Compare `sha256sum` with the trusted digest for your file, then use **only the command matching your package manager**:
+Download the [APK or IPK and SHA256SUMS](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) on another machine and copy them to `/tmp` if the router cannot reach GitHub. Ensure prerequisites including Bootstrap are installed and registered first. Compare `sha256sum` with the trusted digest for your file, then use **only the command matching your package manager**:
 
 ```sh
-apk --no-network add --allow-untrusted /tmp/luci-theme-easywrt-1.1.0-r17.apk
+apk --no-network add --allow-untrusted /tmp/luci-theme-easywrt-1.1.0-r18.apk
 # OR
-opkg install /tmp/luci-theme-easywrt_1.1.0-r17_all.ipk
+opkg install /tmp/luci-theme-easywrt_1.1.0-r18_all.ipk
 ```
 
 To remove EasyWRT and restore your prior theme (Bootstrap if unavailable):
