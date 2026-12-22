@@ -148,7 +148,10 @@
 .u-ap-target strong { font-size: 16px; margin-bottom: 2px; }
 .u-ap-address { display: grid; grid-template-columns: minmax(0, 1fr) min(32%, 100px); gap: 16px; }
 .u-ap-field { display: grid; gap: 6px; }
-.u-ap-body input { width: 100%; min-width: 0; height: 36px; }
+.u-ap-body input:not([type="checkbox"]) { width: 100%; min-width: 0; height: 36px; }
+.u-ap-permission { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.u-ap-permission input { flex: none; margin-top: 3px; }
+.u-ap-permission strong { margin-bottom: 2px; }
 .u-ap-ssh { display: flex; align-items: center; gap: 8px; background: var(--u-n02); padding: 2px 12px; border-radius: 4px; }
 .u-ap-ssh input[readonly] { font-family: monospace; padding: 0; background: none; color: var(--u-t1); border: 0; }
 .u-ap-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 10px; }

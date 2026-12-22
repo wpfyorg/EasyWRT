@@ -1,0 +1,1460 @@
+{
+  "version": "2.28",
+  "children": [
+    {
+      "type": "page",
+      "id": "apm111",
+      "name": "Access point management",
+      "children": [
+        {
+          "type": "frame",
+          "id": "apm36",
+          "x": 0,
+          "y": 0,
+          "name": "Access point details",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm1",
+              "name": "Office AP",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 20,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Office AP",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm2",
+              "name": "AX3000 · 192.168.1.2 · OpenWrt 25.12.6",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "AX3000 · 192.168.1.2 · OpenWrt 25.12.6",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm3",
+              "name": "Uptime 3d 4h · Memory 62% · 4 clients · 1 weak",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "Uptime 3d 4h · Memory 62% · 4 clients · 1 weak",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm16",
+              "name": "Actions",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm15",
+                  "name": "Actions",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Actions",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm14",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm5",
+                      "name": "Ping",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm4",
+                          "name": "Ping",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Ping"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm7",
+                      "name": "Logs",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm6",
+                          "name": "Logs",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Logs"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm9",
+                      "name": "Restart",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm8",
+                          "name": "Restart",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Restart"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm11",
+                      "name": "Back up",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm10",
+                          "name": "Back up",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Back up"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm13",
+                      "name": "Roll back",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm12",
+                          "name": "Roll back",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Roll back"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm21",
+              "name": "Connection",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm20",
+                  "name": "Connection",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Connection",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm17",
+                  "name": "SSH · 192.168.1.2:22 · Last report 12s ago",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "SSH · 192.168.1.2:22 · Last report 12s ago",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm18",
+                  "name": "Uplink Ethernet · lan1 · 02:aa:bb:cc:dd:ef",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Uplink Ethernet · lan1 · 02:aa:bb:cc:dd:ef",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm19",
+                  "name": "Load 0.18 · Storage 42% · Temporary 3%",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Load 0.18 · Storage 42% · Temporary 3%",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm26",
+              "name": "Radios",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm25",
+                  "name": "Radios",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Radios",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm22",
+                  "name": "2.4 GHz · radio0 · Channel 6 · HT20 · Office Wi-Fi · 2 clients",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "2.4 GHz · radio0 · Channel 6 · HT20 · Office Wi-Fi · 2 clients",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm23",
+                  "name": "5 GHz · radio1 · Channel 36 · VHT80 · Office Wi-Fi, Guest · 2 clients",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "5 GHz · radio1 · Channel 36 · VHT80 · Office Wi-Fi, Guest · 2 clients",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm24",
+                  "name": "Channel 6 (2.4 GHz) also used by Hall AP",
+                  "width": "fill_container",
+                  "fill": "#F2BC76",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Channel 6 (2.4 GHz) also used by Hall AP",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm31",
+              "name": "Connected clients",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm30",
+                  "name": "Connected clients · 4",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Connected clients · 4",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm27",
+                  "name": "Galaxy S21 FE · 5 GHz · Office Wi-Fi · -64 dBm Good · 433 Mbps",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Galaxy S21 FE · 5 GHz · Office Wi-Fi · -64 dBm Good · 433 Mbps",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm28",
+                  "name": "MacBook Pro · 5 GHz · Office Wi-Fi · -58 dBm Excellent · 866 Mbps",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "MacBook Pro · 5 GHz · Office Wi-Fi · -58 dBm Excellent · 866 Mbps",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "Q3cBiu",
+                  "name": "iPad · 2.4 GHz · Office Wi-Fi · −66 dBm Good · 72 Mbps",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "iPad · 2.4 GHz · Office Wi-Fi · −66 dBm Good · 72 Mbps",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "jjbBA",
+                  "name": "Speaker · 2.4 GHz · Guest · −78 dBm Weak · 12 Mbps",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Speaker · 2.4 GHz · Guest · −78 dBm Weak · 12 Mbps",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm29",
+                  "name": "Wi-Fi optimization     Client devices     DNS activity",
+                  "width": "fill_container",
+                  "fill": "#73B6FF",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Wi-Fi optimization     Client devices     DNS activity",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm35",
+              "name": "Wired ports",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm34",
+                  "name": "Wired ports",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Wired ports",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm32",
+                  "name": "lan1 · Connected · 1 Gb/s · Received 1.2 GB · Sent 240 MB",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "lan1 · Connected · 1 Gb/s · Received 1.2 GB · Sent 240 MB",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm33",
+                  "name": "lan2 · Disconnected",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "lan2 · Disconnected",
+                  "textGrowth": "fixed-width"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "apm58",
+          "x": 616,
+          "y": 0,
+          "name": "Wi-Fi definitions",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm37",
+              "name": "Wi-Fi",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 20,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Wi-Fi",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm44",
+              "name": "Definitions",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm43",
+                  "name": "Definitions",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Definitions",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm38",
+                  "name": "Office Wi-Fi · WPA2 · 2.4 + 5 GHz · lan",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Office Wi-Fi · WPA2 · 2.4 + 5 GHz · lan",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm39",
+                  "name": "Guest · Open · 2.4 GHz · guest",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Guest · Open · 2.4 GHz · guest",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm42",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm41",
+                      "name": "Add definition",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm40",
+                          "name": "Add definition",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Add definition"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm51",
+              "name": "Deploy",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm50",
+                  "name": "Deploy",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Deploy",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm45",
+                  "name": "Targets: group Office APs (3), current AP",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Targets: group Office APs (3), current AP",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm46",
+                  "name": "Definitions: Office Wi-Fi, Guest",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Definitions: Office Wi-Fi, Guest",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm49",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm48",
+                      "name": "Preview deployment",
+                      "fill": "#2F7DE1",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm47",
+                          "name": "Preview deployment",
+                          "fill": "#FFFFFF",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Preview deployment"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm57",
+              "name": "Groups",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm56",
+                  "name": "Groups",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Groups",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm52",
+                  "name": "Office APs · 3 access points",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Office APs · 3 access points",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm55",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm54",
+                      "name": "Add group",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm53",
+                          "name": "Add group",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Add group"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "apm69",
+          "x": 616,
+          "y": 644,
+          "name": "Deployment preview",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm59",
+              "name": "Review deployment",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 18,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Review deployment",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm60",
+              "name": "3 access points · 2 definitions · password hidden",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "3 access points · 2 definitions · password hidden",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm61",
+              "name": "Office AP · 2 new SSIDs · backup first",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "Office AP · 2 new SSIDs · backup first",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm62",
+              "name": "Hall AP · 1 changed SSID · backup first",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "Hall AP · 1 changed SSID · backup first",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "text",
+              "id": "apm63",
+              "name": "Study AP offline · will be skipped",
+              "width": "fill_container",
+              "fill": "#F2BC76",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "Study AP offline · will be skipped",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm68",
+              "name": "Row",
+              "width": "fill_container",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "apm65",
+                  "name": "Cancel",
+                  "fill": "#20262D",
+                  "cornerRadius": 4,
+                  "layout": "vertical",
+                  "padding": [
+                    8,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "apm64",
+                      "name": "Cancel",
+                      "fill": "#F9FAFA",
+                      "fontFamily": "DM Sans",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.5,
+                      "content": "Cancel"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "apm67",
+                  "name": "Deploy to 2 access points",
+                  "fill": "#2F7DE1",
+                  "cornerRadius": 4,
+                  "layout": "vertical",
+                  "padding": [
+                    8,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "apm66",
+                      "name": "Deploy to 2 access points",
+                      "fill": "#FFFFFF",
+                      "fontFamily": "DM Sans",
+                      "fontSize": 13,
+                      "fontWeight": "600",
+                      "lineHeight": 1.5,
+                      "content": "Deploy to 2 access points"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "apm78",
+          "x": 1232,
+          "y": 536,
+          "name": "Access point logs",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm70",
+              "name": "Office AP",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 20,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Office AP",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm77",
+              "name": "System log",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm76",
+                  "name": "System log",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "System log",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm71",
+                  "name": "Mon Dec 22 10:42:10 daemon.notice hostapd: wlan0: AP-STA-CONNECTED",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Mon Dec 22 10:42:10 daemon.notice hostapd: wlan0: AP-STA-CONNECTED",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm72",
+                  "name": "Mon Dec 22 10:41:55 daemon.info netifd: Interface 'lan' is up",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 12,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Mon Dec 22 10:41:55 daemon.info netifd: Interface 'lan' is up",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm75",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm74",
+                      "name": "Refresh",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm73",
+                          "name": "Refresh",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Refresh"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "apm90",
+          "x": 1232,
+          "y": 840,
+          "name": "Backups and rollback",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm79",
+              "name": "Office AP",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 20,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Office AP",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm88",
+              "name": "Wireless configuration backups",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm87",
+                  "name": "Wireless configuration backups",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Wireless configuration backups",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm80",
+                  "name": "22 Dec 2026, 10:40 · 2.1 KB · automatic before deployment",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "22 Dec 2026, 10:40 · 2.1 KB · automatic before deployment",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm81",
+                  "name": "21 Dec 2026, 18:12 · 2.0 KB",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "21 Dec 2026, 18:12 · 2.0 KB",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm86",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm83",
+                      "name": "Back up now",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm82",
+                          "name": "Back up now",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Back up now"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm85",
+                      "name": "Restore selected",
+                      "fill": "#2F7DE1",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm84",
+                          "name": "Restore selected",
+                          "fill": "#FFFFFF",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Restore selected"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "apm89",
+              "name": "Restoring writes the saved wireless configuration to the AP and reloads Wi-Fi. Clients may disconnect.",
+              "width": "fill_container",
+              "fill": "#B8BFC7",
+              "fontFamily": "DM Sans",
+              "fontSize": 13,
+              "fontWeight": "400",
+              "lineHeight": 1.5,
+              "content": "Restoring writes the saved wireless configuration to the AP and reloads Wi-Fi. Clients may disconnect.",
+              "textGrowth": "fixed-width"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "apm110",
+          "x": 1232,
+          "y": 0,
+          "name": "Access point groups",
+          "width": 568,
+          "fill": "#0E1217",
+          "cornerRadius": 12,
+          "layout": "vertical",
+          "gap": 16,
+          "padding": 22,
+          "children": [
+            {
+              "type": "text",
+              "id": "apm91",
+              "name": "Groups",
+              "width": "fill_container",
+              "fill": "#F9FAFA",
+              "fontFamily": "DM Sans",
+              "fontSize": 20,
+              "fontWeight": "600",
+              "lineHeight": 1.5,
+              "content": "Groups",
+              "textGrowth": "fixed-width"
+            },
+            {
+              "type": "frame",
+              "id": "apm99",
+              "name": "Office APs",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm98",
+                  "name": "Office APs",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "Office APs",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "apm92",
+                  "name": "Hall, Study, Office",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Hall, Study, Office",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm97",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm94",
+                      "name": "Edit",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm93",
+                          "name": "Edit",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Edit"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm96",
+                      "name": "Remove",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm95",
+                          "name": "Remove",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Remove"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "apm109",
+              "name": "New group",
+              "width": "fill_container",
+              "fill": "#14191F",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 12,
+              "padding": 16,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "apm108",
+                  "name": "New group",
+                  "width": "fill_container",
+                  "fill": "#F9FAFA",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 15,
+                  "fontWeight": "600",
+                  "lineHeight": 1.5,
+                  "content": "New group",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm103",
+                  "name": "Name",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "apm100",
+                      "name": "Name",
+                      "width": "fill_container",
+                      "fill": "#B8BFC7",
+                      "fontFamily": "DM Sans",
+                      "fontSize": 13,
+                      "fontWeight": "400",
+                      "lineHeight": 1.5,
+                      "content": "Name",
+                      "textGrowth": "fixed-width"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "apm102",
+                      "name": "Office APs",
+                      "width": "fill_container",
+                      "fill": "#20262D",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "gap": 12,
+                      "padding": 10,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm101",
+                          "name": "Ground floor",
+                          "width": "fill_container",
+                          "fill": "#F9FAFA",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 14,
+                          "fontWeight": "400",
+                          "lineHeight": 1.5,
+                          "content": "Ground floor",
+                          "textGrowth": "fixed-width"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "apm104",
+                  "name": "Select access points",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Select access points",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "text",
+                  "id": "h0qbE",
+                  "name": "Office AP, Hall AP",
+                  "width": "fill_container",
+                  "fill": "#B8BFC7",
+                  "fontFamily": "DM Sans",
+                  "fontSize": 13,
+                  "fontWeight": "400",
+                  "lineHeight": 1.5,
+                  "content": "Office AP, Hall AP",
+                  "textGrowth": "fixed-width"
+                },
+                {
+                  "type": "frame",
+                  "id": "apm107",
+                  "name": "Row",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "apm106",
+                      "name": "Create group",
+                      "fill": "#2F7DE1",
+                      "cornerRadius": 4,
+                      "layout": "vertical",
+                      "padding": [
+                        8,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "apm105",
+                          "name": "Create group",
+                          "fill": "#FFFFFF",
+                          "fontFamily": "DM Sans",
+                          "fontSize": 13,
+                          "fontWeight": "600",
+                          "lineHeight": 1.5,
+                          "content": "Create group"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "fileToken": "ea57b1f9-7095-49f6-aa6d-6d0210a34e19"
+}

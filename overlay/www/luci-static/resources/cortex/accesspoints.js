@@ -59,11 +59,25 @@ return baseclass.extend({
 		const [here, peers, clients, hosts, saved, live] = await Promise.all([local, remotes, stations, hints, inventory, config].map(fn => L.resolveDefault(fn(), null)));
 		return { here, peers, clients, hosts, saved, live };
 	},
-	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port', 'updates', 'chanai']),
+	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port', 'updates', 'chanai', 'manage']),
 	upgrade: call('easywrt.aps', 'upgrade', ['mac', 'current', 'target']),
 	confirm: call('easywrt.aps', 'confirm', ['mac']),
 	revoke: call('easywrt.aps', 'revoke', ['mac']),
 	remove: call('easywrt.aps', 'remove', ['mac']),
+	ping: call('easywrt.aps', 'ping', ['mac']),
+	log: call('easywrt.aps', 'log', ['mac']),
+	reboot: call('easywrt.aps', 'reboot', ['mac', 'confirm']),
+	backup: call('easywrt.aps', 'backup', ['mac']),
+	backups: call('easywrt.aps', 'backups', ['mac']),
+	rollback: call('easywrt.aps', 'rollback', ['mac', 'ts', 'confirm']),
+	wifiList: call('easywrt.aps', 'wifi_list'),
+	wifiSave: call('easywrt.aps', 'wifi_save', ['id', 'name', 'ssid', 'encryption', 'key', 'network', 'bands']),
+	wifiRemove: call('easywrt.aps', 'wifi_remove', ['id']),
+	groupsList: call('easywrt.aps', 'groups_list'),
+	groupSave: call('easywrt.aps', 'group_save', ['id', 'name', 'members']),
+	groupRemove: call('easywrt.aps', 'group_remove', ['id']),
+	deployPreview: call('easywrt.aps', 'deploy_preview', ['defs', 'groups', 'aps']),
+	deployApply: call('easywrt.aps', 'deploy_apply', ['defs', 'groups', 'aps', 'confirm']),
 	async snapshot() {
 		const optional = fn => L.resolveDefault(fn(), null);
 		const [saved, radios, hosts] = await Promise.all([inventory, remotes, hints].map(optional));

@@ -1,7 +1,44 @@
 {
 	"easywrt-aps": {
-		"description": "View, adopt and update OpenWrt access points",
-		"read": { "ubus": { "easywrt.aps": ["list", "roams"], "usteer": ["local_info", "remote_info", "get_clients", "get_config"] } },
-		"write": { "ubus": { "easywrt.aps": ["prepare", "confirm", "upgrade", "revoke", "remove"] } }
+		"description": "View, adopt, manage and provision OpenWrt access points",
+		"read": {
+			"ubus": {
+				"easywrt.aps": [
+					"list",
+					"roams",
+					"ping",
+					"backups",
+					"wifi_list",
+					"groups_list",
+					"deploy_preview"
+				],
+				"usteer": [
+					"local_info",
+					"remote_info",
+					"get_clients",
+					"get_config"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"easywrt.aps": [
+					"prepare",
+					"confirm",
+					"upgrade",
+					"revoke",
+					"remove",
+					"log",
+					"reboot",
+					"backup",
+					"rollback",
+					"wifi_save",
+					"wifi_remove",
+					"group_save",
+					"group_remove",
+					"deploy_apply"
+				]
+			}
+		}
 	}
 }

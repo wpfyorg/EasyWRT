@@ -11,8 +11,10 @@ function page(name) {
 		view: { extend: identity }, _: identity, L: { url: identity },
 		E: (tag, attrs, children) => ({ tag, attrs, children }),
 		dom: { content: (node, children) => { node.children = children; } },
-		cui: { section: (title, rows) => ({ title, rows }), kv: identity },
-		data: { fmtBytes: String }, location: { pathname: '/ports', hash: '' },
+		cui: { section: (title, rows) => ({ title, rows }), kv: identity, note: (text) => ({ note: text }) },
+		data: { fmtBytes: String, fmtDuration: String, linkSpeed: (n) => n ? n + ' Mb/s' : null,
+			ago: (t) => t + 's ago', signalLevel: (d) => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Weak', tone: 'warn' } },
+		location: { pathname: '/ports', hash: '' },
 		history: { replaceState: (_, __, hash) => { env.location.hash = hash; } }
 	};
 	const view = new Function(...Object.keys(env), code)(...Object.values(env));
@@ -76,12 +78,36 @@ test('device inventory keeps AP overview separate from router settings across re
 	v.open(rows[1].id);
 	assert.equal(v.location.hash, '#device=ap%3Aa%3A1');
 	v.open(v.table.selected, true);
-	assert.deepEqual(v.panel.tabs.map(t => t.id), ['overview']);
+	assert.deepEqual(v.panel.tabs.map(t => t.id), ['overview', 'wifi', 'logs', 'backups']);
 	v.snap.aps = [];
 	v.open(v.table.selected, true);
 	assert.deepEqual(v.panel.tabs, []);
 	v.open('self');
 	assert.ok(v.panel.tabs.some(t => t.id === 'settings'));
+});
+
+test('AP details show reported stats, radios, clients, ports, connection and conflicts', () => {
+	const v = page('devices');
+	const ap = { id: 'a:1', mac: '02:aa:bb:cc:dd:ee', name: 'Office', address: '192.168.1.2', port: 22,
+		source: 'native', online: true, manage: true, version: '25.12.6', board: 'AX3000', updated: 120,
+		stats: { uptime: 3600, memory: { total: 100, available: 40 }, load: [0.1, 0.2, 0.3],
+			root: { used: 10, total: 100 }, tmp: { used: 1, total: 50 } },
+		radios: [{ name: 'radio0', band: '2g', channel: 6, htmode: 'HT20', disabled: false,
+			ssids: [{ ssid: 'Office Wi-Fi', disabled: false }] }],
+		clients: [{ mac: '02:00:00:00:00:01', name: 'Laptop', ssid: 'Office Wi-Fi', channel: 6, signal: -52, rx_rate: 433000 },
+			{ mac: '02:00:00:00:00:02', name: 'Phone', ssid: 'Office Wi-Fi', channel: 6, signal: -78 }],
+		ports: [{ device: 'lan1', label: 'lan1', up: true, speed: 1000, rx_bytes: 14, tx_bytes: 7 }],
+		uplink: { confirmed: true, kind: 'ethernet', device: 'lan1', peer: '02:aa:bb:cc:dd:ef' } };
+	const peer = { id: 'a:2', name: 'Hall', online: true, source: 'native',
+		radios: [{ name: 'radio0', band: '2g', channel: 6, htmode: 'HT20', disabled: false, ssids: [] }] };
+	v.snap = { aps: [ap, peer], radios: [], board: { hostname: 'Gateway' } };
+	const text = JSON.stringify(v.apOverview({ id: 'ap:a:1', ap, online: true, name: 'Office',
+		model: 'AX3000', ip: '192.168.1.2', current: '25.12.6', clients: '2', uplink: 'ethernet' }));
+	for (const expected of ['AX3000 · 192.168.1.2', '25.12.6', 'Uptime', 'Memory 60%', 'SSH · 192.168.1.2',
+		'120s ago', 'ethernet · lan1 · 02:aa:bb:cc:dd:ef', 'HT20', 'Office Wi-Fi', 'Laptop',
+		'-78 dBm', 'Weak', '433 Mbps', '1000 Mb/s', 'lan1', 'Channel 6: Hall'])
+		assert.ok(text.includes(expected), expected);
+	assert.equal(v.snap.aps.length, 2);
 });
 
 test('identically named AP port cannot expose router stats or settings', () => {

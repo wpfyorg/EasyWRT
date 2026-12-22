@@ -7,6 +7,7 @@ awk -F: '$1 == "root" && length($2) > 0 { ok=1 } END { exit !ok }' /etc/shadow |
 proof='@PROOF@'
 updates='@UPDATES@'
 chanai='@CHANAI@'
+manage='@MANAGE@'
 # Dropbear runs a fixed command. Never evaluate SSH_ORIGINAL_COMMAND.
 # One physical authorized_keys line. Keep shell quoting inside the command
 # single-quoted; never evaluate the contents of a device or route field.
@@ -14,10 +15,32 @@ suffix=' @PUBLIC@ easywrt-ap-@ID@'
 emit_report() {
 tr '\n' ' ' <<'REPORT'
 set -ef; seen=; radios=$(/bin/ubus list);
+[ "$ctl" != 1 ] || echo 'CTL 1';
+if [ -r /proc/uptime ] && [ -r /proc/meminfo ]; then
+ up=$(cut -d. -f1 /proc/uptime);
+ mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{print t+0, (a==""?f:a)+0}' /proc/meminfo);
+ load=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || echo '0 0 0');
+ df=$(df -k / /tmp 2>/dev/null | awk 'NR>1{n++; if(n==1){a=$3;b=$2} else if(n==2){c=$3;d=$2}} END{print a+0, b+0, c+0, d+0}');
+ echo "S $up $mem $load $df";
+fi;
+if command -v uci >/dev/null 2>&1; then
+ for r in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
+  band=$(uci -q get wireless.$r.band 2>/dev/null || :); case $band in 2g|5g|6g) ;; *) case $(uci -q get wireless.$r.hwmode 2>/dev/null || :) in 11a|11ac|11ax) band=5g;; 11b|11g|11ng|11n) band=2g;; *) band=-;; esac;; esac;
+  ch=$(uci -q get wireless.$r.channel 2>/dev/null || :); [ -n "$ch" ] || ch=-;
+  ht=$(uci -q get wireless.$r.htmode 2>/dev/null || :); [ -n "$ht" ] || ht=-;
+  dis=$(uci -q get wireless.$r.disabled 2>/dev/null || :); [ "$dis" = 1 ] || dis=0;
+  echo "R $r $band $ch $ht $dis";
+ done;
+ for i in $(uci -q show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-iface$/\1/p'); do
+  dev=$(uci -q get wireless.$i.device 2>/dev/null || :); ssid=$(uci -q get wireless.$i.ssid 2>/dev/null || :);
+  dis=$(uci -q get wireless.$i.disabled 2>/dev/null || :); [ "$dis" = 1 ] && dis=1 || dis=0;
+  [ -n "$dev" ] && [ -n "$ssid" ] && echo "I $dev $dis $ssid";
+ done;
+fi;
 for ap in $radios; do case $ap in hostapd.*) ;; *) continue;; esac;
  /bin/ubus -S call $ap get_status; /bin/ubus -S call $ap get_clients; seen=y;
 done; [ x$seen = xy ] || echo EMPTY;
-set +e; exec 2>/dev/null; echo NET;
+set +e; exec 2>/dev/null; echo NET; [ "$ai" != 1 ] || echo AI;
 if [ -r /etc/openwrt_release ]; then . /etc/openwrt_release;
  [ x$DISTRIB_ID != xOpenWrt ] || echo V $DISTRIB_RELEASE $mode $DISTRIB_TARGET $(cat /tmp/sysinfo/board_name); fi;
 set +f; set -- /sys/class/net/*; set -f;
@@ -60,12 +83,20 @@ UPGRADE
 }
 if [ "$updates" = 1 ]; then
     [ -x /usr/bin/owut ] && [ ! -e /usr/libexec/easywrt-ap-poll ] || { echo 'Requires owut on an AP without EasyWRT.' >&2; exit 1; }
-    report="$(emit_upgrade)$(emit_report)"
-else
-    report="mode=readonly; $(emit_report)"
 fi
+tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+{
+    echo '#!/bin/sh'
+    echo "ctl='$manage'"
+    echo "ai='$chanai'"
+    if [ "$updates" = 1 ]; then emit_upgrade; else echo 'mode=readonly'; fi
+    emit_report
+} > "$tmp"
+mv "$tmp" /etc/dropbear/easywrt-report-@ID@
+report='exec /bin/sh /etc/dropbear/easywrt-report-@ID@'
 # Keep the extra commands out of Dropbear's length-limited key line.
-helper=/etc/dropbear/easywrt-ai-@ID@-$updates
+helper=/etc/dropbear/easywrt-ai-@ID@
 if [ "$chanai" = 1 ]; then
     /bin/ubus -S call cortex.chanai status >/dev/null || { echo 'Install Channel AI on this AP first.' >&2; exit 1; }
     tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
@@ -91,9 +122,186 @@ case ${SSH_ORIGINAL_COMMAND-} in
         esac;;
 esac
 AI
-    printf '%s\n' "$report" | sed 's/echo NET;/echo NET; echo AI;/' >> "$tmp"
     mv "$tmp" "$helper"
-    report="exec /bin/sh $helper"
+fi
+if [ "$manage" = 1 ]; then
+    tmp=$(mktemp /etc/dropbear/.easywrt.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    cat > "$tmp" <<'CTL'
+#!/bin/sh
+set -ef
+umask 077
+wifi=/etc/config/wireless
+allow=/etc/dropbear/easywrt-ctl-@ID@.backups
+owned=/etc/dropbear/easywrt-ctl-@ID@.owned
+drop=${owned%/*}
+valid_ssid() {
+    [ -n "$1" ] && [ "$(printf '%s' "$1" | wc -c)" -le 32 ] &&
+    ! printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+valid_key() {
+    case $1 in
+        '') [ "$2" = none ] || [ "$2" = owe ];;
+        *) [ "$2" != none ] && [ "$2" != owe ] || return 1
+           if [ "$(printf '%s' "$1" | wc -c)" -eq 64 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[0-9a-fA-F]{64}$'; then return 0; fi
+           printf '%s' "$1" | LC_ALL=C grep -Eq '^[ -~]{8,63}$';;
+    esac
+}
+u() { uci -q -c "$work" -t "$work/.uci" "$@"; }
+radio_for_band() {
+    for r in $(u show wireless 2>/dev/null | sed -n 's/^wireless\.\([a-zA-Z0-9_]*\)=wifi-device$/\1/p'); do
+        b=$(u get wireless.$r.band 2>/dev/null || :);
+        case $b in 2g|5g|6g) ;; *) case $(u get wireless.$r.hwmode 2>/dev/null || :) in 11a|11ac|11ax) b=5g;; 11b|11g|11ng|11n) b=2g;; *) b=;; esac;; esac;
+        [ "$b" = "$1" ] && { echo "$r"; return 0; }
+    done
+    return 1
+}
+set_owned() {
+    src=$1
+    if [ ! -s "$src" ]; then rm -f "$owned"; return 0; fi
+    t=$(mktemp "$drop/.owned.XXXXXX") || return 1
+    if ! cp "$src" "$t" || ! chmod 600 "$t" || ! mv "$t" "$owned"; then rm -f "$t"; return 1; fi
+    return 0
+}
+install_config() {
+    src=$1
+    new=$(mktemp /etc/config/.wireless.XXXXXX) || return 1
+    if ! cp "$src" "$new" || ! chmod 600 "$new" || ! mv "$new" "$wifi"; then
+        rm -f "$new"
+        return 1
+    fi
+    if ! wifi reload >/dev/null 2>&1; then
+        return 1
+    fi
+    return 0
+}
+backup_wifi() {
+    [ -f "$wifi" ] && [ ! -L "$wifi" ] || exit 1
+    h=$(sha256sum "$wifi" | awk '{print $1}')
+    case $h in ''|*[!0-9a-f]*) exit 1;; esac
+    [ "$(printf '%s' "$h" | wc -c)" -eq 64 ] || exit 1
+    t=$(mktemp "$drop/.backups.XXXXXX") || exit 1
+    if [ -f "$allow" ] && [ ! -L "$allow" ]; then
+        { printf '%s\n' "$h"; cat "$allow"; } | awk '!seen[$0]++' | head -n 16 > "$t"
+    else
+        printf '%s\n' "$h" > "$t"
+    fi
+    if ! chmod 600 "$t" || ! mv "$t" "$allow"; then rm -f "$t"; exit 1; fi
+    cat "$wifi"
+}
+apply_wifi() {
+    [ -f "$wifi" ] && [ ! -L "$wifi" ] || exit 1
+    work=$(mktemp -d /tmp/easywrt-ctl.XXXXXX) || exit 1
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/.uci"
+    cp "$wifi" "$work/wireless" || exit 1
+    if [ -f /etc/config/network ] && [ ! -L /etc/config/network ]; then cp /etc/config/network "$work/network" || exit 1; fi
+    tmp="$work/payload"
+    dd of="$tmp" bs=1 count=8193 2>/dev/null || :
+    size=$(wc -c < "$tmp")
+    [ "$size" -gt 0 ] && [ "$size" -le 8192 ] || exit 1
+    if [ -f "$owned" ] && [ ! -L "$owned" ]; then cp "$owned" "$work/owned" || exit 1; else : > "$work/owned"; fi
+    {
+        IFS= read -r header || exit 1
+        [ "$header" = 'EASYWRT-WIFI 1' ] || exit 1
+        count=0; seen=' '
+        while IFS='	' read -r tag def band net enc ssid key extra; do
+            [ "$tag" = 'D' ] && [ -z "${extra-}" ] || exit 1
+            printf '%s' "$def" | LC_ALL=C grep -Eq '^[a-z0-9_]{1,16}$' || exit 1
+            case $band in 2g|5g|6g) ;; *) exit 1;; esac
+            printf '%s' "$net" | LC_ALL=C grep -Eq '^[a-zA-Z0-9_]{1,15}$' || exit 1
+            case $enc in none|owe|psk2|sae|sae-mixed|psk-mixed) ;; *) exit 1;; esac
+            valid_ssid "$ssid" || exit 1
+            valid_key "$key" "$enc" || exit 1
+            u show network 2>/dev/null | grep -q "^network\.$net=interface$" || exit 1
+            sec="ew_${def}_${band}"
+            case $seen in *" $sec "*) exit 1;; esac
+            seen="$seen$sec "
+            if u show wireless 2>/dev/null | grep -q "^wireless\.$sec="; then
+                grep -Fxq "$sec" "$work/owned" || exit 1
+            fi
+            grep -Fxq "$sec" "$work/owned" || printf '%s\n' "$sec" >> "$work/owned"
+            count=$((count+1))
+        done
+    } < "$tmp"
+    [ "$count" -gt 0 ] || exit 1
+    applied=0; skipped=0
+    {
+        IFS= read -r header || exit 1
+        while IFS='	' read -r tag def band net enc ssid key extra; do
+            sec="ew_${def}_${band}"
+            r=$(radio_for_band "$band" || : )
+            if [ -z "$r" ]; then skipped=$((skipped+1)); continue; fi
+            u set wireless.$sec=wifi-iface
+            u set wireless.$sec.device="$r"
+            u set wireless.$sec.mode=ap
+            u set wireless.$sec.ssid="$ssid"
+            u set wireless.$sec.network="$net"
+            u set wireless.$sec.disabled=0
+            case $enc in
+                none|owe) u set wireless.$sec.encryption="$enc"; u delete wireless.$sec.key 2>/dev/null || :;;
+                *) u set wireless.$sec.encryption="$enc"; u set wireless.$sec.key="$key";;
+            esac
+            applied=$((applied+1))
+        done
+    } < "$tmp"
+    [ "$applied" -gt 0 ] || exit 1
+    u commit wireless
+    [ -s "$work/wireless" ] || exit 1
+    cp "$wifi" "$work/prev" || exit 1
+    if [ -f "$owned" ] && [ ! -L "$owned" ]; then cp "$owned" "$work/prev-owned" || exit 1; else : > "$work/prev-owned"; fi
+    set_owned "$work/owned" || exit 1
+    if ! install_config "$work/wireless"; then
+        set_owned "$work/prev-owned" || :
+        install_config "$work/prev" || :
+        exit 1
+    fi
+    echo "OK $applied $skipped"
+}
+rollback_wifi() {
+    [ -f "$wifi" ] && [ ! -L "$wifi" ] || exit 1
+    work=$(mktemp -d /tmp/easywrt-ctl.XXXXXX) || exit 1
+    trap 'rm -rf "$work"' EXIT
+    tmp="$work/payload"
+    dd of="$tmp" bs=1 count=65537 2>/dev/null || :
+    size=$(wc -c < "$tmp")
+    [ "$size" -gt 0 ] && [ "$size" -le 65536 ] || exit 1
+    [ "$(LC_ALL=C tr -d '\000' < "$tmp" | wc -c)" -eq "$size" ] || exit 1
+    grep -Eq '^[[:space:]]*config[[:space:]]+wifi-device([[:space:]]|$)' "$tmp" || exit 1
+    if LC_ALL=C grep -Ev '^[[:space:]]*(#|$|config |option |list )' "$tmp" >/dev/null; then exit 1; fi
+    h=$(sha256sum "$tmp" | awk '{print $1}')
+    case $h in ''|*[!0-9a-f]*) exit 1;; esac
+    if [ ! -f "$allow" ] || [ -L "$allow" ] || ! grep -Fxq "$h" "$allow"; then exit 1; fi
+    cp "$wifi" "$work/prev" || exit 1
+    if ! install_config "$tmp"; then
+        install_config "$work/prev" || :
+        exit 1
+    fi
+    echo OK
+}
+case ${SSH_ORIGINAL_COMMAND-} in
+    easywrt-ctl:log)
+        /sbin/logread 2>/dev/null | tail -n 200
+        exit 0;;
+    easywrt-ctl:reboot)
+        echo STARTED
+        (sleep 1; /sbin/reboot) </dev/null >/dev/null 2>&1 &
+        exit 0;;
+    easywrt-ctl:backup) backup_wifi; exit 0;;
+    easywrt-ctl:apply) apply_wifi; exit 0;;
+    easywrt-ctl:rollback) rollback_wifi; exit 0;;
+    *) exit 1;;
+esac
+CTL
+    mv "$tmp" /etc/dropbear/easywrt-ctl-@ID@
+else
+    rm -f /etc/dropbear/easywrt-ctl-@ID@ /etc/dropbear/easywrt-ctl-@ID@.backups /etc/dropbear/easywrt-ctl-@ID@.owned
+fi
+if [ "$chanai" = 1 ]; then
+    report='case ${SSH_ORIGINAL_COMMAND-} in easywrt-ai:*) exec /bin/sh /etc/dropbear/easywrt-ai-@ID@;; esac; '"$report"
+fi
+if [ "$manage" = 1 ]; then
+    report='case ${SSH_ORIGINAL_COMMAND-} in easywrt-ctl:*) exec /bin/sh /etc/dropbear/easywrt-ctl-@ID@;; esac; '"$report"
 fi
 if [ -n "$proof" ]; then
     report='case ${SSH_ORIGINAL_COMMAND-} in easywrt-pair) echo '"$proof"'; exit 0;; esac; '"$report"
@@ -109,6 +317,8 @@ if [ -f "$keys" ]; then
 fi
 printf '%s\n' "$entry" >> "$tmp"
 cmp -s "$tmp" "$keys" 2>/dev/null || mv "$tmp" "$keys"
-if [ "$chanai" = 1 ]; then echo 'Channel AI access enabled'; else rm -f /etc/dropbear/easywrt-ai-@ID@-0 /etc/dropbear/easywrt-ai-@ID@-1; fi
-if [ -n "$proof" ]; then echo 'Ready to pair'; elif [ "$updates" = 1 ]; then echo 'OpenWrt updates enabled'; else echo 'Reporting only'; fi
+if [ "$chanai" = 1 ]; then echo 'Channel AI access enabled'; else rm -f /etc/dropbear/easywrt-ai-@ID@ /etc/dropbear/easywrt-ai-@ID@-0 /etc/dropbear/easywrt-ai-@ID@-1; fi
+if [ "$manage" = 1 ]; then echo 'Device management enabled'; fi
+if [ "$updates" = 1 ]; then echo 'OpenWrt updates enabled'; fi
+if [ -n "$proof" ]; then echo 'Ready to pair'; elif [ "$manage$chanai$updates" = 000 ]; then echo 'Reporting only'; fi
 )

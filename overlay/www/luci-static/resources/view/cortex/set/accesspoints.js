@@ -18,7 +18,13 @@ function explain(code) {
 		verify: _('Could not verify this AP. Check its address and SSH port, then run the setup command again.'),
 		pending: _('This setup is no longer pending. Refresh the access points list.'),
 		dependencies: _('Install the OpenSSH client and key generator on this router.'),
-		keygen: _('Could not generate a reporting key.'), write: _('Could not save the pairing.')
+		keygen: _('Could not generate a reporting key.'), write: _('Could not save the pairing.'),
+		confirm: _('Confirm this action first.'), invalid: _('Enter valid values.'), not_found: _('Not found. Refresh and try again.'),
+		unavailable: _('This access point is offline or has not allowed device management.'),
+		save: _('Could not save the change.'), key: _('Enter a valid Wi-Fi password.'), limit: _('Too many entries.'),
+		too_large: _('The Wi-Fi configuration is too large.'), backup: _('Could not back up the AP first. Nothing was changed.'),
+		apply: _('The AP did not confirm the change. Use Rollback if needed.'), no_bands: _('No matching radio band on this AP.'),
+		ssh: _('The AP did not answer over SSH.')
 	})[code] || code;
 }
 
@@ -126,7 +132,7 @@ return view.extend({
 				]),
 				E('div', {}, [
 					E('strong', {}, [_('2. Run the setup command on the AP')]),
-					ap.chanai ? _('Run on the AP as root. Grants reporting, scans and channel proposal control. Keep the command private.') : _('Run it as root, not on this router. It grants read-only access to firmware, client and port reports. Keep the command private.'),
+					ap.manage ? _('Run on the AP as root. Grants reporting, Wi-Fi provisioning, backups, logs and restart. Keep the command private.') : ap.chanai ? _('Run on the AP as root. Grants reporting, scans and channel proposal control. Keep the command private.') : _('Run it as root, not on this router. It grants read-only access to firmware, client and port reports. Keep the command private.'),
 					commandBox(command)
 				]),
 				E('div', {}, [_('When the AP prints “Ready to pair”, verify the connection.')])
@@ -145,12 +151,14 @@ return view.extend({
 			const port = input(ap.port || 22, '22', 5);
 			port.inputMode = 'numeric';
 			const ai = E('input', { type: 'checkbox' });
+			const manage = E('input', { type: 'checkbox' });
 			const macField = field(_('Management MAC'), mac);
 			const manual = !ap.mac && E('details', {}, [E('summary', {}, [_('Enter MAC manually')]), macField]);
 			dialog(ap.mac ? _('Add access point') : _('Add by IP'), [
 				E('div', { class: 'u-ap-address' }, [field(_('Private IPv4 address'), address), field(_('SSH port'), port)]),
 				field(_('Name (optional)'), name),
 				E('label', {}, [ai, _(' Allow Channel AI to read scans, scan radios and apply or dismiss proposals. Requires Channel AI on this AP.')]),
+				E('label', {}, [manage, _(' Allow device management: Wi-Fi provisioning, backups, logs and restart.')]),
 				ap.mac ? macField : E('div', {}, [_('EasyWRT looks up the management MAC on your LAN.'), manual])
 			], _('Continue'), async () => {
 				const id = mac.value.trim().toLowerCase(), host = address.value.trim(), label = name.value.trim() || host, ssh = port.value.trim();
@@ -158,11 +166,11 @@ return view.extend({
 				if (!/^\d+$/.test(ssh) || +ssh < 1 || +ssh > 65535) throw new Error(_('SSH port must be between 1 and 65535.'));
 				if (new TextEncoder().encode(label).length > 64) throw new Error(_('Enter a name of up to 64 bytes.'));
 				if ((ap.mac || id) && (!/^[\da-f][02468ace](?::[\da-f]{2}){5}$/.test(id) || id === '00:00:00:00:00:00')) throw new Error(_('Enter a unicast management MAC such as 02:11:22:33:44:55.'));
-				const result = await accesspoints.prepare(id, label, host, +ssh, false, ai.checked);
+				const result = await accesspoints.prepare(id, label, host, +ssh, false, ai.checked, manage.checked);
 				if (manual && result?.error === 'mac') manual.open = true;
 				if (result?.paired) throw new Error(explain('adopted'));
 				const command = checked(result, 'command');
-				pair({ mac: result.mac || id, name: label, address: host, port: +ssh, chanai: ai.checked }, command);
+				pair({ mac: result.mac || id, name: label, address: host, port: +ssh, chanai: ai.checked, manage: manage.checked }, command);
 				refresh();
 			});
 		};
@@ -184,33 +192,48 @@ return view.extend({
 			], 'u-ap-modal');
 			search.focus();
 		};
-		const update = async (ap, updates = false, ai = false) => {
+		const update = async (ap, updates = false, ai = false, manage = false) => {
 			try {
-				const result = await accesspoints.prepare(ap.mac, ap.name, ap.address, ap.port, updates, ai);
+				const result = await accesspoints.prepare(ap.mac, ap.name, ap.address, ap.port, updates, ai, manage);
 				const command = checked(result, 'command');
-				if (!result.paired) return pair(ap, command);
-				ui.showModal(ai ? _('Allow Channel AI') : updates ? _('Enable OpenWrt updates') : _('Update reporting command'), [
-					E('p', {}, [ai ? _('Channel AI must be installed on this AP. The controller can read scan history, scan radios and apply or dismiss proposals.') : _('No Channel AI access.')]),
-				E('p', {}, [updates
-						? _('This lets the controller start firmware updates and restart this AP. Install owut on the AP first:')
-						: _('This reports firmware, clients and ports. It removes permission to start updates.')]),
-					updates ? E('p', {}, [E('code', {}, ['apk --update-cache add owut']), ' ', _('or'), ' ', E('code', {}, ['opkg update && opkg install owut'])]) : '',
-					E('p', {}, [_('Run the command as root over trusted SSH on '), ap.address, '.']),
-					commandBox(command),
-					E('div', { class: 'right' }, [button(_('Close'), () => ui.hideModal(), 'btn')])
-				]);
+				if (!result.paired) return pair({ ...ap, chanai: ai, manage }, command);
+				const permissions = [manage && _('Device management'), ai && _('Channel AI'), updates && _('OpenWrt updates')].filter(Boolean);
+				ui.showModal(_('Update access'), [
+					E('div', { class: 'u-ap-body' }, [
+						E('div', { class: 'u-ap-target' }, [E('strong', {}, [ap.name || ap.address]), permissions.join(' · ') || _('Reporting only')]),
+						updates ? E('div', {}, [_('OpenWrt updates require owut on the AP. Install it first if needed: '),
+							E('code', {}, ['apk --update-cache add owut']), ' ', _('or'), ' ', E('code', {}, ['opkg update && opkg install owut'])]) : '',
+						E('div', {}, [_('Connect as root over SSH to '), ap.address, _('. Paste only the copied command into the terminal.'), commandBox(command)])
+					]),
+					E('div', { class: 'button-row' }, [button(_('Close'), () => ui.hideModal(), 'btn')])
+				], 'u-ap-modal');
 			} catch (e) { notify(e); }
 		};
-		const manage = (ap, enabled) => ui.showModal([ap.name || ap.mac], [
-			E('p', {}, [ap.address, ' · ', ap.mac]),
-			E('div', { class: 'button-row' }, [
-				button(_('Close'), () => ui.hideModal(), 'btn'),
-				enabled && !ap.chanai ? button(_('Allow Channel AI'), () => update(ap, !!ap.upgrade && ap.upgrade !== 'readonly', true), 'btn') : '',
-				enabled ? button(ap.chanai || ap.upgrade && ap.upgrade !== 'readonly' ? _('Switch to reporting only') : _('Update reporting'), () => update(ap), 'btn') : '',
-				enabled && (!ap.upgrade || ap.upgrade === 'readonly') ? button(_('Enable OpenWrt updates'), () => update(ap, true, !!ap.chanai), 'btn') : '',
-				button(_('Remove'), () => forget(ap), 'btn cbi-button-negative')
-			])
-		]);
+		const manage = (ap, enabled) => {
+			const management = E('input', { type: 'checkbox' });
+			const ai = E('input', { type: 'checkbox' });
+			const updates = E('input', { type: 'checkbox' });
+			management.checked = !!ap.manage;
+			ai.checked = !!ap.chanai;
+			updates.checked = !!ap.upgrade && ap.upgrade !== 'readonly';
+			const permission = (box, title, note) => E('label', { class: 'u-ap-permission' }, [
+				box, E('span', {}, [E('strong', {}, [title]), note])
+			]);
+			ui.showModal(ap.name || ap.mac, [
+				E('div', { class: 'u-ap-body' }, [
+					E('div', { class: 'u-ap-target' }, [ap.address, ' · ', ap.mac]),
+					enabled ? permission(management, _('Device management'), _('Manage Wi-Fi, read logs, back up settings and restart.')) : '',
+					enabled ? permission(ai, _('Channel AI'), _('Scan radios and apply channel changes.')) : '',
+					enabled ? permission(updates, _('OpenWrt updates'), _('Install firmware and restart the AP. Requires owut.')) : '',
+					enabled ? E('div', {}, [_('Clear all for reporting only. Changes take effect when you run the command on the AP.')]) : ''
+				]),
+				E('div', { class: 'button-row' }, [
+					button(_('Remove'), () => forget(ap), 'btn cbi-button-negative'),
+					button(_('Close'), () => ui.hideModal(), 'btn'),
+					enabled ? button(_('Get command'), () => update(ap, updates.checked, ai.checked, management.checked), 'btn cbi-button-positive') : ''
+				])
+			], 'u-ap-modal');
+		};
 		const clients = ap => ui.showModal([ap.name || ap.mac], [
 			set.table([[_('Client'), c => c.name || '—'], [_('MAC'), c => c.mac], [_('SSID'), c => c.ssid],
 				[_('Channel'), c => String(c.channel ?? '—')], [_('Signal'), c => c.signal == null ? '—' : `${c.signal} dBm`]], ap.clients),

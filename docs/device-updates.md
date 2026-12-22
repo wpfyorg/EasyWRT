@@ -8,8 +8,8 @@
 
 Pairing installs a restricted SSH key, not EasyWRT. For previously paired APs, go to **Settings → Access Points → Manage**:
 
-- For version checks only, choose **Update reporting** and run the command on the AP over trusted SSH.
-- To allow updates, choose **Enable OpenWrt updates**, install OpenWrt’s `owut` on that AP and run the displayed command there. This lets the controller start same-series upgrades and reboot the AP. To withdraw permission, run the command under **Switch to reporting only**.
+- For version checks only, leave **OpenWrt updates** unchecked, choose **Get command** and run the command on the AP over trusted SSH.
+- To allow updates, check **OpenWrt updates**, choose **Get command**, install OpenWrt’s `owut` on that AP and run the displayed command there. This lets the controller start same-series upgrades and reboot the AP. To withdraw permission, uncheck **OpenWrt updates** and run the new command.
 
 Wait for a fresh report, then open **Devices**. Filter the list and select individual APs or **Select all updatable APs**. Choose **Update selected**, check each address and version, then **Start updates**. Only online, opted-in APs are selectable. Each AP sends its hardware profile and installed package list to its configured OpenWrt build service. Back up every AP first. Restarts can overlap, so update in smaller groups if you need continuous Wi-Fi. Keep power connected.
 

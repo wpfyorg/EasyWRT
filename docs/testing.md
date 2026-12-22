@@ -34,7 +34,7 @@ Files are under `tests/` unless noted. Run a single file by replacing the Node g
 | Installation | `test_installer.py`, `test_overlay.py` | Optional feed packages, Bootstrap recovery, archive contents, menu and ACL references |
 | LuCI | `navigation.test.cjs`, `releases.test.cjs` | Navigation, native tabs, update eligibility and review |
 | Dashboard | `dashboard.test.cjs`, `dashboard-tiles.test.cjs` | Module imports, WAN counters, sampling and fallback, chart labels, widgets and protection switches |
-| APs | `test_adoption.py`, `test_ap_poll.py`, `ap-inventory.test.cjs`, `apview.test.cjs` | Pairing, permissions, polling, inventory and AP controls |
+| APs | `test_adoption.py`, `test_ap_poll.py`, `test_ap_controller.py`, `ap-inventory.test.cjs`, `apview.test.cjs` | Pairing, permissions, polling, inventory, AP details/actions, Wi-Fi provisioning, groups, backups and rollback |
 | Clients | `clients.test.cjs`, `topology.test.cjs` | Association filters, placement, missing data and pagination |
 | Recognition | `identity.uc`, `brands.test.cjs`, `recognition.test.cjs` | Identity conflicts, device models, local marks and domain grouping |
 | DNS activity | `test_activity.py`, `test_activity_collector.py` | Catalog, ACLs, source parsing, counts, reset and collector fixtures |
