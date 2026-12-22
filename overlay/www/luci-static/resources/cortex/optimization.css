@@ -40,7 +40,7 @@
 .ew-device-icon { flex: none; width: 28px; height: 28px; display: grid; place-items: center; background: var(--u-tint-2); border-radius: 6px; }
 .ew-device-icon :is(.cx-icon,.ew-mark,svg) { width: 16px; height: 16px; }
 .ew-name { flex-wrap: wrap; gap: 0 6px; font-weight: 500; }
-.ew-name span { font-size: 12px; color: var(--u-t2); }
+.ew-name span { padding: 1px 6px; border-radius: 4px; background: var(--u-t1); color: var(--u-panel); font-size: 11px; font-weight: 600; line-height: 16px; }
 .ew-signal { font-variant-numeric: tabular-nums; color: var(--u-t1); }
 .ew-meter { flex: none; width: 26%; margin-left: auto; background: var(--u-tint-2); }
 .ew-meter, .ew-meter > div { height: 6px; border-radius: 3px; }
