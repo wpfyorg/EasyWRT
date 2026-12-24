@@ -1478,8 +1478,10 @@ function apply_remove(options, purge) {
 	let dns_res = restore_dns(options);
 	push(steps, { action: 'restore_dns', ok: dns_res.ok });
 	if (!dns_res.ok) {
-		update_tx(SERVICE, { failed: dns_res.error });
-		finish_tx(SERVICE);
+		if (dns_res.partial === true)
+			update_tx(SERVICE, { failed: dns_res.error, snapshot: snap.id, rolled_back: false, recovery: dns_res.recovery });
+		else
+			finish_tx(SERVICE);
 		return { ok: false, error: dns_res.error || 'dns_restore', dns: dns_res, steps: steps,
 			partial: dns_res.partial === true,
 			recovery: type(dns_res.recovery) == 'array' ? dns_res.recovery : null };
