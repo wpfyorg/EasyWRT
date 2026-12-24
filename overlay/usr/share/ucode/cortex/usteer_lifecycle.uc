@@ -459,22 +459,41 @@ function preflight(action, choice, options, is_apply) {
 			add_blocker(blockers, 'Import and manage uSteer before configuring steering.');
 		else if (own.mode != 'managed')
 			add_blocker(blockers, 'Install or import uSteer before configuring steering.');
+		if (tx && !current_matches_owned(tx.owned))
+			add_blocker(blockers, 'uSteer configuration changed outside EasyWRT. External changes were preserved.');
 		if (det.conflict)
 			add_blocker(blockers, 'DAWN is configured and conflicts with uSteer. Disable or remove DAWN before configuring uSteer.');
 		if (!det.detected.service)
 			add_blocker(blockers, 'The uSteer service is not installed.');
+		let c = cursor(CONFIG_DIR);
+		c.load('usteer');
+		let usteer = null;
+		c.foreach('usteer', 'usteer', (s) => { if (!usteer) usteer = s; });
 		if (opts.network == null) {
 			add_blocker(blockers, 'Choose an eligible Wi-Fi network on the main LAN.');
 		} else {
 			let net = eligible_network(opts.network);
 			if (!net.ok) add_blocker(blockers, net.reason);
-			else result.network_sections = net.sections;
+			else {
+				result.network_sections = net.sections;
+				let scope = usteer?.ssid_list;
+				let scoped = scope != null &&
+					(type(scope) == 'array' ? length(scope) > 0 : ('' + scope) !== '');
+				if (scoped) {
+					let allowed = type(scope) == 'array' ? scope : [ scope ];
+					if (index(allowed, opts.network) < 0)
+						add_blocker(blockers, 'The selected network is outside the current uSteer scope.');
+				}
+			}
 		}
 		if (opts.confirm_coordination !== true)
 			add_blocker(blockers, 'Confirm that uSteer may coordinate with other access points on the trusted LAN.');
-		if (opts.settings && opts.settings.roam_scan_snr != null && opts.settings.roam_trigger_snr != null &&
-			+opts.settings.roam_trigger_snr > +opts.settings.roam_scan_snr)
-			add_blocker(blockers, 'The roam trigger must not be stronger than the scan threshold.');
+		if (opts.settings && (opts.settings.roam_scan_snr != null || opts.settings.roam_trigger_snr != null)) {
+			let scan = opts.settings.roam_scan_snr != null ? opts.settings.roam_scan_snr : usteer?.roam_scan_snr;
+			let trigger = opts.settings.roam_trigger_snr != null ? opts.settings.roam_trigger_snr : usteer?.roam_trigger_snr;
+			if (scan != null && trigger != null && +trigger > +scan)
+				add_blocker(blockers, 'The roam trigger must not be stronger than the scan threshold.');
+		}
 	} else if (action == 'restore') {
 		push(steps, 'Check owned configuration is unchanged');
 		push(steps, 'Restore the saved EasyWRT baseline');
@@ -1082,6 +1101,7 @@ function apply_configure(opts, own, steps) {
 		if (restored) {
 			if (wireless_dirty) wireless_reload();
 			restore_service_state(before_service);
+			if (reload_ok && before_service.running) init_run('reload');
 		}
 		tx_update({ action: old.action ?? 'baseline', rollback: null });
 		return failure('ownership_failed', restored

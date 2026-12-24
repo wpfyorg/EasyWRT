@@ -245,6 +245,10 @@ return view.extend({
 	},
 
 	showPassword(open) {
+		if (this.managementWritable === false) {
+			this.pw.hidden = false;
+			return;
+		}
 		if (!open) this.clearPassword();
 		this.pw.hidden = !open;
 		this.pwToggle.setAttribute('aria-expanded', String(open));
@@ -255,14 +259,15 @@ return view.extend({
 		if (location.hash == '#password') {
 			this.showPassword(true);
 			this.root.scrollIntoView({ block: 'start' });
-			this.pw.querySelector('input').focus({ preventScroll: true });
+			const input = this.pw.querySelector('input');
+			if (input) input.focus({ preventScroll: true });
 			return;
 		}
 
 		const id = { '#backups': 'backups', '#maintenance': 'controls', '#updates': 'updates' }[location.hash];
 		if (!this.pw.hidden && (id || !this.warning)) {
 			this.showPassword(false);
-			if (!id) this.pwToggle.focus();
+			if (!id && this.managementWritable !== false) this.pwToggle.focus();
 		}
 		if (id) this.root.querySelector(`[data-sec="${id}"]`)?.scrollIntoView({ block: 'start' });
 	},
@@ -464,8 +469,9 @@ return view.extend({
 		if (typeof dependencies !== 'function') return false;
 		try {
 			const raw = await dependencies();
-			if (raw && typeof raw === 'object' && raw.missing && typeof raw.missing === 'object') {
-				this.missing = raw.missing;
+			const missing = raw && typeof raw === 'object' && raw.missing && typeof raw.missing === 'object' ? raw.missing : raw;
+			if (missing && typeof missing === 'object') {
+				this.missing = missing;
 				return true;
 			}
 		} catch (e) {}
@@ -726,7 +732,7 @@ return view.extend({
 			const v = af.values();
 
 			window.cortexSetMode?.(v.mode);
-			if (!this.isp || v.ispOn === this.isp.enabled) return;
+			if (!ispField || v.ispOn === this.isp.enabled) return;
 			const input = ispField.ctl.querySelector('input');
 			if (input.disabled) return;
 			input.disabled = true;

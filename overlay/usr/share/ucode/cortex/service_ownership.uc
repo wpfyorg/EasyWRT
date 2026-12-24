@@ -562,7 +562,10 @@ export function restore_snapshot(name, id) {
 		if (!valid_path(entry.path)) return { ok: false, error: 'path' };
 		let target = entry.path;
 		let existing = fs.lstat(target);
-		if (existing && existing.type != 'file') return { ok: false, error: 'target' };
+		if (existing && existing.type != 'file') {
+			for (let s in staged) fs.unlink(s.tmp);
+			return { ok: false, error: 'target' };
+		}
 		let parent = dirname(target);
 		if (!ensure_dir(parent, 0o700)) return { ok: false, error: 'directory' };
 		let pst = fs.lstat(parent);
@@ -598,17 +601,52 @@ export function restore_snapshot(name, id) {
 		}
 		push(staged, { tmp, target });
 	}
+	let done = [];
+	let rollback = function(extra) {
+		let failed = extra ? [ extra ] : [];
+		for (let i = length(done) - 1; i >= 0; i--) {
+			let d = done[i];
+			let ok = d.backup ? fs.rename(d.backup, d.target) : fs.unlink(d.target);
+			if (!ok) push(failed, d.backup ? { target: d.target, backup: d.backup } : { target: d.target });
+		}
+		return failed;
+	};
 	for (let s in staged) {
 		let existing = fs.lstat(s.target);
 		if (existing && existing.type != 'file') {
 			for (let t in staged) fs.unlink(t.tmp);
+			let failed = rollback(null);
+			if (length(failed)) return { ok: false, error: 'target', partial: true, recovery: failed };
 			return { ok: false, error: 'target' };
 		}
+		let backup = null;
+		if (existing) {
+			for (let attempt = 0; attempt < 8; attempt++) {
+				let candidate = s.target + '.restore-old.' + time() + '.' + (tmp_seq++);
+				if (fs.lstat(candidate)) continue;
+				if (!fs.rename(s.target, candidate)) break;
+				backup = candidate;
+				break;
+			}
+			if (!backup) {
+				for (let t in staged) fs.unlink(t.tmp);
+				let failed = rollback(null);
+				if (length(failed)) return { ok: false, error: 'write', partial: true, recovery: failed };
+				return { ok: false, error: 'write' };
+			}
+		}
 		if (!fs.rename(s.tmp, s.target)) {
+			let extra = null;
+			if (backup && !fs.rename(backup, s.target)) extra = { target: s.target, backup: backup };
 			for (let t in staged) fs.unlink(t.tmp);
+			let failed = rollback(extra);
+			if (length(failed)) return { ok: false, error: 'write', partial: true, recovery: failed };
 			return { ok: false, error: 'write' };
 		}
+		push(done, { target: s.target, backup: backup });
 	}
+	for (let d in done)
+		if (d.backup) fs.unlink(d.backup);
 	return { ok: true };
 };
 

@@ -406,6 +406,20 @@ function dns_detect() {
 function dns_plan_enable() {
 	try { return dns.plan_enable() ?? {}; } catch (e) { return { ok: false, error: 'unavailable', blockers: [ 'DNS planning is unavailable.' ] }; }
 }
+function dns_plan_enable_prospective() {
+	let plan = dns_plan_enable();
+	if (type(plan) != 'object' || !plan || type(plan.blockers) != 'array') return plan;
+	let blockers = [];
+	for (let b in plan.blockers)
+		if (b != 'adguard_inactive' && b != 'adguard_config') push(blockers, b);
+	if (length(blockers) == length(plan.blockers)) return plan;
+	let out = {};
+	for (let k in keys(plan)) out[k] = plan[k];
+	out.blockers = blockers;
+	out.ok = length(blockers) == 0 && !plan.error;
+	out.reason = length(blockers) ? blockers[0] : null;
+	return out;
+}
 function dns_plan_restore(options) {
 	try { return dns.plan_restore(options) ?? {}; } catch (e) { return { ok: false, error: 'unavailable', blockers: [ 'DNS restore planning is unavailable.' ] }; }
 }
@@ -570,6 +584,16 @@ function merge(base, extra) {
 	return out;
 }
 
+function snapshot_has_path(id, path) {
+	let snaps = [];
+	try { snaps = list_snapshots(SERVICE) ?? []; } catch (e) { snaps = []; }
+	for (let s in snaps) {
+		if (s.id != id) continue;
+		return index(type(s.files) == 'array' ? s.files : [], path) >= 0;
+	}
+	return null;
+}
+
 function snapshot_adguard(label) {
 	let paths = [];
 	for (let p in [ CONFIG, ACCESS ]) {
@@ -611,8 +635,8 @@ function add_install_blockers(base) {
 	if (!fs.access(HELPER, 'x')) push(blockers, 'The AdGuard Home account helper is unavailable.');
 }
 
-function add_dns_enable_plan(base) {
-	let plan = dns_plan_enable();
+function add_dns_enable_plan(base, prospective) {
+	let plan = prospective === true ? dns_plan_enable_prospective() : dns_plan_enable();
 	base.dns_impact = { change: true, plan: plan };
 	if (dns_failed(plan)) {
 		for (let b in (plan.blockers || [ plan.reason || 'DNS changes are unavailable.' ])) push(base.blockers, b);
@@ -635,7 +659,7 @@ function review_reinstall(choice, detected, base) {
 	push(base.steps, { action: 'start_service', detail: 'Start AdGuard Home and enable its service.' });
 	push(base.steps, { action: 'enable_dns', detail: 'Route DNS through AdGuard Home and verify it.' });
 	push(base.warnings, 'Retained AdGuard Home settings and history will be reused.');
-	add_dns_enable_plan(base);
+	add_dns_enable_plan(base, true);
 	base.data_retention = 'retain';
 	base.requires_confirm = true;
 }
@@ -664,7 +688,7 @@ function review_install(choice, options, detected, base) {
 	push(steps, { action: 'package_install', detail: 'Install the OpenWrt adguardhome package and required local tools.' });
 	push(steps, { action: 'configure_local', detail: 'Create a local-only admin listener and EasyWRT administrator.' });
 	push(steps, { action: 'enable_dns', detail: 'Route DNS through AdGuard Home and verify it.' });
-	add_dns_enable_plan(base);
+	add_dns_enable_plan(base, true);
 	base.data_retention = 'retain';
 	base.requires_confirm = true;
 }
@@ -826,11 +850,7 @@ function review_setup(options, detected, base) {
 	push(base.steps, { action: 'start_service', detail: 'Start AdGuard Home and enable its service.' });
 	push(base.steps, { action: 'create_account', detail: 'Create the EasyWRT AdGuard Home administrator and save its login privately.' });
 	push(base.steps, { action: 'enable_dns', detail: 'Route DNS through AdGuard Home and verify it.' });
-	let plan = dns_plan_enable();
-	base.dns_impact = { change: true, plan: plan };
-	if (dns_failed(plan)) {
-		for (let b in (plan.blockers || [ plan.reason || 'DNS changes are unavailable.' ])) push(base.blockers, b);
-	}
+	add_dns_enable_plan(base, true);
 	base.data_retention = 'retain';
 	base.requires_confirm = true;
 }
@@ -952,6 +972,15 @@ function write_config(text) {
 	return chown.rc == 0;
 }
 
+function stop_service_wait() {
+	let r = init_call('stop');
+	if (!r.ok) return r;
+	let tries = 0;
+	while (service_running() && tries < 12) { sleep(1000); tries++; }
+	if (service_running()) return { ok: false, error: 'service' };
+	return { ok: true };
+}
+
 function ensure_service_running() {
 	if (service_running()) return { ok: true };
 	let start = init_call('start');
@@ -1004,7 +1033,7 @@ function setup_reinstall() {
 			account_changed = true;
 		} else {
 			if (service_running()) {
-				let stopped = init_call('stop');
+				let stopped = stop_service_wait();
 				push(steps, { action: 'stop_unconfigured', ok: stopped.ok });
 				if (!stopped.ok) return { ok: false, error: 'service', steps: steps, partial: false, snapshot: snap.id, was_running: was_running, account_changed: false };
 			}
@@ -1050,7 +1079,7 @@ function setup_internal(fresh) {
 	if (fresh) {
 		// Never start a new installation without an administrator configured first.
 		if (service_running()) {
-			let stopped = init_call('stop');
+			let stopped = stop_service_wait();
 			push(steps, { action: 'stop_unconfigured', ok: stopped.ok });
 			if (!stopped.ok) return { ok: false, error: 'service', steps: steps, partial: false, snapshot: snap.id, was_running: was_running, account_changed: false };
 		}
@@ -1088,7 +1117,7 @@ function setup_internal(fresh) {
 	let users = config_users(read_text(CONFIG, 524288));
 	if (!length(users)) {
 		if (service_running()) {
-			let stopped = init_call('stop');
+			let stopped = stop_service_wait();
 			push(steps, { action: 'stop_unconfigured', ok: stopped.ok });
 			if (!stopped.ok) return { ok: false, error: 'service', steps: steps, partial: false, snapshot: snap.id, was_running: was_running, account_changed: false };
 		}
@@ -1127,7 +1156,11 @@ function enable_dns() {
 	try { apply = dns.capture_and_apply(); } catch (e) { apply = { ok: false, error: e.message }; }
 	let applied_ok = !dns_failed(apply);
 	push(steps, { action: 'enable_dns', ok: applied_ok });
-	if (!applied_ok) return { ok: false, error: 'dns_enable', plan: plan, result: apply, steps: steps };
+	if (!applied_ok) {
+		let rollback_failed = type(apply) == 'object' && apply && apply.rolled_back === false;
+		return { ok: false, error: 'dns_enable', plan: plan, result: apply, steps: steps,
+			rollback_failed: rollback_failed };
+	}
 	let verified = dns_verify();
 	let verify_ok = !dns_failed(verified);
 	push(steps, { action: 'verify_dns', ok: verify_ok });
@@ -1171,7 +1204,7 @@ function reload_restored(was_running) {
 }
 
 function rollback_setup(snap_id, remove_package, was_running, keep_data, account_changed) {
-	let steps = [], ok = true;
+	let steps = [], ok = true, recovery = null;
 	let acct = saved_account();
 	if (acct && acct.managed && account_changed === true) {
 		let r = helper_call('remove');
@@ -1188,6 +1221,7 @@ function rollback_setup(snap_id, remove_package, was_running, keep_data, account
 		if (snap_id) {
 			let rs = restore_snapshot(SERVICE, snap_id);
 			let restored = !!rs && rs.ok === true;
+			if (!restored && rs && type(rs.recovery) == 'array') recovery = rs.recovery;
 			push(steps, { action: 'rollback_config', ok: restored });
 			if (!restored) ok = false;
 		} else if (keep_data !== true) {
@@ -1199,6 +1233,7 @@ function rollback_setup(snap_id, remove_package, was_running, keep_data, account
 		if (snap_id) {
 			let rs = restore_snapshot(SERVICE, snap_id);
 			let restored = !!rs && rs.ok === true;
+			if (!restored && rs && type(rs.recovery) == 'array') recovery = rs.recovery;
 			push(steps, { action: 'rollback_config', ok: restored });
 			if (!restored) ok = false;
 		}
@@ -1206,7 +1241,7 @@ function rollback_setup(snap_id, remove_package, was_running, keep_data, account
 		push(steps, { action: 'rollback_service', ok: state.ok });
 		if (!state.ok) ok = false;
 	}
-	return { ok: ok, steps: steps };
+	return { ok: ok, steps: steps, recovery: recovery };
 }
 
 function apply_install(options, review_result) {
@@ -1228,7 +1263,7 @@ function apply_install(options, review_result) {
 		for (let s in rb.steps) push(steps, s);
 		update_tx(SERVICE, { failed: setup.error, rolled_back: rb.ok });
 		if (rb.ok) finish_tx(SERVICE);
-		return { ok: false, error: setup.error || 'setup', steps: steps, partial: !rb.ok };
+		return { ok: false, error: setup.error || 'setup', steps: steps, partial: !rb.ok, recovery: rb.recovery };
 	}
 	let dns_res = enable_dns();
 	for (let s in dns_res.steps) push(steps, s);
@@ -1245,7 +1280,7 @@ function apply_install(options, review_result) {
 		for (let s in rb.steps) push(steps, s);
 		update_tx(SERVICE, { failed: dns_res.error, rolled_back: rb.ok });
 		if (rb.ok) finish_tx(SERVICE);
-		return { ok: false, error: dns_res.error || 'dns_enable', dns: dns_res, steps: steps, partial: !rb.ok };
+		return { ok: false, error: dns_res.error || 'dns_enable', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 	}
 	let owned = record_ownership('managed', 'new', { account_owned: true, config_owned: true, dns_owned: true });
 	push(steps, { action: 'record_ownership', ok: owned });
@@ -1272,7 +1307,7 @@ function apply_install(options, review_result) {
 		return {
 			ok: false, error: 'ownership',
 			reason: 'Could not record AdGuard Home ownership; the installation was rolled back.',
-			dns: dns_res, steps: steps, partial: !rb.ok
+			dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery
 		};
 	}
 	update_tx(SERVICE, { stage: 'complete' });
@@ -1332,7 +1367,7 @@ function apply_connect(options) {
 }
 
 function apply_disconnect(options) {
-	let steps = [], partial = false;
+	let steps = [], partial = false, recovery = null;
 	let saved = saved_account();
 	let entry = service(SERVICE) || {};
 	let detected = detect();
@@ -1370,6 +1405,7 @@ function apply_disconnect(options) {
 		if (changed && snap.id) {
 			let rs = restore_snapshot(SERVICE, snap.id);
 			let restored = !!rs && rs.ok === true;
+			if (!restored && rs && type(rs.recovery) == 'array') recovery = rs.recovery;
 			push(steps, { action: 'rollback_config', ok: restored });
 			if (!restored) rb_ok = false;
 			if (removed_account) {
@@ -1381,17 +1417,18 @@ function apply_disconnect(options) {
 		return {
 			ok: false, error: 'ownership',
 			reason: 'Could not clear AdGuard Home ownership; the saved login was kept.',
-			steps: steps, partial: !rb_ok
+			steps: steps, partial: !rb_ok, recovery: recovery
 		};
 	}
 	return { ok: true, result: { disconnected: true }, dns: { change: false }, steps: steps, partial: false };
 }
 
 function rollback_remove(snap, original_entry, was_running, was_enabled, restore_dns_managed) {
-	let steps = [], ok = true;
+	let steps = [], ok = true, recovery = null;
 	if (snap && snap.id) {
 		let rs = restore_snapshot(SERVICE, snap.id);
 		let restored = !!rs && rs.ok === true;
+		if (!restored && rs && type(rs.recovery) == 'array') recovery = rs.recovery;
 		push(steps, { action: 'rollback_config', ok: restored });
 		if (!restored) ok = false;
 	}
@@ -1415,7 +1452,7 @@ function rollback_remove(snap, original_entry, was_running, was_enabled, restore
 	let own_ok = !!restored && restored.ok === true;
 	push(steps, { action: 'rollback_ownership', ok: own_ok });
 	if (!own_ok) ok = false;
-	return { ok: ok, steps: steps };
+	return { ok: ok, steps: steps, recovery: recovery };
 }
 
 function apply_remove(options, purge) {
@@ -1454,7 +1491,7 @@ function apply_remove(options, purge) {
 				for (let s in rb.steps) push(steps, s);
 				update_tx(SERVICE, { failed: 'stop_service', rolled_back: rb.ok });
 				if (rb.ok) finish_tx(SERVICE);
-				return { ok: false, error: 'stop_service', dns: dns_res, steps: steps, partial: !rb.ok };
+				return { ok: false, error: 'stop_service', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 			}
 			init_call('disable');
 		} else {
@@ -1492,7 +1529,7 @@ function apply_remove(options, purge) {
 			for (let s in rb.steps) push(steps, s);
 			update_tx(SERVICE, { failed: 'remove_account', rolled_back: rb.ok });
 			if (rb.ok) finish_tx(SERVICE);
-			return { ok: false, error: 'remove_account', dns: dns_res, steps: steps, partial: !rb.ok };
+			return { ok: false, error: 'remove_account', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 		}
 	} else if (saved) {
 		let ok = !!fs.unlink(ACCESS);
@@ -1502,7 +1539,7 @@ function apply_remove(options, purge) {
 			for (let s in rb.steps) push(steps, s);
 			update_tx(SERVICE, { failed: 'forget_login', rolled_back: rb.ok });
 			if (rb.ok) finish_tx(SERVICE);
-			return { ok: false, error: 'forget_login', dns: dns_res, steps: steps, partial: !rb.ok };
+			return { ok: false, error: 'forget_login', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 		}
 	}
 	let retained_config = read_text(CONFIG, 16 * 1024 * 1024);
@@ -1519,7 +1556,7 @@ function apply_remove(options, purge) {
 			return {
 				ok: false, error: 'snapshot',
 				reason: 'Could not record retained AdGuard Home settings for safe reinstall; removal was rolled back.',
-				dns: dns_res, steps: steps, partial: !rb.ok
+				dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery
 			};
 		}
 	}
@@ -1538,7 +1575,7 @@ function apply_remove(options, purge) {
 			return {
 				ok: false, error: 'ownership',
 				reason: 'Could not release AdGuard Home ownership; removal was rolled back.',
-				dns: dns_res, steps: steps, partial: !rb.ok
+				dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery
 			};
 		}
 	}
@@ -1555,7 +1592,7 @@ function apply_remove(options, purge) {
 		for (let s in rb.steps) push(steps, s);
 		update_tx(SERVICE, { failed: pkg.error || 'package_manager', rolled_back: rb.ok });
 		if (rb.ok) finish_tx(SERVICE);
-		return { ok: false, error: pkg.error || 'package_manager', dns: dns_res, steps: steps, partial: !rb.ok };
+		return { ok: false, error: pkg.error || 'package_manager', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 	}
 	if (purge) {
 		let removed = remove_tree(DATA_DIR) && remove_tree(ACCESS_DIR);
@@ -1601,7 +1638,7 @@ function apply_setup(options) {
 		for (let s in rb.steps) push(steps, s);
 		update_tx(SERVICE, { failed: setup.error, rolled_back: rb.ok });
 		if (rb.ok) finish_tx(SERVICE);
-		return { ok: false, error: setup.error || 'setup', steps: steps, partial: !rb.ok };
+		return { ok: false, error: setup.error || 'setup', steps: steps, partial: !rb.ok, recovery: rb.recovery };
 	}
 	let dns_res = enable_dns();
 	for (let s in dns_res.steps) push(steps, s);
@@ -1618,7 +1655,7 @@ function apply_setup(options) {
 		for (let s in rb.steps) push(steps, s);
 		update_tx(SERVICE, { failed: dns_res.error, rolled_back: rb.ok });
 		if (rb.ok) finish_tx(SERVICE);
-		return { ok: false, error: dns_res.error || 'dns_enable', dns: dns_res, steps: steps, partial: !rb.ok };
+		return { ok: false, error: dns_res.error || 'dns_enable', dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery };
 	}
 	let current = service(SERVICE) || {};
 	let owned = record_ownership('managed', current.origin || 'new', {
@@ -1648,7 +1685,7 @@ function apply_setup(options) {
 		return {
 			ok: false, error: 'ownership',
 			reason: 'Could not record AdGuard Home ownership; setup was rolled back.',
-			dns: dns_res, steps: steps, partial: !rb.ok
+			dns: dns_res, steps: steps, partial: !rb.ok, recovery: rb.recovery
 		};
 	}
 	update_tx(SERVICE, { stage: 'complete' });
@@ -1658,17 +1695,24 @@ function apply_setup(options) {
 
 function apply_restore(options) {
 	let steps = [];
+	let recovery = null;
 	let id = options?.snapshot;
 	let was_running = service_running();
 	let old_port = config_dns_port();
 	let was_pointing = dns_points_to_adguard();
 	let entry = service(SERVICE) || {};
+	let target_has_access = snapshot_has_path(id, ACCESS);
+	if (target_has_access == null) return { ok: false, error: 'snapshot', steps: steps, partial: false };
 	let before = snapshot_adguard('before-restore');
 	push(steps, { action: 'snapshot', ok: before.ok });
 	if (!before.ok) return { ok: false, error: 'snapshot', steps: steps, partial: false };
 	let res = restore_snapshot(SERVICE, id);
 	push(steps, { action: 'restore_snapshot', ok: !!res && res.ok === true });
-	if (!res || res.ok !== true) return { ok: false, error: res?.error || 'restore', steps: steps, partial: false };
+	if (!res || res.ok !== true) {
+		return { ok: false, error: res?.error || 'restore', steps: steps,
+			partial: res?.partial === true,
+			recovery: type(res?.recovery) == 'array' ? res.recovery : null };
+	}
 	if (was_running) {
 		let r = init_call('reload');
 		if (!r.ok) r = init_call('restart');
@@ -1676,6 +1720,7 @@ function apply_restore(options) {
 		if (!r.ok) {
 			let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
 			let restored = !before.id || (!!rolled && rolled.ok === true);
+			if (!restored && rolled && type(rolled.recovery) == 'array') recovery = rolled.recovery;
 			push(steps, { action: 'rollback_config', ok: restored });
 			if (restored) {
 				let rr = init_call('reload');
@@ -1684,7 +1729,7 @@ function apply_restore(options) {
 				if (!rr.ok) restored = false;
 			}
 			return {
-				ok: false, error: 'service', partial: !restored,
+				ok: false, error: 'service', partial: !restored, recovery: recovery,
 				reason: restored
 					? 'AdGuard Home could not reload the restored configuration; the previous configuration was kept.'
 					: 'AdGuard Home could not reload the restored configuration or roll it back.',
@@ -1692,6 +1737,7 @@ function apply_restore(options) {
 			};
 		}
 	}
+	let dns_changed = false;
 	let new_port = config_dns_port();
 	if (new_port != old_port && was_pointing) {
 		if (entry.dns_owned === true) {
@@ -1702,6 +1748,7 @@ function apply_restore(options) {
 			if (!applied_ok) {
 				let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
 				let restored = !before.id || (!!rolled && rolled.ok === true);
+				if (!restored && rolled && type(rolled.recovery) == 'array') recovery = rolled.recovery;
 				push(steps, { action: 'rollback_config', ok: restored });
 				if (restored) {
 					let rr = reload_restored(was_running);
@@ -1709,32 +1756,62 @@ function apply_restore(options) {
 					if (!rr.ok) restored = false;
 				}
 				return {
-					ok: false, error: 'dns', partial: !restored,
+					ok: false, error: 'dns', partial: !restored, recovery: recovery,
 					reason: restored
 						? 'AdGuard Home DNS forwarding could not be updated for the restored port; the previous configuration was kept.'
 						: 'AdGuard Home DNS forwarding could not be updated for the restored port or rolled back.',
 					steps: steps, dns: { change: false }
 				};
 			}
-			return { ok: true, result: { restored: true, snapshot: id }, dns: { change: true }, steps: steps, partial: false };
+			dns_changed = true;
+		} else {
+			let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
+			let restored = !before.id || (!!rolled && rolled.ok === true);
+			if (!restored && rolled && type(rolled.recovery) == 'array') recovery = rolled.recovery;
+			push(steps, { action: 'rollback_config', ok: restored });
+			if (restored) {
+				let rr = reload_restored(was_running);
+				push(steps, { action: 'rollback_service', ok: rr.ok });
+				if (!rr.ok) restored = false;
+			}
+			return {
+				ok: false, error: 'dns_port', partial: !restored, recovery: recovery,
+				reason: restored
+					? 'The snapshot uses a different DNS port than the active DNS forwarding; the previous configuration was kept.'
+					: 'The snapshot uses a different DNS port and the previous configuration could not be restored.',
+				steps: steps, dns: { change: false }
+			};
 		}
-		let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
-		let restored = !before.id || (!!rolled && rolled.ok === true);
-		push(steps, { action: 'rollback_config', ok: restored });
-		if (restored) {
-			let rr = reload_restored(was_running);
-			push(steps, { action: 'rollback_service', ok: rr.ok });
-			if (!rr.ok) restored = false;
-		}
-		return {
-			ok: false, error: 'dns_port', partial: !restored,
-			reason: restored
-				? 'The snapshot uses a different DNS port than the active DNS forwarding; the previous configuration was kept.'
-				: 'The snapshot uses a different DNS port and the previous configuration could not be restored.',
-			steps: steps, dns: { change: false }
-		};
 	}
-	return { ok: true, result: { restored: true, snapshot: id }, dns: { change: false }, steps: steps, partial: false };
+	if (!target_has_access) {
+		let access_present = !!fs.lstat(ACCESS);
+		let removed = !access_present || !!fs.unlink(ACCESS);
+		push(steps, { action: 'reconcile_access', ok: removed });
+		let owned = true;
+		if (removed && entry.account_owned === true)
+			owned = record_ownership(entry.mode, entry.origin, { account_owned: false });
+		if (removed && entry.account_owned === true)
+			push(steps, { action: 'reconcile_ownership', ok: owned });
+		if (!removed || !owned) {
+			let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
+			let restored = !before.id || (!!rolled && rolled.ok === true);
+			if (!restored && rolled && type(rolled.recovery) == 'array') recovery = rolled.recovery;
+			push(steps, { action: 'rollback_config', ok: restored });
+			if (restored) {
+				let rr = reload_restored(was_running);
+				push(steps, { action: 'rollback_service', ok: rr.ok });
+				if (!rr.ok) restored = false;
+			}
+			return {
+				ok: false, error: !removed ? 'access' : 'ownership', partial: !restored, recovery: recovery,
+				reason: restored
+					? 'Saved access could not be reconciled with the restored configuration; the previous configuration was kept.'
+					: 'Saved access could not be reconciled with the restored configuration or rolled back.',
+				steps: steps, dns: { change: false }
+			};
+		}
+	}
+	return { ok: true, result: { restored: true, snapshot: id }, dns: { change: dns_changed }, steps: steps, partial: false };
 }
 
 function fail(action, choice, error, reason, blockers, ownership, steps) {
@@ -1808,7 +1885,7 @@ export function apply(action, choice, options) {
 	}
 	lock_release(lock_token);
 	let detected = detect();
-	return {
+	let final = {
 		ok: out.ok === true,
 		error: out.ok === true ? null : (out.error || 'failed'),
 		reason: out.ok === true ? null : (out.reason || out.error || 'Request failed.'),
@@ -1819,4 +1896,6 @@ export function apply(action, choice, options) {
 		steps: out.steps || [],
 		partial: out.partial === true
 	};
+	if (out.recovery != null) final.recovery = out.recovery;
+	return final;
 };

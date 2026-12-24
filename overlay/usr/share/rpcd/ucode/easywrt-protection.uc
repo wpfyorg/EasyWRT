@@ -35,7 +35,7 @@ function localAddress(host) {
 }
 
 // Only recognize the web listener, never dns.port, pprof or an RPC-supplied address.
-// Legacy bind_port/bind_host and IPv6 listeners are rejected to match the helper.
+// Legacy bind_port/bind_host are rejected to match the helper; IPv6 is limited to loopback.
 function listener(config) {
 	let http = false, host = null, port = 0;
 	for (let line in split(config || '', '\n')) {
@@ -43,13 +43,19 @@ function listener(config) {
 		if (match(line, /^[^ #\t]/)) http = !!match(line, /^http:\s*(#.*)?$/);
 		if (http && match(line, /^  address:/)) {
 			if (port) return null;
-			let m = match(line, /^  address:\s*'([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)'\s*(#.*)?$/) ||
-				match(line, /^  address:\s*"([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)"\s*(#.*)?$/) ||
-				match(line, /^  address:\s*([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)\s*(#.*)?$/);
-			if (!m) return null;
-			host = m[1] == '0.0.0.0' ? '127.0.0.1' : m[1];
-			if (host != '127.0.0.1' && !localAddress(host)) return null;
-			port = int(m[2], 10);
+			let m = match(line, /^  address:\s*(.*)$/);
+			let raw = trim(replace(m?.[1] ?? '', /[ \t]*#.*$/, ''));
+			if (length(raw) >= 2 && (substr(raw, 0, 1) == "'" || substr(raw, 0, 1) == '"')) {
+				let q = substr(raw, 0, 1);
+				if (substr(raw, -1) != q) return null;
+				raw = substr(raw, 1, length(raw) - 2);
+			}
+			let a = match(raw, /^([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)$/) ||
+				match(raw, /^\[([0-9a-fA-F:]+)\]:([0-9]+)$/);
+			if (!a) return null;
+			host = a[1] == '0.0.0.0' ? '127.0.0.1' : a[1];
+			if (host != '127.0.0.1' && host != '::1' && !localAddress(host)) return null;
+			port = int(a[2], 10);
 			if (port < 1 || port > 65535) return null;
 		}
 	}

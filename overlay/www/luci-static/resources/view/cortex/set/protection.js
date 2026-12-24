@@ -700,10 +700,10 @@ return view.extend({
 			}
 			busy = header.inert = body.inert = false;
 			if (missing || failed || !raw || typeof raw !== 'object') {
-				featureState[feature] = { blocked: true,
-					reason: missing ? _('Installing packages from this page is not available on this router.')
-						: failed ? _('Could not check the required packages. Check the router connection and try again.')
-						: _('Could not check the required packages. Try again.') };
+				const reason = missing ? _('Installing packages from this page is not available on this router.')
+					: failed ? _('Could not check the required packages. Check the router connection and try again.')
+					: _('Could not check the required packages. Try again.');
+				featureState[feature] = missing ? { blocked: true, reason } : { error: reason };
 				let panel = null;
 				try { panel = await readPanel(temporary || ['', '']); } catch (_) {}
 				if (panel) draw(...panel);

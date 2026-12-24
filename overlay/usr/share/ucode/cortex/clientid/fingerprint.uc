@@ -687,6 +687,7 @@ export function match(db, q) {
 /* ------------------------------------------------------------ batch */
 
 export const INDEX = 'fp.idx';
+export const DEVICE_LIST = 'devicelist.json';
 export const PICKER_INDEX = 'fp-picker.json';
 
 export function build_picker(dir) {

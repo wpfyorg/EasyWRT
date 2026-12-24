@@ -471,6 +471,15 @@ function set_dns_owned(owned) {
 	return set_service('adguard', next).ok === true;
 }
 
+function settle_failed_attempt(reconfigure, prior_tx, backup_id, rolled) {
+	if (reconfigure) {
+		if (prior_tx) begin_tx(TX_NAME, prior_tx);
+		return;
+	}
+	update_tx(TX_NAME, { state: 'rolled_back', backup_id: backup_id, rolled_back_at: time() });
+	if (rolled.ok) finish_tx(TX_NAME);
+}
+
 export function capture_and_apply() {
 	let steps = [];
 	let info = analyze();
@@ -509,12 +518,23 @@ export function capture_and_apply() {
 		return { ok: false, error: 'external_changes', reason: 'DNS already points to AdGuard without EasyWRT ownership', backup_id: null, verified: false, steps: steps };
 	}
 
+	let reconfigure = info._owned === true;
+	let prior_tx = info._tx;
+	let safety_id = null;
+	if (reconfigure) {
+		let safety = snapshot(SNAPSHOT_NAME, 'dnsmasq before reconfiguration', DHCP_PATHS);
+		if (!safety.ok) {
+			return { ok: false, error: 'backup', reason: 'Could not save the current DNS settings', backup_id: backup_id_from_tx(info._tx), verified: false, steps: steps };
+		}
+		safety_id = safety.id;
+		push(steps, 'safety');
+	}
 	// Keep an existing verified pre-change backup across interrupted attempts.
 	let backup_id = backup_id_from_tx(info._tx);
 	let reusable = info._tx && (info._tx.state == 'applying' ||
 		(info._tx.state == 'applied' && info._owned));
 	let backup_ok = reusable && backup_id && backup_available(info._tx);
-	if (!backup_ok) {
+	if (!backup_ok && !reconfigure) {
 		let snap = snapshot(SNAPSHOT_NAME, 'dnsmasq prior DNS', DHCP_PATHS);
 		if (!snap.ok) {
 			return { ok: false, error: 'backup', reason: 'Could not save the current DNS settings', backup_id: null, verified: false, steps: steps };
@@ -526,6 +546,7 @@ export function capture_and_apply() {
 		}
 	}
 	push(steps, 'backup');
+	let rollback_id = reconfigure ? safety_id : backup_id;
 	let started = begin_tx(TX_NAME, {
 		state: 'applying', backup_id: backup_id,
 		started: time(), target: target_server(info), adguard_port: info._adguard_port
@@ -536,17 +557,15 @@ export function capture_and_apply() {
 
 	if (!write_managed(info)) {
 		push(steps, 'write_failed');
-		let rolled = rollback_to(backup_id, steps);
-		update_tx(TX_NAME, { state: 'rolled_back', backup_id: backup_id, rolled_back_at: time() });
-		if (rolled.ok) finish_tx(TX_NAME);
+		let rolled = rollback_to(rollback_id, steps);
+		settle_failed_attempt(reconfigure, prior_tx, backup_id, rolled);
 		return { ok: false, error: 'write', reason: 'Could not save dnsmasq settings', backup_id: backup_id, verified: false, steps: steps, rolled_back: rolled.ok };
 	}
 	push(steps, 'write');
 	if (!reload_dnsmasq()) {
 		push(steps, 'reload_failed');
-		let rolled = rollback_to(backup_id, steps);
-		update_tx(TX_NAME, { state: 'rolled_back', backup_id: backup_id, rolled_back_at: time() });
-		if (rolled.ok) finish_tx(TX_NAME);
+		let rolled = rollback_to(rollback_id, steps);
+		settle_failed_attempt(reconfigure, prior_tx, backup_id, rolled);
 		return { ok: false, error: 'reload', reason: 'dnsmasq did not reload', backup_id: backup_id, verified: false, steps: steps, rolled_back: rolled.ok };
 	}
 	push(steps, 'reload');
@@ -554,9 +573,8 @@ export function capture_and_apply() {
 	let check = verify_result();
 	if (!check.ok) {
 		push(steps, 'verify_failed');
-		let rolled = rollback_to(backup_id, steps);
-		update_tx(TX_NAME, { state: 'rolled_back', backup_id: backup_id, rolled_back_at: time() });
-		if (rolled.ok) finish_tx(TX_NAME);
+		let rolled = rollback_to(rollback_id, steps);
+		settle_failed_attempt(reconfigure, prior_tx, backup_id, rolled);
 		return {
 			ok: false, error: 'verify', reason: 'DNS verification failed; prior DNS restored',
 			backup_id: backup_id, verified: false, steps: steps, verification: check, rolled_back: rolled.ok
@@ -565,9 +583,8 @@ export function capture_and_apply() {
 	push(steps, 'verify');
 	if (!set_dns_owned(true)) {
 		push(steps, 'ownership_failed');
-		let rolled = rollback_to(backup_id, steps);
-		update_tx(TX_NAME, { state: 'rolled_back', backup_id: backup_id, rolled_back_at: time() });
-		if (rolled.ok) finish_tx(TX_NAME);
+		let rolled = rollback_to(rollback_id, steps);
+		settle_failed_attempt(reconfigure, prior_tx, backup_id, rolled);
 		return { ok: false, error: 'ownership', reason: 'Could not record DNS ownership', backup_id: backup_id, verified: false, steps: steps, rolled_back: rolled.ok };
 	}
 	let after = analyze();
@@ -577,7 +594,11 @@ export function capture_and_apply() {
 	});
 	if (!updated.ok) {
 		push(steps, 'transaction_update_failed');
-		let rolled = rollback_to(backup_id, steps);
+		let rolled = rollback_to(rollback_id, steps);
+		if (reconfigure) {
+			settle_failed_attempt(true, prior_tx, backup_id, rolled);
+			return { ok: false, error: 'transaction', reason: 'Could not finish recording the DNS change', backup_id: backup_id, verified: false, steps: steps, rolled_back: rolled.ok };
+		}
 		let cleared = rolled.ok ? set_dns_owned(false) : false;
 		if (rolled.ok && cleared) finish_tx(TX_NAME);
 		else if (rolled.ok) push(steps, 'ownership_rollback_failed');

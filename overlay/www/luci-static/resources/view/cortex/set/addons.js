@@ -728,6 +728,10 @@ return view.extend({
 				}
 				if (final.ok !== true || final.result?.applied === false) {
 					showFailure(jobFailureText(final, _('The router did not apply this change.')));
+					review.can_apply = false;
+					this.busy = null;
+					await this.refresh();
+					confirm.disabled = true;
 					return;
 				}
 			}
