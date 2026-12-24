@@ -485,13 +485,13 @@ class AddonsUpdateLockTest(unittest.TestCase):
         self.assertFalse(Path(str(fx.lock_dir) + '.guard').exists())
 
 
-    def signal_release_retry(self, module, writer):
+    def signal_release_retry(self, module, fs):
         signal = module.parent / 'release-retry'
-        # Production flock blocks; force EWOULDBLOCK in this fixture to exercise retry.
-        src = module.read_text().replace("f.lock('x')", "f.lock('xn')")
+        # After the first failure, block on the real guard instead of exhausting retries.
+        src = module.read_text().replace("f.lock('x')", f"f.lock({fs}stat({q(signal)}) ? 'x' : 'xn')")
         retry = 'sleep(10);'
         self.assertEqual(src.count(retry), 1)
-        module.write_text(src.replace(retry, f'{writer}({q(signal)}, "retry"); {retry}'))
+        module.write_text(src.replace(retry, f'{fs}writefile({q(signal)}, "retry"); {retry}'))
         return signal
 
     def wait_for_retry(self, signal):
@@ -510,7 +510,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
             'mutation_block': {'ready': str(ready), 'go': str(go)},
         }))
         fx.write_script(self.exe)
-        retry = self.signal_release_retry(sub / 'addons.uc', 'writefile')
+        retry = self.signal_release_retry(sub / 'addons.uc', '')
         started = fx.invoke(self.exe, 'apply', {'ids': ['speedtest'], 'confirm': True})
         self.assertTrue(started.get('accepted'), started)
         job_id = started['job']['id']
@@ -547,7 +547,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
         sub = self.tmp / 'guard-contended-update'
         sub.mkdir()
         fx, up = self.make(sub)
-        retry = self.signal_release_retry(up.module / 'cortex/update.uc', 'fs.writefile')
+        retry = self.signal_release_retry(up.module / 'cortex/update.uc', 'fs.')
         started = up.run('start')
         self.assertTrue(started['ok'], started)
         job_id = started['job']['id']

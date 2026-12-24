@@ -313,7 +313,10 @@ opkg install easywrt-wifi_${VERSION}_all.ipk easywrt-multiap_${VERSION}_all.ipk 
     easywrt-addon-usteer_${VERSION}_all.ipk easywrt-pilot-catalog_${VERSION}_all.ipk
 # APK equivalents when built:
 # apk --no-network add --force-non-repository --allow-untrusted luci-theme-easywrt-${VERSION}.apk
-# apk --no-network add --force-non-repository --allow-untrusted easywrt-wifi-${VERSION}.apk easywrt-multiap-${VERSION}.apk
+# apk --no-network add --force-non-repository --allow-untrusted \
+#     easywrt-wifi-${VERSION}.apk easywrt-multiap-${VERSION}.apk \
+#     easywrt-addon-speedtest-${VERSION}.apk easywrt-addon-adguard-${VERSION}.apk \
+#     easywrt-addon-usteer-${VERSION}.apk easywrt-pilot-catalog-${VERSION}.apk
 ```
 
 Do not install the pilot on top of the published bundled r19 package: the public package owns all overlay files. Keep the public installer and updater on the bundled build.
