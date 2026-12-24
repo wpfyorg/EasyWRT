@@ -106,9 +106,26 @@ function rollback(p) {
 const inventory = rpc.declare({ object: 'easywrt.aps', method: 'list', reject: true });
 const remoteRead = rpc.declare({ object: 'easywrt.aps', method: 'channel_read', params: ['mac', 'action'], reject: true });
 const remoteWrite = rpc.declare({ object: 'easywrt.aps', method: 'channel_write', params: ['mac', 'action', 'radio', 'plan_id'], reject: true });
-const paired = () => inventory().then(x => (x.aps || []).filter(a => a.source === 'native' && !a.pending)).catch(() => []);
-const status = ap => ap ? remoteRead(ap.mac, 'status').then(s => Array.isArray(s?.radios) ? s : null).catch(() => null) : chanai.status();
-const events = (ap, range) => ap ? remoteRead(ap.mac, range).then(x => Array.isArray(x?.events) ? x.events : []).catch(() => []) : chanai.history(range);
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return false;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
+
+const isObj = (v) => !!v && typeof v == 'object' && !Array.isArray(v);
+const paired = (allowed = false) => allowed
+	? inventory().then(x => (isObj(x) && Array.isArray(x.aps) ? x.aps : []).filter(a => isObj(a) && a.source === 'native' && !a.pending)).catch(() => [])
+	: Promise.resolve([]);
+const status = (ap, allowed = true) => ap
+	? (allowed ? remoteRead(ap.mac, 'status').then(s => isObj(s) && Array.isArray(s.radios) && s.radios.every(isObj) ? s : null).catch(() => null) : Promise.resolve(null))
+	: chanai.status();
+const events = (ap, range, allowed = true) => ap
+	? (allowed ? remoteRead(ap.mac, range).then(x => isObj(x) && Array.isArray(x.events) ? x.events.filter(isObj) : []).catch(() => []) : Promise.resolve([]))
+	: chanai.history(range);
 
 // Reports without channel width can only establish primary-channel overlap.
 function conflicts(nodes, owner, channel) {
@@ -118,23 +135,27 @@ function conflicts(nodes, owner, channel) {
 
 return view.extend({
 	async load() {
-		this.aps = await paired();
+		this.apRoute = await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
+		this.wifiRoute = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		this.steeringRoute = await routeAllowed([ 'admin', 'settings', 'profiles' ]);
+		this.aps = await paired(this.apRoute);
 		const target = new URLSearchParams(location.search).get('ap');
-		this.ap = this.aps.find(a => a.id === target && a.chanai);
+		this.ap = this.apRoute ? this.aps.find(a => a.id === target && a.chanai) : null;
 		this.invalidTarget = target && !this.ap;
-		return Promise.all([ set.useStyles(), status(this.ap), this.ap ? null : chanai.settings(), events(this.ap, '24h'), this.ap ? {} : set.radios(),
-			uci.load('wireless').catch(() => null), data.loadCss('optimization'), data.loadCss('chanai'), this.ap ? chanai.status() : null ]);
+		return Promise.all([ set.useStyles().catch(() => null), status(this.ap, this.apRoute), this.ap ? null : chanai.settings(), events(this.ap, '24h', this.apRoute),
+			this.ap ? {} : set.radios().catch(() => ({})), uci.load('wireless').catch(() => null),
+			data.loadCss('optimization').catch(() => null), data.loadCss('chanai').catch(() => null), this.ap ? chanai.status() : null ]);
 	},
 
 	render([ , st, cfg, hist, rinfo, , , , local ]) {
 		this.local = local;
 		this.map = E('div');
 		this.chooser = this.networkChooser();
-		this.st = st;
-		this.cfg = cfg;
-		this.hist = hist || [];
+		this.st = isObj(st) && Array.isArray(st.radios) && st.radios.every(isObj) ? st : null;
+		this.cfg = isObj(cfg) ? cfg : null;
+		this.hist = Array.isArray(hist) ? hist.filter(isObj) : [];
 		this.range = '24h';
-		this.rinfo = rinfo || {};
+		this.rinfo = isObj(rinfo) ? rinfo : {};
 		this.pending = null;
 		this.note = null;
 		this.root = E('div', { 'class': 'u-set ew-opt ew-ai' });
@@ -147,16 +168,16 @@ return view.extend({
 		this.live = E('div', { class: 'ew-ai-live' });
 		this.histNode = E('div');
 
-		if (this.invalidTarget || !radios.length) {
-			this.drawMap();
-			dom.content(this.root, [ chanai.tabs('chanai'), this.chooser, set.info(this.invalidTarget || this.ap ? _('This AP is unavailable. Check Channel AI access on the Access Points page.') : _('No WiFi radios were detected.')), this.map ]);
+		if (!this.st && !this.cfg && !this.invalidTarget) {
+			dom.content(this.root, [ chanai.tabs('chanai', true, this.steeringRoute), this.chooser,
+				set.info(_('Channel AI is not answering. It may still be starting; reload this page in a minute. Check that Channel AI is enabled and its service is running.')) ]);
+
 			return this.root;
 		}
 
-		if (!st && !cfg) {
-			dom.content(this.root, [ chanai.tabs('chanai'), this.chooser,
-				set.info(_('Channel AI is not answering. It may still be starting; reload this page in a minute.')) ]);
-
+		if (this.invalidTarget || !radios.length) {
+			this.drawMap();
+			dom.content(this.root, [ chanai.tabs('chanai', true, this.steeringRoute), this.chooser, set.info(this.invalidTarget || this.ap ? _('This AP is unavailable. Check Channel AI access on the Access Points page.') : _('No WiFi radios were detected.')), this.map ]);
 			return this.root;
 		}
 
@@ -178,7 +199,7 @@ return view.extend({
 		this.mode = E('span');
 		const settings = panel(_('Scan settings'), this.mode, [this.summary, cfg ? this.settingsBox() : '']);
 		dom.content(this.root, [
-			chanai.tabs('chanai'), this.chooser, this.alerts,
+			chanai.tabs('chanai', true, this.steeringRoute), this.chooser, this.alerts,
 			E('div', { class: 'ew-ai-line' }, [this.current, E('div', { class: 'ew-ai-actions' }, [radio, this.scan])]),
 			this.map, this.live, E('div', { class: 'ew-ai-grid' }, [this.env, settings]), this.histNode
 		]);
@@ -208,7 +229,7 @@ return view.extend({
 		], _('Scan network'), () => this.scanNetwork(scan, picker)) }, [_('Scan network')]);
 		return E('div', { class: 'ew-ai-line' }, [E('label', {}, [_('Access point'), ' ', picker]),
 			this.aps.some(a => a.chanai) ? scan : '', this.progress,
-			E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage access points')])]);
+			this.apRoute === true ? E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage access points')]) : '']);
 	},
 
 	async scanNetwork(button, picker) {
@@ -216,13 +237,15 @@ return view.extend({
 		this.scanning = button.disabled = picker.disabled = true;
 		this.drawLive();
 		let count = 0;
+		const remoteAllowed = this.apRoute !== false;
+		const remoteAps = remoteAllowed ? (this.aps || []).filter(a => a.chanai) : [];
 		try {
-			for (const ap of [null, ...this.aps.filter(a => a.chanai)]) {
-				const st = await status(ap);
+			for (const ap of [null, ...remoteAps]) {
+				const st = await status(ap, remoteAllowed);
 				if (!st) throw new Error();
 				if (!st.running || !st.enabled) continue;
-				for (const r of st.radios) {
-					if (!this.root.isConnected) return;
+				for (const r of (Array.isArray(st.radios) ? st.radios : [])) {
+					if (!isObj(r) || !this.root.isConnected) return;
 					if (!r.up || !r.enabled_ai || busy(r) || r.plan || r.scan?.supported === false) continue;
 					this.progress.textContent = _('Scanning %s · %s').format(ap?.name || _('This router'), chanai.BAND[r.band] || r.name);
 					const result = ap ? await remoteWrite(ap.mac, 'optimize', r.name, '') : await chanai.optimize(r.name, false);
@@ -231,7 +254,7 @@ return view.extend({
 					for (;;) {
 						await new Promise(resolve => setTimeout(resolve, 3000));
 						if (!this.root.isConnected) return;
-						const latest = chanai.radio(await status(ap), r.name);
+						const latest = chanai.radio(await status(ap, remoteAllowed), r.name);
 						if (!latest || Date.now() > deadline) throw new Error();
 						if (latest.last_request?.id !== result.id || busy(latest)) continue;
 						if (!latest.last_request.ok) throw new Error();
@@ -250,10 +273,10 @@ return view.extend({
 	},
 
 	nodes() {
-		const channels = s => (s?.radios || []).filter(r => r.up && r.channel).map(r => r.channel);
+		const channels = s => (Array.isArray(s?.radios) ? s.radios : []).filter(r => isObj(r) && r.up && r.channel).map(r => r.channel);
 		return [{ id: '', name: _('This router'), channels: channels(this.ap ? this.local : this.st) },
-			...(this.aps || []).map(a => ({ ...a, channels: !a.online ? [] : a.id === this.ap?.id && this.st ? channels(this.st) :
-				[...new Set(a.channels || a.clients.map(c => c.channel).filter(Boolean))] }))];
+			...(this.aps || []).filter(isObj).map(a => ({ ...a, channels: !a.online ? [] : a.id === this.ap?.id && this.st ? channels(this.st) :
+				[...new Set(a.channels || (a.clients || []).map(c => c.channel).filter(Boolean))] }))];
 	},
 
 	drawMap() {
@@ -269,28 +292,32 @@ return view.extend({
 
 	/* every radio: the daemon's list, then wireless radios it has not reported */
 	radios() {
-		const out = (this.st?.radios || []).map((r) => ({ name: r.name, band: r.band }));
+		const out = (Array.isArray(this.st?.radios) ? this.st.radios : []).filter(isObj)
+			.map((r) => ({ name: r.name, band: r.band }));
 
-		if (!this.ap && !this.invalidTarget) uci.sections('wireless', 'wifi-device').forEach((d) => {
+		if (!this.ap && !this.invalidTarget) (uci.sections('wireless', 'wifi-device') || []).forEach((d) => {
 			if (!out.some((r) => r.name == d['.name']))
 				out.push({ name: d['.name'], band: data.bandOf(d, this.rinfo) });
 		});
 
-		return out.sort((a, b) => String(a.band).localeCompare(String(b.band)) || a.name.localeCompare(b.name));
+		return out.sort((a, b) => String(a.band).localeCompare(String(b.band)) || String(a.name).localeCompare(String(b.name)));
 	},
 
 	/* what changes when a run or a move ends: then the history is reread */
 	signature() {
-		return JSON.stringify((this.st?.radios || []).map((r) => [ r.name, r.state, r.last_move, r.last_run?.t, r.last_request?.id, r.plan?.id ]));
+		return JSON.stringify((Array.isArray(this.st?.radios) ? this.st.radios : []).filter(isObj)
+			.map((r) => [ r.name, r.state, r.last_move, r.last_run?.t, r.last_request?.id, r.plan?.id ]));
 	},
 
 	refresh() {
-		return Promise.all([status(this.ap), paired(), this.ap ? chanai.status() : null]).then(([st, aps, local]) => {
+		const remoteAllowed = this.apRoute !== false;
+		return Promise.all([status(this.ap, remoteAllowed), paired(this.apRoute === true), this.ap ? chanai.status() : null]).then(([st, aps, local]) => {
 			this.aps = aps;
+			if (!remoteAllowed) this.ap = null;
 			this.local = local;
-			this.st = st;
+			this.st = isObj(st) && Array.isArray(st.radios) && st.radios.every(isObj) ? st : null;
 			this.drawLive();
-			if (!st) return;
+			if (!this.st) return;
 
 			const sig = this.signature();
 
@@ -361,7 +388,7 @@ return view.extend({
 		if (state == 'off')
 			what = _('Channel AI is off. Turn it on in Scan settings.');
 		else if (state == 'stopped')
-			what = _('Channel AI is not running, so nothing below is live.');
+			what = _('Channel AI is not running, so nothing below is live. Check that it is enabled and that the router supports it, then apply the change.');
 		else if (!r?.up)
 			what = _('Channel AI starts on this radio when the radio is turned on.');
 		else if (state == 'excluded' && r.uplink)
@@ -454,7 +481,10 @@ return view.extend({
 	/* queue a request; the daemon's answer arrives in status (last_request) */
 	send(radio, cmd, local, plan_id) {
 		this.note = null;
-		const p = this.ap ? remoteWrite(this.ap.mac, cmd, radio, plan_id || '').catch(() => ({ error: 'unavailable' })) : local();
+		const remoteAllowed = this.apRoute !== false;
+		const p = this.ap
+			? (remoteAllowed ? remoteWrite(this.ap.mac, cmd, radio, plan_id || '').catch(() => ({ error: 'unavailable' })) : Promise.resolve({ error: 'unavailable' }))
+			: Promise.resolve().then(local).catch(() => ({ error: 'unavailable' }));
 
 		return p.then((res) => {
 			if (res.ok)
@@ -569,7 +599,7 @@ return view.extend({
 			E('div', { class: 'ew-ai-channels' }, chips),
 			legend([['ok', _('In use')], ['info', _('Allowed')], ['', _('Unavailable')]]),
 			E('div', { class: 'ew-ai-line ew-ai-links' }, [
-				this.ap ? '' : E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
+				this.ap || !this.wifiRoute ? '' : E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
 				E('details', { class: 'ew-limits', open: open ? '' : null }, [E('summary', {}, [_('Channel limits')]),
 					...Object.keys(why).map(k => E('p', {}, [E('strong', {}, [why[k].join(', ')]), ': ', chanai.CHAN_REASON[k] || sentence(k)])),
 					E('p', {}, [_('Only complete %d MHz blocks in the channel plan are available.').format(r.width || 20)]),

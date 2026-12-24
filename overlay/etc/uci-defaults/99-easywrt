@@ -5,6 +5,10 @@ templates=/usr/share/ucode/luci/template/themes
 media=/luci-static/easywrt
 current=$(uci -q get luci.main.mediaurlbase) || current=
 
+# Opt-in marked factory images only; default images have no helper.
+[ -x /usr/libexec/easywrt-image-firstboot ] &&
+	/usr/libexec/easywrt-image-firstboot || :
+
 [ -s "$static/bootstrap/cascade.css" ] &&
 [ -s "$static/resources/menu-bootstrap.js" ] &&
 [ -s "$templates/bootstrap/header.ut" ] &&

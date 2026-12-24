@@ -46,14 +46,23 @@ function domain(name) {
 	return true;
 }
 
-if (!fs.access(marker)) exit(0);
+function source() {
+	if (fs.lstat(marker)?.type != 'file') return null;
+	return trim(fs.readfile(marker, 32) || '');
+}
+function active() {
+	let s = source();
+	return s == 'dnsmasq' || s == '';
+}
+if (!active()) exit(0);
 fs.mkdir(dir, 0o700);
 if (fs.lstat(dir)?.type != 'directory' || fs.stat(dir).uid != fs.stat(marker).uid || !fs.chmod(dir, 0o700))
 	exit(1);
 
 const storage = '/usr/libexec/easywrt-storage.uc';
 const preference = '/etc/easywrt-activity/storage.json';
-if (fs.access(preference)) system([storage, 'restore']);
+function storage_ready() { return !!fs.access(storage, 'x'); }
+if (fs.access(preference) && storage_ready()) system([storage, 'restore']);
 let nextSave = time() + 60;
 let state = { since: time(), domains: {}, total: 0, dropped: 0 };
 let size = 0, dirty = true, stopping = false;
@@ -125,9 +134,9 @@ let line;
 while (!stopping && (line = stream.read('line')) != null) {
 	if (index(line, 'query[') >= 0) count(line);
 	if (time() - state.ts >= 10 || time() < state.ts) {
-		if (!fs.access(marker)) break;
+		if (!active()) break;
 		if (time() - state.since >= 86400 || time() < state.since - 60) {
-			if (fs.access('/etc/easywrt-cloud/config.json')) {
+			if (fs.access('/etc/easywrt-cloud/config.json') && storage_ready()) {
 				snapshot();
 				system([storage, 'seal']);
 			}
@@ -136,12 +145,12 @@ while (!stopping && (line = stream.read('line')) != null) {
 		}
 		snapshot();
 		if (time() >= nextSave) {
-			if (fs.access(preference)) system([storage, 'checkpoint']);
+			if (fs.access(preference) && storage_ready()) system([storage, 'checkpoint']);
 			nextSave = time() + 3600;
 		}
 	}
 }
 if (line != null || stopping) system(['kill', '' + pid]);
-if (!fs.access(marker)) fs.unlink(file);
+if (!active()) fs.unlink(file);
 else if (dirty) snapshot();
 stream.close();

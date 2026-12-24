@@ -4,8 +4,13 @@ set +x
 exec 3>&1 >/dev/null 2>&1
 umask 077
 export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
-[ "$#" = 1 ] || exit 1
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || exit 1
 case "$1" in create|remove) mode=$1;; *) exit 1;; esac
+bootstrap=0
+if [ "$#" = 2 ]; then
+    [ "$mode" = create ] && [ "$2" = --bootstrap ] || exit 1
+    bootstrap=1
+fi
 cfg=/etc/adguardhome/adguardhome.yaml
 home=/etc/easywrt-protection
 access=$home/access.json
@@ -15,8 +20,11 @@ uuid=/proc/sys/kernel/random/uuid
 [ "$(id -u)" = 0 ] || exit 1
 python=/usr/bin/python3
 "$python" -I -c 'import bcrypt' || exit 1
-for cmd in awk stat cmp curl jsonfilter mktemp; do command -v "$cmd" || exit 1; done
-[ -x "$agh" ] && [ -x "$init" ] || exit 1
+for cmd in awk stat cmp jsonfilter mktemp; do command -v "$cmd" || exit 1; done
+if [ "$mode" = create ]; then
+    [ -x "$agh" ] && [ -x "$init" ] || exit 1
+    command -v curl || exit 1
+fi
 [ -d "$home" ] || mkdir "$home" || exit 1
 [ ! -L "$home" ] && [ "$(stat -c '%u:%a' "$home")" = 0:700 ] || exit 1
 work=$home/.account-lock
@@ -42,7 +50,11 @@ finish() {
     trap '' HUP INT TERM
     ok=1
     if [ "$changed" = 1 ]; then
-        stop_service && install_config "$work/backup" || ok=0
+        if [ "$stopped" = 1 ]; then
+            stop_service && install_config "$work/backup" || ok=0
+        else
+            install_config "$work/backup" || ok=0
+        fi
     fi
     if [ "$stopped" = 1 ]; then service start || ok=0; fi
     [ -z "$stage" ] || rm -f "$stage"
@@ -51,7 +63,16 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM
+if [ "$mode" = remove ] && [ ! -e "$cfg" ] && [ ! -L "$cfg" ]; then
+    [ -f "$access" ] && [ ! -L "$access" ] && [ "$(stat -c '%u:%a:%h' "$access")" = 0:600:1 ] || exit 1
+    rm -f "$access" && printf 'ok\n' >&3 && exit 0
+fi
 [ -f "$cfg" ] && [ ! -L "$cfg" ] && [ "$(stat -c '%U:%a:%h' "$cfg")" = adguardhome:600:1 ] || exit 1
+if [ "$bootstrap" = 1 ]; then
+    cfgdir=$(dirname "$cfg")
+    [ -d "$cfgdir" ] && [ ! -L "$cfgdir" ] || exit 1
+    [ "$(stat -c '%U:%a' "$cfgdir")" = adguardhome:700 ] || exit 1
+fi
 owner=$(stat -c '%u:%g' "$cfg") || exit 1
 cat "$cfg" > "$work/original" || exit 1
 random() {
@@ -78,22 +99,31 @@ fi
 # Accept only the canonical block layout written by AGH. Buffer each name
 # until its bcrypt line is validated. A final byte comparison rejects missing
 # line endings or any other lossy conversion by awk.
-awk -v mode="$mode" -v target="$user" -v dir="$work" '
+awk -v mode="$mode" -v target="$user" -v dir="$work" -v bootstrap="$bootstrap" '
 function fail() { bad=1; exit 1 }
 function bcrypt(s) { return length(s)==60 && s ~ /^\$2[aby]\$[0-9][0-9]\$[.\/A-Za-z0-9]+$/ }
 function add(   line,h) {
-    if(mode!="create") return
+    if(mode!="create" || added) return
     if((getline line < (dir "/new"))!=1) fail()
     h=substr(line,length(target)+2)
     if(index(line,target ":")!=1 || !bcrypt(h)) fail()
     print "  - name: " target
     print "    password: " h
+    added=1
 }
 {
     print > (dir "/copy")
     if(/\t|\r/ || /^[ ]+<<:/) fail()
     if(/^[^ #]/) {
         if(!/^[a-zA-Z0-9_]+:/ || pending) fail()
+        if(/^users:[ \t]*\[\][ \t]*(#.*)?$/) {
+            if(mode!="create" || section=="users") fail()
+            section="users"
+            if(seen[section]++) fail()
+            print "users:"
+            add()
+            next
+        }
         if(section=="users") add()
         section=$0; sub(/:.*/,"",section)
         if(seen[section]++ || section ~ /^bind_(host|port)$/) fail()
@@ -101,9 +131,19 @@ function add(   line,h) {
     } else if(section=="http" && /^  [^ ]/) {
         if(!/^  [a-zA-Z0-9_]+:/) fail()
         if(/^  address:/) {
-            if(port || !/^  address: [0-9.]+:[1-9][0-9]*$/) fail()
-            split($2,a,":"); port=a[2]; if(port+0>65535) fail()
-            host=a[1]=="0.0.0.0" ? "127.0.0.1" : a[1]
+            if(port) fail()
+            val=$0
+            sub(/^  address:[ \t]*/, "", val)
+            sub(/[ \t]*(#.*)?$/, "", val)
+            q=substr(val,1,1)
+            if((q=="\"" || q==sprintf("%c",39)) && substr(val,length(val),1)==q) val=substr(val,2,length(val)-2)
+            if(val !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[1-9][0-9]*$/) fail()
+            split(val,a,":")
+            port=a[2]; if(port+0>65535) fail()
+            rawhost=a[1]
+            public=(rawhost=="0.0.0.0") ? 1 : 0
+            if(bootstrap && rawhost!="127.0.0.1") fail()
+            host=public ? "127.0.0.1" : rawhost
         }
     } else if(section=="users") {
         if(!pending && /^  - name: [A-Za-z0-9_.@-]+$/) {
@@ -120,12 +160,19 @@ function add(   line,h) {
     print
 }
 END {
-    if(bad || pending || !kept || !port || (mode=="remove" && !found)) exit 1
-    if(section=="users") add()
-    print host, port > (dir "/port")
+    if(bad || pending || !port || (mode=="remove" && !found)) exit 1
+    if(bootstrap && (mode!="create" || kept)) exit 1
+    if(mode=="create" && !added) {
+        if(section!="users") { print ""; print "users:" }
+        add()
+    }
+    if(mode=="create" && !added) exit 1
+    after=kept + (mode=="create" && added ? 1 : 0)
+    print host, port, public, after > (dir "/port")
 }' "$work/original" > "$work/candidate" || exit 1
 cmp -s "$work/original" "$work/copy" || exit 1
-read -r host port < "$work/port" || exit 1
+read -r host port public after < "$work/port" || exit 1
+if [ "$bootstrap" = 1 ] && { [ "$host" != 127.0.0.1 ] || [ "$public" != 0 ]; }; then exit 1; fi
 case "$host" in
     127.0.0.1) ;;
     10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
@@ -143,7 +190,17 @@ fi
 check() {
     cat "$1" > "$work/check.yaml" && "$agh" --check-config -c "$work/check.yaml"
 }
-check "$work/original" && check "$work/candidate" || exit 1
+if [ -x "$agh" ]; then check "$work/original" && check "$work/candidate" || exit 1
+elif [ "$mode" != remove ]; then exit 1
+fi
+online=0
+if [ -x "$init" ] && service running; then online=1; fi
+# Only a stopped strictly-loopback service may keep zero administrators.
+# External/wildcard listeners and running services need a replacement admin.
+if [ "$after" = 0 ]; then
+    [ "$mode" = remove ] && [ "$online" = 0 ] && [ "$host" = 127.0.0.1 ] && [ "$public" = 0 ] || exit 1
+fi
+if [ "$bootstrap" = 1 ] && [ "$online" = 1 ]; then exit 1; fi
 url=http://$host:$port/control
 request() {
     curl -q --noproxy '*' --max-time 2 -s -o "$work/body" --interface 'if!lo' -w '%{http_code}' "$@"
@@ -156,24 +213,37 @@ profile() {
     code=$(printf 'user = "%s:%s"\n' "$user" "$password" | request -K - "$url/profile") &&
         [ "$code" = 200 ] && [ "$(jsonfilter -i "$work/body" -e '@.name')" = "$user" ]
 }
-service running && protected || exit 1
-if [ "$mode" = remove ]; then profile || exit 1; fi
-mv "$work/original" "$work/backup" || exit 1
-cmp -s "$cfg" "$work/backup" || exit 1
-stopped=1
-stop_service || exit 1
-cmp -s "$cfg" "$work/backup" || exit 1
-changed=1
-install_config "$work/candidate" && service start || exit 1
-tries=0
-until service running && protected; do
-    tries=$((tries+1)); [ "$tries" -lt 12 ] || exit 1
-    sleep 1
-done
-cmp -s "$cfg" "$work/candidate" || exit 1
+if [ "$online" = 1 ]; then
+    protected || exit 1
+    if [ "$mode" = remove ]; then profile || exit 1; fi
+    mv "$work/original" "$work/backup" || exit 1
+    cmp -s "$cfg" "$work/backup" || exit 1
+    stopped=1
+    stop_service || exit 1
+    cmp -s "$cfg" "$work/backup" || exit 1
+    changed=1
+    install_config "$work/candidate" && service start || exit 1
+    tries=0
+    until service running && protected; do
+        tries=$((tries+1)); [ "$tries" -lt 12 ] || exit 1
+        sleep 1
+    done
+    cmp -s "$cfg" "$work/candidate" || exit 1
+else
+    [ "$mode" = remove ] || [ "$bootstrap" = 1 ] || exit 1
+    mv "$work/original" "$work/backup" || exit 1
+    cmp -s "$cfg" "$work/backup" || exit 1
+    changed=1
+    install_config "$work/candidate" || exit 1
+    cmp -s "$cfg" "$work/candidate" || exit 1
+fi
 trap '' HUP INT TERM
 if [ "$mode" = create ]; then
-    profile && ln "$work/access" "$access" || exit 1
+    if [ "$bootstrap" = 1 ]; then
+        ln "$work/access" "$access" || exit 1
+    else
+        profile && ln "$work/access" "$access" || exit 1
+    fi
 else
     cmp -s "$access" "$work/access" && rm "$access" || exit 1
 fi

@@ -13,10 +13,12 @@
 return view.extend({
 	load() {
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
-			L.resolveDefault(data.wireless(), null), set.loadOpt([ 'wireless' ]), ui.menu.load() ]);
+			L.resolveDefault(data.wireless(), null),
+			set.loadOpt([ 'wireless' ]).then((configs) => Array.isArray(configs) && configs.includes('wireless')),
+			ui.menu.load() ]);
 	},
 
-	render([ , , ifaces, leases, wireless, , tree ]) {
+	render([ , , ifaces, leases, wireless, hasWireless, tree ]) {
 		const admin = ui.menu.getChildren(tree).find(n => n.name === 'admin');
 		const settings = admin && ui.menu.getChildren(admin).find(n => n.name === 'settings');
 		const shortcuts = settings ? ui.menu.getChildren(settings).filter(n =>
@@ -24,6 +26,9 @@ return view.extend({
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
+		const wifiNode = tree?.children?.admin?.children?.settings?.children?.wifi;
+		const wifiRoute = !!wifiNode && wifiNode.satisfied !== false;
+		const wirelessConfig = hasWireless === true;
 		const lname = data.netLabel;
 		const dhcp = set.dhcpOf;
 		const radios = {};
@@ -45,18 +50,21 @@ return view.extend({
 		};
 
 		ifaces.forEach((i) => live[i.interface] = i);
-		uci.sections('wireless', 'wifi-device').forEach((d) => radios[d['.name']] = d);
-
 		const ssids = {};
 
-		/* a station is the WiFi Internet connection (Settings › Internet), not a WiFi network of this router */
-		uci.sections('wireless', 'wifi-iface').filter((s) => s.mode != 'sta').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
+		if (wirelessConfig) {
+			try {
+				uci.sections('wireless', 'wifi-device').forEach((d) => radios[d['.name']] = d);
+				/* a station is the WiFi Internet connection (Settings › Internet), not a WiFi network of this router */
+				uci.sections('wireless', 'wifi-iface').filter((s) => s.mode != 'sta').forEach((s) => (ssids[s.ssid || '?'] ??= []).push(s));
+			} catch (e) {}
+		}
 
 
 		return E('div', { 'class': 'u-set u-ov' }, [
 			shortcuts.length ? E('nav', { 'aria-label': _('Settings'), 'style': 'display:flex;flex-wrap:wrap;gap:8px 20px' },
 				shortcuts.map(n => E('a', { 'class': 'u-link', 'href': S(n.name) }, [ _(n.title) ]))) : null,
-			set.box(_('WiFi'), 'wifi', set.table([
+			wifiRoute && wirelessConfig ? set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).map(data.netLabel).join(', ') ],
 				/* match the live interface by its UCI section, not by ssid/mode:
@@ -70,7 +78,7 @@ return view.extend({
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
 			], Object.values(ssids), () => location.href = S('wifi'),
 			Object.keys(radios).length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),
-			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi'),
+			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi') : '',
 
 			set.box(_('Networks'), 'network', set.table([
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],

@@ -51,7 +51,11 @@ const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
 let catalog_index = null, catalog_stamp = null;
 
 function catalog() {
-	const st = stat(CATALOG);
+	let st = null;
+
+	try { st = stat(CATALOG); }
+	catch (e) { st = null; }
+
 	const stamp = st ? join(':', [ st.inode, st.mtime, st.size ]) : null;
 
 	if (stamp != catalog_stamp) {
@@ -157,16 +161,26 @@ function device_icons(c) {
 }
 
 function daemon_call(method, args) {
-	const c = connect();
+	let c = null;
 
-	if (!c)
+	try {
+		c = connect();
+
+		if (!c)
+			return null;
+
+		const r = c.call('cortex-clientid', method, args ?? {});
+
+		c.disconnect();
+
+		return type(r) == 'object' ? r : null;
+	}
+	catch (e) {
+		try { c?.disconnect(); }
+		catch (e2) {}
+
 		return null;
-
-	const r = c.call('cortex-clientid', method, args ?? {});
-
-	c.disconnect();
-
-	return r;
+	}
 }
 
 const methods = {
@@ -178,9 +192,12 @@ const methods = {
 			catch (e) { d = null; }
 
 			const clients = {};
-			const src = d?.clients ?? {};
+			const src = type(d?.clients) == 'object' ? d.clients : {};
 
 			for (let mac, e in src) {
+				if (type(e) != 'object')
+					continue;
+
 				e.alias = null;
 				e.note = null;
 				clients[uc(mac)] = e;

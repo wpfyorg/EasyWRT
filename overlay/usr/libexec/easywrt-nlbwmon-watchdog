@@ -1,0 +1,488 @@
+#!/bin/sh
+# Recover a stalled procd-managed nlbwmon daemon without touching its database.
+# Uses bounded direct `nlbw -c list` probes (no `timeout` command needed).
+# EASYWRT_ROOT and EASYWRT_NLBW_* overrides are for host tests only.
+
+ROOT=${EASYWRT_ROOT:-}
+PROC="$ROOT/proc"
+NLBW="$ROOT/usr/sbin/nlbw"
+NLBWMON="$ROOT/usr/sbin/nlbwmon"
+NLBWMON_INIT="$ROOT/etc/init.d/nlbwmon"
+RCD="$ROOT/etc/rc.d"
+STATE="$ROOT/var/run/easywrt-nlbwmon-watchdog"
+LOCK="$STATE/recovery.flock"
+COOLDOWN_FILE="$STATE/cooldown"
+TAG=easywrt-nlbwmon-watchdog
+
+INTERVAL=${EASYWRT_NLBW_INTERVAL:-30}
+TIMEOUT=${EASYWRT_NLBW_TIMEOUT:-5}
+GRACE=${EASYWRT_NLBW_GRACE:-90}
+FAILURES=${EASYWRT_NLBW_FAILURES:-3}
+COOLDOWN=${EASYWRT_NLBW_COOLDOWN:-900}
+RESTART_TIMEOUT=${EASYWRT_NLBW_RESTART_TIMEOUT:-15}
+VERIFY_TRIES=${EASYWRT_NLBW_VERIFY_TRIES:-5}
+VERIFY_DELAY=${EASYWRT_NLBW_VERIFY_DELAY:-2}
+
+ACTIVE_CLIENT=
+SLEEP_PID=
+LOCK_HELD=0
+TRACKED_PID=
+TRACKED_SINCE=
+TIMEOUT_COUNT=0
+CLEANED=0
+BOUNDED_TIMED_OUT=0
+BOUNDED_RC=0
+
+now_epoch() {
+    local up now
+    if [ -r "$PROC/uptime" ]; then
+        up=
+        { read -r up _ < "$PROC/uptime"; } 2>/dev/null || :
+        up=${up%%.*}
+        case "$up" in
+            ''|*[!0-9]*) ;;
+            *) printf '%s\n' "$up"; return 0 ;;
+        esac
+    fi
+    now=$(date +%s 9>&- 2>/dev/null) || return 1
+    case "$now" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$now"
+}
+
+log_msg() {
+    logger -t "$TAG" "$*" 9>&- 2>/dev/null || :
+}
+
+service_enabled() {
+    local link
+    for link in "$RCD"/S??nlbwmon; do
+        [ -e "$link" ] || [ -L "$link" ] || continue
+        [ -L "$link" ] || [ -f "$link" ] || continue
+        return 0
+    done
+    return 1
+}
+
+daemon_pid() {
+    local out pids runs pid cmd
+    [ -x "$NLBWMON" ] || return 1
+    [ -x "$NLBW" ] || return 1
+    [ -x "$NLBWMON_INIT" ] || return 1
+    service_enabled || return 1
+
+    out=$(ubus -t 2 call service list '{"name":"nlbwmon"}' 9>&- 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    pids=$(printf '%s\n' "$out" | jsonfilter -e '@.nlbwmon.instances.*.pid' 9>&- 2>/dev/null) || return 1
+    runs=$(printf '%s\n' "$out" | jsonfilter -e '@.nlbwmon.instances.*.running' 9>&- 2>/dev/null) || return 1
+
+    set -- $pids
+    [ "$#" -eq 1 ] || return 1
+    pid=$1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    set -- $runs
+    [ "$#" -eq 1 ] && [ "$1" = true ] || return 1
+
+    [ -r "$PROC/$pid/cmdline" ] || return 1
+    cmd=$(tr '\0' '\n' 9>&- < "$PROC/$pid/cmdline" 2>/dev/null | head -n 1 9>&-)
+    [ "$cmd" = /usr/sbin/nlbwmon ] || return 1
+    printf '%s\n' "$pid"
+}
+
+package_busy() {
+    local lock ino dev maj min have_dev major minor rc
+    [ ! -d "$ROOT/var/lock/easywrt-addons.lock" ] || return 0
+    for lock in "$ROOT/var/lock/opkg.lock" "$ROOT/lib/apk/db/lock"; do
+        [ -e "$lock" ] || [ -L "$lock" ] || continue
+        [ -f "$lock" ] && [ ! -L "$lock" ] || return 0
+        command -v flock >/dev/null 2>&1 || return 0
+        flock -n "$lock" true 2>/dev/null || return 0
+    done
+    lock="$ROOT/var/lock/opkg.lock"
+    [ -e "$lock" ] || return 1
+    if [ ! -e "$PROC/locks" ]; then
+        [ "$PROC" = /proc ] && return 0
+        return 1
+    fi
+    [ -r "$PROC/locks" ] || return 0
+    dev=
+    ino=
+    if command -v stat >/dev/null 2>&1; then
+        set -- $(stat -c '%d %i' "$lock" 2>/dev/null) || set --
+        if [ "$#" -eq 2 ]; then
+            dev=$1
+            ino=$2
+        fi
+    fi
+    case "$dev" in ''|*[!0-9]*) dev= ;; esac
+    case "$ino" in ''|*[!0-9]*) ino= ;; esac
+    if [ -z "$ino" ]; then
+        set -- $(ls -di "$lock" 2>/dev/null) || return 0
+        ino=$1
+        dev=
+    fi
+    case "$ino" in ''|*[!0-9]*) return 0 ;; esac
+    have_dev=0
+    maj=
+    min=
+    if [ -n "$dev" ]; then
+        # Decode Linux stat(2) dev_t into the major/minor printed by /proc/locks.
+        major=$(( ((dev >> 8) & 0xfff) | ((dev >> 32) & 0xfffff000) ))
+        minor=$(( (dev & 0xff) | ((dev >> 12) & 0xfff00) ))
+        maj=$(printf '%x' "$major" 2>/dev/null) || return 0
+        min=$(printf '%x' "$minor" 2>/dev/null) || return 0
+        have_dev=1
+    fi
+    awk -v ino="$ino" -v maj="$maj" -v min="$min" -v have="$have_dev" '
+        function hexnorm(s) {
+            s = tolower(s)
+            sub(/^0+/, "", s)
+            return s == "" ? "0" : s
+        }
+        {
+            if ($2 == "->") { kind=$3; token=$7 } else { kind=$2; token=$6 }
+            if (kind != "POSIX" && kind != "FLOCK" && kind != "OFDLCK") next
+            n=split(token,a,":")
+            if (n == 3 && a[3] == ino) {
+                if (have != 1) { ambiguous=1; next }
+                if (hexnorm(a[1]) == maj && hexnorm(a[2]) == min) { found=1; exit }
+            }
+        }
+        END {
+            if (found) exit 0
+            if (ambiguous) exit 2
+            exit 1
+        }
+    ' "$PROC/locks" 2>/dev/null
+    rc=$?
+    [ "$rc" -eq 1 ] && return 1
+    return 0
+}
+
+acquire_lock() {
+    if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+        [ -d "$STATE" ] && [ ! -L "$STATE" ] || return 1
+    else
+        mkdir -p "$STATE" 2>/dev/null || return 1
+    fi
+    chmod 700 "$STATE" 2>/dev/null || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then
+        [ -f "$LOCK" ] && [ ! -L "$LOCK" ] || return 1
+    fi
+    : >> "$LOCK" 2>/dev/null || return 1
+    exec 9>>"$LOCK"
+    chmod 600 "$LOCK" 2>/dev/null || { exec 9>&-; return 1; }
+    if ! flock -n 9 2>/dev/null; then
+        exec 9>&-
+        return 1
+    fi
+    LOCK_HELD=1
+    return 0
+}
+
+release_lock() {
+    if [ "$LOCK_HELD" = 1 ]; then
+        flock -u 9 2>/dev/null || :
+        exec 9>&-
+        LOCK_HELD=0
+    fi
+}
+
+cooldown_active() {
+    local now until left
+    now=$1
+    [ -f "$COOLDOWN_FILE" ] && [ ! -L "$COOLDOWN_FILE" ] || return 1
+    until=$(cat "$COOLDOWN_FILE" 9>&- 2>/dev/null || :)
+    case "$until" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$now" -lt "$until" ] || return 1
+    left=$((until - now))
+    # Legacy wall-clock expiry is far beyond any monotonic cooldown we write.
+    [ "$left" -le "$COOLDOWN" ] || return 1
+    return 0
+}
+
+set_cooldown() {
+    local now tmp
+    now=$1
+    case "$now" in ''|*[!0-9]*) return 1 ;; esac
+    if [ -e "$STATE" ] || [ -L "$STATE" ]; then
+        [ -d "$STATE" ] && [ ! -L "$STATE" ] || return 1
+    else
+        mkdir -p "$STATE" 9>&- 2>/dev/null || return 1
+    fi
+    [ ! -L "$COOLDOWN_FILE" ] || return 1
+    tmp="$COOLDOWN_FILE.$$"
+    [ ! -e "$tmp" ] && [ ! -L "$tmp" ] || return 1
+    printf '%s\n' "$((now + COOLDOWN))" > "$tmp" 2>/dev/null || { rm -f "$tmp" 9>&- 2>/dev/null; return 1; }
+    mv -f "$tmp" "$COOLDOWN_FILE" 9>&- 2>/dev/null || { rm -f "$tmp" 9>&- 2>/dev/null; return 1; }
+    return 0
+}
+
+cleanup() {
+    [ "$CLEANED" = 1 ] && return 0
+    CLEANED=1
+    trap - TERM INT HUP EXIT
+    if [ -n "${ACTIVE_CLIENT:-}" ]; then
+        kill -TERM "$ACTIVE_CLIENT" 2>/dev/null || :
+        kill -KILL "$ACTIVE_CLIENT" 2>/dev/null || :
+        wait "$ACTIVE_CLIENT" 2>/dev/null || :
+        ACTIVE_CLIENT=
+    fi
+    if [ -n "${SLEEP_PID:-}" ]; then
+        kill -TERM "$SLEEP_PID" 2>/dev/null || :
+        wait "$SLEEP_PID" 2>/dev/null || :
+        SLEEP_PID=
+    fi
+    release_lock
+}
+
+short_sleep() {
+    sleep 0.2 9>&- 2>/dev/null || sleep 1 9>&-
+}
+
+# Run a command in the background and bound it without relying on timeout(1).
+bounded_run() {
+    local limit start current stat state i failed
+    limit=$1
+    shift
+    BOUNDED_TIMED_OUT=0
+    BOUNDED_RC=127
+    failed=0
+    "$@" </dev/null >/dev/null 2>&1 9>&- &
+    ACTIVE_CLIENT=$!
+    start=$(now_epoch) || start=
+    if [ -z "$start" ]; then
+        failed=1
+    else
+        while kill -0 "$ACTIVE_CLIENT" 2>/dev/null; do
+            stat=
+            if [ -r "$PROC/$ACTIVE_CLIENT/stat" ]; then
+                stat=$(cat "$PROC/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+            elif [ -r "/proc/$ACTIVE_CLIENT/stat" ]; then
+                stat=$(cat "/proc/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+            fi
+            if [ -n "$stat" ]; then
+                state=${stat##*) }
+                state=${state%% *}
+                [ "$state" = Z ] && break
+            fi
+            current=$(now_epoch) || current=
+            if [ -z "$current" ]; then
+                failed=1
+                break
+            fi
+            if [ $((current - start)) -gt "$limit" ]; then
+                BOUNDED_TIMED_OUT=1
+                break
+            fi
+            short_sleep
+        done
+    fi
+    if [ "$failed" = 1 ] || [ "$BOUNDED_TIMED_OUT" = 1 ]; then
+        kill -TERM "$ACTIVE_CLIENT" 2>/dev/null || :
+        i=0
+        while kill -0 "$ACTIVE_CLIENT" 2>/dev/null && [ "$i" -lt 2 ]; do
+            stat=
+            if [ -r "$PROC/$ACTIVE_CLIENT/stat" ]; then
+                stat=$(cat "$PROC/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+            elif [ -r "/proc/$ACTIVE_CLIENT/stat" ]; then
+                stat=$(cat "/proc/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+            fi
+            if [ -n "$stat" ]; then
+                state=${stat##*) }
+                state=${state%% *}
+                [ "$state" = Z ] && break
+            fi
+            sleep 1 9>&-
+            i=$((i + 1))
+        done
+        if kill -0 "$ACTIVE_CLIENT" 2>/dev/null; then
+            kill -KILL "$ACTIVE_CLIENT" 2>/dev/null || :
+        fi
+    fi
+    wait "$ACTIVE_CLIENT" 2>/dev/null
+    BOUNDED_RC=$?
+    ACTIVE_CLIENT=
+    [ "$failed" = 1 ] && return 1
+    return 0
+}
+
+# Run the service-manager restart independently so a watchdog timeout or
+# termination never kills it in the stop/start gap. fd9 is closed in the child.
+restart_service() {
+    local start current stat state pid
+    BOUNDED_TIMED_OUT=0
+    BOUNDED_RC=127
+    "$NLBWMON_INIT" restart </dev/null >/dev/null 2>&1 9>&- &
+    pid=$!
+    start=$(now_epoch) || start=
+    if [ -z "$start" ]; then
+        return 0
+    fi
+    while kill -0 "$pid" 2>/dev/null; do
+        stat=
+        if [ -r "$PROC/$pid/stat" ]; then
+            stat=$(cat "$PROC/$pid/stat" 9>&- 2>/dev/null) || stat=
+        elif [ -r "/proc/$pid/stat" ]; then
+            stat=$(cat "/proc/$pid/stat" 9>&- 2>/dev/null) || stat=
+        fi
+        if [ -n "$stat" ]; then
+            state=${stat##*) }
+            state=${state%% *}
+            [ "$state" = Z ] && break
+        fi
+        current=$(now_epoch) || current=
+        if [ -z "$current" ]; then
+            return 0
+        fi
+        if [ $((current - start)) -gt "$RESTART_TIMEOUT" ]; then
+            BOUNDED_TIMED_OUT=1
+            return 0
+        fi
+        short_sleep
+    done
+    wait "$pid" 2>/dev/null
+    BOUNDED_RC=$?
+    return 0
+}
+
+verify_recovery() {
+    local old_pid pid i
+    old_pid=$1
+    i=0
+    while [ "$i" -lt "$VERIFY_TRIES" ]; do
+        pid=$(daemon_pid) || pid=
+        if [ -n "$pid" ] && [ "$pid" != "$old_pid" ]; then
+            bounded_run "$TIMEOUT" "$NLBW" -c list
+            if [ "$BOUNDED_TIMED_OUT" != 1 ] && [ "$BOUNDED_RC" = 0 ]; then
+                return 0
+            fi
+        fi
+        i=$((i + 1))
+        [ "$i" -lt "$VERIFY_TRIES" ] || break
+        sleep "$VERIFY_DELAY" 9>&-
+    done
+    return 1
+}
+
+recover() {
+    local old_pid now cur_pid
+    old_pid=$1
+    now=$2
+    cooldown_active "$now" && return 0
+    package_busy && return 0
+    [ "$(daemon_pid)" = "$old_pid" ] || return 0
+
+    # Confirm with one more bounded probe before changing anything.
+    bounded_run "$TIMEOUT" "$NLBW" -c list
+    [ "$BOUNDED_TIMED_OUT" = 1 ] || return 0
+
+    now=$(now_epoch) || return 0
+    cooldown_active "$now" && return 0
+    package_busy && return 0
+    [ "$(daemon_pid)" = "$old_pid" ] || return 0
+
+    # Best effort: ask the daemon to commit before the normal service restart.
+    bounded_run "$TIMEOUT" "$NLBW" -c commit
+
+    now=$(now_epoch) || return 0
+    package_busy && return 0
+    cur_pid=$(daemon_pid) || cur_pid=
+    if [ "$cur_pid" != "$old_pid" ]; then
+        if [ -n "$cur_pid" ]; then
+            bounded_run "$TIMEOUT" "$NLBW" -c list
+            if [ "$BOUNDED_TIMED_OUT" != 1 ] && [ "$BOUNDED_RC" = 0 ]; then
+                log_msg 'nlbwmon recovered before restart'
+            fi
+        fi
+        return 0
+    fi
+    cooldown_active "$now" && return 0
+
+    # Don't restart a monitor that answered again after the commit.
+    bounded_run "$TIMEOUT" "$NLBW" -c list
+    [ "$BOUNDED_TIMED_OUT" = 1 ] || return 0
+
+    now=$(now_epoch) || return 0
+    cooldown_active "$now" && return 0
+    package_busy && return 0
+    [ "$(daemon_pid)" = "$old_pid" ] || return 0
+    set_cooldown "$now" || return 0
+
+    log_msg "nlbwmon pid $old_pid unresponsive; restarting service"
+    restart_service
+    if [ "$BOUNDED_TIMED_OUT" = 1 ]; then
+        log_msg 'nlbwmon restart timed out'
+    fi
+    if verify_recovery "$old_pid"; then
+        log_msg 'nlbwmon responsive after restart'
+    else
+        log_msg 'nlbwmon not responsive after restart; cooldown active'
+    fi
+}
+
+watchdog_cycle() {
+    local now pid
+    now=$(now_epoch) || return 0
+    if cooldown_active "$now"; then
+        TIMEOUT_COUNT=0
+        return 0
+    fi
+    pid=$(daemon_pid) || pid=
+    if [ -z "$pid" ]; then
+        TRACKED_PID=
+        TRACKED_SINCE=
+        TIMEOUT_COUNT=0
+        return 0
+    fi
+    if [ "$pid" != "$TRACKED_PID" ]; then
+        TRACKED_PID=$pid
+        TRACKED_SINCE=$now
+        TIMEOUT_COUNT=0
+    fi
+    [ -n "$TRACKED_SINCE" ] || TRACKED_SINCE=$now
+    [ $((now - TRACKED_SINCE)) -ge "$GRACE" ] || return 0
+    if cooldown_active "$now"; then
+        TIMEOUT_COUNT=0
+        return 0
+    fi
+
+    bounded_run "$TIMEOUT" "$NLBW" -c list
+    if [ "$BOUNDED_TIMED_OUT" != 1 ]; then
+        TIMEOUT_COUNT=0
+        return 0
+    fi
+
+    TIMEOUT_COUNT=$((TIMEOUT_COUNT + 1))
+    [ "$TIMEOUT_COUNT" -ge "$FAILURES" ] || return 0
+
+    if cooldown_active "$now" || package_busy; then
+        TIMEOUT_COUNT=0
+        return 0
+    fi
+    acquire_lock || { TIMEOUT_COUNT=0; return 0; }
+    recover "$pid" "$now"
+    release_lock
+    TIMEOUT_COUNT=0
+    return 0
+}
+
+sleep_interval() {
+    sleep "$INTERVAL" 9>&- &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || :
+    SLEEP_PID=
+}
+
+watchdog_main() {
+    trap 'cleanup; exit 0' TERM INT HUP
+    trap cleanup EXIT
+    while :; do
+        watchdog_cycle
+        sleep_interval
+    done
+}
+
+if [ "${0##*/}" = "easywrt-nlbwmon-watchdog" ]; then
+    watchdog_main
+fi

@@ -22,31 +22,47 @@ const CODES4 = [ [ '43', 'Vendor-Specific' ], [ '77', 'User Class' ], [ '124', '
 const CODES6 = [ [ '15', 'User Class' ], [ '16', 'Vendor Class' ], [ '17', 'Vendor-Specific' ], [ '39', 'Client FQDN' ] ];
 const words = data.splitList;
 
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+/* optional Smart Queue helper: absent package files leave the WAN editor core-only */
+function loadSqm() {
+	const L = getLoader();
+	if (!L) return Promise.resolve(null);
+	let pending;
+	try { pending = L.require('cortex.sqm'); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod &&
+		typeof mod.load == 'function' && typeof mod.extras == 'function' && typeof mod.fields == 'function' &&
+		typeof mod.save == 'function' && typeof mod.remove == 'function' && typeof mod.widget == 'function' ? mod : null);
+}
+
 const ip6net = (v) => { const m = /^(.+)\/(\d{1,3})$/.exec(v); return !!m && set.isIp6(m[1]) && +m[2] <= 128; };
 const ip4net = (v) => { const m = /^([\d.]+)(?:\/(\d{1,2}))?$/.exec(v); return !!m && set.IP4.test(m[1]) && (m[2] == null || +m[2] <= 32); };
 const rng = (lo, hi) => (v) => !v || INT.test(v) && +v >= lo && +v <= hi ? null : _('Enter a number from %d to %d.').format(lo, hi);
-const vRate = (v) => /^\d+(\.\d{1,3})?$/.test(v) && +v <= 10000 ? null : _('Enter a rate in Mbit/s, up to 10000.');
 const vIp4s = (req) => (v) => (words(v).length || !req) && words(v).every((a) => set.IP4.test(a)) ? null : _('Enter a valid IPv4 address.');
 const vIp6s = (req) => (v) => (words(v).length || !req) && words(v).every(set.isIp6) ? null : _('Enter a valid IPv6 address.');
 
 return baseclass.extend({
-	have: {},
+	have: { sqm: false },
+	sqm: null,
+
 	load() {
-		return set.loadOpt([ 'sqm' ]).then((have) => { this.have.sqm = have.includes('sqm'); });
+		return loadSqm().then((mod) => {
+			this.sqm = mod;
+			this.have.sqm = false;
+			if (!mod) return false;
+			return Promise.resolve().then(() => mod.load()).then((have) => !!have, () => false).then((have) => {
+				this.have.sqm = have;
+				if (!have) this.sqm = null;
+				return have;
+			});
+		});
 	},
 
 	portLabel: (p) => data.portLabel(p),
-
-	/* the device a queue shapes: the PPP interface for PPPoE */
-	sqmIface: (proto, name, dev) => proto == 'pppoe' ? `pppoe-${name}` : dev,
-
-	extras(s, n) {
-		const iface = s ? this.sqmIface(s.proto, n, s.device || '') : null;
-		const q = iface ? uci.sections('sqm', 'queue').filter((x) => x.interface == iface)[0] : null;
-		const mb = (k) => INT.test(k || '') ? String(+k / 1000) : '';
-
-		return { q: q?.['.name'] || null, sqm: q?.enabled == '1', sqmdown: mb(q?.download), sqmup: mb(q?.upload) };
-	},
 
 	/*
 	 * A list of strings: rows with a remove button and an add line.
@@ -110,7 +126,7 @@ return baseclass.extend({
 	build(s, ctx) {
 		const n = s?.['.name'] || null;
 		const r = wan.read(s);
-		const x = this.extras(s, n);
+		const x = this.have.sqm && this.sqm ? this.sqm.extras(s, n) : { q: null, sqm: false, sqmdown: '', sqmup: '' };
 		const comp = n ? wan.companion(n) : null;
 		const ppp = (v) => v.proto == 'pppoe';
 		const dhcp = (v) => v.proto == 'dhcp';
@@ -177,24 +193,8 @@ return baseclass.extend({
 			validate: (v) => data.MAC.test(v) && !(parseInt(v, 16) & 1) && !/^(00:){5}00$/.test(v) ? null : _('Enter a unicast MAC address, such as 02:11:22:33:44:55.') })
 			.ctl.setAttribute('aria-label', _('MAC Address'));
 
-		if (this.have.sqm) {
-			/* Smart Queues only helps below the line's real rate: suggest 90%
-			   of the newest speed test, and refuse rates at or above it */
-			const sp = ctx.speed;
-			const nine = (r) => String(Math.floor(r * 0.9));
-			const vQ = (dir) => (v, a) => {
-				const e = vRate(v);
-				if (e || !a.sqm || !sp?.[dir]) return e;
-				return +v >= sp[dir] * 0.97 ? _('At or above the measured %.1f Mbit/s this only lowers your speed; use about %s.').format(sp[dir], nine(sp[dir])) : null;
-			};
-			f.check('sqm', _('Smart Queues'), x.sqm, _('Keep latency low when the line is busy'), { show: man,
-				help: [
-					_('Set the rates to about 90% of your measured speeds. Only worth it when latency rises a lot while the line is busy (a speed test shows it); otherwise it just caps your speed. Flows the hardware packet engine offloads skip the queue, so with hardware offloading on, only the remaining traffic is shaped.'),
-					sp ? E('div', {}, [ _('Last speed test: %.1f / %.1f Mbit/s, so about %s / %s.').format(sp.down, sp.up, nine(sp.down), nine(sp.up)) ]) : ''
-				] });
-			f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (sp ? nine(sp.down) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.down) : '100', validate: vQ('down') });
-			f.input('sqmup', _('Upload (Mbit/s)'), x.sqmup || (sp ? nine(sp.up) : ''), { show: (v) => man(v) && v.sqm, placeholder: sp ? nine(sp.up) : '20', validate: vQ('up') });
-		}
+		if (this.have.sqm && this.sqm)
+			this.sqm.fields(f, x, ctx.speed);
 
 		const mtu = f.input('mtu', _('MTU'), r.mtu, { show: (v) => { mtu.ctl.placeholder = ppp(v) ? '1492' : '1500'; return man(v); },
 			validate: (v) => set.vMtu(v) });
@@ -300,44 +300,11 @@ return baseclass.extend({
 		wan.save(n, w, ports);
 		if (n && v.metric !== undefined && v.metric !== (uci.get('network', n, 'metric') ?? ''))
 			set.put('network', n, 'metric', v.metric || null);
-		this.saveExtras(name, v, before || this.extras(null, null));
-	},
-
-	saveExtras(name, v, b) {
-		const iface = this.sqmIface(v.proto, name, uci.get('network', name, 'device') || '');
-		const kb = (x) => String(Math.round(+x * 1000));
-
-		if (this.have.sqm && v.sqm !== undefined) {
-			const q = b.q ? uci.get('sqm', b.q) : null;
-			const ch = v.sqm !== b.sqm || v.sqm && (v.sqmdown !== b.sqmdown || v.sqmup !== b.sqmup);
-			const moved = q && q.interface != iface;
-
-			if (v.sqm && (ch || moved)) {
-				let sid = b.q || uci.sections('sqm', 'queue').filter((x) => x.interface == iface)[0]?.['.name'];
-				const fresh = !b.q;
-
-				if (!sid) {
-					sid = iface.replace(/[^A-Za-z0-9_]/g, '_');
-					sid = uci.get('sqm', sid) ? uci.add('sqm', 'queue') : uci.add('sqm', 'queue', sid);
-					set.put('sqm', sid, 'qdisc', 'cake');
-					set.put('sqm', sid, 'script', 'piece_of_cake.qos');
-				}
-
-				set.put('sqm', sid, 'interface', iface);
-				if (fresh || v.sqmdown !== b.sqmdown) set.put('sqm', sid, 'download', kb(v.sqmdown));
-				if (fresh || v.sqmup !== b.sqmup) set.put('sqm', sid, 'upload', kb(v.sqmup));
-				set.put('sqm', sid, 'enabled', '1');
-			}
-			else if (!v.sqm && q) {
-				if (ch) set.put('sqm', b.q, 'enabled', '0');
-				if (moved) set.put('sqm', b.q, 'interface', iface);
-			}
-		}
+		if (this.have.sqm && this.sqm)
+			this.sqm.save(name, v, before || this.sqm.extras(null, null));
 	},
 
 	removeExtras(n) {
-		const s = uci.get('network', n);
-		const iface = s ? this.sqmIface(s.proto, n, s.device || '') : null;
-		uci.sections('sqm', 'queue').forEach((q) => { if (iface && q.interface == iface && q.enabled == '1') set.put('sqm', q['.name'], 'enabled', '0'); });
+		if (this.have.sqm && this.sqm) this.sqm.remove(n);
 	}
 });

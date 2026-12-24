@@ -10,9 +10,22 @@
 const labels = { apps: _('Top Apps'), sites: _('Top Websites'), domains: _('Top Domains') };
 const date = t => t ? new Date(t * 1000).toLocaleString() : '—';
 const sources = { adguard: _('AdGuard Home'), dnsmasq: _('dnsmasq') };
+function allowedRoutes() {
+	const none = { protection: false, storage: false };
+	if (typeof ui == 'undefined' || !ui.menu?.load) return Promise.resolve(none);
+	return Promise.resolve(ui.menu.load()).then((tree) => {
+		const node = name => [ 'admin', 'settings', name ].reduce((n, key) => n?.children?.[key], tree);
+		const protection = node('protection'), storage = node('storage');
+		return {
+			protection: !!protection && protection.satisfied !== false,
+			storage: !!storage && storage.satisfied !== false
+		};
+	}).catch(() => none);
+}
 return view.extend({
-	load() { return Promise.all([set.useStyles(), activity.snapshot()]); },
-	render([, state]) {
+	load() { return Promise.all([set.useStyles(), activity.snapshot(), allowedRoutes()]); },
+	render([, state, routes]) {
+		routes = routes || { protection: false, storage: false };
 		const root = E('div', { class: 'u-set u-ov ew-activity' });
 		let tab = Object.keys(labels).includes(location.hash.slice(1)) ? location.hash.slice(1) : 'apps';
 		let revision = 0;
@@ -44,11 +57,11 @@ return view.extend({
 			const ok = s.available && !s.stale && !s.unavailable;
 			const status = !s.enabled ? _('Off') : ok ? sources[s.source] : activity.message(s);
 			const sourceInfo = [set.status(ok, status),
-				E('p', {}, [s.adguard || s.source === 'adguard' ? _('Counts update when AdGuard Home writes its log.') : _('Enable dnsmasq query logging in DHCP and DNS. This logs addresses and domains.')]),
+				E('p', {}, [s.source === 'adguard' ? _('Counts update when AdGuard Home writes its log.') : _('Enable dnsmasq query logging in DHCP and DNS. This logs addresses and domains.')]),
 				E('p', {}, [_('Counts include background queries, not visits. They reset daily.')])];
 			if (s.source === 'adguard' && s.updated) sourceInfo.push(E('p', {}, [_('Last log write: '), date(s.updated)]));
 			if (s.dropped || s.partial) sourceInfo.push(E('p', {}, [_('Partial data: the log or 2,000-domain memory limit was reached.')]));
-			const actions = [[_('Log Storage'), L.url('admin/settings/storage')], s.adguard && [_('AdGuard Home'), L.url('admin/settings/protection')],
+			const actions = [routes.storage && [_('Log Storage'), L.url('admin/settings/storage')], s.adguard && routes.protection && [_('AdGuard Home'), L.url('admin/settings/protection')],
 				s.adguard && s.source !== 'adguard' && [_('Use AdGuard Home'), () => configure('adguard')],
 				s.source !== 'dnsmasq' && [_('Use dnsmasq'), () => configure('dnsmasq')],
 				s.enabled && [_('Reset counts'), () => configure('clear')], s.enabled && [_('Stop and clear'), () => configure('off')]];

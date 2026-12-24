@@ -187,18 +187,20 @@ return baseclass.extend({
 	fmt: { ago, when, full, pct, dbm, score, sentence, bytes },
 	span: span,
 
-	/* status, or null when Channel AI is not installed or not allowed; it
-	   also sets the router time zone used by fmt.when() */
+	/* status, or null when Channel AI is not installed, not allowed or
+	   answering with malformed data; it also sets the router time zone
+	   used by fmt.when() */
 	status(radio) {
 		return Promise.resolve(callStatus(radio)).then((r) => {
-			if (!obj(r) || !Array.isArray(r.radios)) return null;
+			if (!obj(r) || !Array.isArray(r.radios) || r.radios.some((x) => !obj(x))) return null;
 			if (typeof r.tz_offset == 'number') tzOff = r.tz_offset;
 			return r;
 		}).catch(() => null);
 	},
 
 	history(range, radio, limit) {
-		return Promise.resolve(callHistory(range || '24h', radio, limit)).then((r) => Array.isArray(r?.events) ? r.events : []).catch(() => []);
+		return Promise.resolve(callHistory(range || '24h', radio, limit)).then((r) =>
+			obj(r) && Array.isArray(r.events) ? r.events.filter(obj) : []).catch(() => []);
 	},
 
 	settings() {
@@ -217,9 +219,9 @@ return baseclass.extend({
 			.reduce((n, k) => n?.children?.[k], tree)?.satisfied).catch(() => false);
 	},
 
-	tabs(active, available = true) {
+	tabs(active, available = true, steering = true) {
 		return E('div', { class: 'ew-opt-head' }, [E('h2', {}, [_('Wi-Fi Optimization')]),
-			available ? cui.cap([ { id: 'steering', label: _('Steering & Roaming') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
+			available && steering ? cui.cap([ { id: 'steering', label: _('Steering & Roaming') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
 				if (id != active) location.href = L.url(id == 'chanai' ? 'admin/settings/wifi/chanai' : 'admin/settings/profiles');
 			}, 'u-stabs') : ''
 		]);
@@ -242,7 +244,7 @@ return baseclass.extend({
 	},
 
 	radio(st, name) {
-		const r = (st?.radios || []).find((r) => r.name == name);
+		const r = (Array.isArray(st?.radios) ? st.radios : []).filter(obj).find((r) => r.name == name);
 		return r ? { ...r, running: !!st.enabled && !!st.running } : null;
 	},
 
@@ -277,7 +279,10 @@ return baseclass.extend({
 	},
 
 	/* the non-overlapping 2.4 GHz channels: status default_2g, else the fallback */
-	default2g: (st) => Array.isArray(st?.default_2g) && st.default_2g.length ? st.default_2g : DEFAULT_2G,
+	default2g: (st) => {
+		const l = Array.isArray(st?.default_2g) ? st.default_2g.filter((c) => Number.isInteger(c)) : [];
+		return l.length ? l : DEFAULT_2G;
+	},
 
 	/* 5 GHz block starts per width from status (blocks_5g), or null: then
 	   data.block5() uses its fallback */

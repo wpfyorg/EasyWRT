@@ -1,0 +1,15 @@
+{
+	"easywrt-sqm": {
+		"description": "Configure Smart Queue settings",
+		"read": {
+			"uci": [
+				"sqm"
+			]
+		},
+		"write": {
+			"uci": [
+				"sqm"
+			]
+		}
+	}
+}

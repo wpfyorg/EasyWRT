@@ -67,6 +67,42 @@ const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_se
 const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
+const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
+
+/* Optional modules are checked through their files or ACL; absent ones get no RPC/file calls. */
+function optionalLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+const moduleChecks = {};
+function hasModule(name) {
+	if (!Object.prototype.hasOwnProperty.call(moduleChecks, name)) {
+		const L = optionalLoader();
+		if (!L) {
+			moduleChecks[name] = Promise.resolve(false);
+		}
+		else {
+			let pending;
+			try { pending = L.require(name); } catch (e) { pending = null; }
+			moduleChecks[name] = Promise.resolve(pending).then((mod) => !!mod, () => false);
+		}
+	}
+	return moduleChecks[name];
+}
+let clientidAccess = null, clientidAccessP = null;
+function hasClientid() {
+	if (clientidAccess != null) return Promise.resolve(clientidAccess);
+	if (clientidAccessP) return clientidAccessP;
+	clientidAccessP = Promise.resolve().then(() => callAccess('ubus', 'cortex.clientid', 'list'))
+		.then((res) => {
+			const ok = res === true || res?.access === true;
+			clientidAccess = ok;
+			return ok;
+		}, () => false)
+		.finally(() => { clientidAccessP = null; });
+	return clientidAccessP;
+}
 
 /*
  * Device images, as the UniFi Network app shows them: cortex-clientid
@@ -90,6 +126,8 @@ const CLASS_GLYPH = {
 
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
 const fallbackPrev = {};
+const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
+const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
 const snapshotCache = new Map();
 
@@ -749,7 +787,7 @@ return baseclass.extend({
 	 * then come from this tab's own readings (null on the first one).
 	 * Resolves to null when nlbwmon is missing or the ACL does not allow it.
 	 */
-	loadNlbw(ident) {
+	loadNlbwState(ident) {
 		const rates = ident?.rates;
 
 		if (rates && typeof rates == 'object') {
@@ -757,17 +795,21 @@ return baseclass.extend({
 
 			Object.keys(rates).forEach((m) => out[upper(m)] = rates[m]);
 
-			return Promise.resolve(out);
+			return Promise.resolve({ map: out, state: 'ok', error: '' });
 		}
 
-		return quiet(callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ]), null).then((res) => {
+		return hasModule('cortex.nlbw').then((ok) => ok ? Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
+			if (!res || res.code != 0) {
+				const error = String(res?.stderr || res?.error || '');
+				return { map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error };
+			}
 			let j = null;
 
-			try { j = (res && res.code == 0) ? JSON.parse(res.stdout) : null; }
+			try { j = JSON.parse(res.stdout); }
 			catch (e) { j = null; }
 
 			if (!j || !Array.isArray(j.columns))
-				return null;
+				return { map: null, state: 'unavailable', error: 'invalid' };
 
 			const col = {};
 			const out = {};
@@ -800,8 +842,16 @@ return baseclass.extend({
 
 			Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
 
-			return out;
-		});
+			return { map: out, state: 'ok', error: '' };
+		}, (error) => ({
+			map: null,
+			state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable',
+			error: String(error?.message ?? error ?? '')
+		})) : { map: null, state: 'absent', error: '' });
+	},
+
+	loadNlbw(ident) {
+		return this.loadNlbwState(ident).then((res) => res.map);
 	},
 
 	/* Radio and association data, also used by Settings without client details. */
@@ -883,13 +933,14 @@ return baseclass.extend({
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
-	load(polling = false, { bandwidth = true } = {}) {
+	async load(polling = false, { bandwidth = true } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbGuess = quiet(this.loadFdb(guess), {});
+		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
 		/* the client list carries the collector's nlbwmon rates */
-		const identP = quiet(callIdent(), null);
+		const identP = clientidOk ? quiet(callIdent(), null) : Promise.resolve(null);
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
@@ -901,10 +952,10 @@ return baseclass.extend({
 			quiet(callLeases(), {}),
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			quiet(callUci('network'), {}),
-			bandwidth ? identP.then((ident) => this.loadNlbw(ident)) : null,
+			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident)) : null,
 			identP,
-			this.deviceIcons()
-		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbw, ident ]) => {
+			clientidOk ? this.deviceIcons() : Promise.resolve(false)
+		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 
 			const same = bridges.slice().sort().join() == guess.slice().sort().join();
@@ -912,7 +963,9 @@ return baseclass.extend({
 			if (!same) memo('bridges', bridges);
 
 			return (same ? fdbGuess : quiet(this.loadFdb(bridges), {})).then((fdb) =>
-				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg, nlbw, ident }));
+				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg,
+					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident,
+					clientidAvailable: clientidOk }));
 		});
 	},
 
@@ -1228,7 +1281,9 @@ return baseclass.extend({
 			ports: ports,
 			clients: list,
 			llonly: hidden,
+			nlbwState: d.nlbwState || (d.nlbw ? { map: d.nlbw, state: 'ok', error: '' } : null),
 			identify: d.ident != null,
+			clientidAvailable: d.clientidAvailable === true,
 			/* raw `uci get network` (session view): port VLAN profiles, cortex/vlanui.js */
 			netcfg: d.netcfg || {}
 		};
@@ -1247,21 +1302,26 @@ return baseclass.extend({
 	   updates that omit them; vendor and model left undefined keep the
 	   alias's own. */
 	setAlias(mac, name, alias, note, vendor, model) {
-		const n = String(name || '').trim();
-		const v = vendor === undefined ? alias?.vendor : vendor;
-		const m = model === undefined ? alias?.model : model;
+		return hasClientid().then((ok) => {
+			if (!ok) return { ok: false };
 
-		if (!n && !alias?.icon && !alias?.class && !note && !v && !m)
-			return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '', '', '');
+			const n = String(name || '').trim();
+			const v = vendor === undefined ? alias?.vendor : vendor;
+			const m = model === undefined ? alias?.model : model;
 
-		/* undefined keys are left out of the request */
-		return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note, vendor, model);
+			if (!n && !alias?.icon && !alias?.class && !note && !v && !m)
+				return note === undefined ? callIdentDel(mac) : callIdentSet(mac, undefined, undefined, undefined, '', '', '');
+
+			/* undefined keys are left out of the request */
+			return callIdentSet(mac, n || undefined, alias?.icon || undefined, alias?.class || undefined, note, vendor, model);
+		});
 	},
 
-	refreshIdent: (mac) => quiet(callIdentRefresh(mac), null),
-	searchDevices: (q, category, limit) => callIdentSearch(q, category, limit),
-	setIconOverride: (mac, selection) =>
-		callIdentOverride(mac, selection?.dev_id ?? undefined, selection?.dev_id ? undefined : selection?.glyph),
+	refreshIdent: (mac) => hasClientid().then((ok) => ok ? quiet(callIdentRefresh(mac), null) : null),
+	searchDevices: (q, category, limit) => hasClientid().then((ok) => ok ? callIdentSearch(q, category, limit) : null),
+	setIconOverride: (mac, selection) => hasClientid().then((ok) => ok
+		? callIdentOverride(mac, selection?.dev_id ?? undefined, selection?.dev_id ? undefined : selection?.glyph)
+		: { ok: false }),
 
 	/* "Device icons from ui.com": opt-in; asked once per
 	   session (cortex-clientid missing: off) */
@@ -1273,7 +1333,7 @@ return baseclass.extend({
 			return Promise.resolve(devIcons);
 
 		/* the promise is kept, so callers during the first request share it */
-		return devIconsP ??= quiet(callIdentGetSet(), {}).then((r) => {
+		return devIconsP ??= hasClientid().then((ok) => ok ? quiet(callIdentGetSet(), {}) : {}).then((r) => {
 			devIcons = r?.device_icons ?? false;
 			memo('devIcons', devIcons);
 			devIconsP = null;
@@ -1283,7 +1343,7 @@ return baseclass.extend({
 	},
 
 	setDeviceIcons(on) {
-		return callIdentSetSet(!!on).then((r) => {
+		return hasClientid().then((ok) => ok ? callIdentSetSet(!!on) : { device_icons: false }).then((r) => {
 			devIcons = !!r?.device_icons;
 			memo('devIcons', devIcons);
 

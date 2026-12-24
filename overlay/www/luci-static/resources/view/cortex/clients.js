@@ -4,11 +4,46 @@
 'require uci';
 'require ui';
 'require cortex.data as data';
-'require cortex.accesspoints as accesspoints';
 'require cortex.ui as cui';
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+
+let apModule = null;
+let wifiRoute = true;
+let portsRoute = true;
+let dhcpWritable = true;
+let clientWritable = true;
+let settingsWritable = true;
+let activityDeps = { ok: true, missing: {} };
+let nlbwModule = null;
+let clientidAvailable = true;
+
+function missingActivity(deps) {
+	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
+		return [];
+	return deps.missing.activity.filter((p) => p === 'nlbwmon' || p === 'luci-app-nlbwmon');
+}
+
+async function optionalModule(name, has) {
+	if (typeof L == 'undefined' || !L.require) return null;
+	const mod = await L.require(name).catch(() => null);
+	return mod && has(mod) ? mod : null;
+}
+
+async function menuTree() {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return null;
+	try { return await ui.menu.load(); }
+	catch (e) { return false; }
+}
+
+function routeState(tree, path) {
+	if (tree === null) return { allowed: true, writable: true };
+	if (!tree) return { allowed: false, writable: false };
+	const node = path.reduce((n, k) => n?.children?.[k], tree);
+	const allowed = !!node && node.satisfied !== false;
+	return { allowed, writable: allowed && node.readonly !== true };
+}
 
 /*
  * Cortex client list: one row per MAC address the router knows about
@@ -95,12 +130,16 @@ function canLoadDeviceImages(devices) {
 	});
 }
 
-const callHistory = rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
+let callHistory = null;
+function clientHistory(mac, range) {
+	callHistory ??= rpc.declare({ object: 'cortex.clientid', method: 'history', params: [ 'mac', 'range' ] });
+	return callHistory(mac, range);
+}
 
 async function snapshot(refresh) {
 	const [ s, remote ] = await Promise.all([
 		data.load(refresh),
-		Promise.resolve().then(() => accesspoints.snapshot()).catch(() => null)
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => null) : null
 	]);
 	if (!remote?.aps?.length) return s;
 
@@ -130,17 +169,42 @@ async function snapshot(refresh) {
 }
 
 return view.extend({
-	load() {
-		return Promise.all([ data.useStyles(), snapshot() ]).then((r) => r[1]);
+	async load() {
+		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
+		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
+		const tree = await menuTree();
+		const ap = routeState(tree, [ 'admin', 'settings', 'accesspoints' ]);
+		if (apModule && !ap.allowed) apModule = null;
+		wifiRoute = routeState(tree, [ 'admin', 'settings', 'wifi' ]).allowed;
+		portsRoute = routeState(tree, [ 'admin', 'ports' ]).allowed;
+		const dhcp = routeState(tree, [ 'admin', 'network', 'dhcp' ]);
+		dhcpWritable = dhcp.writable;
+		clientWritable = routeState(tree, [ 'admin', 'clients' ]).writable;
+		settingsWritable = clientWritable && dhcpWritable;
+		nlbwModule = await optionalModule('cortex.nlbw', (m) => m && typeof m.dependencies == 'function');
+		if (!nlbwModule && typeof nlbw !== 'undefined' && nlbw) nlbwModule = nlbw;
+		const deps = nlbwModule
+			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
+			: { ok: true, missing: {} };
+		activityDeps = deps || { ok: true, missing: {} };
+		return Promise.all([ data.useStyles(), snapshot() ]).then((r) => {
+			const snap = r[1];
+			clientidAvailable = snap.clientidAvailable === true || (snap.clientidAvailable === undefined && snap.identify === true);
+			return snap;
+		});
 	},
 
 	render(snap) {
 		this.snap = snap;
+		this.clientidAvailable = clientidAvailable;
+		this.trafficAvailable = !!nlbwModule;
+		this.nlbwMissing = missingActivity(activityDeps);
+		this.activityDeps = activityDeps;
 		this.query = '';
 		this.filters = {};
 		this.showLL = false;
 
-		this.table = new cui.Table([
+		const columns = [
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.online ? 'ok' : '') },
 			{ key: 'display', w: 142, title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
 			{ key: 'vendor', w: 82, title: _('Vendor') },
@@ -158,9 +222,10 @@ return view.extend({
 			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
 			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
 			{ key: 'up', w: 98, title: _('Upload'), render: (c) => rate(c.up, 'u-up', '↑') },
-			{ key: 'usage', w: 114, title: _('Data Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? c.rx_bytes + c.tx_bytes : null, render: (c) => (c.rx_bytes != null) ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null },
+			{ key: 'usage', w: 114, title: _('Data Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null, render: (c) => this.usageCell(c) },
 			{ key: 'uptime', w: 134, title: _('Uptime'), render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
-		], {
+		];
+		this.table = new cui.Table(this.trafficAvailable ? columns : columns.filter((c) => ![ 'activity', 'down', 'up', 'usage' ].includes(c.key)), {
 			id: 'clients',
 			rowKey: 'mac',
 			noun: _('Client Devices'),
@@ -191,7 +256,7 @@ return view.extend({
 					this.filters = {};
 					this.draw();
 				} ],
-				[ _('Add Client'), () => location.href = L.url('admin/network/dhcp') ],
+				dhcpWritable ? [ _('Add Client'), () => location.href = L.url('admin/network/dhcp') ] : null,
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -228,6 +293,28 @@ return view.extend({
 
 	all() {
 		return this.showLL ? this.snap.clients.concat(this.snap.llonly || []) : this.snap.clients;
+	},
+
+	usageCell(c) {
+		if (c.rx_bytes != null)
+			return data.fmtBytes((c.rx_bytes || 0) + (c.tx_bytes || 0));
+
+		const missing = this.nlbwMissing || [];
+		const state = typeof this.snap.nlbwState === 'string' ? { state: this.snap.nlbwState } : (this.snap.nlbwState || {});
+		let tip;
+
+		if (missing.length)
+			tip = _('Bandwidth monitor packages are not installed. Open Settings > Management > Feature dependencies.');
+		else if (state.state === 'denied')
+			tip = _('Traffic accounting is not available for this account.');
+		else if (state.state === 'absent')
+			tip = _('The bandwidth monitor is not installed on this router.');
+		else if (state.state === 'unavailable' || this.activityDeps?.ok === false)
+			tip = _('Traffic accounting is unavailable. Check that the bandwidth monitor is running and the router connection.');
+		else
+			tip = _('No traffic recorded for this client in the current period.');
+
+		return E('span', { 'data-tip': tip, 'aria-label': tip }, [ '-' ]);
 	},
 
 	nameCell(c) {
@@ -328,11 +415,14 @@ return view.extend({
 
 		this.table.select(mac);
 
-		this.panel.open(c.display, [
+		const tabs = [
 			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(c) },
-			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights(c) },
-			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(c) }
-		], refresh ? this.panel.active : 'overview');
+			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights(c) }
+		];
+		if (settingsWritable)
+			tabs.push({ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(c) });
+
+		this.panel.open(c.display, tabs, refresh ? this.panel.active : 'overview');
 	},
 
 	closed() {
@@ -352,10 +442,10 @@ return view.extend({
 	overview(c) {
 		const w = c.wireless;
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
-		const via = c.via ? E('a', { 'href': c.ap ? L.url('admin/settings/accesspoints') : w ? L.url('admin/settings/wifi') : L.url('admin/ports') }, [ c.via ]) : null;
+		const via = c.via ? (c.ap && apModule ? E('a', { 'href': L.url('admin/settings/accesspoints') }, [ c.via ]) : w ? (wifiRoute ? E('a', { 'href': L.url('admin/settings/wifi') }, [ c.via ]) : E('span', {}, [ c.via ])) : (portsRoute ? E('a', { 'href': L.url('admin/ports') }, [ c.via ]) : E('span', {}, [ c.via ]))) : null;
 		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
 		const picture = cui.client(c, 80, 'cx-icon u-glyph u-dimg-l');
-		const canEdit = this.snap.identify && !c.gateway && c.mac != '00:00:00:00:00:00';
+		const canEdit = this.snap.identify && clientWritable && !c.gateway && c.mac != '00:00:00:00:00:00';
 
 		return [
 			cui.section(null, [
@@ -526,7 +616,7 @@ return view.extend({
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ],
 			fmt: (v) => data.fmtRate(v),
 			empty: [ _('Needs More Data'), _('Sampled every 30 seconds from the bandwidth monitor (nlbwmon), which only counts traffic routed through this router.') ],
-			load: (range) => L.resolveDefault(callHistory(c.mac, range), null).then((h) => {
+			load: (range) => L.resolveDefault(clientHistory(c.mac, range), null).then((h) => {
 				if (!h || h.start == null || !Array.isArray(h.rx))
 					return null;
 
@@ -568,7 +658,7 @@ return view.extend({
 					[ E('span', {}, [ rate(c.down || 0, 'u-down', '↓'), '  ', rate(c.up || 0, 'u-up', '↑') ]), c.uptime ? data.fmtDuration(c.uptime) : '-' ]
 				])
 			]),
-			cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }),
+			this.clientidAvailable ? cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }) : '',
 			c.rx_bytes == null ? '' : cui.section(_('Period Totals'), [
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),
@@ -600,10 +690,13 @@ return view.extend({
 		Promise.all([ uci.load('dhcp'), uci.load('firewall') ]).then(() => dom.content(box, this.actions(c)), (e) =>
 			dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
 
-		return [ cui.section(null, this.identity(c)), box ];
+		const identity = this.identity(c);
+		return [ identity.length ? cui.section(null, identity) : '', box ];
 	},
 
 	identity(c) {
+		if (!this.clientidAvailable)
+			return [];
 		if (!this.snap.identify)
 			return [ E('label', { 'class': 'u-flabel' }, [ _('Name (Alias)') ]),
 				E('p', { 'class': 'u-muted' }, [ _('Client identification is unavailable. Check the cortex-clientid service and LuCI permissions.') ]) ];

@@ -11,13 +11,17 @@ const path = dir + '/state.json';
 let stopping = false;
 signal('TERM', () => { stopping = true; });
 signal('INT', () => { stopping = true; });
-function active() { return trim(fs.readfile(marker, 32) || '') == 'adguard'; }
+function active() {
+	if (fs.lstat(marker)?.type != 'file') return false;
+	return trim(fs.readfile(marker, 32) || '') == 'adguard';
+}
 if (!active()) exit(0);
 fs.mkdir(dir, 0o700);
 if (fs.lstat(dir)?.type != 'directory' || fs.stat(dir).uid != fs.stat(marker).uid || !fs.chmod(dir, 0o700)) exit(1);
 const storage = '/usr/libexec/easywrt-storage.uc';
 const preference = '/etc/easywrt-activity/storage.json';
-if (fs.access(preference)) system([storage, 'restore']);
+function storage_ready() { return !!fs.access(storage, 'x'); }
+if (fs.access(preference) && storage_ready()) system([storage, 'restore']);
 let nextSave = time() + 60;
 let state = { since: time(), total: 0, dropped: 0, domains: {}, position: 0 };
 try {
@@ -105,7 +109,7 @@ function update() {
 }
 while (!stopping && active()) {
 	if (time() - state.since >= 86400 || state.since > time() + 60) {
-		if (fs.access('/etc/easywrt-cloud/config.json')) system([storage, 'seal']);
+		if (fs.access('/etc/easywrt-cloud/config.json') && storage_ready()) system([storage, 'seal']);
 		state.since = time(); state.total = 0; state.domains = {}; state.dropped = 0; state.partial = false; resetStats();
 	}
 	update();
@@ -115,7 +119,7 @@ while (!stopping && active()) {
 	if (fs.writefile(tmp, data) == length(data) && fs.chmod(tmp, 0o600) && active()) fs.rename(tmp, path);
 	else fs.unlink(tmp);
 	if (time() >= nextSave) {
-		if (fs.access(preference)) system([storage, 'checkpoint']);
+		if (fs.access(preference) && storage_ready()) system([storage, 'checkpoint']);
 		nextSave = time() + 3600;
 	}
 	for (let i = 0; i < 10 && !stopping; i++) sleep(1000);

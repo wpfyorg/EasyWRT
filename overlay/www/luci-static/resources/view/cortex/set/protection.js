@@ -1,11 +1,9 @@
 'use strict';
 'require view';
 'require ui';
-'require fs';
 'require rpc';
 'require dom';
 'require cortex.set as set';
-'require cortex.activity as dnsActivity';
 'require cortex.data as network';
 'require cortex.recognition as recognition';
 'require cortex.ui as cui';
@@ -17,6 +15,102 @@ const unpair = rpc.declare({ object: 'easywrt.protection', method: 'unpair', nob
 
 const snapshot = rpc.declare({ object: 'easywrt.protection', method: 'snapshot', params: ['user', 'password'], nobatch: true });
 const configure = rpc.declare({ object: 'easywrt.protection', method: 'configure', params: ['user', 'password', 'action', 'value'], nobatch: true });
+const adguardState = rpc.declare({ object: 'easywrt.addons', method: 'adguard_service_state' });
+const adguardReview = rpc.declare({ object: 'easywrt.addons', method: 'adguard_service_review', params: ['action', 'choice', 'options'] });
+const adguardApply = rpc.declare({ object: 'easywrt.addons', method: 'adguard_service_apply', params: ['action', 'choice', 'options', 'confirm'] });
+const adguardJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'adguard_job_status', params: ['id'] });
+const dependencies = rpc.declare({ object: 'easywrt', method: 'dependencies' });
+const featureReview = rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: ['feature'] });
+const featureApply = rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: ['feature', 'confirm'] });
+const jobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: ['id'] });
+let activityModule = null;
+let activityResolved = false;
+let activityRouteAllowed = true;
+
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+async function optionalActivity() {
+	const L = getLoader();
+	if (!L) return null;
+	let pending;
+	try { pending = L.require('cortex.activity'); } catch (e) { return null; }
+	const mod = await Promise.resolve(pending).catch(() => null);
+	return mod && typeof mod.snapshot == 'function' && typeof mod.guardTotals == 'function' &&
+		typeof mod.message == 'function' && typeof mod.share == 'function' ? mod : null;
+}
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu || typeof ui.menu.load != 'function') return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
+
+async function resolveActivity() {
+	if (activityResolved) return activityModule;
+	activityResolved = true;
+	activityRouteAllowed = await routeAllowed([ 'admin', 'settings', 'activity' ]);
+	if (!activityRouteAllowed) return activityModule = null;
+	const L = getLoader();
+	if (L) {
+		activityModule = await optionalActivity();
+		return activityModule;
+	}
+	const injected = typeof dnsActivity != 'undefined' ? dnsActivity : null;
+	if (injected && typeof injected.snapshot == 'function' && typeof injected.guardTotals == 'function' &&
+		typeof injected.message == 'function' && typeof injected.share == 'function') {
+		activityModule = injected;
+		return activityModule;
+	}
+	return activityModule = null;
+}
+
+function activityShare(value, total) {
+	if (activityModule && typeof activityModule.share == 'function') return activityModule.share(value, total);
+	return total > 0 && Number.isFinite(value) ? Math.round(value / total * 100) + '%' : '';
+}
+
+function activityMessage(s, key) {
+	if (activityModule && typeof activityModule.message == 'function') return activityModule.message(s, key);
+	if (!activityModule) return _('DNS Activity is not installed.');
+	if (!s) return _('DNS activity unavailable');
+	if (s.error) return _('Check the local activity database');
+	if (!s.enabled) return _('Set up DNS activity');
+	if (s.stale || s.unavailable) return _('Check the DNS source');
+	if (!s.available) return _('Starting collector…');
+	if (!s.total) return s.source === 'adguard' ? _('Waiting for AdGuard Home to write queries') : _('Waiting for dnsmasq query logs');
+	return key === 'apps' ? _('No recognized services yet') : _('No matching queries yet');
+}
+
+function activityTotals(stats, adguard) {
+	if (activityModule && typeof activityModule.guardTotals == 'function') return activityModule.guardTotals(stats, adguard);
+	function metric(key, title) {
+		const value = stats[key], series = stats.history?.[key];
+		const peak = series?.length ? Math.max(1, ...series) : 1;
+		return E('div', { class: 'ew-total ' + key }, [
+			E('div', { class: 'ew-total-value' }, [
+				E('strong', {}, [Number.isFinite(value) ? value.toLocaleString() : '—']),
+				key !== 'queries' ? E('span', { class: value ? 'ew-rate' : null }, [activityShare(value, stats.queries)]) : ''
+			]),
+			E('span', {}, [title]),
+			series?.length ? E('div', { class: 'ew-spark', 'aria-hidden': 'true' }, series.map(n =>
+				E('span', n ? { style: 'height:' + (n / peak * 100) + '%' } : { class: 'empty' }))) : ''
+		]);
+	}
+	const totals = [metric('queries', _('DNS queries')), metric('blocked', adguard ? _('Blocked ads') : _('Blocked'))];
+	if (adguard) totals.push(metric('threats', _('Blocked threats')), metric('adult', _('Blocked adult websites')));
+	return E('div', { class: 'ew-totals' }, totals);
+}
+
+const POLL_MS = 800;
+const POLL_MAX = 225;
+let readOnly = false;
 const providers = {
 	Cloudflare: 'cloudflare-dns.com', 'Cloudflare Security': 'security.cloudflare-dns.com',
 	Google: 'dns.google', Quad9: 'dns.quad9.net', AdGuard: 'dns.adguard-dns.com',
@@ -42,9 +136,9 @@ const errors = {
 	offline: _('AdGuard Home isn’t responding. Check that it’s running, then refresh.'),
 	auth: _('AdGuard Home didn’t accept that login. Check the username and password.'),
 	credentials: _('Enter a valid AdGuard Home username and password.'), limited: _('Too many requests. Wait before retrying.'),
-	rejected: _('AdGuard Home rejected the request. Check its settings and API version.'),
-	response: _('Incomplete, oversized or invalid AdGuard Home response. Refresh before retrying.'),
-	unsupported: _('This API feature is unavailable. Use AdGuard Home directly.'),
+	rejected: _('AdGuard Home rejected the request. Check its settings, then try again.'),
+	response: _('AdGuard Home sent an unexpected reply. Refresh before retrying.'),
+	unsupported: _('This option is not available here. Use AdGuard Home directly.'),
 	domain: _('Enter a domain or an HTTP(S) URL, not an IP address or a filter expression.'),
 	duplicate: _('That entry already exists.'), missing: _('Entry no longer exists. Refresh this page.'),
 	upstream: _('Enter up to eight HTTPS resolver URLs with a hostname and path, one per line, without credentials or query strings.')
@@ -66,27 +160,93 @@ function hostname(input) {
 		return name.split('.').every(label => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ? name : null;
 	} catch (_) { return null; }
 }
-const button = (title, click, cls = 'btn') => E('button', { type: 'button', class: cls, click }, [title]);
-const actions = (...items) => E('div', { class: 'ew-actions' }, items);
+const text = v => typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+const textList = v => Array.isArray(v) ? v.map(text).filter(Boolean) : [];
+const RELOAD_HINT = _('Run /etc/init.d/rpcd reload in a router terminal, or restart the router, then refresh this page.');
+function reloadFailed(error, reason, job) {
+	return error === 'reload_failed' || job?.reloaded === false || job?.result?.reloaded === false ||
+		/rpcd|reload/i.test(text(reason) || '');
+}
+const button = (title, click, cls = 'btn', keep = false) => (readOnly && !keep) ? '' : E('button', { type: 'button', class: cls, click }, [title]);
+const actions = (...items) => E('div', { class: 'ew-actions' }, items.filter(Boolean));
 const line = (...items) => E('div', { class: 'ew-setting' }, items);
 const note = text => E('p', { class: 'ew-guard-note' }, [text]);
 const label = text => E('span', { class: 'ew-grow' }, [text]);
+
+async function routeWritable(path) {
+	if (typeof ui == 'undefined' || !ui.menu || typeof ui.menu.load != 'function') return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	} catch (_) { return false; }
+}
+
+function jobOf(raw) {
+	return raw && typeof raw === 'object' && raw.job && typeof raw.job === 'object' ? raw.job : raw;
+}
+
+function jobProgress(job) {
+	const steps = Array.isArray(job?.steps) ? job.steps : [];
+	const active = steps.find(s => s && s.status === 'running') || steps.find(s => s && s.status === 'pending');
+	return active ? text(active.text) || text(active.detail) : '';
+}
+
+function jobFailure(job) {
+	const steps = Array.isArray(job?.steps) ? job.steps : [];
+	const failed = steps.find(s => s && (s.status === 'failed' || s.ok === false));
+	const blockers = Array.isArray(job?.blockers) ? job.blockers.map(text).filter(Boolean) : [];
+	let reason = text(job?.reason) || blockers[0] || text(failed?.detail) || text(job?.error) ||
+		_('The router did not finish this change.');
+	const partial = job?.partial === true || job?.result?.partial === true;
+	if (partial && !/^Only part/i.test(reason)) reason = _('Only part of the change was applied. ') + reason;
+	return reason;
+}
+
+async function followJob(id, onProgress, poll = adguardJobStatus) {
+	let pollFailures = 0;
+	for (let i = 0; i < POLL_MAX; i++) {
+		let raw;
+		try {
+			raw = await poll(id);
+			pollFailures = 0;
+		}
+		catch (e) {
+			if (pollFailures < 2) {
+				pollFailures++;
+				await new Promise(resolve => window.setTimeout(resolve, POLL_MS));
+				continue;
+			}
+			return { done: true, ok: false, error: 'progress',
+				reason: _('Could not check whether the change finished. Refresh this page before trying again.') };
+		}
+		const job = jobOf(raw);
+		if (!job || typeof job !== 'object' || (!text(job.id) && job.done !== true))
+			return { done: true, ok: false, error: 'not_found',
+				reason: _('The router could not find this change. Refresh this page to check the result.') };
+		if (job.error === 'not_found' || job.error === 'invalid_id')
+			return { ...job, done: true, ok: false };
+		if (onProgress) onProgress(job);
+		if (job.done === true) return job;
+		await new Promise(resolve => window.setTimeout(resolve, POLL_MS));
+	}
+	return { done: true, ok: false, error: 'timeout',
+		reason: _('The change is still running. Refresh this page to check the result.') };
+}
 function listControls(lists, refresh) {
 	if (!Array.isArray(lists)) return [note(errors.unsupported)];
 	const name = E('input', { placeholder: _('List name'), 'aria-label': _('List name'), maxlength: 128 });
 	const url = E('input', { type: 'url', placeholder: _('Public HTTPS URL'), 'aria-label': _('Public HTTPS URL'), autocomplete: 'off', class: 'ew-grow' });
 	const error = E('p', { role: 'alert' });
-	const rows = [
-		note(_('Use a public HTTPS address without credentials or query strings. To change an address, add a new list.')),
-		E('div', { class: 'ew-actions ew-list-add' }, [name, url, button(_('Add list'), () => {
-			if (!name.value.trim() || !publicURL(url.value.trim())) {
-				error.textContent = _('Enter a list name and a public HTTPS URL.');
-				return;
-			}
-			return refresh('list_add', JSON.stringify({ name: name.value.trim(), url: url.value.trim(), enabled: true }),
-				_('Add and enable %s?').format(name.value.trim()) + '\n' + url.value.trim());
-		})]), error
-	];
+	const rows = [note(_('Use a public HTTPS address without credentials or query strings. To change an address, add a new list.'))];
+	if (!readOnly) rows.push(E('div', { class: 'ew-actions ew-list-add' }, [name, url, button(_('Add list'), () => {
+		if (!name.value.trim() || !publicURL(url.value.trim())) {
+			error.textContent = _('Enter a list name and a public HTTPS URL.');
+			return;
+		}
+		return refresh('list_add', JSON.stringify({ name: name.value.trim(), url: url.value.trim(), enabled: true }),
+			_('Add and enable %s?').format(name.value.trim()) + '\n' + url.value.trim());
+	})]), error);
 	for (const list of lists) {
 		if (!/^list:-?\d+$/.test(list.url)) {
 			rows.push(line(label(list.name), note(_('Manage this list in AdGuard Home.'))));
@@ -98,7 +258,7 @@ function listControls(lists, refresh) {
 		function rename() {
 			const title = E('input', { value: list.name, maxlength: 128, 'aria-label': _('List name') });
 			ui.showModal(_('Rename %s').format(list.name), [title, E('div', { class: 'button-row' }, [
-				button(_('Cancel'), () => ui.hideModal()),
+				button(_('Cancel'), () => ui.hideModal(), 'btn', true),
 				button(_('Save'), () => {
 					const name = title.value.trim();
 					if (!name) return title.focus();
@@ -112,7 +272,7 @@ function listControls(lists, refresh) {
 			E('strong', { class: list.enabled ? '' : 'inactive' }, [list.name]),
 			note(Number.isFinite(list.count) ? _('%s rules').format(list.count.toLocaleString()) : _('Rule count unavailable'))
 		]), E('div', { class: 'ew-list-controls' }, [
-			typeof list.enabled === 'boolean' ? set.status(list.enabled, list.enabled ? _('Active') : _('Inactive')) : _('Unavailable'),
+			typeof list.enabled === 'boolean' ? (list.enabled ? _('Active') : _('Inactive')) : _('Unavailable'),
 			E('div', { class: 'ew-list-links' }, [
 				button(_('Rename'), rename, 'u-link'),
 				button(toggle, () => save('list_set', toggle + ' ' + list.name + '?', list.name, !list.enabled), 'u-link'),
@@ -145,7 +305,7 @@ function overview(state, activity, clients) {
 			const device = row.device || (!apps && deviceFor(row.name, clients));
 			const mark = apps ? recognition.app(row.app || row.name, 20) :
 				device ? recognition.device(device, current) || cui.client(device, 20) : cui.icon('monitor-smartphone');
-			const percent = dnsActivity.share(row.bytes ?? row.queries, total);
+			const percent = activityShare(row.bytes ?? row.queries, total);
 			return E('div', { class: 'ew-protection-row' }, [
 				E('span', { class: 'ew-protection-mark' }, [mark]), E('span', {}, [device?.display || row.name]),
 				E('strong', {}, [row.bytes != null ? network.fmtBytes(row.bytes) : row.queries.toLocaleString()]),
@@ -160,9 +320,9 @@ function overview(state, activity, clients) {
 	const caption = stats.history?.queries?.length === 24 ? _('AdGuard Home statistics · last 24 hours') :
 		state?.stats ? _('AdGuard Home statistics') : current ? source : _('Statistics unavailable');
 	return [
-		dnsActivity.guardTotals(stats, !!state), note(caption),
+		activityTotals(stats, !!state), note(caption),
 		E('div', { class: 'ew-protection-grid' }, [
-			set.box(_('Top apps'), null, ranking(current?.apps, _('Queries · %s').format(source), dnsActivity.message(activity, 'apps'), current?.total, true)),
+			set.box(_('Top apps'), null, ranking(current?.apps, _('Queries · %s').format(source), activityMessage(activity, 'apps'), current?.total, true)),
 			set.box(_('Top devices'), null, !state?.topClients?.length && traffic.length ?
 				ranking(traffic, _('Traffic · online devices'), '', traffic.reduce((sum, item) => sum + item.bytes, 0)) :
 				ranking(state?.topClients, _('Queries · AdGuard Home'), state?.topClients ? _('No client queries yet.') :
@@ -173,40 +333,43 @@ function overview(state, activity, clients) {
 }
 
 async function readPanel(args) {
-	const info = await engine().catch(() => null);
-	const state = !info?.profile || (info.profile === 'adguardhome' && info.running !== false) ?
-		await snapshot(...args).catch(() => null) : null;
+	const [info, service, deps] = await Promise.all([
+		engine().catch(() => null),
+		adguardState().catch(() => null),
+		(typeof dependencies === 'function' ? dependencies() : Promise.resolve(null)).catch(() => null)
+	]);
+	const state = readOnly ? null :
+		!info?.profile || (info.profile === 'adguardhome' && info.running !== false) ?
+			await snapshot(...args).catch(() => null) : null;
 	if (typeof state?.protection !== 'boolean' && !lightweight.includes(info?.profile))
-		return [state, info];
-	const [activity, devices] = await Promise.all([dnsActivity.snapshot().catch(() => null), network.load(true).catch(() => null)]);
-	return [state, info, activity, devices?.clients];
-}
-
-function confirmAccess(title, paragraphs, action, accept) {
-	ui.showModal(title, [
-		...paragraphs.map(note),
-		E('div', { class: 'button-row' }, [
-			button(_('Cancel'), () => ui.hideModal()),
-			button(action, () => { ui.hideModal(); return accept(); }, 'btn primary')
-		])
-	], 'ew-guard-modal');
+		return [state, info, null, null, service, deps];
+	const dns = await resolveActivity();
+	const [activity, devices] = await Promise.all([
+		dns ? Promise.resolve().then(() => dns.snapshot()).catch(() => null) : Promise.resolve(null),
+		network.load(true).catch(() => null)
+	]);
+	return [state, info, activity, devices?.clients, service, deps];
 }
 
 return view.extend({
-	load() { return set.useStyles(); },
+	async load() {
+		await set.useStyles();
+		await resolveActivity();
+	},
 	render() {
+		readOnly = false;
 		const root = E('div', { class: 'u-set ew-protection' });
 		const header = E('div', { class: 'ew-protection-head' }, [E('h2', {}, [_('AdGuard Home')])]);
 		const body = E('div'), message = E('p', { role: 'status' });
 		const user = E('input', { placeholder: _('Username'), autocomplete: 'off' });
 		const password = E('input', { type: 'password', placeholder: _('Password'), autocomplete: 'off' });
 		let busy = false, expanded = false, temporary = null;
+		const featureState = {};
 		const report = code => { message.textContent = errors[code] || _('Cannot connect. Check permissions.'); };
 		async function refresh(action, value, question, operation) {
 			if (busy || (question && !window.confirm(question))) return;
 			busy = header.inert = body.inert = true;
-			message.textContent = action === 'install' ? _('Installing AdGuard Home…') :
-				action ? _('Applying changes…') : _('Checking AdGuard Home…');
+			message.textContent = action ? _('Applying changes…') : _('Checking AdGuard Home…');
 			const args = operation === pair ? [user.value, password.value] : temporary || ['', ''];
 			try {
 				if ((operation === pair || args[0] || args[1]) && !window.isSecureContext) {
@@ -214,13 +377,10 @@ return view.extend({
 					return;
 				}
 				if (action) {
-					let result;
-					if (operation === setup) result = await setup(action);
-					else if (operation) result = await operation(...args);
-					else result = await configure(...args, action, value);
+					const result = operation ? await operation(...args) : await configure(...args, action, value);
 					if (!result?.ok) return report(result?.error);
 				}
-				if (operation === pair || operation === unpair || operation === setup) {
+				if (operation === pair) {
 					temporary = null;
 					user.value = password.value = '';
 				}
@@ -229,92 +389,503 @@ return view.extend({
 			finally { busy = header.inert = body.inert = false; }
 		}
 		for (const node of [header, message, body]) root.appendChild(node);
-		async function setup(mode) {
-			if (mode !== 'remove') {
-				const packages = mode === 'install' ? ['adguardhome'] : ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'];
-				const result = await fs.exec_direct('/usr/libexec/package-manager-call', ['install', ...packages], 'json').catch(() => null);
-				if (result?.code !== 0) return { error: 'install' };
+		async function reviewService(action, choice, options) {
+			try { return await adguardReview(action, choice, options || {}); }
+			catch (_) { return null; }
+		}
+		function reviewFailure(review) {
+			const blockers = Array.isArray(review?.blockers) ? review.blockers.map(text) : [];
+			if (blockers.includes('fallback_points_to_adguard'))
+				return _('DNS still points to AdGuard Home, so a fallback resolver cannot be verified. Change DNS away from AdGuard Home before removing it.');
+			if (blockers.includes('fallback_unverified'))
+				return _('The fallback DNS resolver could not be verified. Check that DNS resolves, then try again.');
+			return text(review?.reason) || blockers.find(b => b && !/^[a-z_]+$/.test(b)) || blockers[0] ||
+				_('The router did not allow this change. Refresh and check the service, then try again.');
+		}
+		async function serviceFlow(action, choice, options, title, paragraphs, confirmLabel, busyText, opts = {}) {
+			if (busy || readOnly) return;
+			const baseOptions = options || {};
+			busy = header.inert = body.inert = true;
+			message.textContent = _('Checking what will change…');
+			let review = await reviewService(action, choice, baseOptions);
+			busy = header.inert = body.inert = false;
+			let applyOptions = baseOptions;
+			let modalTitle = title, modalParagraphs = paragraphs, modalConfirm = confirmLabel;
+			if ((!review || review.ok === false || review.can_apply !== true) &&
+				opts.allowFallback && baseOptions.fallback !== true) {
+				const fallbackOptions = { ...baseOptions, fallback: true };
+				busy = header.inert = body.inert = true;
+				const fallbackReview = await reviewService(action, choice, fallbackOptions);
+				busy = header.inert = body.inert = false;
+				if (fallbackReview && fallbackReview.ok !== false && fallbackReview.can_apply === true) {
+					review = fallbackReview;
+					applyOptions = fallbackOptions;
+					modalTitle = opts.fallbackTitle || _('Use fallback DNS?');
+					modalParagraphs = [
+						_('This imported setup has no known previous DNS configuration. Continue with a verified fallback DNS resolver so clients can still resolve names.'),
+						...paragraphs
+					];
+					modalConfirm = opts.fallbackConfirm || confirmLabel;
+				} else {
+					message.textContent = reviewFailure(fallbackReview || review);
+					return;
+				}
+			} else if (!review || review.ok === false || review.can_apply !== true) {
+				message.textContent = reviewFailure(review);
+				return;
 			}
-			if (mode === 'install') return { ok: true };
-			const result = await fs.exec_direct('/usr/libexec/easywrt-adguard-account', [mode], 'text').catch(() => null);
-			return result?.trim() === 'ok' ? { ok: true } : { error: mode };
+			const extras = [];
+			if (Array.isArray(review.warnings) && review.warnings.length)
+				extras.push(note(review.warnings.map(text).filter(Boolean).join(' ')));
+			if (Array.isArray(review.steps) && review.steps.length) {
+				const steps = review.steps.map(s => text(s?.detail)).filter(Boolean);
+				if (steps.length) extras.push(note(steps.join(' ')));
+			}
+			ui.showModal(modalTitle, [
+				...modalParagraphs.map(note),
+				...extras,
+				E('div', { class: 'button-row' }, [
+					button(_('Cancel'), () => ui.hideModal(), 'btn', true),
+					button(modalConfirm, () => { ui.hideModal(); return applyService(action, choice, applyOptions, busyText, opts.success); }, 'btn primary')
+				])
+			], 'ew-guard-modal');
+		}
+		async function applyService(action, choice, options, busyText, successText) {
+			if (busy || readOnly) return;
+			busy = header.inert = body.inert = true;
+			message.textContent = busyText || _('Applying changes…');
+			let failure = null, succeeded = false;
+			try {
+				const res = await adguardApply(action, choice, options || {}, true);
+				if (!res || res.ok !== true) {
+					failure = text(res?.reason) || text(res?.error) || _('The router did not apply this change.');
+				} else if (res.accepted === true) {
+					const job = res.job && typeof res.job === 'object' ? res.job : null;
+					if (!job || !text(job.id)) {
+						failure = _('The router accepted the change but did not return a job to follow. Refresh this page to check the result.');
+					} else {
+						const final = await followJob(job.id, j => {
+							const progress = jobProgress(j);
+							if (progress) message.textContent = progress;
+						});
+						if (!final || final.done !== true)
+							failure = _('Could not check whether the change finished. Refresh this page before trying again.');
+						else if (final.ok !== true || final.result?.applied === false)
+							failure = jobFailure(final);
+						else succeeded = true;
+					}
+				} else succeeded = true;
+			} catch (e) {
+				failure = _('Could not apply this change. Check the router connection and try again.');
+			}
+			if (succeeded) { temporary = null; user.value = password.value = ''; }
+			try { draw(...await readPanel(temporary || ['', ''])); } catch (_) {}
+			busy = header.inert = body.inert = false;
+			if (failure) message.textContent = failure;
+			else if (succeeded) message.textContent = successText || _('Change applied.');
+		}
+		function ownershipOf(info, service) {
+			const mode = service && service.ok !== false ? service.ownership?.mode : null;
+			if (mode) return mode;
+			const fallback = info?.ownership?.mode;
+			if (fallback) return fallback;
+			return info?.installed ? 'external' : 'none';
+		}
+		function savedLogin(info, service) {
+			return !!(info?.saved || info?.status?.saved || service?.detected?.saved_account ||
+				service?.account?.saved || service?.detected?.account?.saved);
+		}
+		function savedManaged(info, service) {
+			return !!(info?.managed || info?.status?.managed || service?.account?.managed ||
+				service?.detected?.account?.managed);
+		}
+		function dnsActive(info, service) {
+			return info?.ownership?.dns_owned === true || service?.ownership?.dns_owned === true ||
+				service?.dns_owned === true;
+		}
+		function configPresent(info, service) {
+			return !!(service?.config === true || service?.detected?.config === true ||
+				info?.config === true || info?.status?.config === true);
+		}
+		function canImport(info, service) {
+			if (service?.ok === false) return false;
+			if (service) {
+				if (service.installed === false && !configPresent(info, service) &&
+					service.detected?.present !== true) return false;
+				return service.installed === true || configPresent(info, service) ||
+					service.detected?.present === true || info?.installed !== false;
+			}
+			return info?.installed !== false;
+		}
+		function importRows(info, service, primary = true) {
+			if (!canImport(info, service)) return [];
+			return [
+				note(_('EasyWRT will back up the existing AdGuard Home configuration and manage it from this router. Existing accounts, settings and DNS stay unchanged.')),
+				button(_('Import and manage'), () => serviceFlow('import', 'import', {}, _('Import and manage AdGuard Home?'), [
+					_('EasyWRT records that it manages this existing AdGuard Home service. It keeps the existing configuration and accounts and does not change DNS.')
+				], _('Import and manage'), _('Importing AdGuard Home…'), { success: _('AdGuard Home is now managed by EasyWRT.') }), primary ? 'btn primary' : 'btn')
+			];
+		}
+		function reinstallButton() {
+			return button(_('Reinstall AdGuard Home'), () => serviceFlow('reinstall', 'reinstall', {}, _('Reinstall AdGuard Home?'), [
+				_('EasyWRT reinstalls the AdGuard Home package, keeps the retained settings and history, creates a new EasyWRT login and routes DNS through it again.')
+			], _('Reinstall'), _('Reinstalling AdGuard Home…'), { success: _('AdGuard Home reinstalled.') }), 'btn primary');
+		}
+		function snapshotsOf(service) {
+			const out = [];
+			const add = (raw) => {
+				if (typeof raw === 'string' && raw && !out.some(s => s.id === raw))
+					out.push({ id: raw, label: raw });
+				else if (raw && typeof raw === 'object' && typeof raw.id === 'string' && raw.id &&
+					!out.some(s => s.id === raw.id)) {
+					const created = raw.created ? ' · ' + new Date(raw.created * 1000).toLocaleString() : '';
+					out.push({ id: raw.id, label: (text(raw.label) || raw.id) + created });
+				}
+			};
+			if (Array.isArray(service?.snapshots)) for (const item of service.snapshots) add(item);
+			if (service?.transaction && typeof service.transaction.snapshot === 'string')
+				add({ id: service.transaction.snapshot, label: _('Latest backup') });
+			return out;
 		}
 		function account() {
-			return set.box(_('Use an existing AdGuard Home account'), null, window.isSecureContext ? [
-				note(_('Sign in once for this page, or save the login on the router.')),
+			if (readOnly) return '';
+			return set.box(_('Connect only'), null, window.isSecureContext ? [
+				note(_('Sign in once for this page, or save the login on the router. Connect only leaves the service unmanaged.')),
 				E('label', {}, [_('Username'), user]), E('label', {}, [_('Password'), password]),
 				actions(button(_('Sign in once'), () => {
 					if (!user.value || !password.value) return report('credentials');
 					temporary = [user.value, password.value];
 					return refresh();
-				}), button(_('Save login on router'), () => refresh('pair', '', _('Save this AdGuard Home login on the router?'), pair)))
+				}, 'btn', true), button(_('Save login on router'), () => refresh('pair', '', _('Save this AdGuard Home login on the router?'), pair)))
 			] : [note(_('Open EasyWRT over HTTPS or a local SSH tunnel to enter a password.'))]);
 		}
-		function access(info) {
-			if (info?.managed) return set.box(_('EasyWRT access'), null, [
-				note(_('EasyWRT manages a separate AdGuard Home administrator on this router.')),
-				button(_('Disconnect EasyWRT'), () => confirmAccess(_('Disconnect EasyWRT?'), [
-					_('This removes the EasyWRT administrator and saved access. AdGuard Home restarts and DNS pauses briefly. Your other accounts stay unchanged.'),
-					_('Disconnect before uninstalling EasyWRT.')
-				], _('Disconnect'), () => refresh('remove', '', null, setup)))
-			]);
-			if (info?.saved) return set.box(_('EasyWRT access'), null, [
-				note(_('EasyWRT uses a saved AdGuard Home login on this router.')),
-				button(_('Forget saved login'), () => confirmAccess(_('Forget saved login?'), [
-					_('This removes the saved login from this router. Your AdGuard Home account stays unchanged.')
-				], _('Forget login'), () => refresh('unpair', '', null, unpair)))
-			]);
+		function ownershipBox(info, service) {
+			if (readOnly) return '';
+			const mode = ownershipOf(info, service);
+			const saved = savedLogin(info, service);
+			const managedAccount = savedManaged(info, service);
+			const activeDns = dnsActive(info, service);
+			const recovery = activeDns || managedAccount;
+			const rows = [];
+			if (mode === 'managed') {
+				const origin = service?.ownership?.origin || info?.ownership?.origin || null;
+				rows.push(note(_('EasyWRT manages this AdGuard Home service.')));
+				if (service?.setup === true || info?.setup === true) {
+					rows.push(actions(button(_('Set up EasyWRT access'), () => serviceFlow('setup', 'managed', {}, _('Set up EasyWRT access?'), [
+						_('This creates a separate EasyWRT administrator, starts AdGuard Home if needed and routes DNS through it.')
+					], _('Set up'), _('Setting up AdGuard Home…'), { success: _('AdGuard Home setup finished.') }), 'btn primary')));
+				}
+				const snaps = snapshotsOf(service);
+				if (snaps.length) {
+					const select = E('select', { 'aria-label': _('Configuration snapshot') },
+						snaps.map(s => E('option', { value: s.id }, [s.label])));
+					select.value = snaps[0].id;
+					rows.push(line(label(_('Restore configuration')), select, button(_('Restore'), () => {
+						const id = select.value || snaps[0].id;
+						if (!id) return;
+						return serviceFlow('restore', null, { snapshot: id }, _('Restore configuration?'), [
+							_('This restores the saved AdGuard Home configuration files. AdGuard Home may restart.')
+						], _('Restore'), _('Restoring configuration…'), { success: _('Configuration restored.') });
+					})));
+				}
+				const removeText = origin === 'import'
+					? _('This restores DNS if EasyWRT changed it, removes the EasyWRT account and login, and releases management. The existing AdGuard Home service, settings and history stay installed.')
+					: _('This restores DNS, removes the EasyWRT account and login, and removes the AdGuard Home package while keeping settings and history.');
+				const controls = [button(_('Remove AdGuard Home'), () => serviceFlow('remove', null, {}, _('Remove AdGuard Home?'), [removeText], _('Remove'), _('Removing AdGuard Home…'), {
+					allowFallback: true,
+					fallbackTitle: _('Use fallback DNS and remove?'),
+					fallbackConfirm: _('Use fallback and remove'),
+					success: _('AdGuard Home removal finished.')
+				}))];
+				if (origin === 'new')
+					controls.push(button(_('Purge data'), () => serviceFlow('purge', null, { confirm_purge: true }, _('Purge AdGuard Home data?'), [
+						_('This removes AdGuard Home and permanently deletes settings and history installed by EasyWRT. Imported services are not purged. This cannot be undone.')
+					], _('Purge data'), _('Purging AdGuard Home data…'), {
+						success: _('AdGuard Home data purged.')
+					})));
+				rows.push(actions(...controls));
+				return set.box(_('EasyWRT access'), null, rows);
+			}
+			if (mode === 'connected') {
+				if (recovery) {
+					rows.push(note(_('EasyWRT is connected to AdGuard Home without managing the service, but DNS or an EasyWRT-created account still depends on it. Disconnecting here could leave DNS pointing to AdGuard Home.')));
+					const importControls = importRows(info, service);
+					if (importControls.length) {
+						rows.push(...importControls);
+						rows.push(note(_('After importing, Remove AdGuard Home restores or verifies DNS before releasing the service.')));
+					} else rows.push(note(_('The service lifecycle is unavailable. Refresh and check the service before changing this connection.')));
+				} else {
+					rows.push(note(_('EasyWRT is connected to AdGuard Home without managing the service.')));
+					rows.push(actions(button(_('Disconnect EasyWRT'), () => serviceFlow('disconnect', null, {}, _('Disconnect EasyWRT?'), [
+						_('This removes the saved EasyWRT login and connection. The existing AdGuard Home service, accounts and DNS stay unchanged.')
+					], _('Disconnect'), _('Disconnecting EasyWRT…'), { success: _('Disconnected from AdGuard Home.') }))));
+				}
+				return set.box(_('EasyWRT access'), null, rows);
+			}
+			if (saved) {
+				rows.push(note(managedAccount
+					? _('A saved EasyWRT login exists on this router, but it is not proof that EasyWRT owns the service. DNS or the EasyWRT-created account may still depend on AdGuard Home.')
+					: _('A saved AdGuard Home login exists on this router, but EasyWRT does not manage the service.')));
+				if (recovery) {
+					const importControls = importRows(info, service);
+					if (importControls.length) {
+						rows.push(...importControls);
+						rows.push(note(_('After importing, Remove AdGuard Home restores or verifies DNS and removes the EasyWRT-created account without deleting the existing service.')));
+					} else rows.push(note(_('The service lifecycle is unavailable. Refresh and check the service before changing this connection.')));
+				} else {
+					const controls = [];
+					if (service?.installed !== false)
+						controls.push(button(_('Connect without managing'), () => serviceFlow('connect', 'connect', {}, _('Connect without managing?'), [
+							_('This records the connection only. The service, configuration, accounts and DNS stay unchanged.')
+						], _('Connect'), _('Connecting to AdGuard Home…'), { success: _('Connected without managing the service.') }), 'btn primary'));
+					controls.push(button(_('Forget saved login'), () => serviceFlow('disconnect', null, {}, _('Forget saved login?'), [
+						_('This removes the saved login from this router. Your AdGuard Home account stays unchanged.')
+					], _('Forget login'), _('Forgetting saved login…'), { success: _('Saved login removed.') })));
+					rows.push(actions(...controls));
+				}
+				return set.box(_('EasyWRT access'), null, rows);
+			}
 			if (temporary) return set.box(_('EasyWRT access'), null, [
 				note(_('Signed in for this page only.')),
 				actions(button(_('Save login on router'), () => refresh('pair', '', _('Save this AdGuard Home login on the router?'), pair)),
-					button(_('Clear login'), () => { temporary = null; user.value = password.value = ''; return refresh(); }))
+					button(_('Clear login'), () => { temporary = null; user.value = password.value = ''; return refresh(); }, 'btn', true))
 			]);
+			if (recovery) {
+				const importControls = importRows(info, service);
+				if (importControls.length) return set.box(_('EasyWRT access'), null, importControls);
+			}
 			return '';
 		}
-		function connect() {
-			const intro = _('EasyWRT creates a separate AdGuard Home administrator and saves its login on this router. Existing accounts stay unchanged.');
-			const restart = _('This installs Python, bcrypt, curl and stat. AdGuard Home restarts, so DNS pauses briefly.');
+		function connect(info, service) {
+			const managed = ownershipOf(info, service) === 'managed';
+			const importControls = managed ? [] : importRows(info, service);
+			const primary = managed ? set.box(_('EasyWRT access'), null, [
+				note(_('This AdGuard Home service is managed by EasyWRT. Set up EasyWRT access to sign in and route DNS through it.')),
+				button(_('Set up EasyWRT access'), () => serviceFlow('setup', 'managed', {}, _('Set up EasyWRT access?'), [
+					_('This creates a separate EasyWRT administrator, starts AdGuard Home if needed and routes DNS through it.')
+				], _('Set up'), _('Setting up AdGuard Home…'), { success: _('AdGuard Home setup finished.') }), 'btn primary')
+			]) : (importControls.length ? set.box(_('Import and manage'), null, importControls) : null);
+			const boxes = [primary, account()].filter(Boolean);
 			return [
-				E('h2', {}, [_('Connect AdGuard Home')]), note(_('AdGuard Home is running on this router. Choose how EasyWRT should sign in.')),
-				E('div', { class: 'ew-protection-grid' }, [
-					set.box(_('Connect using router access'), null, [
-						note(intro), note(restart),
-						button(_('Connect using router access'), () => confirmAccess(_('Connect using router access?'), [
-							intro, restart, _('A private backup is kept during setup for rollback.')
-						], _('Connect'), () => refresh('create', '', null, setup)), 'btn primary')
-					]), account()
-				]),
+				E('h2', {}, [_('Connect AdGuard Home')]), note(_('AdGuard Home is running on this router, but EasyWRT isn’t connected to it. Choose how EasyWRT should sign in.')),
+				E('div', { class: 'ew-protection-grid' }, boxes),
 				note(_('Your OpenWrt password and AdGuard Home password are separate.'))
 			];
 		}
-		function draw(state, info, usage, clients) {
-			message.textContent = '';
+		function featurePackages(raw, fallback) {
+			const list = [];
+			if (Array.isArray(raw?.missing)) list.push(...raw.missing);
+			if (Array.isArray(raw?.packages)) list.push(...raw.packages);
+			const names = list.map(p => typeof p === 'string' ? text(p)
+				: text(p?.name || p?.package || p?.id)).filter(Boolean);
+			const unique = [...new Set(names)];
+			return unique.length ? unique : (Array.isArray(fallback) ? fallback.map(text).filter(Boolean) : []);
+		}
+
+		function featureReason(raw, fallback) {
+			const blockers = Array.isArray(raw?.blockers) ? raw.blockers.map(text).filter(Boolean) : [];
+			const reason = text(raw?.reason) || blockers[0] || text(raw?.error) || fallback;
+			return [reason, ...blockers.filter(b => b !== reason)].filter(Boolean).join(' ');
+		}
+
+		async function reviewFeatureInstall(feature, fallbackPackages) {
+			if (busy || readOnly) return;
+			busy = header.inert = body.inert = true;
+			message.textContent = _('Checking what packages are needed…');
+			let raw = null;
+			const missing = typeof featureReview !== 'function';
+			let failed = false;
+			if (!missing) {
+				try { raw = await featureReview(feature); } catch (_) { failed = true; }
+			}
+			busy = header.inert = body.inert = false;
+			if (missing || failed || !raw || typeof raw !== 'object') {
+				const reason = missing ? _('Installing packages from this page is not available on this router.')
+					: failed ? _('Could not check the required packages. Check the router connection and try again.')
+					: _('Could not check the required packages. Try again.');
+				featureState[feature] = missing ? { blocked: true, reason } : { error: reason };
+				let panel = null;
+				try { panel = await readPanel(temporary || ['', '']); } catch (_) {}
+				if (panel) draw(...panel);
+				return;
+			}
+			if (raw.ok === false || raw.can_apply !== true) {
+				const blockers = Array.isArray(raw.blockers) ? raw.blockers.map(text).filter(Boolean) : [];
+				featureState[feature] = { blocked: true,
+					reason: text(raw.reason) || blockers[0] || _('The router did not allow installing these packages right now.'),
+					blockers: blockers.filter(b => b !== text(raw.reason)) };
+				let panel = null;
+				try { panel = await readPanel(temporary || ['', '']); } catch (_) {}
+				if (panel) draw(...panel);
+				return;
+			}
+			const packages = featurePackages(raw, fallbackPackages);
+			const warnings = Array.isArray(raw.warnings) ? raw.warnings.map(text).filter(Boolean) : [];
+			const steps = Array.isArray(raw.steps) ? raw.steps.map(s => text(s?.detail)).filter(Boolean) : [];
+			ui.showModal(_('Install required packages?'), [
+				note(packages.length ? _('Only these packages will be installed: %s.').format(packages.join(', '))
+					: _('Only the missing packages will be installed.')),
+				note(_('No settings or services will be changed.')),
+				...warnings.map(w => note(w)),
+				...(steps.length ? [note(steps.join(' '))] : []),
+				E('div', { class: 'button-row' }, [
+					button(_('Cancel'), () => ui.hideModal(), 'btn', true),
+					button(_('Install packages'), () => { ui.hideModal(); return applyFeatureInstall(feature); }, 'btn primary')
+				])
+			], 'ew-guard-modal');
+		}
+
+		async function applyFeatureInstall(feature) {
+			if (busy || readOnly) return;
+			busy = header.inert = body.inert = true;
+			message.textContent = _('Installing packages…');
+			featureState[feature] = {};
+			let failure = null, succeeded = false, reloadNeeded = false;
+			try {
+				const res = await featureApply(feature, true);
+				if (!res || res.ok !== true) {
+					failure = featureReason(res, _('The router did not install these packages.'));
+					if (reloadFailed(res?.error, failure, res)) reloadNeeded = true;
+				} else if (res.accepted === true) {
+					const job = res.job && typeof res.job === 'object' ? res.job : null;
+					if (!job || !text(job.id)) {
+						failure = _('The router accepted the change but did not return a job to follow. Refresh this page to check the result.');
+					} else {
+						const final = await followJob(text(job.id), j => {
+							const progress = jobProgress(j);
+							if (progress) message.textContent = progress;
+						}, jobStatus);
+						if (!final || final.done !== true)
+							failure = _('Could not check whether the change finished. Refresh this page before trying again.');
+						else if (final.ok !== true || final.result?.applied === false) {
+							failure = jobFailure(final);
+							if (reloadFailed(final.error, failure, final)) reloadNeeded = true;
+						} else {
+							succeeded = true;
+							if (reloadFailed(null, null, final)) reloadNeeded = true;
+						}
+					}
+				} else if (res.applied === true) {
+					succeeded = true;
+				} else {
+					failure = _('The router did not confirm that the packages were installed.');
+				}
+			} catch (_) {
+				failure = _('Could not install these packages. Check the router connection and try again.');
+			}
+			let panel = null;
+			try { panel = await readPanel(temporary || ['', '']); } catch (_) {}
+			const freshMissing = feature === 'protection' ? textList(panel?.[5]?.missing?.protection)
+				: feature === 'protection_pairing' ? textList(panel?.[5]?.missing?.protection_pairing) : [];
+			const engineDependency = feature === 'protection' &&
+				(panel?.[1]?.error === 'dependency' || (Array.isArray(panel?.[1]?.missing) && panel[1].missing.length > 0));
+			if (succeeded && freshMissing.length) {
+				failure = _('Install finished, but these packages are still missing: %s.').format(freshMissing.join(', '));
+				succeeded = false;
+				reloadNeeded = true;
+			}
+			if (engineDependency) reloadNeeded = true;
+			if (failure) featureState[feature] = { error: failure, reload: reloadNeeded };
+			else if (reloadNeeded) featureState[feature] = { reload: true };
+			else delete featureState[feature];
+			if (panel) draw(...panel);
+			busy = header.inert = body.inert = false;
+			if (failure) message.textContent = reloadNeeded ? failure + ' ' + RELOAD_HINT : failure;
+			else if (reloadNeeded) message.textContent = _('Required packages installed.') + ' ' + RELOAD_HINT;
+			else message.textContent = _('Required packages installed.');
+		}
+
+		function featureRequirementRows(feature, packages, explanation) {
+			const st = featureState[feature] || {};
+			const rows = [note(explanation)];
+			if (packages.length) rows.push(note(_('Missing packages: %s.').format(packages.join(', '))));
+			if (st.blocked) {
+				const reason = [text(st.reason), ...(Array.isArray(st.blockers) ? st.blockers : [])].filter(Boolean).join(' ');
+				rows.push(note(reason || _('Installing these packages is not available right now.')));
+				rows.push(note(_('Use Settings > Software (Advanced (LuCI) → System → Software) or the standard package manager to install these packages, then refresh.')));
+			} else if (st.error) {
+				rows.push(note(st.error));
+				rows.push(note(_('Use Settings > Software (Advanced (LuCI) → System → Software) or the standard package manager to install these packages, then refresh.')));
+			}
+			if (st.reload) rows.push(note(RELOAD_HINT));
+			if (readOnly) {
+				rows.push(note(_('Read-only access. Install missing packages under Advanced (LuCI) → System → Software, then refresh.')));
+			} else if (!st.blocked) {
+				rows.push(actions(E('button', { type: 'button', class: 'btn primary', 'data-feature-action': 'install', 'data-feature': feature,
+					click: () => reviewFeatureInstall(feature, packages) }, [_('Install required packages')])));
+			}
+			return rows;
+		}
+
+		function dependencyBox(packages) {
+			const rows = featureRequirementRows('protection', packages,
+				_('EasyWRT can’t control AdGuard Home because required router packages are missing.'));
+			rows.push(note(_('This is a missing router package, not an AdGuard Home login or service problem.')));
+			return set.box(_('AdGuard Home needs router packages'), null, rows);
+		}
+
+		function pairingBox(packages, info, service, mode, retained) {
+			const relevant = packages.length && (
+				info?.installed === true || info?.profile === 'adguardhome' || retained || mode === 'managed' ||
+				service?.installed === true || service?.detected?.config === true
+			);
+			if (!relevant) return '';
+			const rows = featureRequirementRows('protection_pairing', packages,
+				_('Saving the router sign-in from EasyWRT needs these router helper packages. AdGuard Home and connect-only sign-in work without them.'));
+			return set.box(_('Router sign-in helper packages'), null, rows);
+		}
+
+		function draw(state, info, usage, clients, service, deps) {
+			message.textContent = readOnly ? _('Read-only access. Changing protection settings requires administrator write access.') : '';
 			const fast = lightweight.includes(info?.profile);
 			const title = fast ? (info.profile === 'adblock-fast' ? _('Ad blocking (adblock-fast)') : info.profile + ' + adblock-fast') : _('AdGuard Home');
 			const enabled = fast ? info.enabled : state?.protection;
 			const quick = [E('h2', {}, [title])];
 			if (typeof enabled === 'boolean' && (!fast || info.available)) {
 				const action = enabled ? _('Turn off') : _('Turn on');
-				quick.push(set.status(enabled, enabled ? _('On') : _('Off')), button(action, () =>
+				quick.push(enabled ? _('On') : _('Off'), button(action, () =>
 					refresh('protection', enabled ? 'off' : 'on', fast && enabled ?
 						_('Pause blocking until resumed, lists refresh, or the router restarts?') : action + ' ' + title + '?',
 						fast ? () => toggle(!enabled) : null)));
 			} else if (fast) quick.push(note(_('Ad blocking unavailable.')));
-			quick.push(button(_('Refresh'), () => refresh()));
+			quick.push(button(_('Refresh'), () => refresh(), 'btn', true));
 			dom.content(header, quick);
 			if (fast) return dom.content(body, overview(null, usage, clients));
-			if (info?.profile === 'none' && info.installed === false) {
+			const mode = ownershipOf(info, service);
+			const missing = info?.profile === 'none' && info.installed === false;
+			const retained = missing && configPresent(info, service);
+			const depsMissing = deps && typeof deps === 'object' && deps.missing && typeof deps.missing === 'object' ? deps.missing : {};
+			const protectionMissing = [...new Set([...textList(info?.missing), ...textList(depsMissing.protection)])];
+			const pairingMissing = textList(depsMissing.protection_pairing);
+			const dependencyError = info?.error === 'dependency' || (Array.isArray(info?.missing) && info.missing.length > 0);
+			const pairing = pairingBox(pairingMissing, info, service, mode, retained);
+			if (dependencyError || protectionMissing.length) {
+				return dom.content(body, [dependencyBox(protectionMissing), ownershipBox(info, service), pairing].filter(Boolean));
+			}
+			if (missing && mode !== 'managed' && mode !== 'connected') {
+				if (retained) {
+					const rows = [note(_('Your previous AdGuard Home settings and history are kept on this router.')), reinstallButton()];
+					rows.push(...importRows(info, service, false));
+					return dom.content(body, [set.box(_('AdGuard Home isn’t installed'), null, rows), pairing].filter(Boolean));
+				}
 				return dom.content(body, [set.box(_('Block ads and trackers on this network'), null, [
 					note(_('AdGuard Home filters DNS requests for devices that use it. Install it on this router, then finish setup in your browser.')),
-					button(_('Install AdGuard Home'), () => confirmAccess(_('Install AdGuard Home?'), [
-						_('This installs AdGuard Home and its dependencies on the router. Installation alone does not change your DNS settings.')
-					], _('Install'), () => refresh('install', '', null, setup)), 'btn primary'),
+					button(_('Install AdGuard Home'), () => serviceFlow('install', 'managed', {}, _('Install AdGuard Home?'), [
+						_('This installs AdGuard Home and its dependencies, sets up EasyWRT access and routes DNS through it.')
+					], _('Install'), _('Installing AdGuard Home…'), { success: _('AdGuard Home installed.') }), 'btn primary'),
 					note(_('You’ll choose how to route DNS after setup.'))
-				])]);
+				]), pairing].filter(Boolean));
+			}
+			if (missing) {
+				return dom.content(body, [set.box(_('AdGuard Home isn’t installed'), null, [
+					note(_('The AdGuard Home service or package is missing.')),
+					ownershipBox(info, service)
+				]), pairing].filter(Boolean));
 			}
 			if (info?.running === false) return dom.content(body, [set.box(_('AdGuard Home is stopped'), null, [
-				note(_('Start it under Advanced (LuCI) → System → Startup, then refresh.'))
-			])]);
+				note(_('Start it under Advanced (LuCI) → System → Startup, then refresh.')),
+				ownershipBox(info, service)
+			]), pairing].filter(Boolean));
 			if (state?.error === 'setup') {
 				const rows = [note(_('Create your administrator account in the setup wizard, then return here and refresh.'))];
 				const host = window.location.hostname;
@@ -322,20 +893,30 @@ return view.extend({
 					rows.push(E('a', { class: 'btn primary', href: 'http://' + host + ':3000/install.html', target: '_blank', rel: 'noopener noreferrer' }, [_('Open AdGuard Home setup')]),
 						note(_('Setup uses unencrypted HTTP. Only continue on a trusted home network.')));
 				} else rows.push(note(_('On your home network, open the router’s address on port 3000 to finish setup.')));
-				return dom.content(body, [set.box(_('Finish setting up AdGuard Home'), null, rows)]);
+				return dom.content(body, [set.box(_('Finish setting up AdGuard Home'), null, rows), pairing].filter(Boolean));
 			}
-			if (state?.error === 'auth' && !info?.saved) {
+			if (state?.error === 'auth' && !savedLogin(info, service) && mode !== 'connected' &&
+				(canImport(info, service) || info?.installed !== false)) {
 				if (temporary) { temporary = null; password.value = ''; report('auth'); }
-				return dom.content(body, connect());
+				return dom.content(body, [...connect(info, service), pairing].filter(Boolean));
 			}
 			if (typeof enabled !== 'boolean') {
+				if (readOnly && !state) {
+					const rows = [note(_('Read-only access. Protection details are only available to administrators with write access.'))];
+					if (info?.running === false) rows.push(note(_('AdGuard Home is stopped.')));
+					else if (info?.profile === 'adguardhome' || info?.installed === true) rows.push(note(_('AdGuard Home is running.')));
+					return dom.content(body, [set.box(_('AdGuard Home'), null, rows), ownershipBox(info, service), pairing].filter(Boolean));
+				}
 				const rejected = state?.error === 'auth';
 				const heading = rejected ? _('Saved login no longer works') : _('Can’t connect to AdGuard Home');
 				const hint = rejected ? _('Check the account in AdGuard Home before reconnecting.') :
 					errors[state?.error] || _('Check the service and your permissions, then refresh.');
-				return dom.content(body, [set.box(heading, null, [note(hint)]), access(info)]);
+				return dom.content(body, [set.box(heading, null, [note(hint)]), ownershipBox(info, service), pairing].filter(Boolean));
 			}
 			dom.content(body, overview(state, usage, clients));
+			const own = ownershipBox(info, service);
+			if (own) body.appendChild(own);
+			if (pairing) body.appendChild(pairing);
 			const controls = [
 				['filtering', _('Ad blocking'), _('Use filter lists and custom rules.')],
 				['search', _('Safe Search'), _('Use existing search engine selections.')],
@@ -343,7 +924,7 @@ return view.extend({
 			].map(([key, title, hint]) => {
 				const on = state[key], action = on ? _('Disable') : _('Enable');
 				return line(E('div', { class: 'ew-grow' }, [E('strong', {}, [title]), note(hint)]),
-					typeof on !== 'boolean' ? note(_('Unavailable')) : set.status(on, on ? _('On') : _('Off')),
+					typeof on !== 'boolean' ? note(_('Unavailable')) : (on ? _('On') : _('Off')),
 					typeof on !== 'boolean' ? '' : button(action, () => refresh(key, on ? 'off' : 'on', `${action} ${title}?\n${hint}`)));
 			});
 			body.appendChild(set.box(_('Protection'), null, [note(_('Changes take effect immediately.')), ...controls]));
@@ -378,7 +959,7 @@ return view.extend({
 					dom.content(entries, [...rows, button(expanded ? _('Show summary') : _('Show all details'), () => {
 						expanded = !expanded;
 						showBlocks();
-					})]);
+					}, 'btn', true)]);
 				}
 				showBlocks();
 				activity.push(note(_('Expand a block to see the matching filter and rule.')), entries);
@@ -445,9 +1026,11 @@ return view.extend({
 						refresh('upstream', value, _('Replace all upstreams, including domain-specific routes? This can interrupt DNS.'));
 					}))
 				]));
-			if (info?.saved || temporary) body.appendChild(access(info));
 		}
-		refresh();
+		routeWritable([ 'admin', 'settings', 'protection' ]).then(w => {
+			if (!w) readOnly = true;
+			return refresh();
+		}).catch(() => refresh());
 		return root;
 	},
 	handleSave: null, handleSaveApply: null, handleReset: null

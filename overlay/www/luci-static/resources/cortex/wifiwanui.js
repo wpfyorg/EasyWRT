@@ -5,7 +5,7 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.set as set';
-'require cortex.chanai as chanai';
+'require cortex.radio as radio';
 'require cortex.wifiwan as wifiwan';
 'require cortex.repeater as repeater';
 
@@ -49,16 +49,17 @@ return baseclass.extend({
 		let nets = null, lastRadio = null;
 
 		/* a radar (DFS) channel on 5 GHz, which this radio cannot use for its
-		   own WiFi (Channel AI's phy readout; unknown counts as cannot) */
+		   own WiFi. Warn only when the radio data proves radar detection is
+		   unavailable; missing Channel AI data is unknown, not unsupported. */
 		const dfsOf = (v) => {
 			const p = picked?.ssid == v.ssid ? picked : null;
-			const ai = chanai.radio(ctx.ai, v.radio);
+			const ai = radio.radioStatus(ctx.ai, v.radio);
 
-			if (!p?.channel || bandOf(v.radio) != '5g' || chanai.dfsOk(ai) || !chanai.isDfs(ai, p.channel, p.mhz)) return null;
+			if (!p?.channel || bandOf(v.radio) != '5g' || radio.dfsState(ai) !== false || !radio.isDfs(ai, p.channel, p.mhz)) return null;
 
-			const dfs = (ctx.freqs?.[v.radio] || []).filter((c) => c.channel && chanai.isDfs(ai, c.channel, c.mhz)).map((c) => c.channel).sort((a, b) => a - b);
+			const dfs = (ctx.freqs?.[v.radio] || []).filter((c) => c.channel && radio.isDfs(ai, c.channel, c.mhz)).map((c) => c.channel).sort((a, b) => a - b);
 
-			return { channel: p.channel, span: chanai.span(dfs) };
+			return { channel: p.channel, span: radio.span(dfs) };
 		};
 
 		f.text('', set.info(rep ? _('This router extends this WiFi network (repeater): devices on its LAN ports and WiFi get their addresses from the main router.') :

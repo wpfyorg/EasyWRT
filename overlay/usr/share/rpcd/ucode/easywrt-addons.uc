@@ -1,0 +1,3600 @@
+// rpcd ucode plugin: object "easywrt.addons".
+//
+//   inventory                              -> installed/available add-ons and capabilities (read only)
+//   review     { ids, operation? }         -> install/remove preflight (read only, never applies)
+//   apply      { ids, operation?, confirm } -> validated detached install/remove job
+//   mode_review { mode }                   -> mode transition preflight (read only)
+//   mode_apply { mode, confirm }           -> validated detached mode transition job
+//   service_state { service }              -> service lifecycle status (read only)
+//   service_review { service, action, choice, options } -> lifecycle preflight (read only)
+//   service_apply { service, action, choice, options, confirm } -> detached lifecycle job
+//   job_status { id }                      -> detached apply/mode/service job progress and result
+//   adguard_service_state/review/apply, adguard_job_status -> AdGuard-scoped service RPCs
+//   usteer_service_state/review/apply, usteer_job_status   -> uSteer-scoped service RPCs
+//   onboarding                             -> saved guided setup progress (read only)
+//   onboarding_save { state, ... }         -> save non-secret setup progress
+//
+// The pilot catalog is signed metadata verified with usign against the trusted
+// key before any review or mutation. No caller-supplied paths, commands, URLs
+// or package names are accepted.
+'use strict';
+
+import { stat, lstat, access, popen, readfile, mkdir, rmdir, unlink, writefile, rename, open, lsdir, chmod } from 'fs';
+import { cursor } from 'uci';
+
+const CONFIG_DIR = '/etc/config';
+const WWW = '/www/luci-static/resources';
+const RPCD = '/usr/share/rpcd';
+
+const APK_PATHS = [ '/usr/bin/apk', '/bin/apk' ];
+const OPKG_PATHS = [ '/bin/opkg', '/usr/bin/opkg' ];
+const DF_PATHS = [ '/bin/df', '/usr/bin/df' ];
+const USIGN_PATHS = [ '/usr/bin/usign', '/bin/usign', '/sbin/usign' ];
+const SHA256_PATHS = [ '/sbin/sha256sum', '/usr/bin/sha256sum', '/bin/sha256sum' ];
+const UBUS_PATHS = [ '/usr/bin/ubus', '/bin/ubus', '/sbin/ubus' ];
+const PYTHON_PATHS = [ '/usr/bin/python3', '/usr/local/bin/python3', '/opt/homebrew/bin/python3' ];
+
+const CATALOG = '/etc/easywrt/addons-catalog.json';
+const CATALOG_SIG = '/etc/easywrt/addons-catalog.json.sig';
+const CATALOG_KEY = '/etc/easywrt/addons.pub';
+const ADDON_DIR = '/etc/easywrt/addons';
+const LOCK_PARENT = '/var/lock';
+const LOCK_DIR = LOCK_PARENT + '/easywrt-addons.lock';
+const LOCK_OWNER = LOCK_DIR + '/owner';
+const OPKG_LOCK = '/var/lock/opkg.lock';
+const APK_LOCK = '/lib/apk/db/lock';
+const UPDATE_JOB = '/tmp/easywrt-update/job.json';
+const JOB_DIR = '/tmp/easywrt-addons-jobs';
+const JOB_HELPER = '/usr/libexec/easywrt-addons-job';
+const SPEEDTEST_RUN = '/tmp/cortex-speedtest';
+const SPEEDTEST_STATUS = SPEEDTEST_RUN + '/status.json';
+const SPEEDTEST_PID = SPEEDTEST_RUN + '/pid';
+const SPEEDTEST_PROC = '/proc';
+const JOB_PROC = '/proc';
+const PROC_LOCKS = '/proc/locks';
+const BOARD_JSON = '/etc/board.json';
+
+const OFFLINE_FLAG = '/etc/easywrt/offline';
+const STORAGE_PATH = '/overlay';
+const TMP_PATH = '/tmp';
+const WRITABLE_PATH = '/etc/config';
+
+const FEED_APK = '/etc/apk/repositories';
+const FEED_OPKG = '/etc/opkg/distfeeds.conf';
+const RPCD_INIT = '/etc/init.d/rpcd';
+const FEATURES = {
+	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop' ] },
+	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
+	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
+	history: { name: 'Traffic history', packages: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ] },
+	measurements: { name: 'Internet measurements', packages: [ 'ucode-mod-socket', 'curl' ] },
+	channels: { name: 'Channel AI', packages: [ 'ucode-mod-uloop', 'ucode-mod-nl80211' ] },
+	protection: { name: 'DNS protection', packages: [ 'ucode-mod-socket' ] },
+	protection_pairing: { name: 'Protection account pairing', packages: [ 'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl' ] }
+};
+const ADGUARD_CONFIG = '/etc/adguardhome/adguardhome.yaml';
+const ADGUARD_INIT = '/etc/init.d/adguardhome';
+const ADGUARD_BIN = '/usr/bin/AdGuardHome';
+const ADGUARD_ACCESS = '/etc/easywrt-protection/access.json';
+const ADGUARD_LOCK = '/etc/easywrt-protection/.account-lock';
+const OWNERSHIP_STATE = '/etc/easywrt/service-ownership.json';
+const TRANSACTION_DIR = '/etc/easywrt/transactions';
+const USTEER_CONFIG = '/etc/config/usteer';
+const USTEER_INIT = '/etc/init.d/usteer';
+const USTEER_BIN = '/usr/sbin/usteer';
+const DAWN_CONFIG = '/etc/config/dawn';
+const AP_TRUST_DIR = '/etc/easywrt-aps';
+const AP_CACHE_DIR = '/tmp/easywrt-aps';
+
+const INSTALL_REASON = 'Signed compatible release metadata is unavailable.';
+const NO_MANAGER_REASON = 'No supported package manager was found.';
+const KEY_REASON = 'Trusted add-on signing key is unavailable.';
+const VERIFY_REASON = 'Add-on signature verification is unavailable.';
+const SIGNATURE_REASON = 'The add-on catalog signature is not valid.';
+const SIG_MISSING_REASON = 'The add-on catalog signature is missing.';
+const CATALOG_INVALID_REASON = 'The signed add-on catalog is invalid.';
+const NOT_IN_CATALOG_REASON = 'This add-on is not available in the signed pilot catalog.';
+const CATALOG_SCHEMA = 1;
+const MAX_META = 131072;
+const MAX_SIG = 8192;
+const MAX_KEY = 8192;
+const MAX_PKG = 20 * 1024 * 1024;
+const RECOVERY_PKG = 'luci-theme-easywrt';
+const CATALOG_IDS = [ 'speedtest', 'adguard', 'usteer', 'wifi', 'multiap', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
+const OPERATIONS = [ 'install', 'remove', 'repair', 'update' ];
+const VERSION_RE = /^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})-r([0-9]{1,5})$/;
+const SHA_RE = /^[0-9a-f]{64}$/;
+const ARCH_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const DEP_RE = /^[a-z0-9][a-z0-9._+-]{0,63}$/;
+const LOCK_GRACE = 10;
+const JOB_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const JOB_MAX = 65536;
+const STATE_VALUES = [ 'pending', 'in_progress', 'complete', 'skipped' ];
+const MODE_VALUES = [ 'single', 'multiap', 'router' ];
+const MODE_TITLES = { router: 'Router only', single: 'Single AP', multiap: 'Multi AP' };
+const SERVICE_NAMES = [ 'adguard', 'usteer' ];
+const SERVICE_ACTIONS = {
+	adguard: [ 'install', 'reinstall', 'import', 'connect', 'disconnect', 'remove', 'purge', 'restore', 'setup' ],
+	usteer: [ 'install', 'reinstall', 'import', 'connect', 'disconnect', 'remove', 'configure', 'restore' ]
+};
+const ADGUARD_CHOICES = {
+	install: [ 'managed', 'new', 'reinstall', 'import', 'connect' ],
+	reinstall: [ 'reinstall', 'managed', 'new' ],
+	import: [ 'import', 'manage', 'managed' ],
+	connect: [ 'connect', 'read_only', 'read-only' ],
+	disconnect: [ 'disconnect' ],
+	remove: [ 'remove', 'restore', 'managed' ],
+	purge: [ 'purge', 'managed' ],
+	restore: [ 'restore' ],
+	setup: [ 'setup', 'managed' ]
+};
+const USTEER_CHOICES = {
+	install: [ 'managed', 'reinstall' ],
+	reinstall: [ 'reinstall', 'managed' ],
+	import: [ 'import', 'manage', 'managed' ],
+	connect: [ 'connect', 'read_only', 'read-only' ],
+	disconnect: [ 'disconnect' ],
+	remove: [ 'remove', 'restore', 'managed' ],
+	configure: [ 'configure', 'managed' ],
+	restore: [ 'restore' ]
+};
+const SERVICE_OPTION_KEYS = {
+	adguard: {
+		purge: [ 'confirm_purge', 'fallback' ],
+		remove: [ 'fallback' ],
+		restore: [ 'snapshot' ]
+	},
+	usteer: {
+		configure: [ 'network', 'confirm_coordination', 'settings', 'neighbors', 'transitions' ],
+		remove: [ 'purge', 'confirm_purge' ]
+	}
+};
+const USTEER_SETTING_RANGES = {
+	roam_scan_snr: [ -95, -30 ],
+	signal_diff_threshold: [ 0, 30 ],
+	roam_trigger_snr: [ -95, -30 ],
+	roam_kick_delay: [ 1000, 600000 ],
+	min_snr: [ -95, 0 ],
+	band_steering_min_snr: [ -95, -30 ],
+	band_steering_interval: [ 0, 600000 ]
+};
+const SNAPSHOT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const LEGACY_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer' ];
+const KNOWN_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
+const OPTIONAL_IDS = [ 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
+const REMOVE_LIMIT_REASON = 'Only Speed Test, AdGuard Home and uSteer can be removed here.';
+
+function adguard_base_present() {
+	return !!stat(ADGUARD_CONFIG) && (!!access(ADGUARD_INIT, 'x') || !!access(ADGUARD_BIN, 'x'));
+}
+
+function adguard_saved_access() {
+	let dir = match(ADGUARD_ACCESS, /^(.*)\/[^\/]+$/)?.[1];
+	let dst = dir ? lstat(dir) : null;
+	if (!dst || dst.type != 'directory' || dst.mode != 0o700 || dst.uid != 0) return false;
+	let st = lstat(ADGUARD_ACCESS);
+	if (!st || st.type != 'file' || st.mode != 0o600 || st.uid != 0 ||
+		st.nlink != 1 || st.size > 8192) return false;
+	let data = null;
+	try { data = json(readfile(ADGUARD_ACCESS, 8192) ?? ''); } catch (e) { data = null; }
+	return type(data) == 'object' && type(data.user) == 'string' && !!data.user &&
+		type(data.password) == 'string' && !!data.password;
+}
+
+function adguard_authenticated() {
+	let yaml = null;
+	try { yaml = readfile(ADGUARD_CONFIG, 524288); } catch (e) { yaml = null; }
+	if (yaml == null) return false;
+	if (!match(yaml, /(^|\n)users:[ \t]*\r?\n[ \t]*-/)) return true;
+	return adguard_saved_access();
+}
+
+const ADDONS = [
+	{
+		id: 'multiap',
+		name: 'Multi AP',
+		summary: 'Manage access points from one controller.',
+		pkg: 'easywrt-multiap',
+		files: [
+			'/etc/init.d/easywrt-aps',
+			'/usr/libexec/easywrt-ap-poll',
+			'/usr/libexec/easywrt-ap-report.uc',
+			'/usr/share/easywrt/ap-enroll.sh',
+			'/usr/share/easywrt/ap-revoke.sh',
+			'/usr/share/luci/menu.d/easywrt-multiap.json',
+			RPCD + '/acl.d/easywrt-aps.json',
+			RPCD + '/ucode/easywrt-aps.uc',
+			WWW + '/cortex/accesspoints.js',
+			WWW + '/view/cortex/set/accesspoints.js'
+		],
+		route: 'admin/settings/accesspoints',
+		dependencies: [ 'wifi' ]
+	},
+	{
+		id: 'wifi',
+		name: 'Wi-Fi',
+		summary: 'Local Wi-Fi settings and guest networks.',
+		pkg: 'easywrt-wifi',
+		files: [
+			'/usr/share/luci/menu.d/easywrt-wifi.json',
+			RPCD + '/acl.d/easywrt-wifi.json',
+			WWW + '/cortex/radio.js',
+			WWW + '/cortex/repeater.js',
+			WWW + '/cortex/repeaterui.js',
+			WWW + '/cortex/wifiwan.js',
+			WWW + '/cortex/wifiwanui.js',
+			WWW + '/view/cortex/set/wifi.js'
+		],
+		route: 'admin/settings/wifi',
+		dependencies: []
+	},
+	{
+		id: 'speedtest',
+		name: 'Speed Test',
+		summary: 'Run internet speed tests and schedule them.',
+		pkg: 'easywrt-addon-speedtest',
+		files: [
+			'/etc/config/cortex-speedtest',
+			'/etc/init.d/cortex-speedtest',
+			'/usr/sbin/cortex-speedtest',
+			RPCD + '/acl.d/cortex-speedtest.json',
+			RPCD + '/ucode/cortex-speedtest.uc',
+			'/usr/share/ucode/cortex/speedtest.uc',
+			WWW + '/cortex/speedtest.js'
+		],
+		route: 'admin/settings/internet#speedtest',
+		dependencies: []
+	},
+	{
+		id: 'adguard',
+		name: 'AdGuard Home',
+		summary: 'Filter DNS with AdGuard Home.',
+		pkg: 'easywrt-addon-adguard',
+		files: [
+			'/usr/libexec/easywrt-adguard-account',
+			'/usr/share/luci/menu.d/easywrt-adguard.json',
+			WWW + '/view/cortex/set/protection.js',
+			RPCD + '/acl.d/easywrt-protection.json',
+			RPCD + '/ucode/easywrt-protection.uc',
+			'/usr/share/ucode/cortex/adguard_lifecycle.uc',
+			'/usr/share/ucode/cortex/blocking.uc',
+			'/usr/share/ucode/cortex/dns_lifecycle.uc'
+		],
+		route: 'admin/settings/protection',
+		dependencies: [],
+		setup: function() {
+			return adguard_base_present() && adguard_authenticated();
+		},
+		setupReason: 'AdGuard Home service or configuration not found.'
+	},
+	{
+		id: 'usteer',
+		name: 'uSteer',
+		summary: 'Coordinate Wi-Fi roaming with uSteer.',
+		pkg: 'easywrt-addon-usteer',
+		files: [
+			'/usr/share/luci/menu.d/easywrt-usteer.json',
+			RPCD + '/acl.d/easywrt-profiles.json',
+			RPCD + '/ucode/easywrt-usteer.uc',
+			'/usr/share/ucode/cortex/usteer_lifecycle.uc',
+			WWW + '/cortex/profiles.js',
+			WWW + '/cortex/steering-form.css',
+			WWW + '/view/cortex/set/profiles.js'
+		],
+		route: 'admin/settings/profiles',
+		dependencies: [ 'wifi' ],
+		setup: function() {
+			return !!stat(USTEER_CONFIG) && (!!access(USTEER_INIT, 'x') || !!access(USTEER_BIN, 'x'));
+		},
+		setupReason: 'uSteer service or configuration not found.'
+	},
+	{
+		id: 'traffic',
+		name: 'Traffic Analytics',
+		summary: 'Track traffic usage by device and service.',
+		pkg: 'easywrt-addon-traffic',
+		files: [
+			WWW + '/cortex/nlbw.js',
+			'/etc/init.d/easywrt-nlbwmon-watchdog',
+			'/usr/libexec/easywrt-nlbwmon-watchdog',
+			RPCD + '/acl.d/easywrt-traffic.json'
+		],
+		route: 'admin/settings/internet',
+		dependencies: []
+	},
+	{
+		id: 'latency',
+		name: 'Internet Quality',
+		summary: 'Monitor latency and connection quality.',
+		pkg: 'easywrt-addon-latency',
+		files: [
+			'/etc/config/cortex-latency',
+			'/etc/init.d/cortex-latency',
+			'/usr/sbin/cortex-latency',
+			RPCD + '/acl.d/cortex-latency.json',
+			RPCD + '/ucode/cortex-latency.uc',
+			'/usr/share/ucode/cortex/latency.uc',
+			WWW + '/cortex/latency.js'
+		],
+		route: 'admin/settings/internet',
+		dependencies: []
+	},
+	{
+		id: 'clientid',
+		name: 'Device Identification',
+		summary: 'Identify devices and keep client history.',
+		pkg: 'easywrt-addon-clientid',
+		files: [
+			'/etc/init.d/cortex-clientid',
+			'/usr/sbin/cortex-clientid',
+			RPCD + '/acl.d/cortex-clientid.json',
+			RPCD + '/ucode/cortex-clientid.uc',
+			'/usr/share/ucode/cortex/clientid/classify.uc',
+			'/usr/share/ucode/cortex/clientid/dhcp.uc',
+			'/usr/share/ucode/cortex/clientid/dns.uc',
+			'/usr/share/ucode/cortex/clientid/fingerprint.uc',
+			'/usr/share/ucode/cortex/clientid/history.uc',
+			'/usr/share/ucode/cortex/clientid/mdns.uc',
+			'/usr/share/ucode/cortex/clientid/oui.uc',
+			'/usr/share/ucode/cortex/clientid/override.uc',
+			'/usr/share/ucode/cortex/clientid/state.uc',
+			'/usr/share/ucode/cortex/clientid/wire.uc'
+		],
+		route: 'admin/clients',
+		dependencies: []
+	},
+	{
+		id: 'chanai',
+		name: 'Channel AI',
+		summary: 'Scan channels and plan Wi-Fi channel changes.',
+		pkg: 'easywrt-addon-chanai',
+		files: [
+			'/etc/config/cortex-chanai',
+			'/etc/init.d/cortex-chanai',
+			'/usr/sbin/cortex-chanai',
+			RPCD + '/acl.d/cortex-chanai.json',
+			RPCD + '/ucode/cortex-chanai.uc',
+			'/usr/share/ucode/cortex/chanai.uc',
+			'/usr/share/ucode/cortex/chanai/engine.uc',
+			'/usr/share/ucode/cortex/chanai/sys.uc',
+			WWW + '/cortex/chanai.js',
+			WWW + '/cortex/chanai.css',
+			WWW + '/view/cortex/set/chanai.js',
+			'/usr/share/luci/menu.d/easywrt-chanai.json'
+		],
+		route: 'admin/settings/wifi/chanai',
+		dependencies: [ 'wifi' ]
+	},
+	{
+		id: 'dns-activity',
+		name: 'DNS Activity',
+		summary: 'Collect DNS queries from dnsmasq or AdGuard Home.',
+		pkg: 'easywrt-addon-dns-activity',
+		files: [
+			'/etc/init.d/easywrt-activity',
+			'/usr/libexec/easywrt-activity.uc',
+			'/usr/libexec/easywrt-adguard.uc',
+			'/usr/libexec/easywrt-dns-control',
+			'/usr/share/easywrt/activity.json',
+			'/usr/share/easywrt/activity-notices.txt',
+			RPCD + '/acl.d/easywrt-activity.json',
+			RPCD + '/ucode/easywrt-activity.uc',
+			WWW + '/cortex/activity.js',
+			WWW + '/view/cortex/set/activity.js',
+			'/usr/share/luci/menu.d/easywrt-dns-activity.json'
+		],
+		route: 'admin/settings/activity',
+		dependencies: []
+	},
+	{
+		id: 'history',
+		name: 'Traffic History',
+		summary: 'Show historical throughput from existing RRD files.',
+		pkg: 'easywrt-addon-history',
+		files: [
+			WWW + '/cortex/history.js',
+			RPCD + '/acl.d/easywrt-history.json'
+		],
+		route: null,
+		dependencies: []
+	},
+	{
+		id: 'cloud',
+		name: 'Cloud History',
+		summary: 'Upload optional history to Cloudflare.',
+		pkg: 'easywrt-addon-cloud',
+		files: [
+			'/etc/init.d/easywrt-cloud',
+			'/usr/libexec/easywrt-cloud.uc',
+			'/usr/share/ucode/cortex/cloud.uc',
+			'/usr/share/ucode/cortex/sync.uc',
+			WWW + '/cortex/cloud.js',
+			RPCD + '/ucode/easywrt-cloud.uc',
+			RPCD + '/acl.d/easywrt-cloud.json'
+		],
+		route: 'admin/settings/storage',
+		dependencies: [ 'storage' ]
+	},
+	{
+		id: 'storage',
+		name: 'Log Storage',
+		summary: 'Choose storage and prepare USB drives.',
+		pkg: 'easywrt-addon-storage',
+		files: [
+			'/usr/libexec/easywrt-storage.uc',
+			'/usr/libexec/easywrt-usb-prepare',
+			RPCD + '/ucode/easywrt-storage.uc',
+			RPCD + '/acl.d/easywrt-storage.json',
+			'/usr/share/ucode/cortex/storage.uc',
+			'/usr/share/ucode/cortex/usb.uc',
+			'/usr/share/ucode/cortex/prepare.uc',
+			WWW + '/cortex/storage.js',
+			WWW + '/cortex/storage.css',
+			WWW + '/view/cortex/set/storage.js',
+			'/usr/share/luci/menu.d/easywrt-storage.json'
+		],
+		route: 'admin/settings/storage',
+		dependencies: []
+	},
+	{
+		id: 'sqm',
+		name: 'Smart Queue',
+		summary: 'Configure Smart Queue settings for the WAN.',
+		pkg: 'easywrt-addon-sqm',
+		files: [
+			WWW + '/cortex/sqm.js',
+			RPCD + '/acl.d/easywrt-sqm.json'
+		],
+		route: 'admin/settings/internet',
+		dependencies: []
+	}
+];
+
+function find_tool(paths) {
+	for (let p in paths)
+		if (access(p, 'x')) return p;
+	return null;
+}
+
+function sh(cmd) {
+	let p = popen(cmd, 'r');
+	if (!p) return { rc: -1, out: '' };
+	let out = p.read('all') ?? '';
+	let rc = p.close();
+	return { rc: type(rc) == 'int' ? rc : -1, out: out };
+}
+
+function pid() {
+	let p = split(trim(readfile('/proc/self/stat') ?? '0'), ' ')[0];
+	if (p && p != '0') return p;
+	let r = sh('echo $PPID');
+	let q = trim(r.out);
+	return match(q, /^[0-9]+$/) ? q : '0';
+}
+
+function parse_version(value) {
+	if (type(value) != 'string') return null;
+	let v = trim(value);
+	return match(v, /^[A-Za-z0-9._+~:-]{1,64}$/) ? v : null;
+}
+
+function version_parts(value) {
+	if (type(value) != 'string') return null;
+	let m = match(trim(value), VERSION_RE);
+	if (!m) return null;
+	return [ +m[1], +m[2], +m[3], +m[4] ];
+}
+
+function compare_versions(a, b) {
+	let x = version_parts(a), y = version_parts(b);
+	if (!x || !y) return null;
+	for (let i = 0; i < 4; i++) {
+		if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+	}
+	return 0;
+}
+
+function shq(s) {
+	return "'" + replace('' + s, "'", "'\\''") + "'";
+}
+
+function addon_def(id) {
+	for (let def in ADDONS)
+		if (def.id == id) return def;
+	return null;
+}
+
+function valid_version(value) {
+	return type(value) == 'string' && match(value, VERSION_RE) != null;
+}
+
+function expected_package_file(pkg, version, kind) {
+	return kind == 'apk'
+		? pkg + '-' + version + '.apk'
+		: pkg + '_' + version + '_all.ipk';
+}
+
+function valid_format_entry(raw, pkg, version, kind) {
+	if (type(raw) != 'object') return null;
+	if (type(raw.file) != 'string' || raw.file != expected_package_file(pkg, version, kind)) return null;
+	if (type(raw.sha256) != 'string' || !match(raw.sha256, SHA_RE)) return null;
+	let size = raw.size;
+	if ((type(size) != 'int' && type(size) != 'double') || !(size > 0 && size <= MAX_PKG) || size != int(size)) return null;
+	if (type(raw.arch) != 'string' || !match(raw.arch, ARCH_RE)) return null;
+	return { file: raw.file, sha256: raw.sha256, size: +size, arch: raw.arch };
+}
+
+function valid_package_entry(raw, def) {
+	if (type(raw) != 'object') return null;
+	if (raw.package != def.pkg) return null;
+	if (!valid_version(raw.version)) return null;
+	if (type(raw.depends) != 'array') return null;
+	let depends = [];
+	for (let dep in raw.depends) {
+		if (type(dep) != 'string' || !match(dep, DEP_RE)) return null;
+		if (index(depends, dep) < 0) push(depends, dep);
+	}
+	let apk = null, ipk = null;
+	if (raw.apk != null) {
+		apk = valid_format_entry(raw.apk, def.pkg, raw.version, 'apk');
+		if (!apk) return null;
+	}
+	if (raw.ipk != null) {
+		ipk = valid_format_entry(raw.ipk, def.pkg, raw.version, 'ipk');
+		if (!ipk) return null;
+	}
+	if (!apk && !ipk) return null;
+	return { package: def.pkg, version: raw.version, depends: depends, apk: apk, ipk: ipk };
+}
+
+function valid_recovery_entry(raw, core) {
+	if (type(raw) != 'object' || raw.package != RECOVERY_PKG) return null;
+	let apk = null, ipk = null;
+	if (raw.apk != null) {
+		apk = valid_format_entry(raw.apk, RECOVERY_PKG, core, 'apk');
+		if (!apk) return null;
+	}
+	if (raw.ipk != null) {
+		ipk = valid_format_entry(raw.ipk, RECOVERY_PKG, core, 'ipk');
+		if (!ipk) return null;
+	}
+	if (!apk && !ipk) return null;
+	return { package: RECOVERY_PKG, apk: apk, ipk: ipk };
+}
+
+function validate_catalog(raw) {
+	if (type(raw) != 'object') return null;
+	if (type(raw.schema) != 'int' || raw.schema != CATALOG_SCHEMA) return null;
+	if (!valid_version(raw.core)) return null;
+	if (type(raw.packages) != 'object') return null;
+	let packages = {};
+	for (let id in keys(raw.packages)) {
+		if (index(CATALOG_IDS, id) < 0) return null;
+		let def = addon_def(id);
+		if (!def) return null;
+		let entry = valid_package_entry(raw.packages[id], def);
+		if (!entry) return null;
+		packages[id] = entry;
+	}
+	let recovery = valid_recovery_entry(raw.recovery, raw.core);
+	if (!recovery) return null;
+	return { schema: CATALOG_SCHEMA, core: raw.core, packages: packages, recovery: recovery };
+}
+
+function sha256_file(path) {
+	let tool = find_tool(SHA256_PATHS);
+	if (!tool) return null;
+	let r = sh(tool + ' ' + shq(path) + ' 2>/dev/null');
+	if (r.rc != 0) return null;
+	let token = split(trim(r.out), /\s+/)[0];
+	return token && match(token, SHA_RE) ? token : null;
+}
+
+function load_catalog() {
+	let meta = lstat(CATALOG);
+	if (!meta || meta.type != 'file' || meta.size <= 0 || meta.size > MAX_META)
+		return { ok: false, reason: INSTALL_REASON, code: 'catalog' };
+	let sig = lstat(CATALOG_SIG);
+	if (!sig || sig.type != 'file' || sig.size <= 0 || sig.size > MAX_SIG)
+		return { ok: false, reason: SIG_MISSING_REASON, code: 'signature_missing' };
+	let key = lstat(CATALOG_KEY);
+	if (!key || key.type != 'file' || key.size <= 0 || key.size > MAX_KEY)
+		return { ok: false, reason: KEY_REASON, code: 'key' };
+	let usign = find_tool(USIGN_PATHS);
+	if (!usign) return { ok: false, reason: VERIFY_REASON, code: 'usign' };
+	let v = sh(usign + ' -V -m ' + shq(CATALOG) + ' -p ' + shq(CATALOG_KEY) + ' -x ' + shq(CATALOG_SIG) + ' >/dev/null 2>&1');
+	if (v.rc != 0) return { ok: false, reason: SIGNATURE_REASON, code: 'signature' };
+	let raw = null;
+	try { raw = json(readfile(CATALOG) ?? ''); } catch (e) { raw = null; }
+	let doc = validate_catalog(raw);
+	if (!doc) return { ok: false, reason: CATALOG_INVALID_REASON, code: 'metadata' };
+	return { ok: true, reason: null, code: null, doc: doc };
+}
+
+function verify_artifact(entry) {
+	if (!entry) return { ok: false, code: 'format' };
+	let path = ADDON_DIR + '/' + entry.file;
+	let st = lstat(path);
+	if (!st || st.type != 'file') return { ok: false, code: 'missing', path: path };
+	if (st.size != entry.size) return { ok: false, code: 'size', path: path };
+	let hash = sha256_file(path);
+	if (!hash) return { ok: false, code: 'hash', path: path };
+	if (hash != entry.sha256) return { ok: false, code: 'digest', path: path };
+	return { ok: true, path: path };
+}
+
+function speedtest_pid_alive(pid) {
+	if (!(pid > 0)) return false;
+	let cmd = null;
+	try { cmd = readfile(SPEEDTEST_PROC + '/' + pid + '/cmdline'); } catch (e) { cmd = null; }
+	return cmd != null && index(cmd, 'cortex-speedtest') >= 0;
+}
+
+function speedtest_active() {
+	let s = null;
+	try { s = json(readfile(SPEEDTEST_STATUS) ?? ''); } catch (e) { s = null; }
+	let pid = 0;
+	try { pid = +(trim(readfile(SPEEDTEST_PID) ?? '0')); } catch (e) { pid = 0; }
+	if (type(s) == 'object' && s.state == 'running') {
+		if (speedtest_pid_alive(pid)) return true;
+		// A just-started test may not have written its pid yet.
+		if (!(pid > 0) && (type(s.updated) == 'int' || type(s.updated) == 'double') &&
+			time() - s.updated < 15) return true;
+		return false;
+	}
+	return speedtest_pid_alive(pid);
+}
+
+function lock_pid_alive(pid) {
+	// Without /proc we cannot verify a process, so never treat its lock as stale.
+	if (!stat('/proc')) return true;
+	return pid > 0 && !!stat('/proc/' + pid + '/stat');
+}
+
+function updater_pid_alive(pid) {
+	return pid > 0 && !!stat('/proc/' + pid + '/stat');
+}
+
+function job_pid_alive(pid) {
+	if (!(pid > 0)) return false;
+	if (!stat(JOB_PROC)) return true;
+	return !!stat(JOB_PROC + '/' + pid + '/stat');
+}
+
+function update_job_state() {
+	if (!stat(UPDATE_JOB)) return null;
+	let job = null;
+	try { job = json(readfile(UPDATE_JOB) ?? ''); } catch (e) { job = null; }
+	if (type(job) != 'object') return { busy: true, job: null };
+	if (job.done === true) return { busy: false, job: job };
+	if (job.pid) {
+		if (!updater_pid_alive(+job.pid)) return { busy: false, job: job, stopped: true };
+		return { busy: true, job: job };
+	}
+	let t = job.t0;
+	if (t == null) {
+		let st = stat(UPDATE_JOB);
+		t = (st && st.mtime != null) ? st.mtime : 0;
+	}
+	if (time() - t > LOCK_GRACE) return { busy: false, job: job, stopped: true };
+	return { busy: true, job: job };
+}
+
+function update_busy() {
+	let st = update_job_state();
+	return st != null && st.busy;
+}
+
+function proc_locks_busy(path) {
+	let st = stat(path);
+	if (!st || !st.inode) return false;
+	let raw = null;
+	try { raw = readfile(PROC_LOCKS, 262144); } catch (e) { raw = null; }
+	if (raw == null) return false;
+	let inode = '' + st.inode;
+	let dev = st.dev ?? {};
+	for (let line in split(raw, '\n')) {
+		let cols = split(trim(line), /\s+/);
+		if (length(cols) < 6) continue;
+		let kind = cols[1], token = cols[5];
+		if (kind == '->') { kind = cols[2]; token = cols[6]; }
+		if (index([ 'POSIX', 'FLOCK', 'OFDLCK' ], kind) < 0) continue;
+		let parts = split(token, ':');
+		if (length(parts) != 3 || parts[2] != inode) continue;
+		if (dev.major != null && dev.minor != null) {
+			if (!match(parts[0], /^[0-9a-fA-F]+$/) || !match(parts[1], /^[0-9a-fA-F]+$/)) continue;
+			if (int(parts[0], 16) != dev.major || int(parts[1], 16) != dev.minor) continue;
+		}
+		return true;
+	}
+	return false;
+}
+
+function lockf_probe_busy(path) {
+	// Non-Linux hosts have no /proc/locks; probe POSIX locks with python3 if present.
+	let py = find_tool(PYTHON_PATHS);
+	if (!py) return false;
+	let script = "import fcntl,os,sys\n"
+		+ "try:\n fd=os.open(sys.argv[1],os.O_RDWR)\n"
+		+ "except OSError:\n print('unknown'); sys.exit(0)\n"
+		+ "try:\n fcntl.lockf(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)\n"
+		+ "except OSError:\n os.close(fd); print('busy'); sys.exit(0)\n"
+		+ "fcntl.lockf(fd,fcntl.LOCK_UN); os.close(fd); print('free')\n";
+	let r = sh(shq(py) + ' -c ' + shq(script) + ' ' + shq(path) + ' 2>/dev/null');
+	let out = trim(r.out);
+	if (out == 'free') return false;
+	return true;
+}
+
+function native_lock_busy(path) {
+	let st = lstat(path);
+	if (!st) return false;
+	if (st.type != 'file') return true;
+	let f = null;
+	try { f = open(path, 'r'); } catch (e) { return true; }
+	if (!f) return true;
+	let acquired = false;
+	try { acquired = f.lock('xn'); } catch (e) { acquired = false; }
+	f.close();
+	if (!acquired) return true;
+	if (proc_locks_busy(path)) return true;
+	if (!stat('/proc') && lockf_probe_busy(path)) return true;
+	return false;
+}
+
+function manager_busy() {
+	return native_lock_busy(OPKG_LOCK) || native_lock_busy(APK_LOCK);
+}
+
+function lock_owner_at(path) {
+	try { return trim(readfile(path + '/owner') ?? ''); } catch (e) { return ''; }
+}
+
+function lock_owner() {
+	return lock_owner_at(LOCK_DIR);
+}
+
+function lock_stale() {
+	let st = lstat(LOCK_DIR);
+	if (!st) return false;
+	let now = time();
+	let owner = lock_owner();
+	if (owner === '') {
+		// Crash between mkdir and writing the owner, or between unlink and rmdir.
+		return st.mtime != null && now - st.mtime > LOCK_GRACE;
+	}
+	let m = match(owner, /^addon:([0-9]+):([a-z0-9-]{1,64})$/);
+	if (m) {
+		let owner_pid = int(m[1], 10), id = m[2];
+		if (!lock_pid_alive(owner_pid)) return true;
+		let job = null;
+		let jpath = JOB_DIR + '/' + id + '.json';
+		let jst = lstat(jpath);
+		if (jst && jst.type == 'file' && jst.size > 0 && jst.size <= JOB_MAX) {
+			try {
+				let raw = readfile(jpath, JOB_MAX);
+				let doc = json(raw ?? '');
+				if (type(doc) == 'object' && doc.id == id) job = doc;
+			} catch (e) { job = null; }
+		}
+		if (!job) {
+			// A foreign live add-on lock, or a token written just before the job record.
+			let ost = lstat(LOCK_OWNER);
+			let t = (ost && ost.mtime != null) ? ost.mtime : st.mtime;
+			return t != null && now - t > LOCK_GRACE;
+		}
+		if (job.done === true) return true;
+		if (job.pid) return !job_pid_alive(+job.pid);
+		let t = job.t0;
+		if (t == null) {
+			let jst = lstat(job_path(id));
+			t = (jst && jst.mtime != null) ? jst.mtime : 0;
+		}
+		return now - t > LOCK_GRACE;
+	}
+	m = match(owner, /^addon:([0-9]+):/);
+	if (m) return !lock_pid_alive(int(m[1], 10));
+	m = match(owner, /^job:([a-z0-9-]{1,64})$/);
+	if (m) {
+		let id = m[1], job = null;
+		try { job = json(readfile(UPDATE_JOB) ?? ''); } catch (e) { job = null; }
+		if (type(job) != 'object' || job.id != id) {
+			// Token written before job.json exists, or a previous job file.
+			let ost = lstat(LOCK_OWNER);
+			let t = (ost && ost.mtime != null) ? ost.mtime : st.mtime;
+			return t != null && now - t > LOCK_GRACE;
+		}
+		if (job.done === true) return true;
+		if (job.pid) return !updater_pid_alive(+job.pid);
+		let t = job.t0;
+		if (t == null) {
+			let jst = stat(UPDATE_JOB);
+			t = (jst && jst.mtime != null) ? jst.mtime : 0;
+		}
+		return now - t > LOCK_GRACE;
+	}
+	return false;
+}
+
+function lock_acquire_raw(token) {
+	if (!mkdir(LOCK_DIR, 0o700)) return false;
+	let n = writefile(LOCK_OWNER, token);
+	if (n == null || n != length(token)) {
+		unlink(LOCK_OWNER);
+		rmdir(LOCK_DIR);
+		return false;
+	}
+	return true;
+}
+
+function lock_with_guard(fn) {
+	let f = null;
+	try { f = open(LOCK_DIR + '.guard', 'a'); } catch (e) { return false; }
+	if (!f) return false;
+	let locked = false;
+	try { locked = f.lock('x'); } catch (e) { locked = false; }
+	if (!locked) { f.close(); return false; }
+	let r = false;
+	try { r = fn(); } catch (e) { r = false; }
+	f.close();
+	return r;
+}
+
+function lock_acquire(token) {
+	return lock_with_guard(() => lock_acquire_raw(token));
+}
+
+function lock_handoff(old_token, new_token) {
+	return lock_with_guard(() => {
+		if (lock_owner() != old_token) return false;
+		let n = writefile(LOCK_OWNER, new_token);
+		return n != null && n == length(new_token);
+	});
+}
+
+function lock_release(token) {
+	// The guard is only held briefly; retry so a contended release cannot
+	// strand a lock owned by this live process.
+	for (let attempt = 0; attempt < 300; attempt++) {
+		if (lock_owner() != token) return false;
+		if (lock_with_guard(() => {
+			if (lock_owner() != token) return false;
+			unlink(LOCK_OWNER);
+			return !!rmdir(LOCK_DIR);
+		})) return true;
+		if (lock_owner() != token) return false;
+		sleep(10);
+	}
+	return false;
+}
+
+function lock_remove_stale_raw() {
+	if (!lock_stale()) return false;
+	let owner = lock_owner();
+	let pid = split(trim(readfile('/proc/self/stat') ?? '0'), ' ')[0];
+	let aside = LOCK_DIR + '.stale.' + pid + '.' + time();
+	if (!rename(LOCK_DIR, aside)) return false;
+	let moved = lock_owner_at(aside);
+	if (moved != owner) {
+		if (!stat(LOCK_DIR)) rename(aside, LOCK_DIR);
+		return false;
+	}
+	if (moved !== '') unlink(aside + '/owner');
+	rmdir(aside);
+	return true;
+}
+
+function lock_acquire_or_recover(token) {
+	return lock_with_guard(() => {
+		if (lock_acquire_raw(token)) return true;
+		if (lock_remove_stale_raw() && lock_acquire_raw(token)) return true;
+		return false;
+	});
+}
+
+function lock_recover_stale() {
+	if (!stat(LOCK_DIR) || !lock_stale()) return false;
+	return lock_with_guard(() => lock_remove_stale_raw());
+}
+
+function operation_busy() {
+	if (!stat(LOCK_DIR)) return false;
+	if (!lock_stale()) return true;
+	lock_recover_stale();
+	return !!stat(LOCK_DIR);
+}
+
+function manager() {
+	let apk = find_tool(APK_PATHS);
+	if (apk) return { kind: 'apk', path: apk };
+	let opkg = find_tool(OPKG_PATHS);
+	if (opkg) return { kind: 'opkg', path: opkg };
+	return null;
+}
+
+function apk_package(path, pkg) {
+	let r = sh(path + ' info -e ' + pkg + ' 2>/dev/null');
+	if (r.rc != 0) return { installed: false, version: null };
+	let version = null;
+	let prefix = pkg + '-';
+	let v = sh(path + ' info -v ' + pkg + ' 2>/dev/null');
+	if (v.rc == 0) {
+		for (let raw in split(v.out, '\n')) {
+			let line = trim(replace(raw, /\r$/, ''));
+			if (!line || substr(line, 0, length(prefix)) != prefix) continue;
+			let token = split(trim(substr(line, length(prefix))), /\s+/)[0];
+			version = parse_version(token);
+			if (version) break;
+		}
+	}
+	if (!version) {
+		// apk-tools 3 `info -v` is verbose; `list -I` prints pkg-version.
+		let l = sh(path + ' list -I ' + pkg + ' 2>/dev/null');
+		if (l.rc == 0) {
+			for (let raw in split(l.out, '\n')) {
+				let line = trim(replace(raw, /\r$/, ''));
+				if (!line || substr(line, 0, length(prefix)) != prefix) continue;
+				let token = split(trim(substr(line, length(prefix))), /\s+/)[0];
+				version = parse_version(token);
+				if (version) break;
+			}
+		}
+	}
+	return { installed: true, version: version };
+}
+
+function opkg_package(path, pkg) {
+	let r = sh(path + ' status ' + pkg + ' 2>/dev/null');
+	if (!r.out) return { installed: false, version: null };
+	let in_pkg = false, installed = false, version = null;
+	for (let raw in split(r.out, '\n')) {
+		let line = replace(raw, /\r$/, '');
+		let m = match(line, /^Package:\s*([^ \t]+)\s*$/);
+		if (m) { in_pkg = m[1] == pkg; continue; }
+		if (!in_pkg) continue;
+		let s = match(line, /^Status:\s*(.*)$/);
+		if (s && match(trim(s[1]), /(^|\s)installed(\s|$)/)) installed = true;
+		let v = match(line, /^Version:\s*([^ \t]+)\s*$/);
+		if (v) version = parse_version(v[1]);
+	}
+	return { installed: installed, version: installed ? version : null };
+}
+
+function package_state(mgr, pkg) {
+	if (!mgr || !pkg) return { installed: false, version: null };
+	// Reading opkg status can unlink a lock file held by another process.
+	if (manager_busy()) return { installed: false, version: null, unknown: true };
+	try {
+		return mgr.kind == 'apk' ? apk_package(mgr.path, pkg) : opkg_package(mgr.path, pkg);
+	} catch (e) {
+		return { installed: false, version: null };
+	}
+}
+
+function parse_df(out) {
+	let found = null;
+	for (let raw in split(out ?? '', '\n')) {
+		let line = trim(replace(raw, /\r$/, ''));
+		if (!line || match(line, /^Filesystem\s/)) continue;
+		let cols = split(line, /\s+/);
+		if (length(cols) < 4 || !match(cols[3], /^[0-9]+$/)) continue;
+		found = +cols[3];
+	}
+	return found != null && found >= 0 ? found : null;
+}
+
+function free_kb(path) {
+	let df = find_tool(DF_PATHS);
+	if (!df) return null;
+	try {
+		let r = sh(df + ' -Pk ' + path + ' 2>/dev/null');
+		return r.rc == 0 ? parse_df(r.out) : null;
+	} catch (e) {
+		return null;
+	}
+}
+
+function storage_path() {
+	return stat(STORAGE_PATH) ? STORAGE_PATH : '/';
+}
+
+function install_reason(mgr) {
+	return mgr ? INSTALL_REASON : NO_MANAGER_REASON;
+}
+
+function integration_present(def) {
+	for (let path in def.files)
+		if (!stat(path)) return false;
+	return true;
+}
+
+function integration_files_state(def, skip_preserved_config) {
+	let present = 0, total = 0;
+	for (let path in def.files) {
+		// Native package managers keep /etc/config conffiles after removal.
+		if (skip_preserved_config && (substr(path, 0, length(CONFIG_DIR) + 1) == CONFIG_DIR + '/' || match(path, /\/etc\/config\//)))
+			continue;
+		total++;
+		if (stat(path)) present++;
+	}
+	if (present == 0) return 'none';
+	if (present == total) return 'all';
+	return 'partial';
+}
+
+function consistency(def, mgr) {
+	let pkg = package_state(mgr, def.pkg);
+	let integ = integration_files_state(def, false);
+	let integ_installed = integration_files_state(def, true);
+	let all = integ == 'all';
+	let installed = pkg.installed || integ_installed != 'none';
+	if (pkg.unknown === true) {
+		return {
+			pkg: pkg,
+			integration: integ,
+			all_files: all,
+			installed: installed,
+			broken: false,
+			reason: null
+		};
+	}
+	let broken = false, reason = null;
+	if (pkg.installed) {
+		if (!all) {
+			broken = true;
+			reason = integ == 'partial'
+				? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
+				: 'Integration files are missing. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+		}
+	} else if (integ_installed != 'none') {
+		broken = true;
+		reason = integ_installed == 'partial'
+			? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
+			: 'Integration files are present but the package is not installed. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+	}
+	return {
+		pkg: pkg,
+		integration: pkg.installed ? integ : integ_installed,
+		all_files: all,
+		installed: installed,
+		broken: broken,
+		reason: reason
+	};
+}
+
+function dawn_conflict() {
+	// Absent DAWN config is not a conflict. Existing but unreadable or
+	// malformed config is treated conservatively as active steering; only an
+	// explicit off/false/0/no switch clears the conflict.
+	if (stat(DAWN_CONFIG) == null) return null;
+	if (!access(DAWN_CONFIG, 'r')) return 'dawn';
+	try {
+		const c = cursor(CONFIG_DIR);
+		if (c.load('dawn') === false) return 'dawn';
+		let seen = false, on = false;
+		c.foreach('dawn', 'dawn', (s) => {
+			seen = true;
+			if (s?.enabled == null) { on = true; return; }
+			if (!(lc('' + s.enabled) in [ '0', 'false', 'off', 'no' ])) on = true;
+		});
+		return (seen ? on : true) ? 'dawn' : null;
+	} catch (e) {
+		return 'dawn';
+	}
+}
+
+function adguard_removal_blocker() {
+	if (lstat(ADGUARD_LOCK))
+		return 'Cannot remove the AdGuard Home integration: an EasyWRT account change did not finish. Check /etc/easywrt-protection/.account-lock and the saved AdGuard Home configuration backup, then retry.';
+	if (lstat(ADGUARD_ACCESS))
+		return 'Cannot remove the AdGuard Home integration while EasyWRT access is still configured. Open Settings -> AdGuard Home and disconnect EasyWRT (or forget the saved login), then remove this add-on again.';
+	if (lstat(ADGUARD_CONFIG)) {
+		let st = stat(ADGUARD_CONFIG);
+		if (!st || st.type != 'file' || !access(ADGUARD_CONFIG, 'r'))
+			return 'Cannot remove the AdGuard Home integration: the AdGuard Home configuration could not be checked. Check /etc/adguardhome/adguardhome.yaml permissions, then retry.';
+		let raw = readfile(ADGUARD_CONFIG);
+		if (raw == null)
+			return 'Cannot remove the AdGuard Home integration: the AdGuard Home configuration could not be checked. Check /etc/adguardhome/adguardhome.yaml permissions, then retry.';
+		for (let line in split(raw, '\n')) {
+			let text = replace(line, /\r$/, '');
+			if (match(text, /^[ \t]*- name: easywrt_[0-9a-f][0-9a-f]*[ \t]*$/))
+				return 'Cannot remove the AdGuard Home integration: an EasyWRT-created AdGuard Home account is still present. Remove that account in AdGuard Home or restore your configuration backup, then remove this add-on again.';
+		}
+	}
+	return null;
+}
+
+function service_ownership_blocker(service, label) {
+	let tx = TRANSACTION_DIR + '/' + service + '.json';
+	if (lstat(tx))
+		return 'Cannot remove the ' + label + ' integration: an EasyWRT ' + label + ' operation did not finish. Finish or retry the operation, then remove this add-on again.';
+	let state = lstat(OWNERSHIP_STATE);
+	if (!state) return null;
+	let parent = lstat(replace(OWNERSHIP_STATE, /\/[^\/]*$/, '') || '/');
+	if (state.type != 'file' || state.nlink != 1 || (state.mode & 0o077) || state.size > 65536 ||
+	    !parent || parent.type != 'directory' || parent.uid != state.uid || !access(OWNERSHIP_STATE, 'r'))
+		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	let raw = null;
+	try { raw = readfile(OWNERSHIP_STATE, 65536); } catch (e) { raw = null; }
+	if (raw == null)
+		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	let doc = null;
+	try { doc = json(raw); } catch (e) { doc = null; }
+	if (type(doc) != 'object' || doc.schema != 1 || type(doc.services) != 'object')
+		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	let entry = doc.services[service];
+	if (entry == null) return null;
+	if (type(entry) != 'object')
+		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	let mode = entry.mode;
+	if (mode == null || mode == 'unknown' || mode == 'external' || mode == 'none') return null;
+	if (mode != 'managed' && mode != 'connected')
+		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	// Legacy unpair deleted the saved AdGuard login without clearing connected state.
+	if (mode == 'connected' && service == 'adguard' && entry.account_owned !== true && !lstat(ADGUARD_ACCESS))
+		return null;
+	return 'Cannot remove the ' + label + ' integration while EasyWRT still manages the connection. Disconnect or remove the EasyWRT connection first.';
+}
+
+function special_removal_blocker(def) {
+	if (def.id == 'speedtest' && speedtest_active()) return 'A speed test is running.';
+	if (def.id == 'adguard') return service_ownership_blocker('adguard', 'AdGuard Home') ?? adguard_removal_blocker();
+	if (def.id == 'usteer') return service_ownership_blocker('usteer', 'uSteer');
+	return null;
+}
+
+function build_inventory(cat) {
+	if (cat == null) cat = load_catalog();
+	let mgr = manager();
+	// Offline is only reported from an explicit local marker. Reads never probe
+	// the network, so an ordinary unreachable internet connection is not guessed.
+	let offline = !!stat(OFFLINE_FLAG);
+	let writable = !!access(WRITABLE_PATH, 'w');
+	let cat_ok = cat?.ok === true;
+	let cat_reason = cat_ok ? null : (cat?.reason ?? INSTALL_REASON);
+	let install_reason_text = cat_ok ? NOT_IN_CATALOG_REASON : install_reason(mgr);
+	let mgr_busy = manager_busy();
+	let upd_busy = update_busy();
+	let op_busy = operation_busy();
+	let busy = mgr_busy || upd_busy || op_busy;
+	let cap_reason = null;
+	let can_install = false;
+	if (!cat_ok) cap_reason = install_reason(mgr);
+	else if (!mgr) cap_reason = NO_MANAGER_REASON;
+	else if (offline) cap_reason = 'Router is offline.';
+	else if (!writable) cap_reason = 'Router storage is not writable.';
+	else if (busy) cap_reason = 'Another package operation is in progress.';
+	else can_install = true;
+	let packages = [];
+	let installed_by_id = {};
+
+	for (let def in ADDONS) {
+		let cons = consistency(def, mgr);
+		let pkg = cons.pkg;
+		let entry = cat_ok && index(CATALOG_IDS, def.id) >= 0 ? cat.doc.packages[def.id] : null;
+		// New optional modules that are neither installed nor offered by this
+		// catalog stay out of the list so older catalogs keep their exact shape.
+		if (index(LEGACY_IDS, def.id) < 0 && !entry && !pkg.installed) continue;
+		let integration = cons.integration;
+		let integration_all = cons.all_files;
+		let installed = cons.installed;
+		let broken = cons.broken;
+		let partial = integration == 'partial';
+		let route = integration_all ? def.route : null;
+		let action = 'unavailable', reason = null, available = false;
+		let update_available = false;
+		if (installed && entry && pkg.installed && pkg.version) {
+			let cmp = compare_versions(entry.version, pkg.version);
+			if (cmp != null && cmp > 0) update_available = true;
+		}
+
+		if (entry && !installed) {
+			let kind = mgr ? (mgr.kind == 'apk' ? 'apk' : 'ipk') : null;
+			let fmt = kind ? entry[kind] : null;
+			let missing_dep = null, dep_unknown = false;
+			if (mgr) {
+				for (let dep in entry.depends) {
+					let ds = package_state(mgr, dep);
+					if (ds.unknown === true) { dep_unknown = true; break; }
+					if (!ds.installed) { missing_dep = dep; break; }
+				}
+				if (!missing_dep && !dep_unknown) {
+					for (let dep_id in def.dependencies) {
+						let dep_def = addon_def(dep_id);
+						if (dep_def && !package_state(mgr, dep_def.pkg).installed) {
+							missing_dep = dep_def.pkg;
+							break;
+						}
+					}
+				}
+			}
+			if (dep_unknown) reason = 'Package state is unavailable while the package manager is busy.';
+			else if (missing_dep) reason = 'Missing dependency: ' + missing_dep + '.';
+			else if (!fmt) reason = 'No compatible package format is available for this router.';
+			else if (fmt.arch != 'all') reason = 'The package architecture is not compatible with this router.';
+			else {
+				let av = verify_artifact(fmt);
+				if (!av.ok) reason = av.code == 'missing'
+					? 'The package file is unavailable.'
+					: 'The package file does not match the signed catalog.';
+				else { available = true; action = 'install'; reason = null; }
+			}
+		}
+
+		let state = installed ? 'installed' : (available ? 'available' : 'unavailable');
+		if (partial) {
+			state = 'broken';
+			action = 'unavailable';
+			route = null;
+			reason = cons.reason;
+		} else if (installed) {
+			if (broken && index(LEGACY_IDS, def.id) < 0) {
+				state = 'broken';
+				action = 'unavailable';
+				route = null;
+				reason = cons.reason ?? 'Integration files are missing.';
+			} else if (!integration_all) {
+				action = 'unavailable';
+				route = null;
+				reason = cons.reason ?? 'Integration files are missing.';
+				if (index(OPTIONAL_IDS, def.id) >= 0) state = 'broken';
+			} else if (update_available) {
+				action = 'update';
+				reason = null;
+			} else if (def.setup && !def.setup()) {
+				action = 'setup';
+				reason = def.id == 'adguard' && adguard_base_present()
+					? 'Connect EasyWRT to AdGuard Home.' : def.setupReason;
+			} else {
+				action = 'open';
+			}
+		} else if (!available) {
+			action = 'unavailable';
+			reason = reason ?? install_reason_text;
+		}
+
+		let remove_blocker = null;
+		if (installed) {
+			let special = special_removal_blocker(def);
+			if (special) remove_blocker = special;
+			else if (broken || !integration_all) remove_blocker = cons.reason ?? 'Integration files are missing.';
+			else if (index(OPTIONAL_IDS, def.id) < 0) remove_blocker = REMOVE_LIMIT_REASON;
+			else if (!cat_ok) remove_blocker = cat.reason;
+			else if (entry == null) remove_blocker = NOT_IN_CATALOG_REASON;
+			else if (!pkg.installed) remove_blocker = cons.reason ?? 'Integration files are missing.';
+			else if (mgr_busy) remove_blocker = 'The package manager is busy.';
+			else if (upd_busy) remove_blocker = 'An update is in progress.';
+			else if (op_busy) remove_blocker = 'Another add-on operation is in progress.';
+		}
+		let can_remove = installed && !broken && integration_all && pkg.installed &&
+			index(OPTIONAL_IDS, def.id) >= 0 && cat_ok && entry != null &&
+			!busy && remove_blocker == null;
+
+		installed_by_id[def.id] = installed;
+		push(packages, {
+			id: def.id,
+			name: def.name,
+			summary: def.summary,
+			installed: installed,
+			available: available,
+			state: state,
+			version: pkg.installed ? pkg.version : null,
+			update_available: update_available,
+			health: installed ? (broken ? 'broken' : 'ok') : 'not_installed',
+			action: action,
+			route: route,
+			reason: reason,
+			remove_blocker: can_remove ? null : remove_blocker,
+			dependencies: slice(def.dependencies),
+			can_remove: can_remove
+		});
+	}
+
+	let mode = installed_by_id.multiap ? 'multiap' : installed_by_id.wifi ? 'wifi' : 'core';
+	let storage = storage_path();
+	return {
+		mode: mode,
+		capabilities: {
+			package_manager: !!mgr,
+			manager: mgr ? mgr.kind : null,
+			install: can_install,
+			reason: cap_reason,
+			writable: writable,
+			free_kb: free_kb(storage),
+			tmp_kb: free_kb(TMP_PATH),
+			offline: offline
+		},
+		packages: packages
+	};
+}
+
+function known_id(id) {
+	return type(id) == 'string' && index(KNOWN_IDS, id) >= 0;
+}
+
+function optional_id(id) {
+	return type(id) == 'string' && index(OPTIONAL_IDS, id) >= 0;
+}
+
+function add_blocker(list, text) {
+	if (text && index(list, text) < 0) push(list, text);
+}
+
+function normalize_operation(value) {
+	if (value == null || value === '') return { ok: true, value: 'install' };
+	if (type(value) != 'string' || index(OPERATIONS, value) < 0)
+		return { ok: false, value: null };
+	return { ok: true, value: value };
+}
+
+function parse_selection(args, operation) {
+	let raw = args?.ids;
+	let ids = [], blockers = [];
+	if (raw == null) raw = [];
+	if (type(raw) != 'array') {
+		push(blockers, 'Add-on selection must be a list.');
+		return { ids: ids, blockers: blockers, malformed: true };
+	}
+	for (let value in raw) {
+		if (type(value) != 'string') {
+			push(blockers, 'Invalid add-on ID.');
+			continue;
+		}
+		if (!known_id(value)) {
+			push(blockers, 'Unknown add-on: ' + substr(value, 0, 64));
+			continue;
+		}
+		if (operation == 'remove' && index(OPTIONAL_IDS, value) < 0)
+			push(blockers, REMOVE_LIMIT_REASON);
+		if (index(ids, value) < 0) push(ids, value);
+	}
+	return { ids: ids, blockers: blockers, malformed: false };
+}
+
+function catalog_entry_for_package(cat, pkg) {
+	for (let id in keys(cat.doc.packages)) {
+		let entry = cat.doc.packages[id];
+		if (entry.package == pkg) return entry;
+	}
+	return null;
+}
+
+function install_need_kb(cat, items, mgr) {
+	if (!mgr) return 0;
+	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
+	let seen = {}, total = 0;
+	function add_pkg(pkg, entry) {
+		if (!entry || seen[pkg]) return;
+		let fmt = entry[kind];
+		if (!fmt) return;
+		seen[pkg] = true;
+		total += fmt.size;
+		for (let dep in entry.depends) {
+			if (seen[dep]) continue;
+			if (package_state(mgr, dep).installed) continue;
+			let de = catalog_entry_for_package(cat, dep);
+			if (de) add_pkg(dep, de);
+		}
+	}
+	for (let item in items) add_pkg(item.def.pkg, item.entry);
+	return total > 0 ? max(1, int((total + 1023) / 1024)) : 0;
+}
+
+function space_blockers(cat, items, mgr) {
+	let blockers = [];
+	if (!mgr || !items || !length(items)) return blockers;
+	let need = install_need_kb(cat, items, mgr);
+	if (need <= 0) return blockers;
+	let storage = storage_path();
+	let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
+	let ov = free_kb(storage);
+	let tp = free_kb(TMP_PATH);
+	if (ov == null) add_blocker(blockers, 'Free space on ' + label + ' could not be determined.');
+	else if (ov < need) add_blocker(blockers, 'Not enough free space on ' + label + '.');
+	if (tp == null) add_blocker(blockers, 'Free space on /tmp could not be determined.');
+	else if (tp < need) add_blocker(blockers, 'Not enough free space on /tmp.');
+	return blockers;
+}
+
+function preflight_common(cat, def, entry, operation, opts) {
+	let blockers = [];
+	let block = function(text) { add_blocker(blockers, text); };
+	let mgr = manager();
+
+	if (!entry) {
+		block(NOT_IN_CATALOG_REASON);
+		return { blockers: blockers };
+	}
+	if (!mgr) block(NO_MANAGER_REASON);
+	if (!access(WRITABLE_PATH, 'w')) block('Router storage is not writable.');
+	if (!!stat(OFFLINE_FLAG)) block('Router is offline.');
+	if (!access(LOCK_PARENT, 'w')) block('Add-on operations are not permitted on this router.');
+	if (manager_busy()) block('The package manager is busy.');
+
+	if (mgr) {
+		let core = package_state(mgr, RECOVERY_PKG);
+		if (!core.installed || !core.version)
+			block('EasyWRT core ' + cat.doc.core + ' is required.');
+		else if (core.version != cat.doc.core)
+			block('This catalog requires EasyWRT core ' + cat.doc.core + '; installed ' + core.version + '.');
+
+		let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
+		let fmt = entry[kind];
+		if (!fmt) block('No compatible package format is available for this router.');
+		else if (fmt.arch != 'all') block('The package architecture is not compatible with this router.');
+
+		let rec = cat.doc.recovery[kind];
+		if (!rec) block('A compatible recovery package is unavailable.');
+		else if (rec.arch != 'all') block('The recovery package architecture is not compatible with this router.');
+		else {
+			let rv = verify_artifact(rec);
+			if (!rv.ok) block(rv.code == 'missing'
+				? 'A compatible recovery package is unavailable.'
+				: 'The recovery package does not match the signed catalog.');
+		}
+
+		if (operation != 'remove' && fmt && fmt.arch == 'all') {
+			let av = verify_artifact(fmt);
+			if (!av.ok) block(av.code == 'missing'
+				? 'The ' + def.name + ' package file is unavailable.'
+				: 'The ' + def.name + ' package file does not match the signed catalog.');
+		}
+
+		if (operation != 'remove') {
+			let planned = opts?.planned || {};
+			for (let dep in entry.depends) {
+				if (planned[dep]) continue;
+				let ds = package_state(mgr, dep);
+				if (!ds.installed) block('Missing dependency: ' + dep + '.');
+			}
+			for (let dep_id in def.dependencies) {
+				let dep_def = addon_def(dep_id);
+				if (dep_def && !planned[dep_def.pkg] && !package_state(mgr, dep_def.pkg).installed)
+					block('Missing dependency: ' + dep_def.pkg + '.');
+			}
+		} else {
+			for (let other in ADDONS) {
+				if (other.id == def.id) continue;
+				if (index(other.dependencies, def.id) >= 0 && package_state(mgr, other.pkg).installed)
+					block(other.name + ' depends on ' + def.name + '.');
+			}
+			for (let oid in keys(cat.doc.packages)) {
+				if (oid == def.id) continue;
+				let oe = cat.doc.packages[oid];
+				if (index(oe.depends, def.pkg) >= 0 && package_state(mgr, oe.package).installed) {
+					let od = addon_def(oid);
+					block((od ? od.name : oe.package) + ' depends on ' + def.name + '.');
+				}
+			}
+		}
+	}
+
+	if (operation == 'install' && def.id == 'usteer' && dawn_conflict())
+		block('DAWN is configured and conflicts with uSteer. Disable or remove DAWN before installing uSteer.');
+	if (operation == 'remove') {
+		let why = special_removal_blocker(def);
+		if (why) block(why);
+	}
+	if (manager_busy()) block('The package manager is busy.');
+	if (update_busy()) block('An update is in progress.');
+	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
+	return { blockers: blockers };
+}
+
+function review(args) {
+	let cat = load_catalog();
+	let inv = build_inventory(cat);
+	let mgr = manager();
+	let op = normalize_operation(args?.operation);
+	let operation = op.ok ? op.value : (type(args?.operation) == 'string' ? args.operation : null);
+	let blockers = [], warnings = [], ids = [], items = [];
+
+	if (!op.ok) {
+		push(blockers, 'Unsupported add-on operation.');
+		return { ok: false, ids: [], items: [], blockers: blockers, warnings: warnings,
+			can_apply: false, reason: blockers[0], operation: operation };
+	}
+
+	let parsed = parse_selection(args, op.value);
+	ids = parsed.ids;
+	for (let b in parsed.blockers) push(blockers, b);
+	let cat_ok = cat.ok === true;
+	let common = [];
+
+	for (let id in ids) {
+		let def = addon_def(id);
+		let item = null;
+		for (let p in inv.packages)
+			if (p.id == id) { item = p; break; }
+		if (!def) continue;
+		if (!item) {
+			let c0 = consistency(def, mgr);
+			item = { id: def.id, name: def.name, installed: c0.installed,
+				action: 'unavailable', reason: cat_ok ? NOT_IN_CATALOG_REASON : install_reason(mgr) };
+		}
+		let action = item.action, item_reason = item.reason;
+		let optional = index(OPTIONAL_IDS, id) >= 0;
+		let entry = cat_ok ? cat.doc.packages[id] : null;
+		let cons = consistency(def, mgr);
+
+		if (!optional && op.value == 'remove') {
+			action = 'unavailable';
+			item_reason = REMOVE_LIMIT_REASON;
+			add_blocker(blockers, item_reason);
+			push(items, { id: item.id, name: item.name, action: action, reason: item_reason });
+			continue;
+		}
+
+		if (op.value == 'remove') {
+			let special = special_removal_blocker(def);
+			if (special) add_blocker(blockers, special);
+		}
+		if (cons.broken && (op.value == 'install' || op.value == 'remove')) {
+			action = 'unavailable';
+			item_reason = cons.reason;
+			add_blocker(blockers, cons.reason);
+			push(items, { id: item.id, name: item.name, action: action, reason: item_reason });
+			continue;
+		}
+
+		if (op.value == 'remove') {
+			if (!cons.installed) {
+				action = 'unavailable';
+				item_reason = def.name + ' is not installed.';
+				add_blocker(blockers, item_reason);
+			} else if (!cat_ok) {
+				action = 'remove';
+				item_reason = null;
+				add_blocker(blockers, cat.reason);
+			} else if (!entry) {
+				action = 'unavailable';
+				item_reason = NOT_IN_CATALOG_REASON;
+				add_blocker(blockers, NOT_IN_CATALOG_REASON);
+			} else {
+				action = 'remove';
+				item_reason = null;
+				push(common, { def: def, entry: entry });
+			}
+		} else if (op.value == 'repair') {
+			if (!cat_ok) {
+				if (!cons.installed) add_blocker(blockers, cat.reason);
+				else { action = 'unavailable'; item_reason = cat.reason; add_blocker(blockers, cat.reason); }
+			} else if (!entry) {
+				action = 'unavailable';
+				item_reason = NOT_IN_CATALOG_REASON;
+				add_blocker(blockers, NOT_IN_CATALOG_REASON);
+			} else if (!cons.installed) {
+				action = 'unavailable';
+				item_reason = def.name + ' is not installed.';
+				add_blocker(blockers, item_reason);
+			} else if (!cons.broken) {
+				action = 'unavailable';
+				item_reason = def.name + ' does not need repair.';
+				add_blocker(blockers, item_reason);
+			} else {
+				action = 'repair';
+				item_reason = null;
+				push(common, { def: def, entry: entry });
+			}
+		} else if (op.value == 'update') {
+			if (!cat_ok) {
+				if (!cons.installed) add_blocker(blockers, cat.reason);
+				else { action = 'unavailable'; item_reason = cat.reason; add_blocker(blockers, cat.reason); }
+			} else if (!entry) {
+				action = 'unavailable';
+				item_reason = NOT_IN_CATALOG_REASON;
+				add_blocker(blockers, NOT_IN_CATALOG_REASON);
+			} else if (!cons.installed || !cons.pkg.installed) {
+				action = 'unavailable';
+				item_reason = def.name + ' is not installed.';
+				add_blocker(blockers, item_reason);
+			} else {
+				let cmp = compare_versions(entry.version, cons.pkg.version);
+				if (!(cmp != null && cmp > 0)) {
+					action = 'unavailable';
+					item_reason = def.name + ' is already up to date.';
+					add_blocker(blockers, item_reason);
+				} else {
+					action = 'update';
+					item_reason = null;
+					push(common, { def: def, entry: entry });
+				}
+			}
+		} else {
+			if (!cat_ok) {
+				if (!cons.installed) add_blocker(blockers, cat.reason);
+			} else if (!entry) {
+				action = 'unavailable';
+				item_reason = NOT_IN_CATALOG_REASON;
+				add_blocker(blockers, NOT_IN_CATALOG_REASON);
+			} else if (cons.installed) {
+				add_blocker(blockers, def.name + ' is already installed.');
+			} else {
+				action = 'install';
+				item_reason = null;
+				push(common, { def: def, entry: entry });
+			}
+		}
+		push(items, { id: item.id, name: item.name, action: action, reason: item_reason });
+	}
+
+	let planned = {};
+	if (op.value == 'install')
+		for (let c in common) planned[c.def.pkg] = true;
+	for (let c in common) {
+		let pre = preflight_common(cat, c.def, c.entry, op.value, { own_lock: false, planned: planned });
+		for (let b in pre.blockers) add_blocker(blockers, b);
+	}
+	if (op.value != 'remove' && cat_ok && mgr && length(common)) {
+		for (let b in space_blockers(cat, common, mgr)) add_blocker(blockers, b);
+	}
+
+	let can_apply = op.ok && !parsed.malformed && length(ids) > 0 && length(blockers) == 0 && cat_ok;
+	let reason = !cat_ok ? cat.reason : (length(blockers) ? blockers[0] : null);
+	return {
+		ok: length(blockers) == 0,
+		ids: ids,
+		items: items,
+		blockers: blockers,
+		warnings: warnings,
+		can_apply: can_apply,
+		reason: reason,
+		operation: op.value
+	};
+}
+
+function valid_job_id(id) {
+	return type(id) == 'string' && match(id, JOB_RE) != null;
+}
+
+function job_path(id) {
+	return JOB_DIR + '/' + id + '.json';
+}
+
+function ensure_job_dir() {
+	let st = lstat(JOB_DIR);
+	let parent = lstat(replace(JOB_DIR, /\/[^\/]*$/, '') || '/');
+	if (st) {
+		if (st.type != 'directory' || (st.mode & 0o077) != 0) return false;
+		if (parent && st.uid != parent.uid) return false;
+		return true;
+	}
+	if (!mkdir(JOB_DIR, 0o700)) return false;
+	st = lstat(JOB_DIR);
+	return !!(st && st.type == 'directory' && (st.mode & 0o077) == 0);
+}
+
+function read_job_record(id) {
+	if (!valid_job_id(id)) return null;
+	let path = job_path(id);
+	let st = lstat(path);
+	let dir = lstat(JOB_DIR);
+	if (!st || st.type != 'file' || st.size <= 0 || st.size > JOB_MAX ||
+		(st.mode & 0o022) != 0 || (dir && st.uid != dir.uid)) return null;
+	let raw = null;
+	try { raw = readfile(path, JOB_MAX); } catch (e) { raw = null; }
+	if (raw == null) return null;
+	let job = null;
+	try { job = json(raw); } catch (e) { job = null; }
+	if (type(job) != 'object' || job.id != id) return null;
+	return job;
+}
+
+function write_job_record(id, job) {
+	if (!ensure_job_dir()) return false;
+	let path = job_path(id);
+	let tmp = path + '.tmp.' + pid();
+	unlink(tmp);
+	let f = open(tmp, 'wx', 0o600);
+	if (!f) return false;
+	let text = sprintf('%J\n', job);
+	let ok = f.write(text) == length(text);
+	f.close();
+	if (!ok || !chmod(tmp, 0o600) || !rename(tmp, path)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+function cleanup_jobs() {
+	let entries = null;
+	try { entries = lsdir(JOB_DIR); } catch (e) { entries = null; }
+	if (entries == null) return;
+	let now = time();
+	for (let name in entries) {
+		if (type(name) != 'string' ||
+			!match(name, /^[a-z0-9][a-z0-9-]{0,63}\.json(\.tmp\.[0-9]+)?$/)) continue;
+		let path = JOB_DIR + '/' + name;
+		let st = lstat(path);
+		if (!st || st.type != 'file') continue;
+		let max_age = match(name, /\.tmp\./) ? 60 : 3600;
+		if (st.mtime != null && now - st.mtime > max_age) unlink(path);
+	}
+}
+
+function new_job_id() {
+	let tag = '';
+	try { tag = replace(trim(readfile('/proc/sys/kernel/random/uuid') ?? ''), /[^a-z0-9]/g, ''); } catch (e) { tag = ''; }
+	tag = substr(tag, 0, 8);
+	let id = 'a' + time() + '-' + pid() + (tag !== '' ? '-' + tag : '');
+	return match(id, JOB_RE) ? id : 'a' + time() + '-' + pid();
+}
+
+function job_stopped_reason(job) {
+	if (type(job) != 'object' || job.done === true) return null;
+	if (job.pid && !job_pid_alive(+job.pid))
+		return 'The add-on job stopped before it finished.';
+	if (!job.pid && job.t0 != null && time() - job.t0 > LOCK_GRACE)
+		return 'The add-on job did not start.';
+	return null;
+}
+
+function safe_recovery(raw) {
+	if (type(raw) != 'array') return null;
+	let out = [];
+	for (let item in raw) {
+		if (type(item) == 'string' && length(item)) {
+			push(out, item);
+		} else if (type(item) == 'object' && item &&
+			type(item.target) == 'string' && length(item.target)) {
+			let entry = { target: item.target };
+			if (type(item.backup) == 'string' && length(item.backup))
+				entry.backup = item.backup;
+			push(out, entry);
+		}
+	}
+	return out;
+}
+
+function job_view(job, allow_stop) {
+	if (type(job) != 'object') return null;
+	let done = job.done === true;
+	let ok = done ? (job.ok === true ? true : (job.ok === false ? false : null)) : null;
+	let error = job.error ?? null;
+	let reason = job.reason ?? null;
+	if (!done && allow_stop !== false) {
+		let stopped = job_stopped_reason(job);
+		if (stopped) {
+			done = true; ok = false; error = 'stopped';
+			reason = stopped;
+		}
+	}
+	let steps = [];
+	for (let st in (type(job.steps) == 'array' ? job.steps : []))
+		push(steps, { id: st.id, text: st.text, status: st.status, detail: st.detail ?? null });
+	let result = type(job.result) == 'object' ? job.result : null;
+	if (result != null && 'recovery' in result) {
+		let safe = safe_recovery(result.recovery);
+		if (safe != null) result.recovery = safe;
+		else delete result.recovery;
+	}
+	let v = {
+		id: job.id, kind: job.kind ?? null, operation: job.operation ?? null,
+		service: job.service ?? null, action: job.action ?? null,
+		done: done, ok: ok, error: error, reason: reason,
+		blockers: type(job.blockers) == 'array' ? job.blockers : [],
+		warnings: type(job.warnings) == 'array' ? job.warnings : [],
+		steps: steps, result: result, t0: job.t0 ?? null, t1: job.t1 ?? null
+	};
+	if (job.mode != null) v.mode = job.mode;
+	if (job.feature != null) v.feature = job.feature;
+	if (job.ids != null) v.ids = job.ids;
+	if (job.current != null) v.current = job.current;
+	if (job.choice != null) v.choice = job.choice;
+	if (result != null) {
+		if (result.results != null) v.results = result.results;
+		if (result.applied != null) v.applied = result.applied;
+		if (result.current != null) v.current = result.current;
+		if (result.mode != null) v.mode = result.mode;
+		if (result.operation != null) v.operation = result.operation;
+		if (result.ids != null) v.ids = result.ids;
+		if (result.error != null) v.error = result.error;
+		if (result.reason != null) v.reason = result.reason;
+		if (type(result.blockers) == 'array' && length(result.blockers)) v.blockers = result.blockers;
+		if (type(result.warnings) == 'array' && length(result.warnings)) v.warnings = result.warnings;
+		if (result.partial != null) v.partial = result.partial;
+		if (result.ownership != null) v.ownership = result.ownership;
+		if (result.dns != null) v.dns = result.dns;
+		if (result.choice != null) v.choice = result.choice;
+		if (result.recovery != null) v.recovery = result.recovery;
+	}
+	return v;
+}
+
+function job_status(args, service) {
+	let id = args?.id;
+	let label = service == 'adguard' ? 'AdGuard Home' : service == 'usteer' ? 'uSteer' : 'add-on';
+	let empty = {
+		id: null, kind: null, operation: null, service: null, action: null,
+		done: true, ok: false, error: null, reason: null, blockers: [], warnings: [],
+		steps: [], result: null
+	};
+	if (!valid_job_id(id)) {
+		empty.id = type(id) == 'string' ? substr(id, 0, 64) : null;
+		empty.error = 'invalid_id';
+		empty.reason = 'Invalid job ID.';
+		return empty;
+	}
+	let job = read_job_record(id);
+	if (!job) {
+		let owner = lock_owner();
+		if (match(owner, /^addon:[0-9]+:/) && substr(owner, length(owner) - length(id) - 1) == ':' + id)
+			lock_recover_stale();
+		empty.id = id;
+		empty.error = 'not_found';
+		empty.reason = 'No matching ' + label + ' job was found.';
+		return empty;
+	}
+	// Package/mode jobs stay on the generic add-on status method; lifecycle
+	// jobs stay on their own service-scoped method.
+	let visible = service != null
+		? (job.kind == 'service' && job.service == service)
+		: job.kind != 'service';
+	if (!visible) {
+		empty.id = id;
+		empty.error = 'not_found';
+		empty.reason = 'No matching ' + label + ' job was found.';
+		return empty;
+	}
+	let v = job_view(job);
+	if (v.done) {
+		let resolved = lock_with_guard(() => {
+			let cur = read_job_record(id);
+			if (!cur) return null;
+			if (cur.done !== true) {
+				let reason = job_stopped_reason(cur);
+				if (!reason) return job_view(cur);
+				cur.done = true;
+				cur.ok = false;
+				cur.error = 'stopped';
+				cur.reason = reason;
+				if (!write_job_record(id, cur)) return null;
+			}
+			lock_remove_stale_raw();
+			return job_view(cur);
+		});
+		if (type(resolved) == 'object' && resolved) v = resolved;
+		else v = job_view(job, false);
+	}
+	return v;
+}
+
+function launch_job(id) {
+	if (!access(JOB_HELPER, 'x')) return false;
+	let runner = JOB_HELPER + ' ' + shq(id) + ' </dev/null >/dev/null 2>&1';
+	let ubus = find_tool(UBUS_PATHS);
+	if (!ubus) {
+		let rc = system('(' + runner + ' &) >/dev/null 2>&1');
+		return rc == 0;
+	}
+	let doc = {
+		name: 'easywrt-addons-job',
+		instances: { run: { command: [ '/bin/sh', '-c', runner ] } }
+	};
+	let jsonText = sprintf('%J', doc);
+	system(shq(ubus) + ' -t 5 call service delete ' +
+		shq(sprintf('%J', { name: 'easywrt-addons-job' })) + ' >/dev/null 2>&1 </dev/null');
+	let rc = system(shq(ubus) + ' -t 5 call service set ' + shq(jsonText) +
+		' >/dev/null 2>&1 </dev/null');
+	return rc == 0;
+}
+
+function finish_job(job, result, token) {
+	job.done = true;
+	job.ok = result?.ok === true;
+	job.error = result?.error ?? null;
+	job.reason = result?.reason ?? null;
+	job.blockers = type(result?.blockers) == 'array' ? result.blockers : [];
+	job.warnings = type(result?.warnings) == 'array' ? result.warnings : [];
+	job.result = result ?? null;
+	job.t1 = time();
+	if (result?.current != null) job.current = result.current;
+	if (result?.mode != null) job.mode = result.mode;
+	if (token) lock_release(token);
+	write_job_record(job.id, job);
+}
+
+function apply_preflight_locked(cat, id, operation) {
+	let def = addon_def(id);
+	let entry = cat?.ok === true ? cat.doc.packages[id] : null;
+	if (!def || !entry)
+		return { ok: false, error: 'blocked', reason: NOT_IN_CATALOG_REASON, blockers: [ NOT_IN_CATALOG_REASON ] };
+	let mgr = manager();
+	let pre = preflight_common(cat, def, entry, operation, { own_lock: true });
+	if (!mgr) add_blocker(pre.blockers, NO_MANAGER_REASON);
+	if (mgr) {
+		let cons = consistency(def, mgr);
+		if (operation == 'install') {
+			if (cons.broken) add_blocker(pre.blockers, cons.reason);
+			else if (cons.installed) add_blocker(pre.blockers, def.name + ' is already installed.');
+		} else if (operation == 'remove') {
+			if (cons.broken) add_blocker(pre.blockers, cons.reason);
+			else if (!cons.installed) add_blocker(pre.blockers, def.name + ' is not installed.');
+		} else if (operation == 'repair') {
+			if (!cons.installed) add_blocker(pre.blockers, def.name + ' is not installed.');
+			else if (!cons.broken) add_blocker(pre.blockers, def.name + ' does not need repair.');
+		} else if (operation == 'update') {
+			if (!cons.installed || !cons.pkg.installed) add_blocker(pre.blockers, def.name + ' is not installed.');
+			else {
+				let cmp = compare_versions(entry.version, cons.pkg.version);
+				if (!(cmp != null && cmp > 0)) add_blocker(pre.blockers, def.name + ' is already up to date.');
+			}
+		}
+		if (operation != 'remove') {
+			for (let b in space_blockers(cat, [ { def: def, entry: entry } ], mgr))
+				add_blocker(pre.blockers, b);
+		}
+	}
+	if (length(pre.blockers))
+		return { ok: false, error: 'blocked', reason: pre.blockers[0], blockers: pre.blockers };
+	return { ok: true, def: def, entry: entry, mgr: mgr };
+}
+
+function start_apply(args) {
+	let cat = load_catalog();
+	if (!cat.ok) return { ok: false, error: 'install_unavailable', reason: cat.reason,
+		blockers: [ cat.reason ] };
+
+	let op = normalize_operation(args?.operation);
+	if (!op.ok) return { ok: false, error: 'invalid_operation', reason: 'Unsupported add-on operation.',
+		blockers: [ 'Unsupported add-on operation.' ] };
+
+	let parsed = parse_selection(args, op.value);
+	if (parsed.malformed)
+		return { ok: false, error: 'invalid_ids', reason: parsed.blockers[0], blockers: parsed.blockers };
+	if (length(parsed.blockers))
+		return { ok: false, error: 'invalid_id', reason: parsed.blockers[0], blockers: parsed.blockers };
+	if (length(parsed.ids) != 1)
+		return { ok: false, error: 'unsupported',
+			reason: 'Select one add-on at a time.',
+			blockers: [ 'Select one add-on at a time.' ] };
+	let id = parsed.ids[0];
+	if (index(KNOWN_IDS, id) < 0)
+		return { ok: false, error: 'invalid_id', reason: 'Unknown add-on.',
+			blockers: [ 'Unknown add-on.' ] };
+	if (op.value == 'remove' && index(OPTIONAL_IDS, id) < 0)
+		return { ok: false, error: 'unsupported',
+			reason: REMOVE_LIMIT_REASON,
+			blockers: [ REMOVE_LIMIT_REASON ] };
+
+	if (args?.confirm !== true)
+		return { ok: false, error: 'confirmation_required',
+			reason: 'Confirm the add-on change before applying.', blockers: [] };
+
+	if (!access(LOCK_PARENT, 'w'))
+		return { ok: false, error: 'permission',
+			reason: 'Add-on operations are not permitted on this router.',
+			blockers: [ 'Add-on operations are not permitted on this router.' ] };
+
+	let job_id = new_job_id();
+	let token = 'addon:' + pid() + ':' + job_id;
+	if (!lock_acquire_or_recover(token))
+		return { ok: false, error: 'busy',
+			reason: 'Another add-on operation is in progress.',
+			blockers: [ 'Another add-on operation is in progress.' ] };
+
+	let cat2 = load_catalog();
+	if (!cat2.ok) {
+		lock_release(token);
+		return { ok: false, error: 'install_unavailable', reason: cat2.reason,
+			blockers: [ cat2.reason ] };
+	}
+	let pre = apply_preflight_locked(cat2, id, op.value);
+	if (!pre.ok) {
+		lock_release(token);
+		return { ok: false, error: pre.error, reason: pre.reason, blockers: pre.blockers };
+	}
+
+	let def = pre.def;
+	let verb = op.value == 'install' ? 'Install ' : op.value == 'remove' ? 'Remove ' : op.value == 'repair' ? 'Repair ' : 'Update ';
+	let text = verb + def.name;
+	let job = {
+		schema: 1, id: job_id, kind: 'apply', operation: op.value,
+		service: id, action: op.value, ids: [ id ],
+		t0: time(), t1: null, done: false, ok: null, error: null, reason: null,
+		blockers: [], warnings: [], steps: [ { id: id, text: text, status: 'pending', detail: null } ],
+		result: null, pid: null, owner: token
+	};
+	cleanup_jobs();
+	if (!write_job_record(job_id, job)) {
+		lock_release(token);
+		return { ok: false, error: 'storage', reason: 'Could not record the add-on job.',
+			blockers: [ 'Could not record the add-on job.' ] };
+	}
+	if (!launch_job(job_id)) {
+		let why = 'The add-on job could not be started.';
+		finish_job(job, {
+			ok: false, error: 'launch_failed', reason: why, blockers: [ why ], warnings: [],
+			operation: op.value, ids: [ id ], applied: false,
+			results: [ { id: id, action: op.value, ok: false, error: why } ]
+		}, token);
+		return { ok: false, error: 'launch_failed', reason: why, blockers: [ why ] };
+	}
+	return { ok: true, accepted: true, job: job_view(job) };
+}
+
+function run_apply_job(job) {
+	let id = job.service;
+	let operation = job.operation;
+	let step = type(job.steps) == 'array' && length(job.steps) ? job.steps[0] : null;
+	if (step) { step.status = 'running'; step.detail = null; }
+	write_job_record(job.id, job);
+
+	let cat = load_catalog();
+	if (!cat.ok) {
+		if (step) { step.status = 'failed'; step.detail = cat.reason; }
+		finish_job(job, {
+			ok: false, error: 'install_unavailable', reason: cat.reason,
+			blockers: [ cat.reason ], warnings: [], operation: operation, ids: [ id ],
+			applied: false, results: [ { id: id, action: operation, ok: false, error: cat.reason } ]
+		}, job.owner);
+		return;
+	}
+	if (lock_owner() != job.owner) {
+		let why = 'Another add-on operation is in progress.';
+		if (step) { step.status = 'failed'; step.detail = why; }
+		finish_job(job, {
+			ok: false, error: 'busy', reason: why, blockers: [ why ], warnings: [],
+			operation: operation, ids: [ id ], applied: false,
+			results: [ { id: id, action: operation, ok: false, error: why } ]
+		}, null);
+		return;
+	}
+	let pre = apply_preflight_locked(cat, id, operation);
+	if (!pre.ok) {
+		if (step) { step.status = 'failed'; step.detail = pre.reason; }
+		finish_job(job, {
+			ok: false, error: pre.error, reason: pre.reason, blockers: pre.blockers,
+			warnings: [], operation: operation, ids: [ id ], applied: false,
+			results: [ { id: id, action: operation, ok: false, error: pre.reason } ]
+		}, job.owner);
+		return;
+	}
+	let def = pre.def, entry = pre.entry, mgr = pre.mgr;
+	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
+	let why = null, err = null;
+	if (operation != 'remove') {
+		let fmt = entry[kind];
+		let av = verify_artifact(fmt);
+		if (!av.ok) {
+			why = 'The ' + def.name + ' package file does not match the signed catalog.';
+			err = 'blocked';
+		} else {
+			let repairing = operation == 'repair' && package_state(mgr, def.pkg).installed;
+			let cmd;
+			if (mgr.kind == 'apk') {
+				cmd = shq(mgr.path) + ' --no-network' +
+					(operation == 'repair' ? ' --repositories-file /dev/null' : '') +
+					' add --force-non-repository --allow-untrusted' +
+					(repairing ? ' --force-reinstall' : '') + ' ' + shq(av.path) + ' 2>&1';
+			} else {
+				cmd = shq(mgr.path) + (repairing ? ' --force-reinstall install ' : ' install ') +
+					shq(av.path) + ' 2>&1';
+			}
+			let r = sh(cmd);
+			if (r.rc != 0) {
+				let label = operation == 'install' ? 'install' : operation == 'update' ? 'update' : 'repair';
+				why = 'The package manager could not ' + label + ' ' + def.name + '.';
+				err = 'package_manager_failed';
+			} else {
+				let after = package_state(mgr, def.pkg);
+				let integ = integration_files_state(def, false);
+				if (!after.installed || after.version != entry.version || integ != 'all') {
+					let label = operation == 'install' ? 'install' : operation == 'update' ? 'update' : 'repair';
+					why = def.name + ' did not ' + label + ' correctly.';
+					err = 'postcondition_failed';
+				}
+			}
+		}
+	} else {
+		let cmd = mgr.kind == 'apk'
+			? shq(mgr.path) + ' del ' + shq(def.pkg) + ' 2>&1'
+			: shq(mgr.path) + ' remove ' + shq(def.pkg) + ' 2>&1';
+		let r = sh(cmd);
+		if (r.rc != 0) {
+			why = 'The package manager could not remove ' + def.name + '.';
+			err = 'package_manager_failed';
+		} else {
+			let after = package_state(mgr, def.pkg);
+			let integ = integration_files_state(def, true);
+			if (after.installed || integ != 'none') {
+				why = def.name + ' is still installed after removal.';
+				err = 'postcondition_failed';
+			}
+		}
+	}
+	if (why) {
+		if (step) { step.status = 'failed'; step.detail = why; }
+		finish_job(job, {
+			ok: false, error: err, reason: why, blockers: [ why ], warnings: [],
+			operation: operation, ids: [ id ], applied: false,
+			results: [ { id: id, action: operation, ok: false, error: why } ]
+		}, job.owner);
+		return;
+	}
+	if (step) { step.status = 'ok'; step.detail = null; }
+	finish_job(job, {
+		ok: true, error: null, reason: null, blockers: [], warnings: [],
+		operation: operation, ids: [ id ], applied: true,
+		results: [ { id: id, action: operation, ok: true } ]
+	}, job.owner);
+}
+
+function feature_def(feature) {
+	if (type(feature) != 'string') return null;
+	for (let name in keys(FEATURES))
+		if (name == feature) return FEATURES[name];
+	return null;
+}
+
+function feature_feed_ready(mgr) {
+	if (!mgr) return false;
+	let path = mgr.kind == 'apk' ? FEED_APK : FEED_OPKG;
+	let st = lstat(path);
+	if (!st || st.type != 'file' || st.size <= 0 || !access(path, 'r')) return false;
+	let text = null;
+	try { text = readfile(path, 65536); } catch (e) { text = null; }
+	return text != null && length(trim(text)) > 0;
+}
+
+function feature_steps(missing) {
+	let text = length(missing)
+		? 'Install missing packages: ' + join(', ', missing)
+		: 'All required packages are installed.';
+	return [
+		{ id: 'feeds', text: 'Refresh package feeds', status: 'pending', detail: null },
+		{ id: 'packages', text: text, status: 'pending', detail: null },
+		{ id: 'reload', text: 'Clear LuCI caches and reload rpcd', status: 'pending', detail: null }
+	];
+}
+
+function feature_reload_path(feature) {
+	return JOB_DIR + '/feature-reload-' + feature;
+}
+
+function feature_reload_pending(feature) {
+	return !!stat(feature_reload_path(feature));
+}
+
+function feature_set_reload_pending(feature, pending) {
+	let path = feature_reload_path(feature);
+	if (!pending) {
+		if (stat(path)) unlink(path);
+		return true;
+	}
+	if (!ensure_job_dir()) return false;
+	return writefile(path, feature + '\n') != null;
+}
+
+function feature_preflight(feature, opts) {
+	let def = feature_def(feature);
+	if (!def) return null;
+	let packages = def.packages;
+	let mgr = manager();
+	let missing = [];
+	for (let pkg in packages) {
+		let st = package_state(mgr, pkg);
+		if (!st.installed) push(missing, pkg);
+	}
+	let pending_reload = feature_reload_pending(feature);
+	let reload_only = pending_reload && length(missing) == 0;
+	let blockers = [], warnings = [];
+	let block = function(text) { add_blocker(blockers, text); };
+	if (!mgr) block(NO_MANAGER_REASON);
+	else if (!reload_only && !feature_feed_ready(mgr)) block('No trusted package feeds are configured.');
+	if (!reload_only && !!stat(OFFLINE_FLAG)) block('Router is offline.');
+	if (!reload_only && !access(WRITABLE_PATH, 'w')) block('Router storage is not writable.');
+	if (!access(LOCK_PARENT, 'w')) block('Add-on operations are not permitted on this router.');
+	if (!reload_only && manager_busy()) block('The package manager is busy.');
+	if (update_busy()) block('An update is in progress.');
+	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
+	if (!reload_only) {
+		let storage = storage_path();
+		let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
+		let ov = free_kb(storage);
+		let tp = free_kb(TMP_PATH);
+		if (ov == null) block('Free space on ' + label + ' could not be determined.');
+		else if (ov < 4096) block('Not enough free space on ' + label + '.');
+		if (tp == null) block('Free space on /tmp could not be determined.');
+		else if (tp < 4096) block('Not enough free space on /tmp.');
+	}
+	let ok = length(blockers) == 0;
+	let can_apply = ok && (length(missing) > 0 || pending_reload);
+	let reason = length(blockers) ? blockers[0]
+		: (length(missing) == 0 && !pending_reload ? 'All required packages are already installed.' : null);
+	return {
+		ok: ok, feature: feature, name: def.name, packages: packages, missing: missing,
+		blockers: blockers, warnings: warnings, can_apply: can_apply, reason: reason,
+		steps: feature_steps(missing)
+	};
+}
+
+function feature_review(args) {
+	let feature = args?.feature;
+	let def = feature_def(feature);
+	if (!def)
+		return { ok: false, error: 'unknown_feature', reason: 'Unknown feature.',
+			blockers: [ 'Unknown feature.' ], can_apply: false };
+	return feature_preflight(feature, { own_lock: false });
+}
+
+function feature_clear_cache() {
+	let r1 = sh('rm -f ' + shq(TMP_PATH) + '/luci-indexcache* 2>/dev/null');
+	let r2 = sh('rm -rf ' + shq(TMP_PATH) + '/luci-modulecache/* 2>/dev/null');
+	return r1.rc == 0 && r2.rc == 0;
+}
+
+function feature_reload_rpcd() {
+	if (!access(RPCD_INIT, 'x')) return { ok: true, reloaded: false };
+	let r = sh(shq(RPCD_INIT) + ' reload >/dev/null 2>&1');
+	return r.rc == 0 ? { ok: true, reloaded: true } : { ok: false, reloaded: false };
+}
+
+function start_feature_apply(args) {
+	let feature = args?.feature;
+	let def = feature_def(feature);
+	if (!def)
+		return { ok: false, error: 'unknown_feature', reason: 'Unknown feature.',
+			blockers: [ 'Unknown feature.' ] };
+	if (args?.confirm !== true)
+		return { ok: false, error: 'confirmation_required',
+			reason: 'Confirm the feature repair before applying.', blockers: [] };
+	let pre = feature_preflight(feature, { own_lock: false });
+	if (!pre.ok)
+		return { ok: false, error: 'blocked', reason: pre.reason, blockers: pre.blockers };
+	if (!pre.can_apply)
+		return { ok: false, error: 'no_change', reason: pre.reason, blockers: [] };
+	let job_id = new_job_id();
+	let token = 'addon:' + pid() + ':' + job_id;
+	if (!lock_acquire_or_recover(token))
+		return { ok: false, error: 'busy',
+			reason: 'Another add-on operation is in progress.',
+			blockers: [ 'Another add-on operation is in progress.' ] };
+	let pre2 = feature_preflight(feature, { own_lock: true });
+	if (!pre2.ok) {
+		lock_release(token);
+		return { ok: false, error: 'blocked', reason: pre2.reason, blockers: pre2.blockers };
+	}
+	if (!pre2.can_apply) {
+		lock_release(token);
+		return { ok: false, error: 'no_change', reason: pre2.reason, blockers: [] };
+	}
+	let job = {
+		schema: 1, id: job_id, kind: 'feature', operation: 'install', feature: feature,
+		t0: time(), t1: null, done: false, ok: null, error: null, reason: null,
+		blockers: [], warnings: pre2.warnings, steps: feature_steps(pre2.missing),
+		result: null, pid: null, owner: token
+	};
+	cleanup_jobs();
+	if (!write_job_record(job_id, job)) {
+		lock_release(token);
+		return { ok: false, error: 'storage', reason: 'Could not record the add-on job.',
+			blockers: [ 'Could not record the add-on job.' ] };
+	}
+	if (!launch_job(job_id)) {
+		let why = 'The add-on job could not be started.';
+		finish_job(job, {
+			ok: false, error: 'launch_failed', reason: why, blockers: [ why ], warnings: [],
+			feature: feature, packages: [], applied: false, reloaded: false, results: []
+		}, token);
+		return { ok: false, error: 'launch_failed', reason: why, blockers: [ why ] };
+	}
+	return { ok: true, accepted: true, job: job_view(job) };
+}
+
+function feature_fail(job, error, reason, results, packages) {
+	finish_job(job, {
+		ok: false, error: error, reason: reason, blockers: [ reason ], warnings: [],
+		feature: job.feature, packages: packages ?? [], applied: false, reloaded: false,
+		results: results ?? []
+	}, job.owner);
+}
+
+function run_feature_job(job) {
+	let feature = job.feature;
+	let def = feature_def(feature);
+	if (!def) {
+		feature_fail(job, 'unknown_feature', 'Unknown feature.', [], []);
+		return;
+	}
+	if (lock_owner() != job.owner) {
+		let why = 'Another add-on operation is in progress.';
+		finish_job(job, {
+			ok: false, error: 'busy', reason: why, blockers: [ why ], warnings: [],
+			feature: feature, packages: [], applied: false, reloaded: false, results: []
+		}, null);
+		return;
+	}
+	let pre = feature_preflight(feature, { own_lock: true });
+	if (!pre.ok) {
+		feature_fail(job, 'blocked', pre.reason, [], []);
+		return;
+	}
+	if (!pre.can_apply) {
+		feature_fail(job, 'no_change', pre.reason, [], []);
+		return;
+	}
+	let missing = pre.missing;
+	let mgr = manager();
+	let steps = feature_steps(missing);
+	job.steps = steps;
+	let feed_step = steps[0], install_step = steps[1], reload_step = steps[2];
+	let results = [], installed = [];
+	if (length(missing) > 0) {
+		feed_step.status = 'running';
+		write_job_record(job.id, job);
+		let refresh = sh(shq(mgr.path) + ' update 2>&1');
+		if (refresh.rc != 0) {
+			let why = 'The package feeds could not be refreshed for ' + def.name + '.';
+			feed_step.status = 'failed';
+			feed_step.detail = why;
+			install_step.status = 'pending';
+			reload_step.status = 'pending';
+			feature_fail(job, 'feed_refresh_failed', why, [], []);
+			return;
+		}
+		feed_step.status = 'ok';
+		feed_step.detail = null;
+		install_step.status = 'running';
+		write_job_record(job.id, job);
+		let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
+		let r = sh(cmd);
+		if (r.rc != 0) {
+			let why = 'The package manager could not install the missing packages for ' + def.name + '.';
+			for (let pkg in missing)
+				push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
+			install_step.status = 'failed';
+			install_step.detail = why;
+			reload_step.status = 'pending';
+			feature_fail(job, 'package_manager_failed', why, results, []);
+			return;
+		}
+		let failed = null;
+		for (let pkg in missing) {
+			let st = package_state(mgr, pkg);
+			let ok = st.installed === true;
+			if (ok) push(installed, pkg);
+			else if (!failed) failed = pkg;
+			push(results, { id: pkg, package: pkg, action: 'install', ok: ok,
+				error: ok ? null : 'Package ' + pkg + ' did not install correctly.' });
+		}
+		if (failed) {
+			let why = 'Package ' + failed + ' did not install correctly.';
+			install_step.status = 'failed';
+			install_step.detail = why;
+			reload_step.status = 'pending';
+			feature_fail(job, 'postcondition_failed', why, results, installed);
+			return;
+		}
+		install_step.status = 'ok';
+		install_step.detail = null;
+	} else {
+		feed_step.status = 'skipped';
+		install_step.status = 'ok';
+	}
+	reload_step.status = 'running';
+	write_job_record(job.id, job);
+	if (!feature_clear_cache()) {
+		let why = 'Could not clear LuCI caches after installing packages.';
+		reload_step.status = 'failed';
+		reload_step.detail = why;
+		feature_set_reload_pending(feature, true);
+		feature_fail(job, 'reload_failed', why, results, installed);
+		return;
+	}
+	let rr = feature_reload_rpcd();
+	if (!rr.ok) {
+		let why = 'Could not reload rpcd after installing packages.';
+		reload_step.status = 'failed';
+		reload_step.detail = why;
+		feature_set_reload_pending(feature, true);
+		feature_fail(job, 'reload_failed', why, results, installed);
+		return;
+	}
+	reload_step.status = 'ok';
+	reload_step.detail = null;
+	feature_set_reload_pending(feature, false);
+	finish_job(job, {
+		ok: true, error: null, reason: null, blockers: [], warnings: [],
+		feature: feature, packages: installed, applied: true, reloaded: rr.reloaded,
+		results: results
+	}, job.owner);
+}
+
+function ap_trust_blocker() {
+	let st = lstat(AP_TRUST_DIR);
+	if (!st) return null;
+	if (st.type != 'directory')
+		return 'Managed AP trust data is present at /etc/easywrt-aps. Remove or revoke managed access points before removing Multi AP or Wi-Fi.';
+	if (!access(AP_TRUST_DIR, 'r') || !access(AP_TRUST_DIR, 'x'))
+		return 'Managed AP trust data at /etc/easywrt-aps could not be checked.';
+	let entries = null;
+	try { entries = lsdir(AP_TRUST_DIR); } catch (e) { entries = null; }
+	if (entries == null)
+		return 'Managed AP trust data at /etc/easywrt-aps could not be checked.';
+	if (length(entries) > 0)
+		return 'Managed AP trust data is present at /etc/easywrt-aps. Remove or revoke managed access points before removing Multi AP or Wi-Fi.';
+	return null;
+}
+
+function ap_deploy_active() {
+	let st = lstat(AP_CACHE_DIR);
+	if (!st || st.type != 'directory') return null;
+	let entries = null;
+	try { entries = lsdir(AP_CACHE_DIR); } catch (e) { entries = null; }
+	if (entries == null) return null;
+	for (let name in entries)
+		if (type(name) == 'string' && substr(name, 0, 5) == '.req-')
+			return 'An access point deployment is in progress.';
+	return null;
+}
+
+const NO_RADIOS_REASON = 'No local Wi-Fi radios were detected, so Single AP mode is unavailable. Use Router only or Multi AP with a wired router.';
+const RADIO_UNKNOWN_REASON = 'Local Wi-Fi radios could not be checked, so Single AP mode is unavailable.';
+
+function radio_evidence() {
+	let wireless = CONFIG_DIR + '/wireless';
+	let wst = stat(wireless);
+	let wireless_seen = false;
+	if (wst) {
+		if (wst.type != 'file' || !access(wireless, 'r'))
+			return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+		let has_radio = false;
+		try {
+			let c = cursor(CONFIG_DIR);
+			if (c.load('wireless') === false) return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+			wireless_seen = true;
+			c.foreach('wireless', 'wifi-device', (s) => { has_radio = true; });
+		} catch (e) {
+			return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+		}
+		if (has_radio) return { state: 'present', reason: null };
+	}
+	let bst = stat(BOARD_JSON);
+	if (bst) {
+		if (bst.type != 'file' || !access(BOARD_JSON, 'r'))
+			return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+		let raw = null;
+		try { raw = readfile(BOARD_JSON, 262144); } catch (e) { raw = null; }
+		if (raw == null) return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+		let doc = null;
+		try { doc = json(raw); } catch (e) { doc = null; }
+		if (type(doc) != 'object') return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+		if ('wifi' in doc) {
+			let w = doc.wifi;
+			if (type(w) == 'object' && length(keys(w)) > 0) return { state: 'present', reason: null };
+			if (type(w) == 'array' && length(w) > 0) return { state: 'present', reason: null };
+			return { state: 'absent', reason: NO_RADIOS_REASON };
+		}
+		if (wireless_seen) return { state: 'absent', reason: NO_RADIOS_REASON };
+		return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+	}
+	if (wireless_seen) return { state: 'absent', reason: NO_RADIOS_REASON };
+	return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+}
+
+function radio_blocker_for(target) {
+	if (target != 'single') return null;
+	let ev = radio_evidence();
+	return ev.state == 'present' ? null : ev.reason;
+}
+
+function mode_plan(current, target) {
+	let install_ids = [], remove_ids = [];
+	if (current == 'router' && target == 'single') install_ids = [ 'wifi' ];
+	else if (current == 'router' && target == 'multiap') install_ids = [ 'wifi', 'multiap' ];
+	else if (current == 'single' && target == 'multiap') install_ids = [ 'multiap' ];
+	else if (current == 'multiap' && target == 'single') remove_ids = [ 'multiap' ];
+	else if (current == 'multiap' && target == 'router') remove_ids = [ 'multiap', 'wifi' ];
+	else if (current == 'single' && target == 'router') remove_ids = [ 'wifi' ];
+	return { install_ids: install_ids, remove_ids: remove_ids };
+}
+
+function inspect_mode(mgr) {
+	let out = {
+		mgr: mgr,
+		known: false,
+		current: null,
+		wifi_installed: false,
+		multiap_installed: false,
+		uncertain: false,
+		broken: false,
+		inconsistent: false,
+		wifi_reason: null,
+		multiap_reason: null
+	};
+	if (!mgr) return out;
+	let m = package_state(mgr, 'easywrt-multiap');
+	let w = package_state(mgr, 'easywrt-wifi');
+	if (m.unknown === true || w.unknown === true) {
+		out.uncertain = true;
+		return out;
+	}
+	out.known = true;
+	out.multiap_installed = !!m.installed;
+	out.wifi_installed = !!w.installed;
+	out.current = m.installed ? 'multiap' : (w.installed ? 'single' : 'router');
+	let cm = consistency(addon_def('multiap'), mgr);
+	let cw = consistency(addon_def('wifi'), mgr);
+	if (cm.broken) { out.broken = true; out.multiap_reason = cm.reason; }
+	if (cw.broken) { out.broken = true; out.wifi_reason = cw.reason; }
+	if (m.installed && !w.installed) out.inconsistent = true;
+	return out;
+}
+
+function build_mode_items(plan, inspect) {
+	let items = [];
+	for (let id in [ 'wifi', 'multiap' ]) {
+		let def = addon_def(id);
+		let installed = id == 'wifi' ? inspect.wifi_installed : inspect.multiap_installed;
+		let action = 'keep', reason = installed ? 'Already installed.' : 'Not selected.';
+		if (index(plan.install_ids, id) >= 0) { action = 'install'; reason = null; }
+		else if (index(plan.remove_ids, id) >= 0) { action = 'remove'; reason = null; }
+		push(items, { id: id, name: def.name, action: action, reason: reason });
+	}
+	return items;
+}
+
+function mode_blockers(cat, plan, inspect, opts) {
+	let blockers = [], warnings = [];
+	let block = function(text) { add_blocker(blockers, text); };
+	let mgr = manager();
+
+	if (!mgr) block(NO_MANAGER_REASON);
+	if (!access(WRITABLE_PATH, 'w')) block('Router storage is not writable.');
+	if (stat(OFFLINE_FLAG)) block('Router is offline.');
+	if (!access(LOCK_PARENT, 'w')) block('Add-on operations are not permitted on this router.');
+	if (manager_busy()) block('The package manager is busy.');
+	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
+	if (update_busy()) block('An update is in progress.');
+	if (inspect.uncertain) block('Package state is unavailable while the package manager is busy.');
+	if (inspect.broken) {
+		if (inspect.multiap_reason) block(inspect.multiap_reason);
+		if (inspect.wifi_reason) block(inspect.wifi_reason);
+	}
+	if (inspect.inconsistent)
+		block('Multi AP is installed without Wi-Fi. Repair the installed packages before changing mode.');
+	let radio_why = radio_blocker_for(opts?.target);
+	if (radio_why) block(radio_why);
+
+	if (length(plan.remove_ids)) {
+		let ap = ap_trust_blocker();
+		if (ap) block(ap);
+		if (speedtest_active()) block('A speed test is running.');
+		let aj = ap_deploy_active();
+		if (aj) block(aj);
+	}
+
+	if (!mgr || !cat || cat.ok !== true) return { blockers: blockers, warnings: warnings };
+	let doc = cat.doc;
+	let core = package_state(mgr, RECOVERY_PKG);
+	if (core.unknown === true) block('Package state is unavailable while the package manager is busy.');
+	else if (!core.installed || !core.version)
+		block('EasyWRT core ' + doc.core + ' is required.');
+	else if (core.version != doc.core)
+		block('This catalog requires EasyWRT core ' + doc.core + '; installed ' + core.version + '.');
+
+	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
+	let rec = doc.recovery[kind];
+	if (!rec) block('A compatible recovery package is unavailable.');
+	else if (rec.arch != 'all') block('The recovery package architecture is not compatible with this router.');
+	else {
+		let rv = verify_artifact(rec);
+		if (!rv.ok) block(rv.code == 'missing'
+			? 'A compatible recovery package is unavailable.'
+			: 'The recovery package does not match the signed catalog.');
+	}
+
+	let planned = {}, removed = {};
+	for (let id in plan.install_ids) planned[addon_def(id).pkg] = true;
+	for (let id in plan.remove_ids) removed[addon_def(id).pkg] = true;
+
+	let involved = [];
+	for (let id in plan.install_ids) push(involved, id);
+	for (let id in plan.remove_ids) push(involved, id);
+
+	for (let id in involved) {
+		let def = addon_def(id);
+		let entry = doc.packages[id];
+		if (!entry) { block(NOT_IN_CATALOG_REASON); continue; }
+		let fmt = entry[kind];
+		if (!fmt) block('No compatible package format is available for this router.');
+		else if (fmt.arch != 'all') block('The package architecture is not compatible with this router.');
+		else {
+			let av = verify_artifact(fmt);
+			if (!av.ok) block(av.code == 'missing'
+				? 'The ' + def.name + ' package file is unavailable.'
+				: 'The ' + def.name + ' package file does not match the signed catalog.');
+		}
+		if (index(plan.install_ids, id) >= 0) {
+			for (let dep in entry.depends) {
+				if (planned[dep]) continue;
+				let ds = package_state(mgr, dep);
+				if (ds.unknown === true) block('Package state is unavailable while the package manager is busy.');
+				else if (!ds.installed) block('Missing dependency: ' + dep + '.');
+			}
+			for (let dep_id in def.dependencies) {
+				let dd = addon_def(dep_id);
+				if (!dd || planned[dd.pkg]) continue;
+				let ds = package_state(mgr, dd.pkg);
+				if (ds.unknown === true) block('Package state is unavailable while the package manager is busy.');
+				else if (!ds.installed) block('Missing dependency: ' + dd.pkg + '.');
+			}
+		}
+		if (index(plan.remove_ids, id) >= 0) {
+			for (let other in ADDONS) {
+				if (other.id == id || index(other.dependencies, id) < 0) continue;
+				if (removed[other.pkg]) continue;
+				let oc = consistency(other, mgr);
+				if (oc.installed)
+					block(other.name + ' depends on ' + def.name + '. Remove ' + other.name + ' first.');
+			}
+			for (let oid in keys(doc.packages)) {
+				if (oid == id) continue;
+				let oe = doc.packages[oid];
+				if (index(oe.depends, def.pkg) < 0 || removed[oe.package]) continue;
+				let ds = package_state(mgr, oe.package);
+				if (ds.installed) {
+					let od = addon_def(oid);
+					let oname = od ? od.name : oe.package;
+					block(oname + ' depends on ' + def.name + '. Remove ' + oname + ' first.');
+				}
+			}
+		}
+	}
+
+	if (length(plan.install_ids)) {
+		let items = [];
+		for (let id in plan.install_ids) {
+			let def = addon_def(id);
+			let entry = doc.packages[id];
+			if (entry) push(items, { def: def, entry: entry });
+		}
+		if (length(items))
+			for (let b in space_blockers(cat, items, mgr)) block(b);
+	}
+	return { blockers: blockers, warnings: warnings };
+}
+
+function mode_review(args) {
+	let target = args?.mode;
+	let blockers = [], warnings = [];
+	let mgr = manager();
+	let inspect = inspect_mode(mgr);
+	let current = inspect.current;
+	let valid = type(target) == 'string' && index(MODE_VALUES, target) >= 0;
+	if (!valid) {
+		let reason = 'Unknown mode.';
+		return {
+			ok: false, current: current, target: null, items: [], install_ids: [], remove_ids: [],
+			blockers: [ reason ], warnings: warnings, can_apply: false, reason: reason, operation: 'mode'
+		};
+	}
+	let radio_why = radio_blocker_for(target);
+	if (radio_why) add_blocker(blockers, radio_why);
+	let plan = inspect.known ? mode_plan(current, target) : { install_ids: [], remove_ids: [] };
+	let items = build_mode_items(plan, inspect);
+	if (inspect.known && current == target && length(blockers) == 0) {
+		let reason = 'Already in ' + MODE_TITLES[target] + ' mode.';
+		return {
+			ok: true, current: current, target: target, items: items, install_ids: [], remove_ids: [],
+			blockers: [], warnings: warnings, can_apply: false, reason: reason, operation: 'mode'
+		};
+	}
+	let cat = load_catalog();
+	if (cat.ok !== true) add_blocker(blockers, cat.reason);
+	let pre = mode_blockers(cat, plan, inspect, { own_lock: false, target: target });
+	for (let b in pre.blockers) add_blocker(blockers, b);
+	for (let w in pre.warnings) add_blocker(warnings, w);
+	let can_apply = cat.ok === true && inspect.known && length(blockers) == 0 &&
+		(length(plan.install_ids) + length(plan.remove_ids) > 0);
+	let reason = length(blockers) ? blockers[0] : (can_apply ? null : 'No mode change is needed.');
+	if (length(plan.remove_ids) && length(blockers) == 0)
+		push(warnings, 'Existing Wi-Fi and network configuration is kept.');
+	return {
+		ok: length(blockers) == 0, current: current, target: target, items: items,
+		install_ids: plan.install_ids, remove_ids: plan.remove_ids, blockers: blockers,
+		warnings: warnings, can_apply: can_apply, reason: reason, operation: 'mode'
+	};
+}
+
+function start_mode_apply(args) {
+	let target = args?.mode;
+	if (type(target) != 'string' || index(MODE_VALUES, target) < 0) {
+		let reason = 'Unknown mode.';
+		return { ok: false, error: 'invalid_mode', reason: reason, blockers: [ reason ],
+			warnings: [], mode: null, applied: false };
+	}
+	if (args?.confirm !== true) {
+		let reason = 'Confirm the mode change before applying.';
+		return { ok: false, error: 'confirmation_required', reason: reason, blockers: [],
+			warnings: [], mode: target, applied: false };
+	}
+	if (!access(LOCK_PARENT, 'w')) {
+		let reason = 'Add-on operations are not permitted on this router.';
+		return { ok: false, error: 'permission', reason: reason, blockers: [ reason ],
+			warnings: [], mode: target, applied: false };
+	}
+	let cat = load_catalog();
+	if (cat.ok !== true) {
+		return { ok: false, error: 'install_unavailable', reason: cat.reason,
+			blockers: [ cat.reason ], warnings: [], mode: target, applied: false };
+	}
+	let job_id = new_job_id();
+	let token = 'addon:' + pid() + ':' + job_id;
+	if (!lock_acquire_or_recover(token)) {
+		let reason = 'Another add-on operation is in progress.';
+		return { ok: false, error: 'busy', reason: reason, blockers: [ reason ],
+			warnings: [], mode: target, applied: false };
+	}
+	let cat2 = load_catalog();
+	if (cat2.ok !== true) {
+		lock_release(token);
+		return { ok: false, error: 'install_unavailable', reason: cat2.reason,
+			blockers: [ cat2.reason ], warnings: [], mode: target, applied: false };
+	}
+	let radio_why = radio_blocker_for(target);
+	if (radio_why) {
+		lock_release(token);
+		return { ok: false, error: 'blocked', reason: radio_why, blockers: [ radio_why ],
+			warnings: [], mode: target, applied: false };
+	}
+	let mgr = manager();
+	let inspect = inspect_mode(mgr);
+	let current = inspect.current;
+	if (inspect.known && current == target) {
+		lock_release(token);
+		let reason = 'Already in ' + MODE_TITLES[target] + ' mode.';
+		return { ok: false, error: 'no_change', reason: reason, blockers: [],
+			warnings: [], mode: target, applied: false };
+	}
+	let plan = inspect.known ? mode_plan(current, target) : { install_ids: [], remove_ids: [] };
+	let pre = mode_blockers(cat2, plan, inspect, { own_lock: true, target: target });
+	if (length(pre.blockers)) {
+		lock_release(token);
+		return { ok: false, error: 'blocked', reason: pre.blockers[0], blockers: pre.blockers,
+			warnings: pre.warnings, mode: target, applied: false };
+	}
+	if (!mgr || (length(plan.install_ids) == 0 && length(plan.remove_ids) == 0)) {
+		lock_release(token);
+		let reason = 'No mode change is needed.';
+		return { ok: false, error: 'no_change', reason: reason, blockers: [],
+			warnings: pre.warnings, mode: target, applied: false };
+	}
+
+	let steps = [];
+	for (let id in plan.install_ids) {
+		let def = addon_def(id);
+		push(steps, { id: id, text: 'Install ' + def.name, status: 'pending', detail: null });
+	}
+	for (let id in plan.remove_ids) {
+		let def = addon_def(id);
+		push(steps, { id: id, text: 'Remove ' + def.name, status: 'pending', detail: null });
+	}
+	let job = {
+		schema: 1, id: job_id, kind: 'mode', operation: 'mode',
+		service: null, action: target, mode: target, current: current,
+		ids: slice(plan.install_ids) + slice(plan.remove_ids),
+		t0: time(), t1: null, done: false, ok: null, error: null, reason: null,
+		blockers: [], warnings: pre.warnings, steps: steps, result: null,
+		pid: null, owner: token
+	};
+	cleanup_jobs();
+	if (!write_job_record(job_id, job)) {
+		lock_release(token);
+		return { ok: false, error: 'storage', reason: 'Could not record the add-on job.',
+			blockers: [ 'Could not record the add-on job.' ], warnings: [],
+			mode: target, applied: false };
+	}
+	if (!launch_job(job_id)) {
+		let why = 'The add-on job could not be started.';
+		finish_job(job, {
+			ok: false, error: 'launch_failed', reason: why, blockers: [ why ], warnings: [],
+			mode: target, applied: false, current: current, results: []
+		}, token);
+		return { ok: false, error: 'launch_failed', reason: why, blockers: [ why ],
+			warnings: [], mode: target, applied: false };
+	}
+	return { ok: true, accepted: true, job: job_view(job) };
+}
+
+function run_mode_job(job) {
+	let target = job.mode;
+	let cat = load_catalog();
+	if (cat.ok !== true) {
+		finish_job(job, {
+			ok: false, error: 'install_unavailable', reason: cat.reason,
+			blockers: [ cat.reason ], warnings: [], mode: target,
+			applied: false, current: null, results: []
+		}, job.owner);
+		return;
+	}
+	if (lock_owner() != job.owner) {
+		let why = 'Another add-on operation is in progress.';
+		finish_job(job, {
+			ok: false, error: 'busy', reason: why, blockers: [ why ], warnings: [],
+			mode: target, applied: false, current: null, results: []
+		}, null);
+		return;
+	}
+	let mgr = manager();
+	let inspect = inspect_mode(mgr);
+	let current = inspect.current;
+	if (inspect.known && current == target) {
+		let reason = 'Already in ' + MODE_TITLES[target] + ' mode.';
+		finish_job(job, {
+			ok: false, error: 'no_change', reason: reason, blockers: [], warnings: [],
+			mode: target, applied: false, current: current, results: []
+		}, job.owner);
+		return;
+	}
+	let plan = inspect.known ? mode_plan(current, target) : { install_ids: [], remove_ids: [] };
+	let pre = mode_blockers(cat, plan, inspect, { own_lock: true, target: target });
+	if (length(pre.blockers)) {
+		finish_job(job, {
+			ok: false, error: 'blocked', reason: pre.blockers[0], blockers: pre.blockers,
+			warnings: pre.warnings, mode: target, applied: false, current: current, results: []
+		}, job.owner);
+		return;
+	}
+	if (!mgr || (length(plan.install_ids) == 0 && length(plan.remove_ids) == 0)) {
+		let reason = 'No mode change is needed.';
+		finish_job(job, {
+			ok: false, error: 'no_change', reason: reason, blockers: [], warnings: pre.warnings,
+			mode: target, applied: false, current: current, results: []
+		}, job.owner);
+		return;
+	}
+	let steps = [];
+	for (let id in plan.install_ids) {
+		let def = addon_def(id);
+		push(steps, { id: id, action: 'install', text: 'Install ' + def.name, status: 'pending', detail: null });
+	}
+	for (let id in plan.remove_ids) {
+		let def = addon_def(id);
+		push(steps, { id: id, action: 'remove', text: 'Remove ' + def.name, status: 'pending', detail: null });
+	}
+	job.steps = steps;
+	job.ids = slice(plan.install_ids) + slice(plan.remove_ids);
+	job.current = current;
+	write_job_record(job.id, job);
+
+	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
+	let results = [], failure = null;
+	for (let step in steps) {
+		step.status = 'running';
+		write_job_record(job.id, job);
+		let def = addon_def(step.id);
+		let entry = cat.doc.packages[step.id];
+		if (!def || !entry) {
+			failure = { error: 'blocked', reason: NOT_IN_CATALOG_REASON };
+			push(results, { id: step.id, action: step.action, ok: false, error: NOT_IN_CATALOG_REASON });
+			step.status = 'failed'; step.detail = NOT_IN_CATALOG_REASON;
+			write_job_record(job.id, job);
+			break;
+		}
+		let why = null, err = null;
+		if (step.action == 'install') {
+			let av = verify_artifact(entry[kind]);
+			if (!av.ok) {
+				why = 'The ' + def.name + ' package file does not match the signed catalog.';
+				err = 'blocked';
+			} else {
+				let cmd = mgr.kind == 'apk'
+					? shq(mgr.path) + ' --no-network add --force-non-repository --allow-untrusted ' + shq(av.path) + ' 2>&1'
+					: shq(mgr.path) + ' install ' + shq(av.path) + ' 2>&1';
+				let r = sh(cmd);
+				if (r.rc != 0) {
+					why = 'The package manager could not install ' + def.name + '.';
+					err = 'package_manager_failed';
+				} else {
+					let after = package_state(mgr, def.pkg);
+					let integ = integration_files_state(def, false);
+					if (!after.installed || after.version != entry.version || integ != 'all') {
+						why = def.name + ' did not install correctly.';
+						err = 'postcondition_failed';
+					}
+				}
+			}
+		} else {
+			let cmd = mgr.kind == 'apk'
+				? shq(mgr.path) + ' del ' + shq(def.pkg) + ' 2>&1'
+				: shq(mgr.path) + ' remove ' + shq(def.pkg) + ' 2>&1';
+			let r = sh(cmd);
+			if (r.rc != 0) {
+				why = 'The package manager could not remove ' + def.name + '.';
+				err = 'package_manager_failed';
+			} else {
+				let after = package_state(mgr, def.pkg);
+				let integ = integration_files_state(def, true);
+				if (after.installed || integ != 'none') {
+					why = def.name + ' is still installed after removal.';
+					err = 'postcondition_failed';
+				}
+			}
+		}
+		if (why) {
+			push(results, { id: step.id, action: step.action, ok: false, error: why });
+			step.status = 'failed'; step.detail = why;
+			write_job_record(job.id, job);
+			failure = { error: err, reason: why };
+			break;
+		}
+		push(results, { id: step.id, action: step.action, ok: true });
+		step.status = 'ok'; step.detail = null;
+		write_job_record(job.id, job);
+	}
+
+	let final_inspect = inspect_mode(mgr);
+	let final_mode = final_inspect.current;
+	if (failure) {
+		finish_job(job, {
+			ok: false, error: failure.error, reason: failure.reason,
+			blockers: [ failure.reason ], warnings: pre.warnings, mode: target,
+			applied: false, current: final_mode, results: results
+		}, job.owner);
+		return;
+	}
+	if (final_mode != target) {
+		let why = 'The router did not reach ' + MODE_TITLES[target] + ' mode.';
+		finish_job(job, {
+			ok: false, error: 'postcondition_failed', reason: why,
+			blockers: [ why ], warnings: pre.warnings, mode: target,
+			applied: false, current: final_mode, results: results
+		}, job.owner);
+		return;
+	}
+	finish_job(job, {
+		ok: true, error: null, reason: null, blockers: [], warnings: pre.warnings,
+		mode: target, applied: true, current: final_mode, results: results
+	}, job.owner);
+}
+
+function lazy_module(name) {
+	// loadstring keeps the optional import lazy and avoids ucode's runtime
+	// import() export misbinding for modules that import other modules.
+	try {
+		let load = loadstring("import * as mod from '" + name + "'; return mod;");
+		if (type(load) != 'function') return null;
+		let mod = load();
+		return type(mod) == 'object' ? mod : null;
+	} catch (e) {}
+	return null;
+}
+
+function service_module(service) {
+	if (service == 'adguard') return lazy_module('cortex.adguard_lifecycle');
+	if (service == 'usteer') return lazy_module('cortex.usteer_lifecycle');
+	return null;
+}
+
+function service_label(service) {
+	return service == 'adguard' ? 'AdGuard Home' : service == 'usteer' ? 'uSteer' : 'Service';
+}
+
+function service_unavailable(service, with_blockers) {
+	let reason = service_label(service) + ' lifecycle is unavailable.';
+	let out = { ok: false, error: 'unavailable', reason: reason };
+	if (with_blockers) out.blockers = [ reason ];
+	return out;
+}
+
+function valid_service_name(service) {
+	return type(service) == 'string' && index(SERVICE_NAMES, service) >= 0;
+}
+
+function valid_service_choice(service, action, choice) {
+	let allowed = service == 'adguard' ? ADGUARD_CHOICES[action] : service == 'usteer' ? USTEER_CHOICES[action] : null;
+	return type(allowed) == 'array' && index(allowed, choice) >= 0;
+}
+
+function validate_service_call(args) {
+	let service = args?.service;
+	if (!valid_service_name(service))
+		return { ok: false, error: 'invalid_service', reason: 'Unknown service.', blockers: [ 'Unknown service.' ] };
+	let action = args?.action;
+	if (type(action) != 'string' || index(SERVICE_ACTIONS[service], action) < 0)
+		return { ok: false, error: 'invalid_action', reason: 'Unknown action.', blockers: [ 'Unknown action.' ] };
+	let choice = args?.choice;
+	if (choice == null || choice === '') choice = null;
+	else if (type(choice) != 'string' || !valid_service_choice(service, action, choice))
+		return { ok: false, error: 'invalid_choice', reason: 'Unknown ownership choice.', blockers: [ 'Unknown ownership choice.' ] };
+	let raw = args?.options;
+	if (raw == null) raw = {};
+	if (type(raw) != 'object')
+		return { ok: false, error: 'invalid_options', reason: 'Invalid options.', blockers: [ 'Invalid options.' ] };
+	let allowed = SERVICE_OPTION_KEYS[service]?.[action] ?? [];
+	let options = {};
+	for (let k in keys(raw)) {
+		if (index(allowed, k) < 0)
+			return { ok: false, error: 'invalid_options', reason: 'Unsupported option: ' + substr('' + k, 0, 32) + '.',
+				blockers: [ 'Unsupported option: ' + substr('' + k, 0, 32) + '.' ] };
+		let v = raw[k];
+		if (k == 'confirm_purge' || k == 'confirm_coordination' || k == 'purge' || k == 'fallback') {
+			if (type(v) != 'bool')
+				return { ok: false, error: 'invalid_options', reason: 'Option ' + k + ' must be true or false.',
+					blockers: [ 'Option ' + k + ' must be true or false.' ] };
+		} else if (k == 'snapshot') {
+			if (type(v) != 'string' || !match(v, SNAPSHOT_RE))
+				return { ok: false, error: 'invalid_options', reason: 'Invalid snapshot.', blockers: [ 'Invalid snapshot.' ] };
+		} else if (k == 'network') {
+			if (type(v) != 'string' || length(v) < 1 || length(v) > 64 || match(v, /[\r\n\t]/))
+				return { ok: false, error: 'invalid_options', reason: 'Invalid network name.', blockers: [ 'Invalid network name.' ] };
+		} else if (k == 'neighbors' || k == 'transitions') {
+			if (type(v) != 'bool')
+				return { ok: false, error: 'invalid_options', reason: 'Option ' + k + ' must be true or false.',
+					blockers: [ 'Option ' + k + ' must be true or false.' ] };
+		} else if (k == 'settings') {
+			if (type(v) != 'object')
+				return { ok: false, error: 'invalid_options', reason: 'Invalid steering settings.',
+					blockers: [ 'Invalid steering settings.' ] };
+			let clean = {};
+			for (let sk in keys(v)) {
+				let sv = v[sk];
+				if (type(sv) == 'int') sv = sprintf('%d', sv);
+				if (type(sv) != 'string' || !match(sv, /^-?[0-9]{1,8}$/))
+					return { ok: false, error: 'invalid_options', reason: 'Invalid steering setting value.',
+						blockers: [ 'Invalid steering setting value.' ] };
+				if (sk == 'local_mode') {
+					if (sv != '0' && sv != '1')
+						return { ok: false, error: 'invalid_options', reason: 'Invalid local mode.',
+							blockers: [ 'Invalid local mode.' ] };
+				} else {
+					let range = USTEER_SETTING_RANGES[sk];
+					if (!range)
+						return { ok: false, error: 'invalid_options', reason: 'Unsupported steering setting.',
+							blockers: [ 'Unsupported steering setting.' ] };
+					let n = +sv;
+					if (!(n >= range[0] && n <= range[1]))
+						return { ok: false, error: 'invalid_options', reason: 'Steering setting out of range.',
+							blockers: [ 'Steering setting out of range.' ] };
+					if (sk == 'band_steering_interval' && n != 0 && n < 5000)
+						return { ok: false, error: 'invalid_options', reason: 'Steering setting out of range.',
+							blockers: [ 'Steering setting out of range.' ] };
+				}
+				clean[sk] = sv;
+			}
+			options[k] = clean;
+			continue;
+		} else {
+			return { ok: false, error: 'invalid_options', reason: 'Unsupported option: ' + k + '.',
+				blockers: [ 'Unsupported option: ' + k + '.' ] };
+		}
+		options[k] = v;
+	}
+	return { ok: true, service: service, action: action, choice: choice, options: options };
+}
+
+function latest_service_job(service) {
+	let entries = null;
+	try { entries = lsdir(JOB_DIR); } catch (e) { entries = null; }
+	if (entries == null) return null;
+	let best = null;
+	for (let name in entries) {
+		if (type(name) != 'string' || !match(name, /^[a-z0-9][a-z0-9-]{0,63}\.json$/)) continue;
+		let id = substr(name, 0, length(name) - 5);
+		let job = read_job_record(id);
+		if (!job || job.kind != 'service' || job.service != service) continue;
+		if (!best || (job.t0 ?? 0) > (best.t0 ?? 0) || ((job.t0 ?? 0) == (best.t0 ?? 0) && job.id > best.id))
+			best = job;
+	}
+	return best ? job_view(best) : null;
+}
+
+function service_state(args) {
+	let service = args?.service;
+	if (!valid_service_name(service)) return { ok: false, error: 'invalid_service', reason: 'Unknown service.' };
+	let mod = service_module(service);
+	if (!mod || type(mod.detect) != 'function') return service_unavailable(service, false);
+	let det = null;
+	try { det = mod.detect(); } catch (e) { det = null; }
+	if (type(det) != 'object') return service_unavailable(service, false);
+	let tx = null;
+	let own = lazy_module('cortex.service_ownership');
+	if (own && type(own.read_tx) == 'function') tx = own.read_tx(service);
+	let snaps = [];
+	if (own && type(own.list_snapshots) == 'function') {
+		try { snaps = own.list_snapshots(service) ?? []; } catch (e) { snaps = []; }
+	}
+	let out = { ok: true };
+	for (let k in keys(det)) out[k] = det[k];
+	out.service = service;
+	out.ownership = det.ownership ?? null;
+	out.detected = det.detected ?? null;
+	out.ready = det.ready === true;
+	out.setup = det.setup === true;
+	out.transaction = tx;
+	out.snapshots = snaps;
+	out.job = latest_service_job(service);
+	return out;
+}
+
+function service_review(args) {
+	let v = validate_service_call(args);
+	if (!v.ok) return { ok: false, error: v.error, reason: v.reason, blockers: v.blockers };
+	let mod = service_module(v.service);
+	if (!mod || type(mod.review) != 'function') return service_unavailable(v.service, true);
+	let plan = null;
+	try { plan = mod.review(v.action, v.choice, v.options); } catch (e) { plan = null; }
+	if (type(plan) != 'object') return service_unavailable(v.service, true);
+	let out = {};
+	for (let k in keys(plan)) out[k] = plan[k];
+	out.service = v.service;
+	return out;
+}
+
+function service_review_steps(pre) {
+	let steps = [];
+	let raw = type(pre?.steps) == 'array' ? pre.steps : [];
+	let i = 0;
+	for (let s in raw) {
+		i++;
+		if (type(s) == 'object' && s) {
+			let id = type(s.action) == 'string' ? s.action : (type(s.id) == 'string' ? s.id : ('step-' + i));
+			let text = type(s.detail) == 'string' && s.detail ? s.detail
+				: (type(s.text) == 'string' && s.text ? s.text : id);
+			push(steps, { id: id, text: text, status: 'pending', detail: null });
+		} else if (type(s) == 'string') {
+			push(steps, { id: 'step-' + i, text: s, status: 'pending', detail: null });
+		}
+	}
+	return steps;
+}
+
+function normalize_service_result_steps(out, previous_steps) {
+	let steps = [];
+	let raw = type(out?.steps) == 'array' ? out.steps : [];
+	let i = 0, failed = false;
+	for (let s in raw) {
+		i++;
+		if (type(s) == 'object' && s) {
+			let id = type(s.action) == 'string' ? s.action : (type(s.id) == 'string' ? s.id : ('step-' + i));
+			let text = type(s.detail) == 'string' && s.detail ? s.detail
+				: (type(s.text) == 'string' && s.text ? s.text : id);
+			let status = s.ok === true ? 'ok' : (s.ok === false ? 'failed'
+				: (type(s.status) == 'string' ? s.status : 'ok'));
+			if (status == 'failed') failed = true;
+			push(steps, { id: id, text: text, status: status,
+				detail: type(s.detail) == 'string' ? s.detail : null });
+		} else if (type(s) == 'string') {
+			push(steps, { id: 'step-' + i, text: s, status: 'ok', detail: null });
+		}
+	}
+	if (out?.ok !== true && !failed) {
+		let why = out?.reason || out?.error || 'Request failed.';
+		push(steps, { id: 'failed', text: why, status: 'failed', detail: out?.reason ?? null });
+	}
+	if (out?.ok === true && length(steps) == 0 && type(previous_steps) == 'array') {
+		for (let s in previous_steps) {
+			if (type(s) == 'object' && s)
+				push(steps, { id: s.id, text: s.text, status: 'ok', detail: null });
+		}
+	}
+	return steps;
+}
+
+function service_apply(args) {
+	let v = validate_service_call(args);
+	if (!v.ok) return { ok: false, error: v.error, reason: v.reason, blockers: v.blockers };
+	let mod = service_module(v.service);
+	if (!mod || type(mod.review) != 'function' || type(mod.apply) != 'function')
+		return service_unavailable(v.service, true);
+	if (args?.confirm !== true)
+		return { ok: false, error: 'confirmation_required',
+			reason: 'Confirm this change before applying.', blockers: [] };
+	if (!access(LOCK_PARENT, 'w'))
+		return { ok: false, error: 'permission',
+			reason: 'Add-on operations are not permitted on this router.',
+			blockers: [ 'Add-on operations are not permitted on this router.' ] };
+	let pre = null;
+	try { pre = mod.review(v.action, v.choice, v.options); } catch (e) { pre = null; }
+	if (type(pre) != 'object') return service_unavailable(v.service, true);
+	if (pre.ok !== true || pre.can_apply !== true) {
+		let err = pre.error ?? (pre.ok === true ? 'no_change' : 'blocked');
+		let reason = pre.reason ?? (type(pre.blockers) == 'array' && length(pre.blockers)
+			? pre.blockers[0] : 'Request is blocked.');
+		return { ok: false, error: err, reason: reason,
+			blockers: type(pre.blockers) == 'array' ? pre.blockers : [] };
+	}
+	let job_id = new_job_id();
+	let token = 'addon:' + pid() + ':' + job_id;
+	if (!lock_acquire_or_recover(token))
+		return { ok: false, error: 'busy',
+			reason: 'Another add-on operation is in progress.',
+			blockers: [ 'Another add-on operation is in progress.' ] };
+	let pre2 = null;
+	try { pre2 = mod.review(v.action, v.choice, v.options); } catch (e) { pre2 = null; }
+	if (type(pre2) != 'object') {
+		lock_release(token);
+		return service_unavailable(v.service, true);
+	}
+	if (pre2.ok !== true || pre2.can_apply !== true) {
+		lock_release(token);
+		let err = pre2.error ?? (pre2.ok === true ? 'no_change' : 'blocked');
+		let reason = pre2.reason ?? (type(pre2.blockers) == 'array' && length(pre2.blockers)
+			? pre2.blockers[0] : 'Request is blocked.');
+		return { ok: false, error: err, reason: reason,
+			blockers: type(pre2.blockers) == 'array' ? pre2.blockers : [] };
+	}
+	let job = {
+		schema: 1, id: job_id, kind: 'service', operation: v.action,
+		service: v.service, action: v.action, choice: v.choice, options: v.options,
+		t0: time(), t1: null, done: false, ok: null, error: null, reason: null,
+		blockers: [], warnings: type(pre2.warnings) == 'array' ? pre2.warnings : [],
+		steps: service_review_steps(pre2), result: null, pid: null, owner: token
+	};
+	cleanup_jobs();
+	if (!write_job_record(job_id, job)) {
+		lock_release(token);
+		return { ok: false, error: 'storage', reason: 'Could not record the add-on job.',
+			blockers: [ 'Could not record the add-on job.' ] };
+	}
+	if (!launch_job(job_id)) {
+		let why = 'The add-on job could not be started.';
+		finish_job(job, {
+			ok: false, error: 'launch_failed', reason: why, blockers: [ why ], warnings: [],
+			service: v.service, action: v.action, choice: v.choice, partial: false,
+			ownership: null, result: null, dns: null, steps: []
+		}, token);
+		return { ok: false, error: 'launch_failed', reason: why, blockers: [ why ] };
+	}
+	return { ok: true, accepted: true, job: job_view(job) };
+}
+
+function run_service_job(job) {
+	let service = job.service;
+	let action = job.action;
+	let choice = job.choice ?? null;
+	let mod = service_module(service);
+	if (!mod || type(mod.apply) != 'function') {
+		let reason = service_label(service) + ' lifecycle is unavailable.';
+		finish_job(job, {
+			ok: false, error: 'unavailable', reason: reason, blockers: [ reason ],
+			warnings: [], service: service, action: action, choice: choice,
+			partial: false, ownership: null, result: null, dns: null, steps: []
+		}, job.owner);
+		return;
+	}
+	if (lock_owner() != job.owner) {
+		let why = 'Another add-on operation is in progress.';
+		finish_job(job, {
+			ok: false, error: 'busy', reason: why, blockers: [ why ], warnings: [],
+			service: service, action: action, choice: choice, partial: false,
+			ownership: null, result: null, dns: null, steps: []
+		}, null);
+		return;
+	}
+	for (let st in (type(job.steps) == 'array' ? job.steps : []))
+		if (type(st) == 'object' && st) st.status = 'running';
+	write_job_record(job.id, job);
+	let opts = type(job.options) == 'object' && job.options ? job.options : {};
+	let apply_opts = {};
+	for (let k in keys(opts)) {
+		if (k == 'confirm' || k == 'confirm_purge') continue;
+		apply_opts[k] = opts[k];
+	}
+	apply_opts.confirm = true;
+	let purge_requested = action == 'purge' ||
+		(service == 'usteer' && action == 'remove' && opts.purge === true);
+	if (opts.confirm_purge === true && purge_requested) apply_opts.confirm_purge = true;
+	let out = null;
+	try { out = mod.apply(action, choice, apply_opts); } catch (e) {
+		out = { ok: false, error: 'internal', reason: 'Request failed.', blockers: [],
+			warnings: [], steps: [], partial: false, ownership: null, result: null, dns: null };
+	}
+	if (type(out) != 'object') {
+		out = { ok: false, error: 'internal', reason: 'Request failed.', blockers: [],
+			warnings: [], steps: [], partial: false, ownership: null, result: null, dns: null };
+	}
+	let previous = type(job.steps) == 'array' ? job.steps : [];
+	job.steps = normalize_service_result_steps(out, previous);
+	let terminal = {};
+	for (let k in [ 'cleanup', 'cleanup_failed', 'was_running', 'snapshot',
+		'account_changed', 'plan', 'verify', 'rollback', 'changed' ])
+		if (out[k] != null) terminal[k] = out[k];
+	terminal.ok = out.ok === true;
+	terminal.error = terminal.ok ? null : (out.error ?? 'failed');
+	terminal.reason = terminal.ok ? null : (out.reason ?? terminal.error);
+	terminal.blockers = terminal.ok ? [] : (type(out.blockers) == 'array' ? out.blockers : []);
+	terminal.warnings = type(out.warnings) == 'array' ? out.warnings : [];
+	terminal.service = service;
+	terminal.action = action;
+	terminal.choice = choice;
+	terminal.partial = out.partial === true;
+	terminal.ownership = out.ownership ?? null;
+	terminal.result = out.result ?? null;
+	terminal.dns = out.dns ?? null;
+	terminal.steps = type(out.steps) == 'array' ? out.steps : [];
+	if (out.recovery != null) {
+		let safe = safe_recovery(out.recovery);
+		if (safe != null) terminal.recovery = safe;
+		else delete terminal.recovery;
+	}
+	finish_job(job, terminal, job.owner);
+}
+
+function run_addon_job(id) {
+	if (!valid_job_id(id)) return;
+	let job = read_job_record(id);
+	if (!job || job.id != id || job.done === true) return;
+	let self = +pid();
+	if (job.pid && +job.pid != self && job_pid_alive(+job.pid)) return;
+	let old = job.owner;
+	let token = 'addon:' + self + ':' + id;
+	let owner = lock_owner();
+	let same_job_owner = function(who) {
+		return type(who) == 'string' && match(who, /^addon:[0-9]+:/) != null &&
+			substr(who, length(who) - length(id) - 1) == ':' + id;
+	};
+	if (owner == old) {
+		if (!lock_handoff(old, token)) {
+			let cur = lock_owner();
+			if (cur != token) {
+				if (same_job_owner(cur)) return;
+				job.done = true; job.ok = false; job.error = 'running';
+				job.reason = 'Another package operation is in progress.';
+				job.t1 = time(); job.result = {
+					ok: false, error: 'running',
+					reason: 'Another package operation is in progress.',
+					blockers: [ 'Another package operation is in progress.' ],
+					warnings: [], results: []
+				};
+				write_job_record(id, job);
+				return;
+			}
+		}
+	} else if (owner != token) {
+		if (same_job_owner(owner)) return;
+		if (!lock_acquire_or_recover(token)) {
+			if (same_job_owner(lock_owner())) return;
+			job.done = true; job.ok = false; job.error = 'running';
+			job.reason = 'Another package operation is in progress.';
+			job.t1 = time(); job.result = {
+				ok: false, error: 'running',
+				reason: 'Another package operation is in progress.',
+				blockers: [ 'Another package operation is in progress.' ],
+				warnings: [], results: []
+			};
+			write_job_record(id, job);
+			return;
+		}
+	}
+	let claimed = lock_with_guard(() => {
+		let cur = read_job_record(id);
+		if (!cur || cur.id != id || cur.done === true) return { ok: false };
+		let stopped = job_stopped_reason(cur);
+		if (stopped) {
+			cur.done = true;
+			cur.ok = false;
+			cur.error = 'stopped';
+			cur.reason = stopped;
+			write_job_record(id, cur);
+			return { ok: false };
+		}
+		if (lock_owner() != token) return { ok: false };
+		cur.owner = token;
+		cur.pid = self;
+		cur.started = time();
+		if (!write_job_record(id, cur)) return { ok: false };
+		return { ok: true, job: cur };
+	});
+	if (type(claimed) != 'object' || !claimed || claimed.ok !== true) {
+		lock_release(token);
+		return;
+	}
+	job = claimed.job;
+	try {
+		if (job.kind == 'apply') run_apply_job(job);
+		else if (job.kind == 'mode') run_mode_job(job);
+		else if (job.kind == 'service') run_service_job(job);
+		else if (job.kind == 'feature') run_feature_job(job);
+		else finish_job(job, {
+			ok: false, error: 'internal', reason: 'The add-on job stopped unexpectedly.',
+			blockers: [ 'The add-on job stopped unexpectedly.' ], warnings: [], results: []
+		}, token);
+	} catch (e) {
+		if (!job.done) finish_job(job, {
+			ok: false, error: 'internal', reason: 'The add-on job stopped unexpectedly.',
+			blockers: [ 'The add-on job stopped unexpectedly.' ], warnings: [], results: []
+		}, token);
+		else lock_release(token);
+	}
+}
+
+function read_onboarding() {
+	try {
+		let c = cursor(CONFIG_DIR);
+		let s = c.get_all('easywrt', 'onboarding');
+		if (type(s) != 'object') return { state: 'none', step: null, mode: null, addons: [] };
+		let state = s.state;
+		if (type(state) != 'string' || index(STATE_VALUES, state) < 0)
+			return { state: 'none', step: null, mode: null, addons: [] };
+		if (state == 'complete' || state == 'skipped')
+			return { state: state, step: null, mode: null, addons: [] };
+
+		let step = null;
+		if (type(s.step) == 'int') {
+			if (s.step >= 1 && s.step <= 9) step = s.step;
+		} else if (type(s.step) == 'string' && match(trim(s.step), /^[1-9]$/)) {
+			step = int(trim(s.step), 10);
+		}
+
+		let mode = type(s.mode) == 'string' && index(MODE_VALUES, s.mode) >= 0 ? s.mode : null;
+		let addons = [], raw = s.addons;
+		if (type(raw) == 'string') raw = [ raw ];
+		if (type(raw) == 'array') {
+			for (let value in raw)
+				if (optional_id(value) && index(addons, value) < 0) push(addons, value);
+		}
+		return { state: state, step: step, mode: mode, addons: addons };
+	} catch (e) {
+		return { state: 'none', step: null, mode: null, addons: [] };
+	}
+}
+
+function valid_step(value) {
+	if (value == null || value === '' || value === -1) return { ok: true, value: null };
+	if (type(value) != 'int' || value < 1 || value > 9) return { ok: false };
+	return { ok: true, value: value };
+}
+
+function valid_mode(value) {
+	if (value == null || value === '') return { ok: true, value: null };
+	if (type(value) != 'string' || index(MODE_VALUES, value) < 0) return { ok: false };
+	return { ok: true, value: value };
+}
+
+function valid_addons(value) {
+	if (value == null) return { ok: true, value: [] };
+	if (type(value) != 'array') return { ok: false };
+	let out = [];
+	for (let item in value) {
+		if (!optional_id(item)) return { ok: false };
+		if (index(out, item) < 0) push(out, item);
+	}
+	return { ok: true, value: out };
+}
+
+function has_arg(args, key) {
+	return type(args) == 'object' && key in args;
+}
+
+function onboarding_save(args) {
+	let state = args?.state;
+	if (type(state) != 'string' || index(STATE_VALUES, state) < 0)
+		return { ok: false, error: 'invalid' };
+
+	let existing = read_onboarding();
+	let step = valid_step(args?.step);
+	let mode = valid_mode(args?.mode);
+	let addons = valid_addons(args?.addons);
+	if (!step.ok || !mode.ok || !addons.ok) return { ok: false, error: 'invalid' };
+
+	// rpcd fills omitted step with -1; omitted fields preserve saved progress
+	// instead of writing a sentinel or erasing the draft.
+	let keepStep = !has_arg(args, 'step') || args?.step === -1;
+	let keepMode = !has_arg(args, 'mode') || args?.mode === '';
+	let keepAddons = !has_arg(args, 'addons');
+	let nextStep = keepStep ? existing.step : step.value;
+	let nextMode = keepMode ? existing.mode : mode.value;
+	let nextAddons = keepAddons ? existing.addons : addons.value;
+
+	try {
+		let c = cursor(CONFIG_DIR);
+		if (c.get('easywrt', 'onboarding') != null)
+			c.delete('easywrt', 'onboarding');
+		if (!c.set('easywrt', 'onboarding', 'onboarding'))
+			return { ok: false, error: 'save' };
+		if (!c.set('easywrt', 'onboarding', 'state', state))
+			return { ok: false, error: 'save' };
+
+		if (state == 'pending' || state == 'in_progress') {
+			if (nextStep != null && !c.set('easywrt', 'onboarding', 'step', sprintf('%d', nextStep)))
+				return { ok: false, error: 'save' };
+			if (nextMode != null && !c.set('easywrt', 'onboarding', 'mode', nextMode))
+				return { ok: false, error: 'save' };
+			if (length(nextAddons) && !c.set('easywrt', 'onboarding', 'addons', nextAddons))
+				return { ok: false, error: 'save' };
+		}
+		if (!c.commit('easywrt')) return { ok: false, error: 'save' };
+		return { ok: true, onboarding: read_onboarding() };
+	} catch (e) {
+		return { ok: false, error: 'save' };
+	}
+}
+
+function scoped_service_review(service, args) {
+	return service_review({ service: service, action: args?.action, choice: args?.choice, options: args?.options });
+}
+
+function scoped_service_apply(service, args) {
+	return service_apply({ service: service, action: args?.action, choice: args?.choice,
+		options: args?.options, confirm: args?.confirm });
+}
+
+const methods = {
+	inventory: { call: function() { return build_inventory(); } },
+	review: {
+		args: { ids: [], operation: '' },
+		call: function(req) { return review(req.args); }
+	},
+	apply: {
+		args: { ids: [], operation: '', confirm: false },
+		call: function(req) { return start_apply(req.args); }
+	},
+	mode_review: {
+		args: { mode: '' },
+		call: function(req) { return mode_review(req.args); }
+	},
+	mode_apply: {
+		args: { mode: '', confirm: false },
+		call: function(req) { return start_mode_apply(req.args); }
+	},
+	job_status: {
+		args: { id: '' },
+		call: function(req) { return job_status(req.args); }
+	},
+	feature_review: {
+		args: { feature: '' },
+		call: function(req) { return feature_review(req.args); }
+	},
+	feature_apply: {
+		args: { feature: '', confirm: false },
+		call: function(req) { return start_feature_apply(req.args); }
+	},
+	service_state: {
+		args: { service: '' },
+		call: function(req) { return service_state(req.args); }
+	},
+	service_review: {
+		args: { service: '', action: '', choice: '', options: {} },
+		call: function(req) { return service_review(req.args); }
+	},
+	service_apply: {
+		args: { service: '', action: '', choice: '', options: {}, confirm: false },
+		call: function(req) { return service_apply(req.args); }
+	},
+	adguard_service_state: {
+		call: function() { return service_state({ service: 'adguard' }); }
+	},
+	adguard_service_review: {
+		args: { action: '', choice: '', options: {} },
+		call: function(req) { return scoped_service_review('adguard', req.args); }
+	},
+	adguard_service_apply: {
+		args: { action: '', choice: '', options: {}, confirm: false },
+		call: function(req) { return scoped_service_apply('adguard', req.args); }
+	},
+	adguard_job_status: {
+		args: { id: '' },
+		call: function(req) { return job_status(req.args, 'adguard'); }
+	},
+	usteer_service_state: {
+		call: function() { return service_state({ service: 'usteer' }); }
+	},
+	usteer_service_review: {
+		args: { action: '', choice: '', options: {} },
+		call: function(req) { return scoped_service_review('usteer', req.args); }
+	},
+	usteer_service_apply: {
+		args: { action: '', choice: '', options: {}, confirm: false },
+		call: function(req) { return scoped_service_apply('usteer', req.args); }
+	},
+	usteer_job_status: {
+		args: { id: '' },
+		call: function(req) { return job_status(req.args, 'usteer'); }
+	},
+	onboarding: { call: function() { return read_onboarding(); } },
+	onboarding_save: {
+		args: { state: '', step: -1, mode: '', addons: [] },
+		call: function(req) { return onboarding_save(req.args); }
+	}
+};
+
+if (type(global.ARGV) == 'array' && length(global.ARGV) == 2 && global.ARGV[0] == '__run_job') {
+	run_addon_job(global.ARGV[1]);
+	exit(0);
+}
+
+return { 'easywrt.addons': methods };

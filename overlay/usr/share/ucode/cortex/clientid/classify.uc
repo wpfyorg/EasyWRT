@@ -67,7 +67,7 @@ const APPLE_MODELS = {
 	'iPhone17,1': 'iPhone 16 Pro', 'iPhone17,2': 'iPhone 16 Pro Max', 'iPhone17,5': 'iPhone 16e',
 	'iPhone18,3': 'iPhone 17', 'iPhone18,1': 'iPhone 17 Pro', 'iPhone18,2': 'iPhone 17 Pro Max',
 	'iPhone18,4': 'iPhone Air', 'iPhone18,5': 'iPhone 17e',
-	// Product identifiers checked against https://api.ipsw.me/v4/devices (see docs/identity.md).
+	// Product identifiers checked against IPSW device metadata (see docs/identity.md).
 	'iPad15,3': 'iPad Air 11" (M3)', 'iPad15,4': 'iPad Air 11" (M3)',
 	'iPad15,5': 'iPad Air 13" (M3)', 'iPad15,6': 'iPad Air 13" (M3)',
 	'iPad15,7': 'iPad (A16)', 'iPad15,8': 'iPad (A16)',

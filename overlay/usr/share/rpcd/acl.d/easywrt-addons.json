@@ -1,0 +1,15 @@
+{
+	"easywrt-addons": {
+		"description": "View add-ons, check installs and manage guided setup progress",
+		"read": {
+			"ubus": {
+				"easywrt.addons": [ "inventory", "review", "mode_review", "job_status", "adguard_service_state", "onboarding", "feature_review" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"easywrt.addons": [ "apply", "mode_apply", "onboarding_save", "feature_apply" ]
+			}
+		}
+	}
+}

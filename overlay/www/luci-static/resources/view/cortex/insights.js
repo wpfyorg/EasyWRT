@@ -2,10 +2,10 @@
 'require view';
 'require rpc';
 'require dom';
+'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
-'require cortex.nlbw as nlbw';
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),
@@ -14,6 +14,34 @@
  * License 2.0.
  */
 
+
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+function optionalModule(name, has, injected) {
+	const L = getLoader();
+	if (!L) return Promise.resolve(injected && has(injected) ? injected : null);
+	let pending;
+	try { pending = L.require(name); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod && has(mod) ? mod : null);
+}
+
+function hasNlbw(mod) {
+	return !!mod && typeof mod.periods == 'function' && typeof mod.names == 'function' &&
+		(typeof mod.run == 'function' || typeof mod.runState == 'function') && typeof mod.key == 'function';
+}
+
+async function routeWritable(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	} catch (e) { return false; }
+}
 
 /* Same read-only conntrack snapshot as LuCI Status > Connections.
  * This is neither a firewall log nor historical accounting. */
@@ -29,26 +57,78 @@ function share(n, total) {
 	return E('span', { 'class': 'u-share' }, [ E('span', { 'class': 'u-bar' }, [ E('i', { 'style': `width:${pct.toFixed(1)}%` }) ]), `${pct.toFixed(pct < 10 ? 1 : 0)} %` ]);
 }
 
+function missingActivity(deps) {
+	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
+		return [];
+	return deps.missing.activity.filter((p) => p === 'nlbwmon' || p === 'luci-app-nlbwmon');
+}
+
+function reviewPackages(review, fallback) {
+	const out = [];
+
+	[ review?.packages, review?.missing ].forEach((list) => {
+		if (!Array.isArray(list)) return;
+		list.forEach((p) => {
+			const name = typeof p === 'string' ? p : (p?.name || p?.id || '');
+			if (name && out.indexOf(name) < 0) out.push(name);
+		});
+	});
+
+	return out.length ? out : fallback;
+}
+
 return view.extend({
-	load() {
-		return Promise.all([
+	async load() {
+		const nlbwMod = await optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null);
+		const L = getLoader();
+		const historyMod = L
+			? await optionalModule('cortex.history', (m) => !!m)
+			: (typeof chart != 'undefined' && chart && typeof chart.rrd == 'function' ? chart : null);
+		this.nlbw = nlbwMod;
+		this.history = historyMod;
+		this.traffic = !!nlbwMod;
+		this.hasHistory = !!historyMod;
+
+		const jobs = [
 			data.useStyles(),
-			data.load(),
-			nlbw.periods(),
-			nlbw.names()
-		]);
+			data.load(false, { bandwidth: false }),
+			Promise.resolve(null),
+			Promise.resolve({}),
+			Promise.resolve({ ok: true, missing: {} }),
+			Promise.resolve(false)
+		];
+		if (nlbwMod) {
+			jobs[2] = nlbwMod.periods();
+			jobs[3] = nlbwMod.names();
+			jobs[4] = typeof nlbwMod.dependencies == 'function' ? nlbwMod.dependencies() : Promise.resolve({ ok: true, missing: {} });
+			jobs[5] = routeWritable([ 'admin', 'settings', 'management' ]);
+		}
+		const [ , snap, periods, protos, deps, writable ] = await Promise.all(jobs);
+		return [ , snap, periods, protos, deps, writable, nlbwMod, historyMod ];
 	},
 
-	render([ , snap, periods, protos ]) {
+	render([ , snap, periods, protos, deps, writable, nlbwMod, historyMod ]) {
 		this.snap = snap;
+		this.nlbw = nlbwMod || (typeof nlbw != 'undefined' ? nlbw : null);
+		this.history = historyMod || null;
+		this.traffic = !!this.nlbw;
+		this.hasHistory = !!this.history;
+		this.deps = deps || { ok: true, missing: {} };
+		this.nlbwMissing = missingActivity(this.deps);
+		this.featureWritable = writable !== false;
+		this.install = null;
+		this.nlbwRun = null;
+		this.activityLoaded = false;
+		this.raw = null;
 		this.period = '';
-		this.view = cui.store('cortex.ins.view') == 'flows' ? 'flows' : 'activity';
+		this.view = cui.store('cortex.ins.view') == 'flows' || !this.traffic ? 'flows' : 'activity';
 		this.mode = cui.store('cortex.ins.mode') == 'clients' ? 'clients' : 'apps';
-		this.stats = cui.store('cortex.ins.stats') ?? true;
+		this.stats = this.hasHistory && (cui.store('cortex.ins.stats') ?? true);
 		this.range = cui.store('cortex.ins.range') || '1h';
 		this.query = '';
 		this.filters = {};
 		this.names = protos;
+		this.protocolNamesState = protos?.state || 'ok';
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
 		this.groupsBox = E('div');
@@ -56,13 +136,14 @@ return view.extend({
 		this.search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
 		/* IN01: Flows | Activity is the main switch */
+		const caps = this.traffic ? [ { id: 'flows', label: _('Flows'), icon: 'arrow-down-up' }, { id: 'activity', label: _('Activity'), icon: 'chart-column' } ] : null;
 		const phonebar = cui.side([
-			cui.cap([ { id: 'flows', label: _('Flows'), icon: 'arrow-down-up' }, { id: 'activity', label: _('Activity'), icon: 'chart-column' } ], this.view, (v) => {
+			caps ? cui.cap(caps, this.view, (v) => {
 				this.view = v;
 				cui.store('cortex.ins.view', v);
 				this.drawSide();
 				this.fetch();
-			}),
+			}) : '',
 			this.sideBox
 		]);
 
@@ -85,9 +166,11 @@ return view.extend({
 		]);
 		this.body = E('div', { 'class': 'u-ins u-card' }, [ this.chartBox, this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 
+		this.chartBox.hidden = !this.hasHistory;
 		this.drawSide();
 		this.fetch();
-		data.poll(() => this.view == 'activity' && !this.period ? this.fetch() : Promise.resolve(), 30);
+		if (this.traffic)
+			data.poll(() => this.view == 'activity' && !this.period ? this.fetch() : Promise.resolve(), 30);
 		data.poll(() => this.view == 'flows' ? this.fetch() : Promise.resolve(), 10);
 
 		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.flows, this.body ]);
@@ -108,7 +191,9 @@ return view.extend({
 		if (flows) {
 			dom.content(this.sideBox, [
 				this.search,
-				E('p', { 'class': 'u-muted' }, [ _('Live connections refresh every 10 seconds. For historical traffic totals, select Activity.') ])
+				E('p', { 'class': 'u-muted' }, [ this.traffic
+					? _('Live connections refresh every 10 seconds. For historical traffic totals, select Activity.')
+					: _('Live connections refresh every 10 seconds.') ])
 			]);
 			return;
 		}
@@ -116,8 +201,7 @@ return view.extend({
 		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.fetch(); } },
 			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
 		this.metric = E('span', { 'class': 'u-ins-metric-v' });
-
-		dom.content(this.sideBox, [
+		const stats = this.hasHistory ? [
 			E('div', { 'class': 'u-ins-stats' }, [
 				cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ins.stats', on); this.drawChart(); }),
 				E('div', { 'class': 'u-ins-metric' }, [ E('i', { 'class': 'u-ins-sw' }), E('span', {}, [ _('Internet Activity') ]), this.metric ])
@@ -127,7 +211,11 @@ return view.extend({
 					this.range = id == '30m' ? '1h' : id;
 					cui.store('cortex.ins.range', this.range);
 					this.drawChart(id == '30m');
-				}, 'u-cap-sm') ]),
+				}, 'u-cap-sm') ])
+		] : [];
+
+		dom.content(this.sideBox, [
+			...stats,
 			cui.group('ins.anchor', _('Anchor by'), [ E('div', { 'class': 'u-fradios' }, [ [ 'apps', _('Applications') ], [ 'clients', _('Clients') ] ].map(([ id, label ]) =>
 				E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'ins-anchor', 'checked': this.mode == id ? '' : null, 'change': () => {
 					this.mode = id;
@@ -153,6 +241,10 @@ return view.extend({
 	   is one, else the LAN bridge, labelled), the reference empty state
 	   when there is too little. */
 	drawChart(half) {
+		if (!this.hasHistory) {
+			dom.content(this.chartBox, '');
+			return;
+		}
 		const host = this.snap.board?.hostname;
 		const wan = this.snap.wans.filter((w) => w.up)[0];
 		const dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
@@ -217,13 +309,20 @@ return view.extend({
 				this.draw();
 			});
 		}
+		if (!this.nlbw)
+			return Promise.resolve();
 		const args = [ 'download', '-g', 'mac,proto,port', '-o', '-rx_bytes' ];
 
 		if (this.period)
 			args.push('-t', this.period);
 
-		return nlbw.run(args).then((j) => {
+		const state = typeof this.nlbw.runState == 'function' ? this.nlbw.runState(args) :
+			this.nlbw.run(args).then((j) => ({ ok: j != null, data: j }));
+
+		return state.then((res) => {
 			if (request !== this.request) return;
+			this.nlbwRun = res || { ok: false, denied: false };
+			const j = res && res.ok ? res.data : null;
 			const rows = [];
 
 			if (j && Array.isArray(j.columns)) {
@@ -236,15 +335,223 @@ return view.extend({
 				}));
 			}
 
-			this.raw = j ? rows : null;
+			this.raw = j && Array.isArray(j.columns) ? rows : null;
+			this.activityLoaded = true;
 			this.draw();
 		});
+	},
+
+	activityState() {
+		if (this.raw != null) return 'ok';
+		if (this.nlbwMissing.length) return 'missing';
+		if (!this.activityLoaded) return 'loading';
+		if (this.nlbwRun?.denied) return 'denied';
+		if (this.nlbwRun?.absent) return 'absent';
+		if (this.nlbwRun && this.nlbwRun.ok === false && this.nlbwRun.error && this.nlbwRun.error !== 'empty') return 'unavailable';
+		if (this.deps?.ok === false) return 'unknown';
+		return 'stopped';
+	},
+
+	activityEmpty(state) {
+		const mgmt = () => E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Settings > Management feature dependencies') ]);
+		const wrap = (icon, title, text, extra = []) => E('div', { 'class': 'u-empty u-ins-state' }, [
+			data.icon(icon), E('strong', {}, [ title ]), text ? E('span', {}, [ text ]) : '', ...extra
+		]);
+		const inst = this.install;
+
+		if (state === 'loading')
+			return wrap('refresh-cw', _('Loading traffic data…'), '');
+
+		if (state === 'missing') {
+			const packages = this.nlbwMissing.join(', ');
+			const extra = [];
+			const blockers = Array.isArray(inst?.blockers) ? inst.blockers.filter(Boolean) : [];
+
+			if (inst?.busy)
+				extra.push(E('p', { 'class': 'u-muted', 'role': 'status' }, [ inst.status || _('Installing packages…') ]));
+			else if (inst?.reason || blockers.length) {
+				const lines = [ inst.reason, ...blockers ].filter(Boolean);
+				extra.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [
+					data.icon('triangle-alert'),
+					E('div', {}, [ E('strong', {}, [ _('Install is not available') ]),
+						E('ul', {}, lines.map((line) => E('li', {}, [ line ]))) ])
+				]));
+			}
+
+			if (!inst?.busy && !inst?.blocked) {
+				if (this.featureWritable)
+					extra.push(E('div', { 'class': 'u-mgmt-actions' }, [
+						E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': () => this.reviewInstall() }, [ _('Install required packages') ])
+					]));
+				else
+					extra.push(E('p', { 'class': 'u-muted' }, [ _('Installing packages requires administrator write access.') ]));
+			}
+
+			if (!this.featureWritable || inst?.blocked || inst?.reason)
+				extra.push(E('p', { 'class': 'u-muted' }, [
+					_('Install %s with the package manager, or open Settings > Management > Feature dependencies.').format(packages)
+				]));
+
+			extra.push(E('div', { 'class': 'u-mgmt-actions' }, [ mgmt() ]));
+
+			return wrap('triangle-alert', _('Bandwidth monitor packages are not installed'),
+				_('Traffic activity needs %s. These packages are not installed.').format(packages), extra);
+		}
+
+		if (state === 'denied') {
+			return wrap('lock', _('Traffic accounting is not available for this account'),
+				_('Reading the bandwidth monitor requires permission for traffic accounting. Ask an administrator to grant access.'),
+				[ E('div', { 'class': 'u-mgmt-actions' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.refreshActivity() }, [ _('Refresh') ]),
+					mgmt()
+				]) ]);
+		}
+
+		if (state === 'unknown') {
+			return wrap('triangle-alert', _('Traffic activity unavailable'),
+				_('Could not check whether the bandwidth monitor packages are installed or read its data. Check the router connection and try again.'),
+				[ E('div', { 'class': 'u-mgmt-actions' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.refreshActivity() }, [ _('Refresh') ]),
+					mgmt()
+				]) ]);
+		}
+
+		if (state === 'absent') {
+			return wrap('triangle-alert', _('Traffic accounting is not installed'),
+				_('The bandwidth monitor helper is missing from this router. Reinstall nlbwmon and luci-app-nlbwmon, or open Settings > Management > Feature dependencies.'),
+				[ E('div', { 'class': 'u-mgmt-actions' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.refreshActivity() }, [ _('Refresh') ]),
+					mgmt()
+				]) ]);
+		}
+
+		if (state === 'unavailable') {
+			return wrap('triangle-alert', _('Traffic accounting is unavailable'),
+				_('Could not read traffic accounting data. Check that the bandwidth monitor is running and the router connection is working.'),
+				[ E('div', { 'class': 'u-mgmt-actions' }, [
+					E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.refreshActivity() }, [ _('Refresh') ]),
+					mgmt()
+				]) ]);
+		}
+
+		return wrap('chart-no-axes-column', _('No traffic accounting data yet'),
+			_('nlbwmon is installed but is not collecting data or has not recorded any traffic yet. Check that the service is running under System > Startup, then refresh.'),
+			[ E('div', { 'class': 'u-mgmt-actions' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': () => this.refreshActivity() }, [ _('Refresh') ]),
+				mgmt()
+			]) ]);
+	},
+
+	async refreshActivityData() {
+		if (!this.nlbw) return;
+		const [ deps, periods ] = await Promise.all([
+			typeof this.nlbw.dependencies == 'function' ? this.nlbw.dependencies() : Promise.resolve(this.deps),
+			this.nlbw.periods()
+		]);
+
+		if (deps) this.deps = deps;
+		this.nlbwMissing = missingActivity(this.deps);
+		if (periods && Array.isArray(periods.periods))
+			this.periods = periods.periods.slice().sort().reverse();
+		this.drawSide();
+		await this.fetch();
+	},
+
+	refreshActivity() {
+		if (this.install?.busy) return Promise.resolve();
+		this.activityLoaded = false;
+		this.raw = null;
+		this.draw();
+		return this.refreshActivityData();
+	},
+
+	async reviewInstall() {
+		if (!this.featureWritable || this.install?.busy || this.install?.blocked) return;
+		this.install = { busy: true, status: _('Checking what will be installed…') };
+		this.draw();
+		const res = this.nlbw && typeof this.nlbw.reviewFeature == 'function' ? await this.nlbw.reviewFeature('activity') :
+			{ ok: false, denied: false, review: null, reason: _('Installing packages is not available on this router.') };
+		const r = res.review;
+		const blockers = Array.isArray(r?.blockers) ? r.blockers.filter(Boolean) : [];
+
+		if (res.denied || !res.ok || !r || r.can_apply !== true) {
+			this.install = { blocked: true, denied: !!res.denied,
+				reason: res.reason || r?.reason || blockers[0] || _('This install is not available on this router right now.'),
+				blockers };
+			this.draw();
+			return;
+		}
+
+		this.install = { review: r };
+		this.draw();
+		this.confirmInstall(r);
+	},
+
+	confirmInstall(review) {
+		const packages = reviewPackages(review, this.nlbwMissing);
+		const warnings = Array.isArray(review.warnings) ? review.warnings.filter(Boolean) : [];
+		const status = E('p', { 'class': 'u-muted', 'role': 'status' }, [ _('Ready to install.') ]);
+		const note = E('p', { 'class': 'u-muted' }, [
+			E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Settings > Management feature dependencies') ])
+		]);
+		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			ui.hideModal();
+			if (!this.install?.busy) {
+				if (!this.install?.blocked) this.install = null;
+				this.draw();
+			}
+		} }, [ _('Cancel') ]);
+		const confirm = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': async () => {
+			if (confirm.disabled) return;
+			confirm.disabled = cancel.disabled = true;
+			confirm.textContent = _('Installing…');
+			status.textContent = _('Installing packages…');
+			status.className = 'u-muted';
+			this.install = { busy: true, status: status.textContent };
+			this.draw();
+			const res = this.nlbw && typeof this.nlbw.applyFeature == 'function' ? await this.nlbw.applyFeature('activity', {
+				pollMs: this.jobPollMs, timeout: this.jobTimeoutMs,
+				onProgress: (job) => {
+					const text = this.nlbw.jobProgress(job);
+					status.textContent = text;
+					this.install = { busy: true, status: text };
+				}
+			}) : { ok: false, reason: _('Installing packages is not available on this router.') };
+
+			if (res.ok) {
+				status.textContent = _('Packages installed. Refreshing traffic data…');
+				this.install = { busy: true, status: status.textContent };
+				ui.hideModal();
+				await this.refreshActivityData();
+				this.install = null;
+				this.draw();
+				return;
+			}
+
+			const blockers = Array.isArray(res.blockers) ? res.blockers.filter(Boolean) : [];
+			const reason = res.reason || blockers[0] || _('The install did not finish.');
+			this.install = { blocked: !!res.denied, denied: !!res.denied, reason, blockers };
+			status.className = 'u-bad';
+			status.setAttribute('role', 'alert');
+			status.textContent = [ reason, ...blockers ].filter((x, i, a) => x && a.indexOf(x) === i).join(' ');
+			confirm.hidden = true;
+			cancel.disabled = false;
+			cancel.textContent = _('Close');
+			this.draw();
+		} }, [ _('Install') ]);
+
+		ui.showModal(_('Install bandwidth monitor packages?'), [
+			E('p', {}, [ _('Install %s to collect traffic activity?').format(packages.join(', ')) ]),
+			...warnings.map((w) => E('p', { 'class': 'u-warn' }, [ w ])),
+			status, note,
+			E('div', { 'class': 'button-row' }, [ cancel, confirm ])
+		]);
 	},
 
 	appName(proto, port) {
 		const service = [ proto || _('Protocol'), port || null ].filter(Boolean).join('/');
 
-		return this.names[nlbw.key(proto, port)] || _('Unknown (%s)').format(service);
+		return this.names[this.nlbw ? this.nlbw.key(proto, port) : `${proto} ${port}`] || _('Unknown (%s)').format(service);
 	},
 
 	download() {
@@ -358,14 +665,15 @@ return view.extend({
 			}))) : '';
 		}));
 
+		const state = this.activityState();
+
 		this.table.cols = this.columns(total);
 		this.table.opts = {
 			id: `ins-${this.mode}`, rowKey: 'id', noun: this.mode == 'clients' ? _('Clients') : _('Applications'),
 			onclick: this.mode == 'clients' ? (r) => { location.href = L.url('admin/clients') + `#client=${r.mac}`; } : null,
 			canOpen: (r) => r.mac != '00:00:00:00:00:00',
 			noData: [ _('There is no traffic on this network.'), '' ],
-			unavailable: () => this.raw == null ? [ _('Activity unavailable'),
-				_('The bandwidth monitor (nlbwmon) is not running or returned no data.') ] : null
+			empty: state == 'ok' ? null : () => this.activityEmpty(state)
 		};
 		this.table.sort = cui.store(`cortex.sort.ins-${this.mode}`) || { key: 'total', dir: -1 };
 

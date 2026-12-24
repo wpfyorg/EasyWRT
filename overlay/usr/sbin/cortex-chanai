@@ -22,8 +22,6 @@
 'use strict';
 
 import * as fs from 'fs';
-import * as uloop from 'uloop';
-import * as libubus from 'ubus';
 import * as sys from 'cortex.chanai.sys';
 import * as engine from 'cortex.chanai.engine';
 
@@ -60,6 +58,27 @@ function request(cmd, radio, plan_id) {
 }
 
 function daemon() {
+	let uloop, libubus;
+
+	try {
+		uloop = require('uloop');
+	} catch (e) {
+		warn('cortex-chanai: uloop module is not installed\n');
+		exit(1);
+	}
+
+	try {
+		libubus = require('ubus');
+	} catch (e) {
+		warn('cortex-chanai: ubus module is not installed\n');
+		exit(1);
+	}
+
+	if (!sys.available()) {
+		warn('cortex-chanai: nl80211 module is not installed\n');
+		exit(1);
+	}
+
 	uloop.init();
 
 	const ubus = libubus.connect();

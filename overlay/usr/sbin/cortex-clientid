@@ -12,11 +12,10 @@
 // every 10 minutes, only when facts changed).
 //
 // Device images: with "Device icons from ui.com" on (uci cortex.ui
-// device_icons, opt-in), Ubiquiti's public device list is downloaded
-// at most once a day into RUNDIR and each client is matched to one of its
-// devices in a child process (cortex.clientid.fingerprint); the output
-// gets dev_id, dev_name and dev_vendor for the browser's static.ui.com
-// images. Nothing of it is kept on flash.
+// device_icons, opt-in), a locally supplied device list in RUNDIR is used
+// to match each client to one of its devices in a child process
+// (cortex.clientid.fingerprint). No network or cloud service is contacted
+// and nothing of it is kept on flash.
 //
 // Traffic history: every 30 s the per-MAC byte counters of nlbwmon
 // are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
@@ -25,11 +24,7 @@
 // which rpcd "list" hands to the UI as "rates".
 'use strict';
 
-import * as uloop from 'uloop';
-import * as socket from 'socket';
 import * as fs from 'fs';
-import * as rtnl from 'rtnl';
-import { md5 } from 'digest';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as dns from 'cortex.clientid.dns';
@@ -47,20 +42,61 @@ import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'c
 // real handler is installed (uloop.signal below, before the slow start-up).
 signal('SIGHUP', 'ignore');
 
+// CLI helpers that do not need the daemon's optional modules.
 if (ARGV[0] == 'unpack-oui') {
 	fs.mkdir(RUNDIR);
 	exit(oui.unpack(oui.PACK, RUNDIR) ? 0 : 1);
 }
 
 // children of the device image matching (see "fingerprints" below)
-if (ARGV[0] == 'fp-fetch')
-	exit(fp.fetch(RUNDIR) ? 0 : 1);
-
 if (ARGV[0] == 'fp-match')
 	exit(fp.run(RUNDIR) ? 0 : 1);
 
+if (ARGV[0] == 'fp-build')
+	exit(fp.build(RUNDIR + '/' + fp.DEVICE_LIST, RUNDIR + '/' + fp.INDEX) ? 0 : 1);
+
 if (ARGV[0] == 'fp-index')
 	exit(fp.build_picker(RUNDIR) ? 0 : 1);
+
+// Load the daemon-only modules lazily. When any is absent the collector
+// stops cleanly instead of failing at load time or respawning forever; the
+// rpcd plugin keeps serving aliases, overrides and settings without it.
+let uloop = null, socket = null, rtnl = null, md5 = null;
+
+function optional_module(name) {
+	try {
+		const load = loadstring("import * as m from '" + name + "'; return m;");
+
+		return type(load) == 'function' ? load() : null;
+	}
+	catch (e) {
+		return null;
+	}
+}
+
+function load_optional() {
+	uloop = optional_module('uloop');
+	socket = optional_module('socket');
+	rtnl = optional_module('rtnl');
+	md5 = optional_module('digest')?.md5 ?? null;
+
+	const missing = [];
+
+	for (let pair in [ [ 'uloop', uloop ], [ 'socket', socket ], [ 'rtnl', rtnl ], [ 'digest', md5 ] ])
+		if (!pair[1])
+			push(missing, pair[0]);
+
+	if (length(missing)) {
+		warn(sprintf('cortex-clientid: optional ucode modules missing (%s); not starting\n', join(', ', missing)));
+
+		return false;
+	}
+
+	return true;
+}
+
+if (!load_optional())
+	exit(0);
 
 /* ------------------------------------------------------------ config */
 
@@ -871,14 +907,13 @@ function tick() {
 
 /* ------------------------------------------------------------ fingerprints */
 
-const FP_MAX_AGE = 86400;     // refresh the device list once a day
-const FP_RETRY = 3600;        // after a failed download
+const FP_RETRY = 3600;        // after a failed local index build
 
 let fp_answers = {};          // query signature -> match result or false
 let fp_wanted = {};           // signatures without an answer yet
 let fp_asked = {};            // signatures the matcher is working on
-let fp_busy = false, fp_ok = false, fp_last_try = -FP_RETRY;
-let fp_last_index = -FP_RETRY;
+let fp_busy = false, fp_ok = false;
+let fp_last_build = -FP_RETRY, fp_last_index = -FP_RETRY;
 
 function fp_enabled() {
 	return icons_on(cursor().get('cortex', 'ui', 'device_icons'));
@@ -915,9 +950,11 @@ function fp_child(arg, done) {
 	});
 }
 
-// Every 30 s, one step at most, in a child process: download the list when
-// it is missing or a day old, else answer the queries seen since the last
-// round. The setting is read each time, so it applies without a restart.
+// Every 30 s, one step at most, in a child process: index a locally
+// supplied device list when devicelist.json is newer than fp.idx, else
+// answer the queries seen since the last round. No network or cloud service
+// is contacted. The setting is read each time, so it applies without a
+// restart.
 function fp_step() {
 	const on = fp_enabled();
 
@@ -930,15 +967,14 @@ function fp_step() {
 		return;
 
 	const idx = RUNDIR + '/' + fp.INDEX;
+	const src = fs.stat(RUNDIR + '/' + fp.DEVICE_LIST);
 	const st = fs.stat(idx);
 	const now = mono();
 
-	if ((!st || time() - st.mtime >= FP_MAX_AGE) && now - fp_last_try >= FP_RETRY) {
-		fp_last_try = now;
-		fp_child('fp-fetch', (code) => {
-			dbg('device list', code == 0 ? 'updated' : 'download failed');
-			fp_ok = !!fs.access(idx);
-
+	if (src && (!st || src.mtime > st.mtime) && now - fp_last_build >= FP_RETRY) {
+		fp_last_build = now;
+		fp_child('fp-build', (code) => {
+			dbg('device list', code == 0 ? 'indexed' : 'index failed');
 			if (code == 0) {
 				fp_answers = {};
 				uloop.timer(1000, fp_step);

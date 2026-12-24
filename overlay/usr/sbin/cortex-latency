@@ -57,7 +57,7 @@ function log(msg) {
 
 function settings_of(s) {
 	return {
-		enabled: s?.enabled != '0' && s?.enabled !== false,
+		enabled: s?.enabled === true || s?.enabled == 1 || s?.enabled == '1' || s?.enabled == 'true',
 		interval: lat.interval_of(s?.interval),
 		count: lat.count_of(s?.count),
 		icon_max_age: lat.icon_max_age_of(s?.icon_max_age),
@@ -70,12 +70,17 @@ function settings_of(s) {
  * --config JSON). Invalid sections are skipped, at most MAX_TARGETS.
  */
 function load_config() {
-	let raw;
+	let raw, present = true;
 
 	if (opt.config) {
-		try { raw = json(fs.readfile(opt.config) ?? ''); } catch (e) { raw = null; }
+		const text = fs.readfile(opt.config);
 
-		raw ??= {};
+		try { raw = json(text ?? ''); } catch (e) { raw = null; }
+
+		if (!raw || type(raw) != 'object')
+			raw = {};
+
+		present = text != null && type(raw) == 'object' && length(keys(raw)) > 0;
 	}
 	else {
 		const uci = require('uci');
@@ -85,12 +90,17 @@ function load_config() {
 		c.foreach(CONF, 'target', (s) => {
 			push(raw.targets, { id: s['.name'], name: s.name, host: s.host, enabled: s.enabled != '0', method: s.method ?? 'auto' });
 		});
+
+		present = raw.settings != null || length(raw.targets) > 0;
 	}
 
 	const targets = [];
 	const ids = {};
 
-	for (let t in (raw.targets ?? [])) {
+	for (let t in (type(raw.targets) == 'array' ? raw.targets : [])) {
+		if (!t || type(t) != 'object')
+			continue;
+
 		const host = lat.valid_host(t.host);
 		const id = lat.valid_id(t.id);
 
@@ -99,12 +109,13 @@ function load_config() {
 
 		ids[id] = true;
 		push(targets, {
-			id, host, name: lat.valid_name(t.name) ?? host, enabled: t.enabled !== false && t.enabled != '0',
+			id, host, name: lat.valid_name(t.name) ?? host,
+			enabled: t.enabled !== false && t.enabled != '0' && t.enabled !== 0,
 			method: t.method in lat.METHODS ? t.method : 'auto'
 		});
 	}
 
-	return { settings: settings_of(raw.settings), targets };
+	return { settings: settings_of(raw.settings), targets, present };
 }
 
 function nulls(n) {
@@ -259,6 +270,12 @@ function icon_due(t, max_age, force) {
 
 function icons_cmd() {
 	const cfg = load_config();
+
+	if (!cfg.present) {
+		log('icons: configuration not found');
+		return 0;
+	}
+
 	const force = opt.force;
 	const pend = `${opt.run}/pending`;
 	const work = `${opt.run}/fetch`;
@@ -360,6 +377,10 @@ function daemon() {
 	while (true) {
 		const t0 = lat.now();
 		const cfg = load_config();
+
+		if (!cfg.present || !cfg.settings.enabled)
+			return 0;
+
 		const live = {};
 
 		for (let t in cfg.targets) {
