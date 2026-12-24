@@ -1347,6 +1347,19 @@ class AdguardLifecycleTest(unittest.TestCase):
         self.assertTrue(res['partial'])
         self.assertEqual(res['recovery'], recovery)
         self.assertTrue(self.fx.dns()['owned'])
+        tx = json.loads((self.fx.root / 'etc/easywrt/transactions/adguard.json').read_text())
+        self.assertEqual(tx['failed'], 'dns_restore')
+        self.assertFalse(tx['rolled_back'])
+        self.assertTrue(tx['snapshot'])
+        self.assertEqual(tx['recovery'], recovery)
+
+    def test_remove_dns_failure_without_partial_recovery_clears_transaction(self):
+        self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
+        self.fx.set_dns(fail_restore=True)
+        res = self.fx.apply('remove', None, confirm=True)
+        self.assertEqual(res['error'], 'dns_restore')
+        self.assertFalse(res['partial'])
+        self.assertFalse((self.fx.root / 'etc/easywrt/transactions/adguard.json').exists())
 
     def test_purge_failure_keeps_ownership_for_retry(self):
         self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
