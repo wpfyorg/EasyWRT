@@ -978,15 +978,80 @@ exit 1
         self.assertIn("list ssid_list 'Other'", cfg)
         self.assertNotIn("option ssid_list", cfg)
 
-        # A tuning-only edit also keeps an existing unscoped service unscoped.
+        # A settings-only edit scopes an existing unscoped service without a Wi-Fi reload.
         fx2 = Fixture(self.tmp + '/unscoped', external=True)
         self.assertTrue(fx2.apply('import', 'import', {'confirm': True})['ok'])
+        wl_before2 = fx2.wireless_cfg.read_bytes()
+        if fx2.init_log.exists(): fx2.init_log.unlink()
         res2 = fx2.apply('configure', 'configure', {
             'network': 'Home', 'confirm_coordination': True, 'confirm': True,
             'settings': {'roam_scan_snr': '-62'}
         })
         self.assertTrue(res2['ok'], res2)
-        self.assertNotIn('ssid_list', fx2.usteer_cfg.read_text())
+        self.assertFalse(res2['result']['wireless_reloaded'])
+        self.assertEqual(fx2.wireless_cfg.read_bytes(), wl_before2)
+        self.assertNotIn('wifi reload', fx2.init_calls())
+        cfg2 = fx2.usteer_cfg.read_text()
+        self.assertIn("list ssid_list 'Home'", cfg2)
+        self.assertIn("option roam_scan_snr '-62'", cfg2)
+
+    def _break_partial_restore(self, fx):
+        mod = fx.mod / 'cortex/service_ownership.uc'
+        src = mod.read_text()
+        old1 = 'let ok = d.backup ? fs.rename(d.backup, d.target) : fs.unlink(d.target);'
+        new1 = (f'let ok = d.backup ? (d.target != {json.dumps(str(fx.usteer_cfg))} && '
+                'fs.rename(d.backup, d.target)) : fs.unlink(d.target);')
+        old2 = 'if (!fs.rename(s.tmp, s.target)) {'
+        new2 = (f'if (s.target == {json.dumps(str(fx.wireless_cfg))} || '
+                '!fs.rename(s.tmp, s.target)) {')
+        self.assertEqual(src.count(old1), 1)
+        self.assertEqual(src.count(old2), 1)
+        mod.write_text(src.replace(old1, new1).replace(old2, new2))
+
+    def _assert_partial_restore_reported(self, fx, res, error):
+        self.assertFalse(res['ok'], res)
+        self.assertEqual(res['error'], error)
+        self.assertTrue(res['partial'])
+        self.assertEqual(len(res['recovery']), 1)
+        item = res['recovery'][0]
+        self.assertEqual(item['target'], str(fx.usteer_cfg))
+        self.assertTrue(Path(item['backup']).exists())
+
+    def test_remove_reports_partial_restore_recovery(self):
+        fx = Fixture(self.tmp, external=True)
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        self.assertTrue(fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'neighbors': True, 'transitions': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })['ok'])
+        self._break_partial_restore(fx)
+        res = fx.apply('remove', options={'confirm': True})
+        self._assert_partial_restore_reported(fx, res, 'restore_failed')
+        self.assertEqual(res['ownership']['mode'], 'managed')
+
+    def test_restore_reports_partial_restore_recovery(self):
+        fx = Fixture(self.tmp, external=True)
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        self.assertTrue(fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'neighbors': True, 'transitions': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })['ok'])
+        self._break_partial_restore(fx)
+        res = fx.apply('restore', 'restore', {'confirm': True})
+        self._assert_partial_restore_reported(fx, res, 'restore_failed')
+
+    def test_configure_rollback_reports_partial_restore_recovery(self):
+        fx = Fixture(self.tmp, external=True)
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        self._break_partial_restore(fx)
+        res = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'neighbors': True, 'transitions': True,
+            'settings': {'roam_scan_snr': '-60'}
+        }, env={'FAKE_USTEER_FAIL': '1'})
+        self._assert_partial_restore_reported(fx, res, 'service_reload')
 
     def test_unspecified_wireless_flags_are_preserved(self):
         fx = Fixture(self.tmp, external=True)

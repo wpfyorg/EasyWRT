@@ -11,13 +11,14 @@ const nlbwSource = fs.readFileSync(path.join(resources, 'cortex/nlbw.js'), 'utf8
 
 function loadNlbw({ rpcHandlers = {}, exec = async () => null, read = async () => '' } = {}) {
 	const calls = [];
+	const specs = [];
 	const rpc = {
-		declare: spec => async (...args) => {
+		declare: spec => { specs.push(spec); return async (...args) => {
 			calls.push({ object: spec.object, method: spec.method, args });
 			const fn = rpcHandlers[spec.method];
 			if (fn) return fn(...args);
 			throw new Error(`Unexpected RPC ${spec.object}.${spec.method}`);
-		}
+		}; }
 	};
 	const fsMock = {
 		exec_direct: async (action, args, mode) => {
@@ -32,7 +33,7 @@ function loadNlbw({ rpcHandlers = {}, exec = async () => null, read = async () =
 	const L = { resolveDefault: (p, fallback) => Promise.resolve(p).catch(() => fallback) };
 	const mod = Function('baseclass', 'rpc', 'fs', 'L', '_', nlbwSource)(
 		{ extend: obj => obj }, rpc, fsMock, L, s => s);
-	return { mod, calls };
+	return { mod, calls, specs };
 }
 
 test('Traffic payload files exist and nlbw.js only depends on core modules', () => {
@@ -136,6 +137,15 @@ test('stalled nlbw reads time out as unavailable instead of hanging', async () =
 	assert.equal(names.state, 'unavailable');
 	assert.equal(names.timeout, true);
 	assert.ok(Date.now() - started < 1000, 'bounded reads must not wait for the default timeout');
+});
+
+test('nlbw RPC declarations reject non-zero ubus statuses', () => {
+	const { specs } = loadNlbw();
+	const byMethod = Object.fromEntries(specs.map(spec => [ spec.method, spec ]));
+	for (const method of [ 'dependencies', 'feature_review', 'feature_apply', 'job_status' ]) {
+		assert.ok(byMethod[method], method);
+		assert.equal(byMethod[method].reject, true, method);
+	}
 });
 
 test('dependencies reports missing nlbwmon packages honestly and never mutates nlbwmon', async () => {

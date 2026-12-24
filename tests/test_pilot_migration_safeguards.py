@@ -83,10 +83,16 @@ if args and args[0] in ('install', '--force-downgrade'):
         os.kill(os.getppid(), signal.SIGKILL)
         os._exit(137)
     data = read()
+    limit = int(os.environ.get('FAKE_OPKG_FAIL_AFTER', '0') or '0')
+    done = 0
     for arg in args:
         match = re.match(r'(.+)_(.+)_all\.ipk$', pathlib.Path(arg).name)
         if arg.endswith('_all.ipk') and match:
             data[match.group(1)] = match.group(2)
+            done += 1
+            if limit and done >= limit:
+                write(data)
+                sys.exit(1)
     write(data)
 elif args and args[0] == 'remove':
     data = read()
@@ -263,6 +269,47 @@ class PilotMigrationSafeguardsTest(unittest.TestCase):
         self.assertIn(f'bundled_version={VERSION_OLD}', metadata)
         self.assertTrue((valid_stage / 'bundled' / self.old_core.name).is_file())
         self.assertEqual(self.opkg_log(log), [])
+
+    def test_migration_retry_after_partial_target_install(self):
+        root, log, env = self.make_root()
+        config = (root / 'etc/config/cortex-speedtest').read_text()
+        stage = self.stage_migration(root, env)
+        fail_env = env.copy()
+        fail_env['FAKE_OPKG_FAIL_AFTER'] = '1'
+        result = self.run_helper('apply', '--stage', str(stage),
+                                 '--confirm', env=fail_env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.state(root)['luci-theme-easywrt'], VERSION_NEW)
+        self.assertNotIn('easywrt-wifi', self.state(root))
+
+        result = self.run_helper('apply', '--stage', str(stage),
+                                 '--confirm', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, _ in PACKAGES:
+            self.assertEqual(self.state(root)[name], VERSION_NEW, name)
+        self.assertEqual((root / 'etc/config/cortex-speedtest').read_text(), config)
+
+    def test_migration_retry_rejects_unrelated_installed_versions(self):
+        cases = (
+            ('core', {'luci-theme-easywrt': '1.1.0-r18'},
+             'staged migration expects bundled'),
+            ('module', {'luci-theme-easywrt': VERSION_NEW,
+                        'easywrt-wifi': '1.1.0-r18'},
+             'unexpected version'),
+        )
+        for label, installed, expected in cases:
+            with self.subTest(label=label):
+                root, log, env = self.make_root()
+                stage = self.stage_migration(root, env)
+                (root / '.test-installed').write_text(
+                    ''.join(f'{k} {v}\n' for k, v in sorted({
+                        **BASE_PACKAGES, **installed,
+                    }.items())))
+                result = self.run_helper('apply', '--stage', str(stage),
+                                         '--confirm', env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertEqual(self.opkg_log(log), [])
 
     def test_rollback_bundled_restores_disabled_service_and_preserves_sidecars(self):
         root, log, env = self.make_root()

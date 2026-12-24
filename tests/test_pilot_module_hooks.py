@@ -215,6 +215,40 @@ class LatencyChanaiHookTest(ModuleHookBase):
             'etc/cortex/chanai-user-file': 'keep',
         })
 
+    def test_restore_failure_keeps_backup_and_removes_temp(self):
+        for key, service, config_name in (
+                ('latency', 'cortex-latency', 'cortex-latency'),
+                ('chanai', 'cortex-chanai', 'cortex-chanai')):
+            with self.subTest(key=key):
+                root, log, env, base = self.make_root(key, init_names=(service,))
+                config = root / 'etc/config' / config_name
+                original = b"config settings 'settings'\n\toption enabled '0'\n"
+                config.write_bytes(original)
+                result = self.run_hook(key, 'remove', env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                backup = root / 'var/run/easywrt' / f'.easywrt-{key}-config'
+                self.assertEqual(backup.read_bytes(), original)
+                config.unlink()
+                bin_dir = base / 'bin'
+                bin_dir.mkdir()
+                cp = bin_dir / 'cp'
+                cp.write_text('#!/bin/sh\nfor last; do :; done\nprintf partial > "$last"\nexit 1\n')
+                cp.chmod(0o755)
+                fail_env = env.copy()
+                fail_env['PATH'] = f'{bin_dir}:{fail_env["PATH"]}'
+                result = self.run_hook(key, 'post-remove', fail_env)
+                self.assertIn('could not restore', result.stderr)
+                self.assertEqual(backup.read_bytes(), original)
+                self.assertFalse(config.exists())
+                self.assertEqual(list(config.parent.glob(config_name + '.easywrt.*')), [])
+
+                cp.unlink()
+                os.symlink(shutil.which('cp'), cp)
+                result = self.run_hook(key, 'post-remove', fail_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(config.read_bytes(), original)
+                self.assertFalse(backup.exists())
+
 
 class ClientIdHookTest(ModuleHookBase):
     def test_lifecycle_preserves_cache_history_and_user_files(self):

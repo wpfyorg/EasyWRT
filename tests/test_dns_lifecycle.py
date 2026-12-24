@@ -181,6 +181,10 @@ except Exception:
 if args and args[0] == 'reload':
     if st.get('reload_fail'):
         sys.exit(1)
+    if st.get('reload_fail_times', 0) > 0:
+        st['reload_fail_times'] -= 1
+        json.dump(st, open(STATE, 'w'))
+        sys.exit(1)
     if st.get('reload_fail_once'):
         st['reload_fail_once'] = False
         json.dump(st, open(STATE, 'w'))
@@ -846,6 +850,64 @@ class DnsLifecycle(unittest.TestCase):
         self.assertEqual(self.dhcp.read_text(), managed)
         self.assertTrue(self.dns_owned())
         self.assertIn('reload', self.init_log.read_text())
+
+    def test_restore_snapshot_failure_propagates_partial_and_recovery(self):
+        applied = self.call('dns.capture_and_apply()')
+        self.assertTrue(applied['ok'])
+        backup_id = applied['backup_id']
+        recovery = [{'target': str(self.dhcp), 'backup': str(self.dhcp) + '.old'}]
+        path = self.lib / 'service_ownership.uc'
+        src = path.read_text()
+        needle = 'export function restore_snapshot(name, id) {\n'
+        inject = (needle + '\tif (id == ' + json.dumps(backup_id) + ') return ' +
+                  json.dumps({'ok': False, 'error': 'write', 'partial': True,
+                              'recovery': recovery}) + ';\n')
+        self.assertIn(needle, src)
+        path.write_text(src.replace(needle, inject, 1))
+
+        result = self.call('dns.restore_prior({})')
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'restore')
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['recovery'], recovery)
+        self.assertTrue(self.dns_owned())
+
+    def test_restore_recovery_snapshot_failure_is_partial(self):
+        applied = self.call('dns.capture_and_apply()')
+        self.assertTrue(applied['ok'])
+        recovery = [{'target': str(self.dhcp), 'backup': str(self.dhcp) + '.old'}]
+        path = self.lib / 'service_ownership.uc'
+        src = path.read_text()
+        needle = 'export function restore_snapshot(name, id) {\n'
+        inject = ('let __restore_calls = 0;\n' + needle +
+                  '\t__restore_calls++;\n\tif (__restore_calls > 1) return ' +
+                  json.dumps({'ok': False, 'error': 'write', 'partial': True,
+                              'recovery': recovery}) + ';\n')
+        self.assertIn(needle, src)
+        path.write_text(src.replace(needle, inject, 1))
+        self.set_probe(local=False)
+
+        result = self.call('dns.restore_prior({})')
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'verify')
+        self.assertTrue(result['partial'])
+        self.assertEqual(result['recovery'], recovery)
+        self.assertIn('could not be fully restored', result['reason'])
+        self.assertGreaterEqual(self.init_log.read_text().count('reload'), 2)
+
+    def test_restore_recovery_reload_failure_is_partial(self):
+        applied = self.call('dns.capture_and_apply()')
+        self.assertTrue(applied['ok'])
+        managed = self.dhcp.read_text()
+        self.set_init(reload_fail_times=2)
+
+        result = self.call('dns.restore_prior({})')
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['error'], 'reload')
+        self.assertTrue(result['partial'])
+        self.assertIn('reload', json.dumps(result['recovery']))
+        self.assertEqual(self.dhcp.read_text(), managed)
+        self.assertTrue(self.dns_owned())
 
     def test_fallback_ownership_clear_failure_is_not_success(self):
         self.assertTrue(self.call('dns.capture_and_apply()')['ok'])

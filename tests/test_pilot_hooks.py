@@ -318,13 +318,14 @@ class PilotHookTest(unittest.TestCase):
         config_path.unlink()
         cp = bin_dir / 'cp'
         cp.unlink()
-        cp.write_text('#!/bin/sh\nexit 1\n')
+        cp.write_text('#!/bin/sh\nfor last; do :; done\nprintf partial > "$last"\nexit 1\n')
         cp.chmod(0o755)
         result = self.run_hook('post-remove', env, wrapper)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('could not restore Speed Test settings', result.stderr)
         self.assertEqual(backup.read_bytes(), original)
         self.assertFalse(config_path.exists())
+        self.assertEqual(list(config_path.parent.glob('cortex-speedtest.easywrt.*')), [])
 
         cp.unlink()
         os.symlink(shutil.which('cp'), cp)

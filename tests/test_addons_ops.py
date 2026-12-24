@@ -2640,5 +2640,146 @@ class AddonsOpsTest(unittest.TestCase):
                     fx.config.chmod(0o755)
 
 
+
+class FeatureFixture(Fixture):
+    # Add-on fixture with local feeds and a controllable rpcd init script.
+
+    def __init__(self, tmp):
+        super().__init__(tmp)
+        self.feed_apk = self.etc / 'apk/repositories'
+        self.feed_apk.parent.mkdir(parents=True, exist_ok=True)
+        self.feed_apk.write_text('https://downloads.openwrt.org/releases/25.12.6/packages/x86_64/base\n')
+        self.feed_opkg = self.etc / 'opkg/distfeeds.conf'
+        self.feed_opkg.parent.mkdir(parents=True, exist_ok=True)
+        self.feed_opkg.write_text('src/gz base https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base\n')
+        self.rpcd_init = self.etc / 'init.d/rpcd'
+        self.rpcd_init.parent.mkdir(parents=True, exist_ok=True)
+        self.rpcd_log = tmp / 'rpcd.log'
+        self.rpcd_fail = tmp / 'rpcd-fail'
+        self.rpcd_init.write_text(
+            '#!/bin/sh\n'
+            f'echo "$1" >> {self.rpcd_log}\n'
+            f'[ -f {self.rpcd_fail} ] && exit 1\n'
+            'exit 0\n')
+        self.rpcd_init.chmod(0o700)
+
+    def _write_manager(self, path, kind):
+        if kind != 'apk':
+            return super()._write_manager(path, kind)
+        body = f'''#!{sys.executable}
+import json, sys
+from pathlib import Path
+STATE = Path({str(self.state)!r})
+CALLS = Path({str(self.calls)!r})
+MUTATED = Path({str(self.mutated)!r})
+args = sys.argv[1:]
+with CALLS.open('a') as f: f.write(' '.join(args) + '\\n')
+state = json.loads(STATE.read_text()) if STATE.exists() else {{}}
+if args[:1] == ['update']:
+    sys.exit(0)
+if args[:1] == ['info']:
+    pkg = args[2]
+    if pkg not in state: sys.exit(1)
+    print(pkg if args[1] == '-e' else pkg + '-' + state[pkg])
+    sys.exit(0)
+if args[:1] == ['add']:
+    with MUTATED.open('a') as f: f.write(' '.join(args) + '\\n')
+    for pkg in args[1:]:
+        state[pkg] = state.get(pkg, '1.0.0-r1')
+    STATE.write_text(json.dumps(state))
+    sys.exit(0)
+sys.exit(2)
+'''
+        path.write_text(body)
+        path.chmod(0o700)
+
+    def source(self):
+        src = super().source()
+        q = lambda p: "'" + str(p) + "'"
+        for old, new in [
+            ("'/etc/apk/repositories'", q(self.feed_apk)),
+            ("'/etc/opkg/distfeeds.conf'", q(self.feed_opkg)),
+            ("'/etc/init.d/rpcd'", q(self.rpcd_init)),
+        ]:
+            src = src.replace(old, new)
+        return src
+
+
+@unittest.skipUnless(BINS, 'requires local ucode builds with fs.so')
+class FeatureReloadRetryTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.folder.name)
+        self.fx = FeatureFixture(self.tmp)
+        self.exe = BINS[-1]
+        self.fx.df_tool()
+
+    def tearDown(self):
+        self.fx.close()
+        for p in (self.fx.config, self.fx.lock_parent, self.fx.addons_dir, self.fx.etc / 'init.d'):
+            try:
+                p.chmod(0o755)
+            except OSError:
+                pass
+        self.folder.cleanup()
+
+    def apply_feature(self, feature, timeout=10):
+        self.fx.write_script(self.exe)
+        res = self.fx.invoke(self.exe, 'feature_apply', {'feature': feature, 'confirm': True})
+        if res.get('accepted') is not True:
+            return res
+        job_id = res['job']['id']
+        deadline = time.monotonic() + timeout
+        while True:
+            status = self.fx.invoke(self.exe, 'job_status', {'id': job_id}, timeout=5)
+            if status.get('done'):
+                return status
+            if time.monotonic() >= deadline:
+                self.fail(f'feature job {job_id} did not finish: {status}')
+            time.sleep(0.02)
+
+    def assert_reload_only_retry(self, feature, after_failure):
+        failed = self.apply_feature(feature)
+        self.assertFalse(failed['ok'], failed)
+        self.assertEqual(failed['error'], 'reload_failed')
+        self.assertEqual(self.fx.mutation_calls(), ['add nlbwmon luci-app-nlbwmon'])
+        self.assertIn('nlbwmon', self.fx.packages())
+        self.assertFalse(self.fx.lock_dir.exists())
+        self.assertTrue(list(self.fx.jobs_dir.glob('feature-reload-*')))
+        after_failure()
+
+        review = self.fx.run(self.exe, 'feature_review', feature=feature)
+        self.assertTrue(review['ok'], review)
+        self.assertTrue(review['can_apply'], review)
+        self.assertEqual(review['missing'], [])
+
+        retried = self.apply_feature(feature)
+        self.assertTrue(retried['ok'], retried)
+        self.assertTrue(retried['result']['applied'])
+        self.assertTrue(retried['result']['reloaded'])
+        self.assertEqual(self.fx.mutation_calls(), ['add nlbwmon luci-app-nlbwmon'])
+        self.assertEqual(
+            [line for line in self.fx.calls.read_text().splitlines() if line == 'update'],
+            ['update'])
+        self.assertFalse(self.fx.lock_dir.exists())
+        self.assertFalse(list(self.fx.jobs_dir.glob('feature-reload-*')))
+
+        done = self.apply_feature(feature)
+        self.assertFalse(done['ok'])
+        self.assertEqual(done['error'], 'no_change')
+        self.assertEqual(self.fx.mutation_calls(), ['add nlbwmon luci-app-nlbwmon'])
+
+    def test_reload_failure_allows_reload_only_retry(self):
+        self.fx.rpcd_fail.write_text('fail\n')
+        self.fx.write_script(self.exe)
+        self.assert_reload_only_retry('activity', lambda: self.fx.rpcd_fail.unlink())
+        self.assertEqual(self.fx.rpcd_log.read_text().splitlines(), ['reload', 'reload'])
+
+    def test_cache_cleanup_failure_allows_reload_only_retry(self):
+        blocker = self.fx.tmpdir / 'luci-indexcache.1'
+        blocker.mkdir()
+        self.assert_reload_only_retry('activity', lambda: blocker.rmdir())
+        self.assertEqual(self.fx.rpcd_log.read_text().splitlines(), ['reload'])
+
 if __name__ == '__main__':
     unittest.main()

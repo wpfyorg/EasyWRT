@@ -210,6 +210,162 @@ class AddonsJobsTest(unittest.TestCase):
         self.assertIn('did not start', status['reason'])
         self.assertFalse(fx.lock_dir.exists())
 
+    def test_reported_stopped_job_cannot_be_started_by_a_late_worker(self):
+        fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('speedtest',), cls=ProcFixture)
+        job_id = 'a-late-start'
+        fx.jobs_dir.mkdir(parents=True, exist_ok=True)
+        fx.jobs_dir.chmod(0o700)
+        old = int(time.time()) - 60
+        job = {
+            'schema': 1, 'id': job_id, 'kind': 'apply', 'operation': 'install',
+            'service': 'speedtest', 'action': 'install', 'ids': ['speedtest'],
+            't0': old, 'done': False, 'ok': None, 'pid': None,
+            'steps': [{'id': 'speedtest', 'text': 'Install Speed Test', 'status': 'pending', 'detail': None}],
+            'result': None, 'owner': 'addon:999999:' + job_id
+        }
+        (fx.jobs_dir / (job_id + '.json')).write_text(json.dumps(job))
+        fx.lock_dir.mkdir()
+        (fx.lock_dir / 'owner').write_text('addon:999999:' + job_id)
+
+        fx.write_script(self.exe)
+        status = fx.invoke(self.exe, 'job_status', {'id': job_id})
+        self.assertTrue(status['done'])
+        self.assertEqual(status['error'], 'stopped')
+        self.assertIn('did not start', status['reason'])
+        self.assertFalse(fx.lock_dir.exists())
+        stored = json.loads((fx.jobs_dir / (job_id + '.json')).read_text())
+        self.assertTrue(stored['done'])
+        self.assertFalse(stored['ok'])
+        self.assertEqual(stored['error'], 'stopped')
+        self.assertIn('did not start', stored['reason'])
+
+        script = fx.tmp / 'addons.uc'
+        replay = subprocess.run(
+            [str(self.exe), '-L', str(self.exe.parent / '*.so'), str(script), '__run_job', job_id],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        self.assertEqual(fx.mutation_calls(), [])
+        self.assertFalse(fx.lock_dir.exists())
+        status = fx.invoke(self.exe, 'job_status', {'id': job_id})
+        self.assertTrue(status['done'])
+        self.assertEqual(status['error'], 'stopped')
+        self.assertIn('did not start', status['reason'])
+
+    def test_worker_rejects_expired_unstarted_job_without_a_status_call(self):
+        fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('speedtest',), cls=ProcFixture)
+        job_id = 'a-late-claim'
+        fx.jobs_dir.mkdir(parents=True, exist_ok=True)
+        fx.jobs_dir.chmod(0o700)
+        old = int(time.time()) - 60
+        job = {
+            'schema': 1, 'id': job_id, 'kind': 'apply', 'operation': 'install',
+            'service': 'speedtest', 'action': 'install', 'ids': ['speedtest'],
+            't0': old, 'done': False, 'ok': None, 'pid': None,
+            'steps': [{'id': 'speedtest', 'text': 'Install Speed Test', 'status': 'pending', 'detail': None}],
+            'result': None, 'owner': 'addon:999999:' + job_id
+        }
+        (fx.jobs_dir / (job_id + '.json')).write_text(json.dumps(job))
+        fx.write_script(self.exe)
+        script = fx.tmp / 'addons.uc'
+        replay = subprocess.run(
+            [str(self.exe), '-L', str(self.exe.parent / '*.so'), str(script), '__run_job', job_id],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        self.assertEqual(fx.mutation_calls(), [])
+        self.assertFalse(fx.lock_dir.exists())
+        stored = json.loads((fx.jobs_dir / (job_id + '.json')).read_text())
+        self.assertTrue(stored['done'])
+        self.assertEqual(stored['error'], 'stopped')
+        self.assertIn('did not start', stored['reason'])
+
+    def test_stopped_decision_requires_guard_and_persisted_record(self):
+        fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('speedtest',), cls=ProcFixture)
+        job_id = 'a-guard-contended'
+        fx.jobs_dir.mkdir(parents=True, exist_ok=True)
+        fx.jobs_dir.chmod(0o700)
+        old = int(time.time()) - 60
+        job = {
+            'schema': 1, 'id': job_id, 'kind': 'apply', 'operation': 'install',
+            'service': 'speedtest', 'action': 'install', 'ids': ['speedtest'],
+            't0': old, 'done': False, 'ok': None, 'pid': None,
+            'steps': [], 'result': None, 'owner': 'addon:999999:' + job_id
+        }
+        path = fx.jobs_dir / (job_id + '.json')
+        path.write_text(json.dumps(job))
+        fx.lock_dir.mkdir()
+        (fx.lock_dir / 'owner').write_text('addon:999999:' + job_id)
+        fx.write_script(self.exe)
+
+        guard = Path(str(fx.lock_dir) + '.guard')
+        guard.mkdir()
+        try:
+            contended = fx.invoke(self.exe, 'job_status', {'id': job_id})
+        finally:
+            guard.rmdir()
+        self.assertFalse(contended['done'])
+        self.assertIsNone(contended['ok'])
+        self.assertFalse(json.loads(path.read_text())['done'])
+        self.assertTrue(fx.lock_dir.exists())
+
+        status = fx.invoke(self.exe, 'job_status', {'id': job_id})
+        self.assertTrue(status['done'])
+        self.assertEqual(status['error'], 'stopped')
+        self.assertFalse(fx.lock_dir.exists())
+
+        # A failed stopped-record write must not report a terminal stopped job.
+        if os.geteuid() != 0:
+            job_id2 = 'a-write-failed'
+            job['id'] = job_id2
+            job['owner'] = 'addon:999999:' + job_id2
+            path2 = fx.jobs_dir / (job_id2 + '.json')
+            path2.write_text(json.dumps(job))
+            fx.jobs_dir.chmod(0o555)
+            try:
+                failed = fx.invoke(self.exe, 'job_status', {'id': job_id2})
+            finally:
+                fx.jobs_dir.chmod(0o700)
+            self.assertFalse(failed['done'])
+            self.assertIsNone(failed['ok'])
+            self.assertFalse(json.loads(path2.read_text())['done'])
+
+    def test_job_status_passes_only_safe_lifecycle_recovery(self):
+        fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('speedtest',))
+        job_id = 'a-lifecycle-recovery'
+        fx.jobs_dir.mkdir(parents=True, exist_ok=True)
+        fx.jobs_dir.chmod(0o700)
+        recovery = [
+            {'target': '/etc/config/dhcp', 'backup': '/etc/config/dhcp.old', 'password': 'secret-one'},
+            'Rollback incomplete; remaining: saved snapshot.',
+            {'password': 'secret-two'},
+        ]
+        job = {
+            'schema': 1, 'id': job_id, 'kind': 'service', 'operation': 'remove',
+            'service': 'adguard', 'action': 'remove', 'choice': 'remove',
+            't0': int(time.time()), 'done': True, 'ok': False, 'error': 'dns_restore',
+            'reason': 'DNS restore failed.', 'blockers': [], 'warnings': [], 'steps': [],
+            'result': {
+                'ok': False, 'error': 'dns_restore', 'reason': 'DNS restore failed.',
+                'partial': True, 'recovery': recovery,
+                'ownership': {'mode': 'managed', 'origin': 'new'}
+            }
+        }
+        (fx.jobs_dir / (job_id + '.json')).write_text(json.dumps(job))
+        fx.write_script(self.exe)
+        status = fx.invoke(self.exe, 'adguard_job_status', {'id': job_id})
+        expected = [
+            {'target': '/etc/config/dhcp', 'backup': '/etc/config/dhcp.old'},
+            'Rollback incomplete; remaining: saved snapshot.',
+        ]
+        self.assertTrue(status['done'])
+        self.assertFalse(status['ok'])
+        self.assertTrue(status['partial'])
+        self.assertEqual(status['recovery'], expected)
+        self.assertEqual(status['result']['recovery'], expected)
+        text = json.dumps(status)
+        self.assertNotIn('secret-one', text)
+        self.assertNotIn('secret-two', text)
+        self.assertNotIn('"password"', text)
+
     def test_insecure_job_directory_and_world_writable_record_are_rejected(self):
         fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('speedtest',))
         fx.jobs_dir.mkdir(parents=True, exist_ok=True)

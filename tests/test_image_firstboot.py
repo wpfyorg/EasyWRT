@@ -135,6 +135,16 @@ class ImageFirstbootTest(unittest.TestCase):
                 self.assertFalse((root / 'etc/config/easywrt').exists())
                 self.assertTrue(self.done(root))
 
+    def test_retained_cortex_configs_block_pending(self):
+        for name in ('cortex-latency', 'cortex-speedtest', 'cortex-chanai'):
+            with self.subTest(name=name):
+                root, env = self.make_root()
+                (root / 'etc/config' / name).write_text('config settings\n')
+                result = self.run_helper(env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((root / 'etc/config/easywrt').exists())
+                self.assertTrue(self.done(root))
+
     def test_shipped_public_key_does_not_look_like_user_state(self):
         root, env = self.make_root(dirs=('etc/config', 'etc/easywrt'))
         (root / 'etc/easywrt/update.pub').write_text('key\n')

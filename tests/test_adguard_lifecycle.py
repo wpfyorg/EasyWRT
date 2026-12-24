@@ -238,8 +238,14 @@ esac
         (self.moddir / 'cortex/service_ownership.uc').write_text(own)
         dns = f'''import * as fs from 'fs';
 const PATH = {str(self.dns_state)!r};
+const CONFIG = {str(self.cfg)!r};
 function read() {{ try {{ return json(fs.readfile(PATH, 65536)); }} catch (e) {{ return {{}}; }} }}
 function save(d) {{ fs.writefile(PATH, sprintf('%J', d)); }}
+function config_port() {{
+  let text = fs.readfile(CONFIG, 524288) || '';
+  let m = match(text, /port:[ \t]*([0-9]+)/);
+  return m ? int(m[1], 10) : 3053;
+}}
 export function detect() {{ return read(); }}
 export function plan_enable() {{
   let d = read();
@@ -248,10 +254,17 @@ export function plan_enable() {{
 }}
 export function capture_and_apply() {{
   let d = read();
+  let call = (d.capture_calls || 0) + 1;
+  d.capture_calls = call; save(d);
+  if (d.fail_capture_call == call) return {{ ok: false, error: 'verify', rolled_back: true, verification: {{ ok: false, detail: 'forwarding' }} }};
   if (d.fail_enable) return {{ ok: false, error: 'dns_failed' }};
   if (d.fail_enable_rollback) return {{ ok: false, error: 'write', rolled_back: false }};
   if (d.fail_enable_rolled_back) return {{ ok: false, error: 'verify', rolled_back: true }};
-  d.owned = true; d.current = 'adguard'; d.applies = (d.applies || 0) + 1; save(d);
+  let port = config_port();
+  if (!d.owned) d.backup_id = d.backup_id || 'wan-backup';
+  d.owned = true; d.current = 'adguard'; d.managed_port = port;
+  d.capture_ports = d.capture_ports || []; push(d.capture_ports, port);
+  d.applies = (d.applies || 0) + 1; save(d);
   return {{ ok: true }};
 }}
 export function verify() {{
@@ -271,8 +284,8 @@ export function plan_restore() {{
 }}
 export function restore_prior() {{
   let d = read();
-  if (d.fail_restore) return {{ ok: false, error: 'restore' }};
-  d.owned = false; d.current = d.prior || 'dhcp'; save(d);
+  if (d.fail_restore) return {{ ok: false, error: 'restore', partial: d.restore_partial === true, recovery: d.restore_recovery || null }};
+  d.owned = false; d.current = d.prior || 'dhcp'; d.managed_port = null; d.backup_id = null; save(d);
   let out = {{ ok: true }};
   for (let k in keys(d.restore_result || {{}})) out[k] = d.restore_result[k];
   return out;
@@ -1256,6 +1269,84 @@ class AdguardLifecycleTest(unittest.TestCase):
         steps = [s['action'] for s in res['steps']]
         self.assertIn('update_dns_port', steps)
         self.assertIn('rollback_config', steps)
+
+    def test_restore_snapshot_dns_rollback_failure_marks_partial_and_preserves_result(self):
+        self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
+        self.fx.cfg.write_text(self.fx.cfg.read_text().replace('  port: 3053', '  port: 5353'))
+        setup = self.fx.apply('setup', None, confirm=True)
+        self.assertTrue(setup['ok'], setup)
+        snap = setup['result']['snapshot']
+        self.fx.cfg.write_text(self.fx.cfg.read_text().replace('  port: 5353', '  port: 3053'))
+        self.fx.set_dns(servers=['127.0.0.1#3053'], fail_enable_rollback=True)
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns')
+        self.assertTrue(res['partial'])
+        self.assertIn('  port: 3053', self.fx.cfg.read_text())
+        self.assertNotIn('  port: 5353', self.fx.cfg.read_text())
+        self.assertIs(res['dns']['rolled_back'], False)
+        self.assertIs(res['dns']['result']['rolled_back'], False)
+        self.assertEqual(res['dns']['result']['error'], 'write')
+        self.assertIs(res['dns']['recovered'], False)
+
+    def test_restore_access_rollback_restores_dns_forwarding(self):
+        self.fx.install_existing(config=CONFIG.replace('  port: 53', '  port: 5353'))
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        self.assertTrue(self.fx.apply('setup', None, confirm=True)['ok'])
+        self.fx.cfg.write_text(self.fx.cfg.read_text().replace('  port: 5353', '  port: 3053'))
+        self.fx.set_dns(servers=['127.0.0.1#3053'], owned=True)
+        self.fx.own_fail.write_text(json.dumps({'account_owned': False}))
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'ownership')
+        self.assertFalse(res['partial'])
+        self.assertIn('  port: 3053', self.fx.cfg.read_text())
+        self.assertNotIn('  port: 5353', self.fx.cfg.read_text())
+        self.assertTrue(self.fx.dns()['owned'])
+        self.assertEqual(self.fx.dns()['current'], 'adguard')
+        self.assertEqual(self.fx.dns()['managed_port'], 3053)
+        self.assertEqual(self.fx.dns()['capture_ports'][-2:], [5353, 3053])
+        self.assertEqual(self.fx.dns()['backup_id'], 'wan-backup')
+        steps = {s['action']: s['ok'] for s in res['steps']}
+        self.assertTrue(steps['rollback_config'])
+        self.assertTrue(steps['rollback_dns'])
+        self.assertIs(res['dns']['restored'], True)
+
+    def test_restore_access_rollback_dns_failure_marks_partial(self):
+        self.fx.install_existing(config=CONFIG.replace('  port: 53', '  port: 5353'))
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        self.assertTrue(self.fx.apply('setup', None, confirm=True)['ok'])
+        self.fx.cfg.write_text(self.fx.cfg.read_text().replace('  port: 5353', '  port: 3053'))
+        self.fx.set_dns(servers=['127.0.0.1#3053'], owned=True)
+        self.fx.set_dns(fail_capture_call=self.fx.dns()['capture_calls'] + 2)
+        self.fx.own_fail.write_text(json.dumps({'account_owned': False}))
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'ownership')
+        self.assertTrue(res['partial'])
+        self.assertIn('  port: 3053', self.fx.cfg.read_text())
+        self.assertNotIn('  port: 5353', self.fx.cfg.read_text())
+        steps = {s['action']: s['ok'] for s in res['steps']}
+        self.assertTrue(steps['rollback_config'])
+        self.assertFalse(steps['rollback_dns'])
+        self.assertIs(res['dns']['restored'], False)
+        self.assertEqual(res['dns']['result']['error'], 'verify')
+        self.assertEqual(self.fx.dns()['backup_id'], 'wan-backup')
+
+    def test_remove_dns_restore_failure_propagates_partial_and_recovery(self):
+        self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
+        recovery = [{'target': str(self.fx.cfg.parent / 'dhcp'), 'backup': str(self.fx.cfg.parent / 'dhcp.old')}]
+        self.fx.set_dns(fail_restore=True, restore_partial=True, restore_recovery=recovery)
+        res = self.fx.apply('remove', None, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns_restore')
+        self.assertTrue(res['partial'])
+        self.assertEqual(res['recovery'], recovery)
+        self.assertTrue(self.fx.dns()['owned'])
 
     def test_purge_failure_keeps_ownership_for_retry(self):
         self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])

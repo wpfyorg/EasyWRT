@@ -20,7 +20,7 @@ const until = async (fn, label) => {
 const defaultState = { ok: true, ownership: { mode: 'external', origin: null }, detected: { present: true }, setup: false };
 const managedState = { ok: true, ownership: { mode: 'managed', origin: 'import' }, detected: { present: true }, setup: false };
 
-function makeEnv({ state, review, apply, job, menu, readOnly = false, service = {} } = {}) {
+function makeEnv({ state, review, apply, job, menu, readOnly = false, service = {}, kv = true } = {}) {
 	const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/admin/settings/profiles' });
 	const { window } = dom, { document } = window;
 	window.String.prototype.format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
@@ -88,8 +88,8 @@ function makeEnv({ state, review, apply, job, menu, readOnly = false, service = 
 				{ '.name': 'radio1', band: '5g' }
 			];
 			if (c === 'wireless' && t === 'wifi-iface') return [
-				{ '.name': 'ap0', device: 'radio0', band: '2g', mode: 'ap', network: 'lan', ssid: 'home', encryption: 'sae', key: 'secret', ieee80211k: '1', bss_transition: '1' },
-				{ '.name': 'ap1', device: 'radio1', band: '5g', mode: 'ap', network: 'lan', ssid: 'home', encryption: 'sae', key: 'secret', ieee80211k: '1', bss_transition: '1' }
+				{ '.name': 'ap0', device: 'radio0', band: '2g', mode: 'ap', network: 'lan', ssid: 'home', encryption: 'sae', key: 'secret', ieee80211k: kv ? '1' : '0', bss_transition: kv ? '1' : '0' },
+				{ '.name': 'ap1', device: 'radio1', band: '5g', mode: 'ap', network: 'lan', ssid: 'home', encryption: 'sae', key: 'secret', ieee80211k: kv ? '1' : '0', bss_transition: kv ? '1' : '0' }
 			];
 			return [];
 		},
@@ -168,6 +168,28 @@ test('external uSteer refuses editing until explicit Import and manage consent',
 	const updated = env.view.render(await env.view.load());
 	const enabled = [...updated.querySelectorAll('button')].find(b => /Edit settings|Set up/.test(b.textContent));
 	assert.equal(enabled.disabled, false);
+});
+
+test('802.11k/v action follows edit eligibility and stays available for managed steering', async () => {
+	const managed = makeEnv({ state: managedState, kv: false });
+	const managedRoot = managed.view.render(await managed.view.load());
+	const enable = buttonWith(managedRoot, 'Enable 802.11k/v');
+	assert.ok(enable);
+	enable.click();
+	await until(() => managed.document.querySelector('[role=modal]'), '802.11k/v confirmation modal');
+	assert.deepEqual(reviewCalls(managed.calls).at(-1).slice(2), ['configure', 'configure', {
+		network: 'home', confirm_coordination: true, neighbors: true, transitions: true, settings: {}
+	}]);
+
+	for (const options of [
+		{ state: defaultState, kv: false },
+		{ state: { ok: true, ownership: { mode: 'connected', origin: 'connect' }, detected: { present: true }, setup: false }, kv: false },
+		{ state: managedState, kv: false, readOnly: true }
+	]) {
+		const env = makeEnv(options);
+		const root = env.view.render(await env.view.load());
+		assert.equal(buttonWith(root, 'Enable 802.11k/v'), undefined);
+	}
 });
 
 test('connected uSteer is read-only and Disconnect uses the canonical lifecycle payload', async () => {

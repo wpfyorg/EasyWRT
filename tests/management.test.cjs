@@ -417,6 +417,35 @@ test('feature install review blockers and read-only sessions show manual alterna
 	assert.equal(readOnly.calls.feature_review.length, 0);
 });
 
+test('feature review transport failures keep retry available and retrying clears the failure', async () => {
+	let attempts = 0;
+	const h = setup(false, '', undefined, undefined, {
+		missing: { live: [ 'ucode-mod-uloop' ] },
+		handlers: {
+			feature_review: () => {
+				attempts++;
+				if (attempts === 1) throw new Error('offline');
+				return { ok: true, can_apply: true, missing: [ 'ucode-mod-uloop' ], packages: [ 'ucode-mod-uloop' ],
+					blockers: [], warnings: [], steps: [] };
+			}
+		}
+	});
+	h.view.root.querySelector('[data-feature-action="install"][data-feature="live"]').click();
+	await tick(); await tick();
+	assert.equal(attempts, 1);
+	assert.equal(h.view.featureState.live.blocked, false);
+	assert.match(h.view.root.textContent, /Could not check the required packages\. Check the router connection and try again\./);
+	assert.match(h.view.root.textContent, /Settings > Software/);
+	const retry = h.view.root.querySelector('[data-feature-action="install"][data-feature="live"]');
+	assert.ok(retry);
+	retry.click();
+	await tick(); await tick();
+	assert.equal(attempts, 2);
+	assert.equal(h.view.featureState.live.blocked, false);
+	assert.doesNotMatch(h.view.root.textContent, /Could not check the required packages/);
+	assert.ok(h.document.querySelector('dialog'));
+});
+
 test('protection package installs that still need rpcd reload show the manual reload instruction', async () => {
 	const stillMissing = setup(false, '', undefined, undefined, {
 		missing: { protection: [ 'ucode-mod-socket' ] },

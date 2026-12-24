@@ -79,14 +79,18 @@ print(sprintf('%J\\n', r));
     def backup_root(self):
         return self.etc / 'easywrt/backups'
 
-    def run(self, op, *args):
+    def start(self, op, *args):
         cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
                '-L', str(self.root / 'mod/*.uc'), str(self.harness), op]
         cmd += [json.dumps(a) for a in args]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        if res.returncode != 0:
-            raise AssertionError(f'{op} failed rc={res.returncode}: {res.stderr}')
-        return json.loads(res.stdout.strip().splitlines()[-1])
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def run(self, op, *args):
+        proc = self.start(op, *args)
+        out, err = proc.communicate(timeout=15)
+        if proc.returncode != 0:
+            raise AssertionError(f'{op} failed rc={proc.returncode}: {err}')
+        return json.loads(out.strip().splitlines()[-1])
 
     def file(self, rel, text='x', mode=0o600):
         p = self.etc / rel
@@ -148,6 +152,27 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         self.assertEqual(self.fx.run('effective_mode', 'usteer', {'present': True}), 'connected')
         self.assertEqual(self.fx.run('service', 'adguard')['mode'], 'managed')
         self.assertEqual(self.fx.run('set_service', 'bad', {'mode': 'managed'})['error'], 'service')
+
+    def test_set_service_serializes_concurrent_writers(self):
+        old = "\tlet state = read_state();\n"
+        src = self.fx.module.read_text()
+        self.assertEqual(src.count(old), 1)
+        self.fx.module.write_text(src.replace(old, old + "\tsleep(400);\n"))
+        p1 = self.fx.start('set_service', 'adguard', {
+            'mode': 'managed', 'origin': 'new', 'account_owned': True})
+        p2 = self.fx.start('set_service', 'usteer', {
+            'mode': 'connected', 'origin': 'connect'})
+        out1, err1 = p1.communicate(timeout=15)
+        out2, err2 = p2.communicate(timeout=15)
+        self.assertEqual(p1.returncode, 0, err1)
+        self.assertEqual(p2.returncode, 0, err2)
+        self.assertTrue(json.loads(out1.strip().splitlines()[-1])['ok'])
+        self.assertTrue(json.loads(out2.strip().splitlines()[-1])['ok'])
+        state = self.fx.run('read_state')
+        self.assertEqual(state['services']['adguard']['mode'], 'managed')
+        self.assertEqual(state['services']['usteer']['mode'], 'connected')
+        self.assertEqual([x.name for x in self.fx.state_path.parent.iterdir()],
+                         ['service-ownership.json'])
 
     def test_adguard_listener_accepts_quoted_ipv4_and_rejects_legacy_or_ipv6(self):
         cases = [
@@ -405,6 +430,53 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         leftovers = [p.name for p in self.fx.etc.rglob('*')
                      if '.restore.' in p.name or '.restore-old.' in p.name or '.tmp.' in p.name]
         self.assertEqual(leftovers, [])
+
+    def test_restore_staging_failures_clean_up_earlier_temp_files(self):
+        def leftovers(fx):
+            return [p.name for p in fx.etc.rglob('*')
+                    if '.restore.' in p.name or '.restore-old.' in p.name or '.tmp.' in p.name]
+
+        def mutate(fx, old, new):
+            src = fx.module.read_text()
+            self.assertEqual(src.count(old), 1)
+            fx.module.write_text(src.replace(old, new))
+
+        cases = ['directory', 'read', 'temp', 'open', 'write', 'stat']
+        for case in cases:
+            with self.subTest(case=case):
+                with tempfile.TemporaryDirectory() as tmp:
+                    fx = Fixture(tmp)
+                    a = fx.file('config/a', 'A\n')
+                    b = fx.file('adguardhome/b', 'B\n')
+                    snap = fx.run('snapshot', 'adguard', 'staging', [str(a), str(b)])
+                    self.assertTrue(snap['ok'], snap)
+                    if case == 'directory':
+                        shutil.rmtree(b.parent)
+                        b.parent.write_text('notdir')
+                    elif case == 'read':
+                        mutate(fx, "data = fs.readfile(dir + '/' + entry.file, entry.size);",
+                               f"data = entry.path == {json.dumps(str(b))} ? null : "
+                               "fs.readfile(dir + '/' + entry.file, entry.size);")
+                    elif case == 'temp':
+                        mutate(fx, "if (fs.lstat(tmp)) {",
+                               f"if (entry.path == {json.dumps(str(b))} || fs.lstat(tmp)) {{")
+                    elif case == 'open':
+                        mutate(fx, "let f = fs.open(tmp, 'wx', entry.mode);",
+                               f"let f = entry.path == {json.dumps(str(b))} ? null : "
+                               "fs.open(tmp, 'wx', entry.mode);")
+                    elif case == 'write':
+                        mutate(fx, "if (!ok || !fs.chmod(tmp, entry.mode)) {",
+                               f"if (!ok || entry.path == {json.dumps(str(b))} || "
+                               "!fs.chmod(tmp, entry.mode)) {")
+                    elif case == 'stat':
+                        mutate(fx, "let tst = fs.lstat(tmp);",
+                               f"let tst = entry.path == {json.dumps(str(b))} ? null : fs.lstat(tmp);")
+                    result = fx.run('restore_snapshot', 'adguard', snap['id'])
+                    expected = {'directory': 'directory', 'read': 'read', 'temp': 'temp',
+                                'open': 'write', 'write': 'write', 'stat': 'write'}[case]
+                    self.assertEqual(result, {'ok': False, 'error': expected})
+                    self.assertEqual(a.read_text(), 'A\n')
+                    self.assertEqual(leftovers(fx), [])
 
     def test_snapshot_tamper_symlink_and_restore_safety(self):
         a, b, c = self._snapshot_files()

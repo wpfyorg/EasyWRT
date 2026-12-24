@@ -75,8 +75,9 @@ def dir_permissions_enforced(tmp):
 
 
 class SplitFixture:
-    def __init__(self, tmp, installed=None):
+    def __init__(self, tmp, installed=None, manager='ipk'):
         self.tmp = tmp
+        self.manager = manager
         self.base = tmp / 'fixture'
         self.mock = tmp / 'mock-bin'
         self.mock.mkdir(parents=True)
@@ -139,9 +140,12 @@ class SplitFixture:
         src = UPDATE_SOURCE.read_text()
         missing_apk = self.tmp / 'missing-apk'
         missing_opkg = self.tmp / 'missing-opkg'
-        fake_opkg = self.mock / 'opkg'
-        src = src.replace("'/usr/bin/apk'", q(missing_apk))
-        src = src.replace("'/bin/opkg'", q(fake_opkg))
+        if self.manager == 'apk':
+            src = src.replace("'/usr/bin/apk'", q(self.mock / 'apk'))
+            src = src.replace("'/bin/opkg'", q(missing_opkg))
+        else:
+            src = src.replace("'/usr/bin/apk'", q(missing_apk))
+            src = src.replace("'/bin/opkg'", q(self.mock / 'opkg'))
         src = src.replace("'/usr/bin/opkg'", q(missing_opkg))
         (self.module_dir / 'cortex').mkdir(parents=True, exist_ok=True)
         (self.module_dir / 'cortex/update.uc').write_text(src)
@@ -173,17 +177,24 @@ else if (cmd == 'run') {
             p.chmod(0o755)
 
         script('pmc', """
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 if os.environ.get('FAKE_PMC_FAIL') == '1':
     sys.exit(1)
 if os.environ.get('FAKE_PMC_BAD') == '1':
     print('not a package list')
     sys.exit(0)
+gate = os.environ.get('FAKE_PMC_GATE')
+if gate and not Path(gate + '.once').exists():
+    Path(gate + '.ready').write_text('ready')
+    deadline = time.time() + 10
+    while not Path(gate + '.go').exists() and time.time() < deadline:
+        time.sleep(0.02)
+    Path(gate + '.once').write_text('done')
 state = json.loads(Path(os.environ['FAKE_STATE']).read_text())
 print(json.dumps([{'name': k, 'version': v} for k, v in state.items()]))
 """)
-        script('opkg', """
+        manager_script = """
 import json, os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
@@ -195,12 +206,16 @@ if 'status' in args:
         print('Package: luci-theme-easywrt')
         print('Version: ' + state['luci-theme-easywrt'])
     sys.exit(0)
-if 'install' not in args:
+if 'install' not in args and 'add' not in args:
     sys.exit(0)
+args_log = os.environ.get('FAKE_ARGS_LOG')
+if args_log:
+    with open(args_log, 'a') as out:
+        out.write(json.dumps(args) + '\\n')
 state_path = Path(os.environ['FAKE_STATE'])
 log_path = Path(os.environ['FAKE_LOG'])
 ctl_path = Path(os.environ['FAKE_CONTROL'])
-for f in [a for a in args if not a.startswith('--') and a != 'install']:
+for f in [a for a in args if not a.startswith('--') and a not in ('install', 'add')]:
     lines = Path(f).read_text().splitlines()
     pkg = next(x[4:] for x in lines if x.startswith('PKG='))
     ver = next(x[4:] for x in lines if x.startswith('VER='))
@@ -220,9 +235,15 @@ for f in [a for a in args if not a.startswith('--') and a != 'install']:
     state = json.loads(state_path.read_text())
     state[pkg] = ver
     state_path.write_text(json.dumps(state))
+    repair = ctl.get('repair')
+    if repair and repair.get('pkg') == pkg and repair.get('path'):
+        Path(repair['path']).write_text(repair.get('content', 'ok\\n'))
     with log_path.open('a') as out:
         out.write(pkg + ' ' + ver + '\\n')
-""")
+"""
+        script('opkg', manager_script)
+        if self.manager == 'apk':
+            script('apk', manager_script)
         script('wget', """
 import os, shutil, sys
 from pathlib import Path
@@ -655,20 +676,22 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertFalse((self.fx.run_dir / ('stage-' + job_id)).exists())
         self.assertFalse(self.fx.lock.exists())
 
-    def _interrupt_split_install(self):
-        self.fx.publish(self.fx.metadata())
-        self.fx.run('check')
-        started = self.fx.run('start')
+    def _interrupt_split_install(self, fx=None, tmp=None):
+        fx = fx or self.fx
+        tmp = tmp or self.tmp
+        fx.publish(fx.metadata())
+        fx.run('check')
+        started = fx.run('start')
         self.assertTrue(started['ok'], started)
         job_id = started['job']['id']
-        ready = self.tmp / 'block-ready'
-        go = self.tmp / 'block-go'
+        ready = tmp / 'block-ready'
+        go = tmp / 'block-go'
         for path in (ready, go):
             if path.exists():
                 path.unlink()
-        self.fx.set_control({'block': {'pkg': 'easywrt-wifi', 'ver': V20,
-                                       'ready': str(ready), 'go': str(go)}})
-        proc = self.fx.spawn('run', job_id)
+        fx.set_control({'block': {'pkg': 'easywrt-wifi', 'ver': V20,
+                                  'ready': str(ready), 'go': str(go)}})
+        proc = fx.spawn('run', job_id)
         deadline = time.time() + 5
         while not ready.exists() and time.time() < deadline:
             time.sleep(0.02)
@@ -676,7 +699,7 @@ class SplitUpdateTest(unittest.TestCase):
         proc.kill()
         go.write_text('go')
         proc.communicate(timeout=10)
-        job_file = self.fx.run_dir / 'job.json'
+        job_file = fx.run_dir / 'job.json'
         job = json.loads(job_file.read_text())
         job['pid'] = 999999
         job_file.write_text(json.dumps(job))
@@ -740,6 +763,82 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertFalse((self.fx.recovery / 'split.json').exists())
         self.assertFalse((self.fx.recovery / job_id).exists())
         self.assertFalse(self.fx.lock.exists())
+
+    def test_recovery_force_reinstalls_unhealthy_matching_previous_set(self):
+        for manager in ('ipk', 'apk'):
+            with self.subTest(manager=manager):
+                if manager == 'ipk':
+                    fx, work = self.fx, self.tmp
+                else:
+                    work = self.tmp / 'apk-case'
+                    work.mkdir()
+                    fx = SplitFixture(work, manager=manager)
+                job_id = self._interrupt_split_install(fx, work)
+                state = {CORE: V19}
+                for _, (pkg, _) in MODULES.items():
+                    state[pkg] = V19
+                fx.state.write_text(json.dumps(state))
+                health = fx.root / 'www/luci-static/easywrt/cascade.css'
+                health.write_text('')
+                fx.set_control({'repair': {'pkg': CORE, 'path': str(health), 'content': 'ok\n'}})
+                mutations = fx.mutations()
+                args_log = work / 'install-args.log'
+                env = dict(fx.env, FAKE_ARGS_LOG=str(args_log))
+                started = fx.run('start', env=env)
+                self.assertTrue(started['ok'], started)
+                self.assertTrue(started['job']['recovery'])
+                finished = fx.run('run', started['job']['id'], env=env)
+                self.assertTrue(finished['job']['done'], finished)
+                self.assertTrue(finished['job']['ok'], finished)
+                self.assertTrue(finished['job']['recovery'], finished)
+                self.assertTrue(finished['job']['rolled_back'], finished)
+                self.assertIsNone(finished['job']['unchanged'])
+                self.assertEqual(finished['current'], V19)
+                self.assertEqual(len(fx.mutations()), len(mutations) + len(MODULES) + 1)
+                for _, (pkg, _) in MODULES.items():
+                    self.assertEqual(fx.installed()[pkg], V19)
+                calls = [json.loads(line) for line in args_log.read_text().splitlines()]
+                self.assertEqual(len(calls), len(MODULES) + 1)
+                for call in calls:
+                    self.assertIn('--force-reinstall', call)
+                    self.assertNotIn('--force-downgrade', call)
+                    if manager == 'apk':
+                        self.assertIn('add', call)
+                self.assertFalse((fx.recovery / 'split.json').exists())
+                self.assertFalse((fx.recovery / job_id).exists())
+                self.assertFalse(fx.lock.exists())
+
+    def test_stale_worker_pid_publication_fails_after_lock_takeover(self):
+        job_id = self.fx.write_job('u-old-worker')
+        self.fx.lock.mkdir(mode=0o700)
+        (self.fx.lock / 'owner').write_text('job:u-old-worker')
+        guard_path = Path(str(self.fx.lock) + '.guard')
+        guard = guard_path.open('a')
+        fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        gate = self.tmp / 'pmc-gate'
+        proc = self.fx.spawn('run', job_id, env=dict(self.fx.env, FAKE_PMC_GATE=str(gate)))
+        try:
+            deadline = time.time() + 5
+            while not Path(str(gate) + '.ready').exists() and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(Path(str(gate) + '.ready').exists(), 'worker did not reach lock check')
+            Path(str(gate) + '.go').write_text('go')
+            time.sleep(0.5)
+            self.assertIsNone(proc.poll(), 'worker did not wait for the lock guard')
+            (self.fx.lock / 'owner').write_text('job:u-replacement')
+        finally:
+            Path(str(gate) + '.go').write_text('go')
+            fcntl.flock(guard.fileno(), fcntl.LOCK_UN)
+            guard.close()
+        out, err = proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 0, err + out)
+        job = json.loads((self.fx.run_dir / 'job.json').read_text())
+        self.assertEqual(job['id'], job_id)
+        self.assertIsNone(job['pid'])
+        self.assertFalse(job['done'])
+        self.assertEqual((self.fx.lock / 'owner').read_text().strip(), 'job:u-replacement')
+        self.assertTrue(self.fx.lock.exists())
+        self.assertEqual(self.fx.mutations(), [])
 
     def test_reboot_recovers_persisted_journal_and_rollback_artifacts(self):
         self.fx.publish(self.fx.metadata())

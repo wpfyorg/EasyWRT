@@ -261,7 +261,9 @@ class PilotActivationTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(marker.read_text(), '1.1.0-r20\n')
         # Repeated install over existing config/state never records fresh.
-        for path in ('etc/config/easywrt', 'etc/easywrt', 'etc/easywrt-aps', 'etc/cortex'):
+        for path in ('etc/config/easywrt', 'etc/config/cortex-latency',
+                     'etc/config/cortex-speedtest', 'etc/easywrt',
+                     'etc/easywrt-aps', 'etc/cortex'):
             with self.subTest(existing=path):
                 state = Path(tmp.name) / ('state-' + path.replace('/', '-'))
                 state_root = state / 'root with spaces'

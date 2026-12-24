@@ -475,6 +475,62 @@ class PilotInstallerTest(unittest.TestCase):
                          'trusted-ap\n')
         self.assertNotIn('pending', (root / 'etc/config/easywrt').read_text())
 
+    def test_core_only_refuses_mixed_split_versions_before_mutation(self):
+        config = "config onboarding 'onboarding'\n\toption state 'complete'\n"
+        root, log, env = self.make_root(
+            installed={'luci-theme-easywrt': VERSION_OLD,
+                       'easywrt-wifi': VERSION_OLD},
+            config=config, trust=True)
+        result = self.run_helper('preflight', '--artifacts', str(self.new),
+                                 '--mode', 'core', env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('core-only set', result.stderr)
+        self.assertIn('easywrt-wifi', result.stderr)
+        self.assertIn('--mode full', result.stderr)
+        self.assertEqual(self.log_lines(log), [])
+
+        stage = Path(root).parent / 'mixed-stage'
+        result = self.run_helper('stage', '--artifacts', str(self.new),
+                                 '--stage', str(stage), '--mode', 'core', env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--mode full', result.stderr)
+        self.assertFalse(stage.exists())
+        self.assertEqual(self.log_lines(log), [])
+
+        clean_root, clean_log, clean_env = self.make_root(
+            installed={'luci-theme-easywrt': VERSION_OLD},
+            config=config, trust=True)
+        clean_stage = Path(clean_root).parent / 'clean-stage'
+        result = self.run_helper('stage', '--artifacts', str(self.new),
+                                 '--stage', str(clean_stage), '--mode', 'core',
+                                 env=clean_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (clean_root / '.test-installed').write_text(
+            ''.join(f'{k} {v}\n' for k, v in sorted({
+                **BASE_PACKAGES,
+                'luci-theme-easywrt': VERSION_OLD,
+                'easywrt-wifi': VERSION_OLD,
+            }.items())))
+        result = self.run_helper('apply', '--stage', str(clean_stage),
+                                 '--confirm', env=clean_env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('core-only set', result.stderr)
+        self.assertEqual(self.log_lines(clean_log), [])
+
+        only_root, only_log, only_env = self.make_root(
+            installed={'luci-theme-easywrt': VERSION_OLD},
+            config=config, trust=True)
+        only_stage = Path(only_root).parent / 'only-stage'
+        result = self.run_helper('stage', '--artifacts', str(self.new),
+                                 '--stage', str(only_stage), '--mode', 'core',
+                                 env=only_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_helper('apply', '--stage', str(only_stage),
+                                 '--confirm', env=only_env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.installed_state(only_root)['luci-theme-easywrt'],
+                         VERSION_NEW)
+
     def test_rollback_path_uses_previous_staged_signed_set(self):
         root, log, env = self.make_root(
             installed={name: VERSION_OLD for name, _ in PACKAGES},

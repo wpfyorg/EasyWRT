@@ -206,8 +206,9 @@ test('dashboard still loads and uses optional modules when present', async () =>
 
 function dataModule(copy, modules, access) {
   const calls = [];
+  const specs = [];
   const rpc = {
-    declare: (spec) => async (...args) => {
+    declare: (spec) => { specs.push(spec); return async (...args) => {
       const { object, method } = spec;
       calls.push([object, method, ...args]);
       if (object === 'session' && method === 'access') return typeof access === 'function' ? access() : { access: access === true };
@@ -229,7 +230,7 @@ function dataModule(copy, modules, access) {
       if (object === 'luci' && method === 'getBuiltinEthernetPorts') return [];
       if (object === 'uci' && method === 'get') return {};
       return {};
-    }
+    }; }
   };
   const env = {
     baseclass: { extend: x => x }, rpc, poll: {}, uci: {},
@@ -238,7 +239,7 @@ function dataModule(copy, modules, access) {
     E: (t, a, c) => ({ t, a, c })
   };
   const data = Function(...Object.keys(env), fs.readFileSync(path.join(copy, 'cortex/data.js'), 'utf8'))(...Object.values(env));
-  return { data, calls };
+  return { data, calls, specs };
 }
 
 test('data loads basic clients without optional modules and makes no absent-module RPC/file calls', async () => {
@@ -332,6 +333,18 @@ test('data retries clientid access after rejected session.access and caches expl
     assert.equal((await second.data.load()).clientidAvailable, false);
     assert.equal((await second.data.load()).clientidAvailable, false);
     assert.equal(denied, 1);
+  } finally { cleanup(); }
+});
+
+test('data access check rejects ubus errors and defaults missing access to false', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const { data, specs } = dataModule(copy, {}, () => ({}));
+    const accessSpec = specs.find(s => s.object === 'session' && s.method === 'access');
+    assert.ok(accessSpec);
+    assert.equal(accessSpec.reject, true);
+    assert.deepEqual(accessSpec.expect, { access: false });
+    assert.equal((await data.load()).clientidAvailable, false);
   } finally { cleanup(); }
 });
 

@@ -634,7 +634,7 @@ test('connected or external ownership with active AdGuard DNS blocks misleading 
 	}
 });
 
-test('auth gate trusts service-detected saved accounts and does not offer connect for connected or managed ownership', async () => {
+test('auth gate trusts service-detected saved accounts and does not offer connect for connected ownership', async () => {
 	const detected = await panel({ error: 'auth', protection: null },
 		{ profile: 'adguardhome', installed: true, running: true, saved: false, managed: false },
 		null, { service: { ok: true, ownership: { mode: 'external' }, installed: true, ready: true, setup: false,
@@ -644,15 +644,33 @@ test('auth gate trusts service-detected saved accounts and does not offer connec
 	assert.ok(detected.nodes().includes('Connect without managing'));
 	assert.equal(detected.applies().length, 0);
 
-	for (const mode of ['connected', 'managed']) {
-		const p = await panel({ error: 'auth', protection: null },
-			{ profile: 'adguardhome', installed: true, running: true, saved: false, managed: false },
-			null, { service: { ok: true, ownership: { mode, origin: mode === 'managed' ? 'new' : null },
-				installed: true, ready: true, setup: false } });
-		assert.ok(p.nodes().includes('Saved login no longer works'));
-		assert.equal(p.nodes().includes('Connect AdGuard Home'), false);
-		assert.equal(p.nodes().some(n => n.tag === 'button' && n.children[0] === 'Import and manage'), false);
-	}
+	const connected = await panel({ error: 'auth', protection: null },
+		{ profile: 'adguardhome', installed: true, running: true, saved: false, managed: false },
+		null, { service: { ok: true, ownership: { mode: 'connected' }, installed: true, ready: true, setup: false } });
+	assert.ok(connected.nodes().includes('Saved login no longer works'));
+	assert.equal(connected.nodes().includes('Connect AdGuard Home'), false);
+	assert.equal(connected.nodes().some(n => n.tag === 'button' && n.children[0] === 'Import and manage'), false);
+});
+
+test('auth gate keeps sign-in and setup available for an unsaved managed service', async () => {
+	const p = await panel({ error: 'auth', protection: null },
+		{ profile: 'adguardhome', installed: true, running: true, saved: false, managed: false },
+		null, { service: { ok: true, ownership: { mode: 'managed', origin: 'import' }, installed: true, ready: true, setup: false } });
+	assert.ok(p.nodes().includes('Connect AdGuard Home'));
+	assert.ok(p.nodes().some(n => n.tag === 'button' && n.children[0] === 'Set up EasyWRT access'));
+	assert.ok(p.nodes().includes('Connect only'));
+	assert.ok(p.input('Username'));
+	assert.ok(p.input('Password'));
+	await p.click('Set up EasyWRT access');
+	await tick();
+	assert.equal(JSON.stringify(p.reviews()[0].slice(1)), JSON.stringify(['setup', 'managed', {}]));
+
+	const readOnly = await panel({ error: 'auth', protection: null },
+		{ profile: 'adguardhome', installed: true, running: true, saved: false, managed: false },
+		null, { readOnly: true, service: { ok: true, ownership: { mode: 'managed', origin: 'import' }, installed: true, ready: true, setup: false } });
+	assert.equal(readOnly.nodes().includes('Connect AdGuard Home'), false);
+	assert.equal(readOnly.nodes().some(n => n.tag === 'button' && n.children[0] === 'Set up EasyWRT access'), false);
+	assert.equal(readOnly.input('Password'), undefined);
 });
 
 test('fresh install is offered only without retained config; retained settings offer safe reinstall and explicit import', async () => {

@@ -1113,6 +1113,37 @@ test('a delayed review load cannot supersede newer navigation to another step', 
 	assert.doesNotMatch(h.document.body.textContent, /Review before installing/);
 });
 
+test('review step shows loading immediately and pending review cannot overwrite add-on changes', async () => {
+	let resolveReview;
+	const pending = new Promise((resolve) => { resolveReview = resolve; });
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 4, mode: 'router', addons: [ 'speedtest' ] },
+		reviewFn: () => pending
+	});
+	await h.run();
+	const transition = h.view.showStep(5);
+	await flush();
+	assert.equal(h.view.step, 5);
+	assert.equal(h.view.reviewLoading, true);
+	assert.match(h.document.body.textContent, /Checking what will change/);
+	assert.match(h.document.body.textContent, /Review before installing/);
+	await h.view.showStep(4);
+	const adguard = h.nodes().find((n) => n.matches('input[type=checkbox]') && n.closest('label')?.textContent.includes('AdGuard Home'));
+	assert.ok(adguard);
+	adguard.checked = true;
+	adguard.dispatchEvent(new h.window.Event('change'));
+	assert.deepEqual(h.view.addons, [ 'speedtest', 'adguard' ]);
+	resolveReview({ ok: true, ids: [ 'speedtest' ], operation: 'install',
+		items: [ { id: 'speedtest', name: 'Speed Test', action: 'install', reason: null } ],
+		blockers: [], warnings: [], can_apply: true, reason: null });
+	await transition;
+	await flush();
+	assert.equal(h.view.step, 4);
+	assert.deepEqual(h.view.addons, [ 'speedtest', 'adguard' ]);
+	assert.equal(h.view.review, null);
+	assert.match(h.document.body.textContent, /Add optional features/);
+});
+
 test('delayed review render from the initial load does not draw over a later step', async () => {
 	let resolveReview;
 	const pending = new Promise((resolve) => { resolveReview = resolve; });
@@ -1158,6 +1189,37 @@ test('successful install invalidates the menu route cache and verifies refreshed
 	assert.equal(h.view.routeUsable('admin/settings/wifi'), false);
 	await h.click('Continue with installed features');
 	assert.equal(stepLabels(h).includes('Configure Wi-Fi'), false);
+});
+
+test('successful mode change refreshes permissions even when no add-on was installed', async () => {
+	const inv = defaultInventory();
+	const menuTree = { children: { admin: { children: { settings: { children: {
+		onboarding: { satisfied: true, readonly: false },
+		wifi: { satisfied: true, readonly: false }
+	} } } } } };
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 5, mode: 'single', addons: [] },
+		inventory: inv,
+		menuTree,
+		modeReviewFn: (mode) => ({ ok: true, current: 'router', target: mode,
+			items: [ { id: 'wifi', name: 'Wi-Fi', action: 'install', reason: 'Adds local Wi-Fi settings.' } ],
+			install_ids: [ 'wifi' ], remove_ids: [], blockers: [], warnings: [], can_apply: true,
+			reason: null, operation: 'mode' }),
+		modeApplyFn: (mode, confirm) => {
+			assert.equal(mode, 'single');
+			assert.equal(confirm, true);
+			inv.mode = 'wifi';
+			const p = inv.packages.find((x) => x.id === 'wifi');
+			p.installed = true; p.action = 'open'; p.state = 'installed';
+			menuTree.children.admin.children.settings.children.wifi.satisfied = false;
+			return { ok: true, mode: 'single', applied: [ 'wifi' ] };
+		}
+	});
+	await h.run();
+	await h.click('Install 1 item');
+	assert.equal(h.menuFlushes.length, 1);
+	assert.equal(h.view.routeUsable('admin/settings/wifi'), false);
+	assert.match(h.document.body.textContent, /Installation finished/);
 });
 
 test('permission downgrade after installation switches to the safe read-only view', async () => {

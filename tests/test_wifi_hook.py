@@ -46,6 +46,7 @@ class PilotWifiHookTest(unittest.TestCase):
             'EASYWRT_ROOT': str(root),
             'PATH': str(bin_dir),
             'PILOT_TEST_LOG': str(log),
+            'EASYWRT_PILOT_LIB': str(ROOT / 'packaging/pilot/hook-lib.sh'),
         })
         wrapper = Path(tmp.name) / 'hook-wrapper.sh'
         wrapper.write_text('#!/bin/sh\n' f'. {shlex.quote(str(HOOK))}\n')
