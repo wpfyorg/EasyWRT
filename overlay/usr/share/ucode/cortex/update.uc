@@ -1151,7 +1151,7 @@ function split_preflight(cfg, doc, kind, from, to, split) {
 	let toSet = doc.sets ? doc.sets[to] : null;
 	if (!fromSet || !toSet)
 		block('This update does not include signed matching packages for both ' + from + ' and ' + to + '.');
-	let req = {};
+	let req = {}, visited = {};
 	let queue = [];
 	for (let m in split) {
 		push(queue, { id: m.id, set: fromSet, label: from });
@@ -1169,7 +1169,9 @@ function split_preflight(cfg, doc, kind, from, to, split) {
 			block('The signed release metadata does not include a matching ' + module_def(id).pkg + ' package for ' + label + '.');
 			continue;
 		}
-		if (req[id]) continue;
+		let vkey = label + '/' + id;
+		if (visited[vkey]) continue;
+		visited[vkey] = true;
 		req[id] = true;
 		for (let dep in e.depends) {
 			if (dep == PKG_NAME) continue;
@@ -1235,9 +1237,7 @@ function split_recheck(cfg, plan, from) {
 	}
 	if (native_lock_busy(cfg.opkg_lock) || native_lock_busy(cfg.apk_lock))
 		return 'The package manager is busy.';
-	let tp = free_kb(cfg.dir);
-	if (tp == null) return 'Free space on /tmp could not be determined.';
-	if (tp < plan.need) return 'Not enough free space on /tmp.';
+	if (free_kb(cfg.dir) == null) return 'Free space on /tmp could not be determined.';
 	let storage = storage_path(cfg);
 	let ov = free_kb(storage);
 	if (ov == null) return 'Free space on ' + storage + ' could not be determined.';

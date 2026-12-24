@@ -13,6 +13,8 @@ for (const [route, item] of Object.entries(menu)) {
   const [, name] = pages[route.slice('admin/'.length)];
   assert.equal(typeof modules[name].render, 'function', route);
 }
+for (const name of ['cortex.activity', 'cortex.accesspoints', 'cortex.nlbw'])
+  assert.equal(typeof modules[name], 'object', `demo bundle missing ${name}`);
 const connected = [...snap.ports, ...snap.wifaces].flatMap(link => link.clients);
 assert.equal(connected.length, snap.clients.length);
 assert(snap.clients.every(client => connected.includes(client)));

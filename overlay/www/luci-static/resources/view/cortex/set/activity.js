@@ -57,7 +57,7 @@ return view.extend({
 			const ok = s.available && !s.stale && !s.unavailable;
 			const status = !s.enabled ? _('Off') : ok ? sources[s.source] : activity.message(s);
 			const sourceInfo = [set.status(ok, status),
-				E('p', {}, [s.adguard ? _('Counts update when AdGuard Home writes its log.') : _('Enable dnsmasq query logging in DHCP and DNS. This logs addresses and domains.')]),
+				E('p', {}, [s.source === 'adguard' ? _('Counts update when AdGuard Home writes its log.') : _('Enable dnsmasq query logging in DHCP and DNS. This logs addresses and domains.')]),
 				E('p', {}, [_('Counts include background queries, not visits. They reset daily.')])];
 			if (s.source === 'adguard' && s.updated) sourceInfo.push(E('p', {}, [_('Last log write: '), date(s.updated)]));
 			if (s.dropped || s.partial) sourceInfo.push(E('p', {}, [_('Partial data: the log or 2,000-domain memory limit was reached.')]));

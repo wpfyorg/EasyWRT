@@ -320,7 +320,7 @@ return view.extend({
 		history = history && typeof history == 'object' ? history : {};
 		const recorded = Array.isArray(history.moves) ? history.moves : [];
 		const root = E('div', { class: 'u-set ew-opt' });
-		const groups = profiles.networks(), services = uci.sections('usteer','usteer');
+		let groups = profiles.networks(), services = uci.sections('usteer','usteer');
 		let serviceCount = services.length;
 		let service = services.length === 1 ? services[0] : null;
 		const select = E('select', { 'aria-label': _('Wi-Fi network') }, groups.map(([x], i) => E('option', { value: i }, [document.createTextNode(x.ap.ssid)])));
@@ -374,6 +374,12 @@ return view.extend({
 			serviceCount = services.length;
 			service = services.length === 1 ? services[0] : null;
 			serviceOwnership = profiles.serviceState ? await L.resolveDefault(profiles.serviceState(), null) : null;
+			const previousSsid = groups[Number(select.value)]?.[0]?.ap.ssid;
+			groups = profiles.networks();
+			dom.content(select, groups.map(([x], i) => E('option', { value: i }, [document.createTextNode(x.ap.ssid)])));
+			const keep = groups.findIndex(g => g[0]?.ap.ssid === previousSsid);
+			if (keep >= 0) select.value = String(keep);
+			else if (groups.length) select.value = '0';
 			[network, snapshot] = await Promise.all([loadClients(), loadSnapshot()]);
 			draw();
 			if (!readOnly) edit.focus?.();

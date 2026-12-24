@@ -95,9 +95,12 @@ function hasClientid() {
 	if (clientidAccess != null) return Promise.resolve(clientidAccess);
 	if (clientidAccessP) return clientidAccessP;
 	clientidAccessP = Promise.resolve().then(() => callAccess('ubus', 'cortex.clientid', 'list'))
-		.then((res) => res === true || res?.access === true)
-		.catch(() => false)
-		.then((ok) => { clientidAccess = ok; clientidAccessP = null; return ok; });
+		.then((res) => {
+			const ok = res === true || res?.access === true;
+			clientidAccess = ok;
+			return ok;
+		}, () => false)
+		.finally(() => { clientidAccessP = null; });
 	return clientidAccessP;
 }
 

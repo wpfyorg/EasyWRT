@@ -256,7 +256,9 @@ const ADDONS = [
 			WWW + '/view/cortex/set/protection.js',
 			RPCD + '/acl.d/easywrt-protection.json',
 			RPCD + '/ucode/easywrt-protection.uc',
-			'/usr/share/ucode/cortex/blocking.uc'
+			'/usr/share/ucode/cortex/adguard_lifecycle.uc',
+			'/usr/share/ucode/cortex/blocking.uc',
+			'/usr/share/ucode/cortex/dns_lifecycle.uc'
 		],
 		route: 'admin/settings/protection',
 		dependencies: [],
@@ -274,6 +276,7 @@ const ADDONS = [
 			'/usr/share/luci/menu.d/easywrt-usteer.json',
 			RPCD + '/acl.d/easywrt-profiles.json',
 			RPCD + '/ucode/easywrt-usteer.uc',
+			'/usr/share/ucode/cortex/usteer_lifecycle.uc',
 			WWW + '/cortex/profiles.js',
 			WWW + '/cortex/steering-form.css',
 			WWW + '/view/cortex/set/profiles.js'
@@ -2010,9 +2013,17 @@ function run_apply_job(job) {
 			why = 'The ' + def.name + ' package file does not match the signed catalog.';
 			err = 'blocked';
 		} else {
-			let cmd = mgr.kind == 'apk'
-				? shq(mgr.path) + ' --no-network add --force-non-repository --allow-untrusted ' + shq(av.path) + ' 2>&1'
-				: shq(mgr.path) + ' install ' + shq(av.path) + ' 2>&1';
+			let repairing = operation == 'repair' && package_state(mgr, def.pkg).installed;
+			let cmd;
+			if (mgr.kind == 'apk') {
+				cmd = shq(mgr.path) + ' --no-network' +
+					(operation == 'repair' ? ' --repositories-file /dev/null' : '') +
+					' add --force-non-repository --allow-untrusted' +
+					(repairing ? ' --force-reinstall' : '') + ' ' + shq(av.path) + ' 2>&1';
+			} else {
+				cmd = shq(mgr.path) + (repairing ? ' --force-reinstall install ' : ' install ') +
+					shq(av.path) + ' 2>&1';
+			}
 			let r = sh(cmd);
 			if (r.rc != 0) {
 				let label = operation == 'install' ? 'install' : operation == 'update' ? 'update' : 'repair';
@@ -2351,15 +2362,16 @@ function radio_evidence() {
 	if (wst) {
 		if (wst.type != 'file' || !access(wireless, 'r'))
 			return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
-		let text = null;
-		try { text = readfile(wireless, 262144); } catch (e) { text = null; }
-		if (text == null) return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
-		wireless_seen = true;
-		for (let raw in split(text, '\n')) {
-			let line = trim(replace(raw, /\r$/, ''));
-			if (match(line, /^config[ \t]+wifi-device([ \t]|$)/))
-				return { state: 'present', reason: null };
+		let has_radio = false;
+		try {
+			let c = cursor(CONFIG_DIR);
+			if (c.load('wireless') === false) return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
+			wireless_seen = true;
+			c.foreach('wireless', 'wifi-device', (s) => { has_radio = true; });
+		} catch (e) {
+			return { state: 'uncertain', reason: RADIO_UNKNOWN_REASON };
 		}
+		if (has_radio) return { state: 'present', reason: null };
 	}
 	let bst = stat(BOARD_JSON);
 	if (bst) {

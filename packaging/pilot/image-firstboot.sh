@@ -66,7 +66,7 @@ for path in "$ROOT/etc/cortex" "$ROOT/etc/easywrt-aps"; do
 done
 # The image ships /etc/easywrt/update.pub; any other entry is user state.
 if [ -d "$ROOT/etc/easywrt" ]; then
-    for entry in "$ROOT"/etc/easywrt/* "$ROOT"/etc/easywrt/.[!.]*; do
+    for entry in "$ROOT"/etc/easywrt/* "$ROOT"/etc/easywrt/.[!.]* "$ROOT"/etc/easywrt/..?*; do
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         [ "${entry##*/}" = update.pub ] || ambiguous=1
     done

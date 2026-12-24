@@ -70,7 +70,6 @@ function choice(group, value, title, hint, checked, change, marker) {
 
 function modeOf(state) {
 	if (state.mode === 'online') return 'ram';
-	if (state.mode === 'cloud' && !cloudModule) return 'ram';
 	return ['ram', 'flash', 'cloud'].includes(state.mode) ? state.mode : 'usb';
 }
 
@@ -172,6 +171,7 @@ function editor(state, modal = false) {
 			root.append(paused);
 		}
 		if (state.mode === 'online') root.append(warn(_('Manual uploads have ended. Counts stay in memory until you choose a location.')));
+		if (current === 'cloud' && !cloudModule) root.append(warn(_('Cloudflare is the current destination, but the Cloud module is unavailable.')));
 		if (current === 'usb' && !state.choices?.[state.mode]) root.append(warn(_('USB drive disconnected. New counts stay in memory until you reconnect. Nothing is saved to internal storage.')));
 		if (state.managed && !activeMount())
 			root.append(el('div', 'ew-between', [note(_('A USB drive is still mounted. Disconnect it before unplugging.')), disconnectButton()]));
@@ -215,7 +215,10 @@ function editor(state, modal = false) {
 		const generation = ++scan;
 		panel.replaceChildren();
 		if (mode === 'cloud') {
-			if (!cloudModule) return;
+			if (!cloudModule) {
+				panel.append(warn(_('Cloudflare controls are unavailable because the Cloud module is not installed.')));
+				return;
+			}
 			panel.append(note(_('Checking Cloudflare settings…')));
 			cloudModule.status().catch(() => null).then(info => {
 				if (generation !== scan) return;
@@ -518,7 +521,7 @@ function editor(state, modal = false) {
 	if (state?.mode && !state.error && state.mode !== 'cloud') {
 		render();
 		loadCloud().then(() => {
-			if (!touched && rendered && cloudModule && !options.querySelector('[value="cloud"]'))
+			if (rendered && cloudModule && !options.querySelector('[value="cloud"]'))
 				options.append(choice('activity-storage', 'cloud', _('Cloudflare'), _('Uploaded every 5 minutes'), false,
 					() => { touched = true; select('cloud'); }, ''));
 		});

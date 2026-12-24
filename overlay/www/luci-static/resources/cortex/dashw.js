@@ -342,7 +342,7 @@ return baseclass.extend({
 			]));
 			return card();
 		}
-		if (!act) return '';
+		if (!act) return info ? card() : '';
 		const g = activity?.source === 'adguard' && activity.available && !activity.unavailable && !activity.stale && activity.guard;
 		if (!g || !g.queries) {
 			const hint = activity?.source === 'adguard' ? _('Waiting for AdGuard Home logs') : _('Set up DNS activity');

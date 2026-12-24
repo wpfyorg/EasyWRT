@@ -5,6 +5,14 @@ _reload_file_mtime() {
     stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0
 }
 
+_easywrt_private_dir() {
+    _epd="$ROOT/var/run/easywrt"
+    [ ! -L "$_epd" ] || return 1
+    mkdir -p "$_epd" 2>/dev/null || return 1
+    chmod 700 "$_epd" 2>/dev/null || :
+    return 0
+}
+
 _reload_pid_alive() {
     _rl_pid=$1
     case "$_rl_pid" in ''|*[!0-9]*) return 1 ;; esac
@@ -29,10 +37,10 @@ _reload_lock_busy() {
             _rl_id=${_rl_owner#job:}
             _rl_job="$ROOT/tmp/easywrt-update/job.json"
             if [ -f "$_rl_job" ]; then
-                if grep -Eq '"done"[[:space:]]*:[[:space:]]*true' "$_rl_job"; then
-                    return 1
-                fi
                 if grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"$_rl_id\"" "$_rl_job"; then
+                    if grep -Eq '"done"[[:space:]]*:[[:space:]]*true' "$_rl_job"; then
+                        return 1
+                    fi
                     _rl_pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$_rl_job" | head -n 1)
                     if [ -n "$_rl_pid" ]; then
                         _reload_pid_alive "$_rl_pid" && return 0
@@ -57,9 +65,12 @@ reload_luci() {
         if [ -n "${ROOT:-}" ] && [ -z "${EASYWRT_RPCD_DEFER:-}" ]; then
             "$ROOT/etc/init.d/rpcd" reload >/dev/null 2>&1 || :
         else
-            _rl_marker="$ROOT/tmp/.easywrt-rpcd-reload"
-            _rl_worker="$ROOT/tmp/.easywrt-rpcd-reload.worker"
+            _rl_dir="$ROOT/var/run/easywrt"
+            _rl_marker="$_rl_dir/.easywrt-rpcd-reload"
+            _rl_worker="$_rl_dir/.easywrt-rpcd-reload.worker"
             _rl_lock="$ROOT/var/lock/easywrt-addons.lock"
+            _easywrt_private_dir || return 0
+            [ ! -L "$_rl_marker" ] && [ ! -L "$_rl_worker" ] || return 0
             : > "$_rl_marker"
             if [ -d "$_rl_worker" ]; then
                 _rl_wpid=$(cat "$_rl_worker/pid" 2>/dev/null || :)
@@ -100,6 +111,26 @@ reload_luci() {
                     exit 0
                   done ) >/dev/null 2>&1 </dev/null &
                 echo $! > "$_rl_worker/pid" 2>/dev/null || :
+            else
+                _rl_wpid=$(cat "$_rl_worker/pid" 2>/dev/null || :)
+                if [ -z "$_rl_wpid" ] || ! kill -0 "$_rl_wpid" 2>/dev/null; then
+                    ( sleep 1
+                      while [ -e "$_rl_marker" ] && [ -d "$_rl_worker" ]; do
+                          _rl_wpid=$(cat "$_rl_worker/pid" 2>/dev/null || :)
+                          if [ -n "$_rl_wpid" ] && kill -0 "$_rl_wpid" 2>/dev/null; then
+                              exit 0
+                          fi
+                          [ -z "$_rl_wpid" ] || break
+                          _rl_wm=$(_reload_file_mtime "$_rl_worker")
+                          _rl_wn=$(date +%s 2>/dev/null || echo 0)
+                          if [ "$_rl_wn" -gt 0 ] && [ $((_rl_wn - _rl_wm)) -gt 60 ]; then
+                              break
+                          fi
+                          sleep 1
+                      done
+                      [ -e "$_rl_marker" ] && reload_luci
+                    ) >/dev/null 2>&1 </dev/null &
+                fi
             fi
         fi
     fi

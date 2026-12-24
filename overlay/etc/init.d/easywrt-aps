@@ -2,7 +2,7 @@
 START=96
 USE_PROCD=1
 
-ROOT=${EASYWRT_ROOT:-}
+ROOT=${EASYWRT_ROOT:-${IPKG_INSTROOT:-}}
 base="$ROOT/etc/easywrt-aps"
 
 enrolled() {

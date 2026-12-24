@@ -1269,8 +1269,8 @@ button[disabled] { opacity: var(--disabled-opacity); cursor: not-allowed; }
 #modal_overlay .modal .button-row .btn.primary,
 #modal_overlay .modal .button-row .cbi-button-positive,
 #modal_overlay .modal .button-row .cbi-button-action.important {
-	--b-bg: var(--u-blue);
-	--b-bd: var(--u-blue);
+	--b-bg: #0064e8;
+	--b-bd: var(--b-bg);
 	--b-fg: #fff;
 }
 
@@ -1279,8 +1279,8 @@ button[disabled] { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .cbi-button-positive:hover,
 .cbi-page-actions .cbi-button-apply:hover,
 .cbi-page-actions .cbi-button-save:hover {
-	--b-bg: var(--u-blue-2);
-	--b-bd: var(--u-blue-2);
+	--b-bg: #0058cc;
+	--b-bd: var(--b-bg);
 }
 
 /* "Save" next to "Save & Apply" stays secondary */

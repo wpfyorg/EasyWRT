@@ -64,6 +64,6 @@ function lifecycle_apply(req) {
 return { 'easywrt.usteer': {
 	status: { call: function() { return status(); } },
 	roams: { call: function() { return roams(); } },
-	review: { call: function(req) { return lifecycle_review(req); } },
-	apply: { call: function(req) { return lifecycle_apply(req); } }
+	review: { args: { action: '', choice: '', options: {} }, call: function(req) { return lifecycle_review(req); } },
+	apply: { args: { action: '', choice: '', options: {} }, call: function(req) { return lifecycle_apply(req); } }
 } };

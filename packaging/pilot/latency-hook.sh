@@ -17,16 +17,19 @@ say() { echo "EasyWRT: $*" >&2; }
 
 init="$ROOT/etc/init.d/cortex-latency"
 config="$ROOT/etc/config/cortex-latency"
-backup="$ROOT/tmp/.easywrt-latency-config"
+backup="$ROOT/var/run/easywrt/.easywrt-latency-config"
 
 backup_config() {
     [ -f "$config" ] || return 0
-    mkdir -p "${backup%/*}" 2>/dev/null || :
+    if [ -L "$backup" ] || ! _easywrt_private_dir; then
+        say 'could not preserve latency settings'
+        return 0
+    fi
     cp "$config" "$backup" 2>/dev/null || say 'could not preserve latency settings'
 }
 
 restore_config() {
-    [ -f "$backup" ] || return 0
+    [ -f "$backup" ] && [ ! -L "$backup" ] || return 0
     if [ -f "$config" ]; then
         rm -f "$backup" 2>/dev/null || :
         return 0

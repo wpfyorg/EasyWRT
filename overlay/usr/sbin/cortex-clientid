@@ -52,6 +52,9 @@ if (ARGV[0] == 'unpack-oui') {
 if (ARGV[0] == 'fp-match')
 	exit(fp.run(RUNDIR) ? 0 : 1);
 
+if (ARGV[0] == 'fp-build')
+	exit(fp.build(RUNDIR + '/' + fp.DEVICE_LIST, RUNDIR + '/' + fp.INDEX) ? 0 : 1);
+
 if (ARGV[0] == 'fp-index')
 	exit(fp.build_picker(RUNDIR) ? 0 : 1);
 
@@ -910,7 +913,7 @@ let fp_answers = {};          // query signature -> match result or false
 let fp_wanted = {};           // signatures without an answer yet
 let fp_asked = {};            // signatures the matcher is working on
 let fp_busy = false, fp_ok = false;
-let fp_last_index = -FP_RETRY;
+let fp_last_build = -FP_RETRY, fp_last_index = -FP_RETRY;
 
 function fp_enabled() {
 	return icons_on(cursor().get('cortex', 'ui', 'device_icons'));
@@ -948,9 +951,10 @@ function fp_child(arg, done) {
 }
 
 // Every 30 s, one step at most, in a child process: index a locally
-// supplied device list when it changes, else answer the queries seen since
-// the last round. No network or cloud service is contacted. The setting
-// is read each time, so it applies without a restart.
+// supplied device list when devicelist.json is newer than fp.idx, else
+// answer the queries seen since the last round. No network or cloud service
+// is contacted. The setting is read each time, so it applies without a
+// restart.
 function fp_step() {
 	const on = fp_enabled();
 
@@ -963,8 +967,21 @@ function fp_step() {
 		return;
 
 	const idx = RUNDIR + '/' + fp.INDEX;
+	const src = fs.stat(RUNDIR + '/' + fp.DEVICE_LIST);
 	const st = fs.stat(idx);
 	const now = mono();
+
+	if (src && (!st || src.mtime > st.mtime) && now - fp_last_build >= FP_RETRY) {
+		fp_last_build = now;
+		fp_child('fp-build', (code) => {
+			dbg('device list', code == 0 ? 'indexed' : 'index failed');
+			if (code == 0) {
+				fp_answers = {};
+				uloop.timer(1000, fp_step);
+			}
+		});
+		return;
+	}
 
 	if (!!st != fp_ok) {
 		fp_ok = !!st;

@@ -106,15 +106,15 @@ probe_filtering() {
     blocking_addrs=$(blocking_values)
     status=0
     out=$(nslookup "$BLOCKED_HOST" 127.0.0.1 2>&1) || status=$?
+    addrs=$(printf '%s\n' "$out" | answer_addresses)
+    for addr in $addrs; do
+        blocked_address "$addr" || return 1
+    done
     case "$out" in
         *NXDOMAIN*) return 0 ;;
     esac
     [ "$status" -eq 0 ] || return 1
-    addrs=$(printf '%s\n' "$out" | answer_addresses)
     [ -n "$addrs" ] || return 1
-    for addr in $addrs; do
-        blocked_address "$addr" || return 1
-    done
     return 0
 }
 

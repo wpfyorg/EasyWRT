@@ -24,6 +24,15 @@ SPLIT_MODULES = {
     'adguard': ('easywrt-addon-adguard', [NAME]),
     'usteer': ('easywrt-addon-usteer', [NAME, 'easywrt-wifi']),
     'catalog': ('easywrt-pilot-catalog', [NAME]),
+    'traffic': ('easywrt-addon-traffic', [NAME]),
+    'latency': ('easywrt-addon-latency', [NAME]),
+    'clientid': ('easywrt-addon-clientid', [NAME]),
+    'chanai': ('easywrt-addon-chanai', [NAME, 'easywrt-wifi']),
+    'dns-activity': ('easywrt-addon-dns-activity', [NAME]),
+    'history': ('easywrt-addon-history', [NAME]),
+    'cloud': ('easywrt-addon-cloud', [NAME, 'easywrt-addon-storage']),
+    'storage': ('easywrt-addon-storage', [NAME]),
+    'sqm': ('easywrt-addon-sqm', [NAME]),
 }
 
 

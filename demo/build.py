@@ -28,6 +28,10 @@ def bundle(name):
     modules[name] = f"modules['{name}'] = (() => {{\n" + '\n'.join(args) + '\n' + source + '\n})();\n'
 
 
+# Optional modules replaced by the demo stubs; views load them through L.require.
+for name in ('cortex.activity', 'cortex.accesspoints', 'cortex.nlbw'):
+    bundle(name)
+
 menu = json.loads((here.parent / 'overlay/usr/share/luci/menu.d/easywrt.json').read_text())
 
 

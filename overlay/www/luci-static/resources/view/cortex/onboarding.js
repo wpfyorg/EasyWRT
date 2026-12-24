@@ -16,6 +16,8 @@
 const callInventory = rpc.declare({ object: 'easywrt.addons', method: 'inventory' });
 const callReview = rpc.declare({ object: 'easywrt.addons', method: 'review', params: [ 'ids', 'operation' ] });
 const callApply = rpc.declare({ object: 'easywrt.addons', method: 'apply', params: [ 'ids', 'operation', 'confirm' ] });
+const callModeReview = rpc.declare({ object: 'easywrt.addons', method: 'mode_review', params: [ 'mode' ] });
+const callModeApply = rpc.declare({ object: 'easywrt.addons', method: 'mode_apply', params: [ 'mode', 'confirm' ] });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
 const callOnboardingSave = rpc.declare({ object: 'easywrt.addons', method: 'onboarding_save',
 	params: [ 'state', 'step', 'mode', 'addons' ] });
@@ -46,6 +48,31 @@ function sections(config, type) {
 
 function text(v, fallback) {
 	return v == null || v === '' ? (fallback || '') : String(v);
+}
+
+function normalizeModeReview(raw, target) {
+	const src = raw && typeof raw === 'object' ? raw : {};
+	const list = (v) => Array.isArray(v) ? v.map((x) => typeof x === 'string' ? x.trim() : '').filter(Boolean) : [];
+	const items = Array.isArray(src.items) ? src.items.filter((x) => x && typeof x === 'object').map((x) => {
+		const action = [ 'install', 'remove', 'keep' ].includes(x.action) ? x.action : null;
+		if (!action) return null;
+		const id = typeof x.id === 'string' ? x.id.trim() : '';
+		return { id, name: text(x.name, id), action, reason: text(x.reason, '') };
+	}).filter(Boolean) : [];
+	const ok = src.ok !== false;
+	return {
+		ok,
+		current: src.current || null,
+		target: src.target || target,
+		items,
+		install_ids: list(src.install_ids),
+		remove_ids: list(src.remove_ids),
+		blockers: list(src.blockers),
+		warnings: list(src.warnings),
+		can_apply: ok && src.can_apply === true,
+		reason: text(src.reason, '') || null,
+		operation: 'mode'
+	};
 }
 
 function jobObject(raw) {
@@ -135,7 +162,7 @@ return view.extend({
 		this.onboarding = onboarding && onboarding.state ? onboarding : { state: 'none', step: null, mode: null, addons: [] };
 		this.state = this.onboarding.state || 'none';
 		this.mode = this.defaultMode();
-		this.addons = Array.isArray(this.onboarding.addons) ? this.onboarding.addons.filter((id) => OPTIONAL.includes(id)) : [];
+		this.addons = Array.isArray(this.onboarding.addons) ? this.onboarding.addons.filter((id) => this.optionalIds().includes(id)) : [];
 		if (this.mode === 'router') this.addons = this.addons.filter((id) => id !== 'usteer');
 		this.addons = this.addons.filter((id) => !this.isBroken(id));
 		this.step = this.state === 'in_progress' && this.onboarding.step ? this.onboarding.step : 1;
@@ -232,6 +259,24 @@ return view.extend({
 			if (id && !required.includes(id) && !ids.includes(id)) ids.push(id);
 		}
 		return ids;
+	},
+
+	installedMode() {
+		const m = this.inv?.mode;
+		if (m === 'multiap') return 'multiap';
+		if (m === 'wifi' || m === 'single') return 'single';
+		if (m === 'core' || m === 'router') return 'router';
+		return null;
+	},
+
+	modeChanged() {
+		const installed = this.installedMode();
+		return !!installed && installed !== this.mode;
+	},
+
+	modeRemovesPackages() {
+		const installed = this.installedMode();
+		return installed === 'multiap' ? this.mode !== 'multiap' : installed === 'single' && this.mode === 'router';
 	},
 
 	caps() {
@@ -361,7 +406,7 @@ return view.extend({
 		if (this.applying || this.saving) return;
 		if (this.step === 1) return this.start();
 		if (this.step === 5) {
-			if (this.missingIds().length === 0) {
+			if (this.missingIds().length === 0 && !this.modeChanged()) {
 				const next = this.nextStep(6);
 				if (!(await this.persistProgress(next))) { this.draw(); return; }
 				if (this.applying) return;
@@ -402,12 +447,76 @@ return view.extend({
 		this.reviewError = null;
 		this.reviewLoading = true;
 		this.reviewOperation = null;
-		if (this.missingIds().length === 0) {
+		const missing = this.missingIds();
+		const needsMode = this.modeChanged();
+		if (missing.length === 0 && !needsMode) {
 			this.review = { ok: true, ids: [], items: [], blockers: [], warnings: [], can_apply: false, reason: null, operation: 'install' };
 			this.reviewLoading = false;
 			return;
 		}
-		const ids = this.missingIds().slice();
+		if (needsMode) {
+			let rawMode = null;
+			let modeFailed = false;
+			const noModeRpc = typeof callModeReview !== 'function';
+			if (!noModeRpc) {
+				try { rawMode = await callModeReview(this.mode); }
+				catch (e) { modeFailed = true; }
+			}
+			if (seq !== this.reviewSeq) return;
+			if (!noModeRpc && !modeFailed && rawMode && typeof rawMode === 'object') {
+				const modeReview = normalizeModeReview(rawMode, this.mode);
+				const addonIds = missing.filter((id) => id !== 'wifi' && id !== 'multiap');
+				let addonReview = null;
+				if (addonIds.length) {
+					try { addonReview = await callReview(addonIds); }
+					catch (e) { addonReview = null; }
+					if (seq !== this.reviewSeq) return;
+					if (!addonReview || typeof addonReview !== 'object') {
+						this.review = null;
+						this.reviewError = _('Could not check what will be installed.');
+						this.focusAlert = true;
+						this.reviewLoading = false;
+						return;
+					}
+				}
+				const addonItems = addonReview && Array.isArray(addonReview.items) ? addonReview.items : [];
+				const addonBlockers = addonReview && Array.isArray(addonReview.blockers) ? addonReview.blockers : [];
+				const addonWarnings = addonReview && Array.isArray(addonReview.warnings) ? addonReview.warnings : [];
+				const addonCan = !addonReview || (addonReview.ok !== false && addonReview.can_apply === true);
+				const blockers = modeReview.blockers.slice();
+				addonBlockers.forEach((b) => { if (!blockers.includes(b)) blockers.push(b); });
+				const warnings = modeReview.warnings.slice();
+				addonWarnings.forEach((w) => { if (!warnings.includes(w)) warnings.push(w); });
+				const reason = !addonCan && addonReview
+					? (text(addonReview.reason, '') || addonBlockers[0] || modeReview.reason)
+					: modeReview.reason;
+				this.review = {
+					ok: modeReview.ok && (!addonReview || addonReview.ok !== false),
+					ids: addonIds.slice(),
+					items: modeReview.items.concat(addonItems.filter((it) => it && typeof it === 'object')),
+					blockers,
+					warnings,
+					can_apply: modeReview.ok && modeReview.can_apply && addonCan,
+					reason,
+					operation: 'mode',
+					install_ids: modeReview.install_ids,
+					remove_ids: modeReview.remove_ids,
+					target: modeReview.target
+				};
+				this.reviewOperation = 'mode';
+				this.reviewLoading = false;
+				return;
+			}
+			if (this.modeRemovesPackages() || missing.length === 0) {
+				this.review = null;
+				this.reviewError = noModeRpc ? _('Mode changes are not available on this router.')
+					: _('Could not check what will be installed.');
+				this.focusAlert = true;
+				this.reviewLoading = false;
+				return;
+			}
+		}
+		const ids = missing.slice();
 		try {
 			const r = await callReview(ids);
 			if (seq !== this.reviewSeq) return;
@@ -493,7 +602,8 @@ return view.extend({
 			this.draw();
 			return;
 		}
-		if (!this.review?.can_apply || !Array.isArray(this.applyIds) || !this.applyIds.length) {
+		const modeOp = this.reviewOperation === 'mode';
+		if (!this.review?.can_apply || !Array.isArray(this.applyIds) || (!this.applyIds.length && !modeOp)) {
 			this.applyConfirmed = false;
 			this.message = _('Review the changes and confirm before installing.');
 			this.messageBad = true;
@@ -502,6 +612,7 @@ return view.extend({
 		}
 		const ids = this.applyIds.slice();
 		const operation = this.reviewOperation || 'install';
+		const pkgIds = modeOp ? ids.filter((id) => id !== 'wifi' && id !== 'multiap') : ids;
 		this.applying = true;
 		this.applyConfirmed = false;
 		this.applyIds = [];
@@ -514,13 +625,42 @@ return view.extend({
 		let failed = null;
 		let successReason = '';
 		let called = 0;
-		for (let i = 0; i < ids.length; i++) {
-			const id = ids[i];
+		if (modeOp) {
+			called++;
+			let r;
+			try {
+				r = await callModeApply(this.mode, true);
+				if (isAcceptedJob(r)) {
+					this.jobProgress = jobProgress(r.job);
+					this.draw();
+					r = await this.pollJob(text(r.job.id), (job) => {
+						this.jobProgress = jobProgress(job);
+						this.draw();
+					});
+				}
+			} catch (e) {
+				r = { ok: false, error: 'mode_failed', reason: e?.message || _('The mode change did not start.') };
+			}
+			if (!r || typeof r !== 'object') r = { ok: false, error: 'mode_failed', reason: _('The mode change did not start.') };
+			this.jobProgress = null;
+			await this.refreshInventory();
+			if (r.ok !== true) {
+				failed = { id: 'mode', index: -1, result: r };
+			} else if (this.installedMode() && this.installedMode() !== this.mode) {
+				failed = { id: 'mode', index: -1, result: { ok: false, error: 'postcondition_failed',
+					reason: _('The router did not switch to %s.').format(MODE_TITLE[this.mode] || _('the selected mode')) } };
+			} else {
+				if (typeof r.reason === 'string' && r.reason) successReason = r.reason;
+				if (Array.isArray(r.warnings)) warnings.push(...r.warnings);
+			}
+		}
+		for (let i = 0; !failed && i < pkgIds.length; i++) {
+			const id = pkgIds[i];
 			if (this.isInstalled(id)) { installed.push(id); continue; }
 			called++;
 			let r;
 			try {
-				r = await callApply([ id ], operation, true);
+				r = await callApply([ id ], modeOp ? 'install' : operation, true);
 				if (isAcceptedJob(r)) {
 					this.jobProgress = jobProgress(r.job);
 					this.draw();
@@ -557,22 +697,25 @@ return view.extend({
 		if (failed) {
 			const fr = failed.result || {};
 			const failedPkg = this.pkg(failed.id);
-			const failedName = failedPkg?.name || failed.id;
+			const failedName = failed.id === 'mode' ? (MODE_TITLE[this.mode] || _('Mode')) : (failedPkg?.name || failed.id);
 			const blockers = Array.isArray(fr.blockers) ? fr.blockers : [];
-			const failedReason = text(fr.reason, blockers.length ? blockers[0] : _('The package could not be installed.'));
+			const failedReason = text(fr.reason, blockers.length ? blockers[0]
+				: failed.id === 'mode' ? _('The mode change did not finish.') : _('The package could not be installed.'));
 			const installedNames = installed.map((id) => this.pkg(id)?.name || id);
+			const completed = Array.isArray(fr.results) ? fr.results.filter((x) => x && x.ok === true) : [];
+			const partial = installed.length > 0 || completed.length > 0;
 			this.applyResult = {
 				ok: false,
-				partial: installed.length > 0,
+				partial,
 				installed: installed,
 				failedId: failed.id,
 				failedName: failedName,
 				failedReason: failedReason,
-				notAttempted: ids.slice(failed.index + 1),
+				notAttempted: pkgIds.slice(failed.index + 1),
 				blockers: blockers,
 				warnings: warnings.concat(Array.isArray(fr.warnings) ? fr.warnings : []),
-				reason: installed.length
-					? _('Installed %s. %s could not be installed: %s').format(installedNames.join(', '), failedName, failedReason)
+				reason: partial
+					? _('Installed %s. %s could not be installed: %s').format(installedNames.join(', ') || _('some packages'), failedName, failedReason)
 					: failedReason
 			};
 			this.focusAlert = true;
@@ -978,7 +1121,7 @@ return view.extend({
 	/* 5 · Review */
 	reviewStep() {
 		const missing = this.missingIds().length;
-		const nothing = missing === 0;
+		const nothing = missing === 0 && !this.modeChanged();
 		const items = this.review?.items || [];
 		const blockers = nothing ? [] : (this.review?.blockers || []);
 		const warnings = nothing ? [] : (this.review?.warnings || []);
@@ -994,12 +1137,17 @@ return view.extend({
 			const broken = this.isBroken(it.id);
 			const installed = this.isInstalled(it.id);
 			const state = broken ? _('Needs repair')
-				: installed ? _('Already installed') : (it.action === 'unavailable' ? _('Unavailable') : _('Will be installed'));
+				: it.action === 'remove' ? _('Will be removed')
+					: it.action === 'keep' ? _('Kept')
+						: it.action === 'unavailable' ? _('Unavailable')
+							: installed ? _('Already installed') : _('Will be installed');
 			const detail = it.reason || p?.reason || p?.summary || '';
-			const tone = broken ? 'bad' : installed ? 'ok' : (it.action === 'unavailable' ? 'bad' : 'info');
+			const tone = broken || it.action === 'unavailable' ? 'bad'
+				: it.action === 'remove' ? 'warn'
+					: installed || it.action === 'keep' ? 'ok' : 'info';
 			return this.infoRow(p?.name || it.name || it.id, detail, state, tone);
 		}) : [ E('p', { class: 'u-muted' }, [ _('Nothing new needs to be installed for this choice.') ]) ];
-		body.push(this.factCard(_('Will be installed'), planRows));
+		body.push(this.factCard(this.review?.operation === 'mode' ? _('Will be changed') : _('Will be installed'), planRows));
 		const sys = sections('system', 'system')[0] || {};
 		const hostname = text(sys.hostname, _('current value'));
 		const tz = text(sys.zonename || sys.timezone, _('current value'));
@@ -1015,8 +1163,20 @@ return view.extend({
 		body.push(this.factCard(_('After installation'), [ this.infoRow(_('Next steps'), after) ]));
 		const loading = this.reviewLoading && !this.review;
 		const canApply = !nothing && !!this.review?.can_apply;
+		const modeInstalls = Array.isArray(this.review?.install_ids) ? this.review.install_ids.length : 0;
+		const addonIds = Array.isArray(this.review?.ids) ? this.review.ids.length : 0;
+		const installCount = this.review?.operation === 'mode'
+			? Math.max(modeInstalls + addonIds, items.filter((it) => it.action === 'install').length)
+			: (items.filter((it) => it.action === 'install').length || missing);
+		const removeCount = Array.isArray(this.review?.remove_ids) && this.review.remove_ids.length
+			? this.review.remove_ids.length : items.filter((it) => it.action === 'remove').length;
+		const label = removeCount && !installCount
+			? (removeCount === 1 ? _('Remove 1 item') : _('Remove %d items').format(removeCount))
+			: removeCount && installCount
+				? _('Apply %d changes').format(removeCount + installCount)
+				: installCount === 1 ? _('Install 1 item') : _('Install %d items').format(installCount || items.length);
 		const primary = canApply
-			? this.button(missing === 1 ? _('Install 1 item') : _('Install %d items').format(missing || items.length), () => this.advance(), true, loading)
+			? this.button(label, () => this.advance(), true, loading)
 			: this.button(_('Continue'), () => this.advance(), true, loading);
 		return {
 			title: _('Review before installing'),
@@ -1032,7 +1192,7 @@ return view.extend({
 	/* 6 · Install */
 	installStep() {
 		const missingCount = this.missingIds().length;
-		const nothing = missingCount === 0;
+		const nothing = missingCount === 0 && !this.modeChanged();
 		const applied = this.applyResult;
 		const items = this.selectedIds().map((id) => {
 			const p = this.pkg(id);
