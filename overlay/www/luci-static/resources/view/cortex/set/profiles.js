@@ -501,7 +501,7 @@ return view.extend({
 				live && setup ? _('Running now, but disabled in the saved settings. Check pending changes.') :
 				live ? details : setup ? (problems.length ? problems.join(' ') : _('Select a network to set up roaming.')) : _('Saved settings: %s').format(details);
 			dom.content(advice, !setup && problems.length ? note(_('On this router: %s').format(problems.join(' '))) :
-				missing && ok && !setup && !select.disabled ? [note(_('Neighbor reports or transition requests are off on this router.')), button(_('Enable 802.11k/v'), enable)] : '');
+				missing && !setup && !select.disabled && !edit.disabled ? [note(_('Neighbor reports or transition requests are off on this router.')), button(_('Enable 802.11k/v'), enable)] : '');
 		}
 		function drawLog() {
 			const events = [...moves, ...recorded].sort((a,b) => b.ts - a.ts);

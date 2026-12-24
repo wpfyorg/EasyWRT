@@ -67,7 +67,7 @@ const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_se
 const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
-const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: true } });
+const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
 
 /* Optional modules are checked through their files or ACL; absent ones get no RPC/file calls. */
 function optionalLoader() {

@@ -21,6 +21,7 @@ rm -f "$marker" 2>/dev/null || :
 # Any pre-existing EasyWRT configuration, trust or user state is ambiguous.
 for path in \
     "$ROOT/etc/config/easywrt" \
+    "$ROOT/etc/config/cortex-"* \
     "$ROOT/etc/easywrt" \
     "$ROOT/etc/easywrt-aps" \
     "$ROOT/etc/cortex"

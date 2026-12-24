@@ -877,10 +877,12 @@ function download_verified(urls, dest, entry) {
 	return false;
 }
 
-function install_file(kind, file, downgrade) {
-	let cmd = kind == 'apk'
-		? `apk --no-network add --force-non-repository --allow-untrusted ${shq(file)}`
-		: `opkg ${downgrade ? '--force-downgrade ' : ''}install ${shq(file)}`;
+function install_file(kind, file, downgrade, force) {
+	let cmd;
+	if (kind == 'apk')
+		cmd = `apk --no-network add --force-non-repository --allow-untrusted${force ? ' --force-reinstall' : ''} ${shq(file)}`;
+	else
+		cmd = `opkg ${force ? '--force-reinstall ' : (downgrade ? '--force-downgrade ' : '')}install ${shq(file)}`;
 	let r = sh(cmd + ' 2>&1');
 	return { ok: r.rc == 0, out: r.out };
 }
@@ -1282,7 +1284,6 @@ function recover_split_job(cfg, job) {
 			return { ok: true, outcome: 'kept_to' };
 		}
 	}
-	let alreadyFrom = atFrom;
 	if (atFrom) {
 		let hf = split_healthy(cfg, j.from, j.modules);
 		if (hf.ok) {
@@ -1304,20 +1305,19 @@ function recover_split_job(cfg, job) {
 		if (file_sha256(f.path) != f.entry.sha256)
 			return { ok: false, error: 'recovery', reason: 'The previous update packages do not match the signed release metadata.' };
 	}
-	if (!atFrom) {
-		let back = install_file(j.kind, stage + '/current.' + ext, true);
-		if (!back.ok) return { ok: false, error: 'rollback_failed', reason: 'Could not restore EasyWRT ' + j.from + '.' };
-		for (let id in j.modules) {
-			let r = install_file(j.kind, stage + '/old-' + id + '.' + ext, true);
-			if (!r.ok) return { ok: false, error: 'rollback_failed', reason: 'Could not restore the previous EasyWRT packages.' };
-		}
+	let force = atFrom;
+	let back = install_file(j.kind, stage + '/current.' + ext, !atFrom, force);
+	if (!back.ok) return { ok: false, error: 'rollback_failed', reason: 'Could not restore EasyWRT ' + j.from + '.' };
+	for (let id in j.modules) {
+		let r = install_file(j.kind, stage + '/old-' + id + '.' + ext, !atFrom, force);
+		if (!r.ok) return { ok: false, error: 'rollback_failed', reason: 'Could not restore the previous EasyWRT packages.' };
 	}
 	let h = split_healthy(cfg, j.from, j.modules);
 	if (!h.ok) return { ok: false, error: 'rollback_failed', reason: 'The previous EasyWRT packages did not answer the health check.' };
 	if (!cleanup_recovery(cfg, j.job))
 		return { ok: false, error: 'recovery_cleanup', reason: 'The previous version is in place, but its temporary update files could not be removed. Retry cleanup to finish.' };
 	cleanup_stage(cfg.dir + '/stage-' + j.job);
-	return { ok: true, outcome: alreadyFrom ? 'already_from' : 'restored' };
+	return { ok: true, outcome: 'restored' };
 }
 
 export function run_job(cfg, id) {
@@ -1341,7 +1341,10 @@ export function run_job(cfg, id) {
 	let p = pid();
 	job.pid = +p;
 	job.started = time();
-	if (!write_job_owned(cfg, job)) {
+	let published = held
+		? lock_with_guard(cfg, () => lock_owner(cfg) == token && write_job_owned(cfg, job))
+		: write_job_owned(cfg, job);
+	if (!published) {
 		if (held && job_is_current(cfg, id)) lock_release(cfg, token);
 		return;
 	}

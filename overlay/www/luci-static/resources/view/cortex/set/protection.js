@@ -895,7 +895,7 @@ return view.extend({
 				} else rows.push(note(_('On your home network, open the router’s address on port 3000 to finish setup.')));
 				return dom.content(body, [set.box(_('Finish setting up AdGuard Home'), null, rows), pairing].filter(Boolean));
 			}
-			if (state?.error === 'auth' && !savedLogin(info, service) && mode !== 'managed' && mode !== 'connected' &&
+			if (state?.error === 'auth' && !savedLogin(info, service) && mode !== 'connected' &&
 				(canImport(info, service) || info?.installed !== false)) {
 				if (temporary) { temporary = null; password.value = ''; report('auth'); }
 				return dom.content(body, [...connect(info, service), pairing].filter(Boolean));

@@ -36,11 +36,16 @@ restore_config() {
         return 0
     fi
     mkdir -p "${config%/*}" 2>/dev/null || :
-    if cp "$backup" "$config" 2>/dev/null; then
-        chmod 644 "$config" 2>/dev/null || :
-        rm -f "$backup" 2>/dev/null || :
-        return 0
+    tmp="$config.easywrt.$$"
+    rm -f "$tmp" 2>/dev/null || :
+    if cp "$backup" "$tmp" 2>/dev/null; then
+        chmod 644 "$tmp" 2>/dev/null || :
+        if mv -f "$tmp" "$config" 2>/dev/null; then
+            rm -f "$backup" 2>/dev/null || :
+            return 0
+        fi
     fi
+    rm -f "$tmp" 2>/dev/null || :
     say "could not restore Channel AI settings; backup kept at $backup"
 }
 
