@@ -115,3 +115,71 @@ test('only available blocking engines have a switch', () => {
   for (const profile of ['dnsproxy','https-dns-proxy']) assert.ok(card(profile,true).querySelector('button'));
   assert.equal(card('none',true).querySelector('button'),null);
 });
+
+test('AdGuard dependency errors name the missing router package instead of asking to connect', () => {
+  const card = widgets.guardCard(null, { info: {
+    profile: 'adguardhome', configured: true, enabled: null, available: false,
+    error: 'dependency', missing: ['ucode-mod-socket']
+  } });
+  assert.match(card.textContent, /ucode-mod-socket/);
+  assert.match(card.textContent, /missing router package/i);
+  assert.match(card.textContent, /Configured on/);
+  assert.doesNotMatch(card.textContent, /connect to manage/);
+  assert.equal(card.querySelector('button'), null);
+});
+
+test('read-only protection shows state without a switch or toggle RPC', async () => {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  let reads = 0, toggles = 0;
+  api.engine = async () => {
+    reads++;
+    return { profile: 'adguardhome', available: true, enabled: true,
+      stats: { queries: 240, blocked: 60, adult: 0, threats: 1, history: { queries: Array(24).fill(10) } } };
+  };
+  api.toggle = async () => { toggles++; return { ok: true }; };
+  env.cui.store = () => ['adguard'];
+  const v = { snap: { clients: [], radios: [] }, widgets: tag('div'), protectionRoute: true, protectionWritable: false };
+  widgets.draw(v); await tick(); widgets.draw(v);
+  assert.ok(v.widgets.querySelector('.ew-guard'));
+  assert.equal(v.widgets.querySelector('.ew-guard-switch'), null);
+  assert.equal(v.widgets.querySelector('[role=switch]'), null);
+  assert.match(v.widgets.textContent, /Protection on/);
+  assert.equal(toggles, 0);
+  assert.ok(reads >= 1);
+  const fast = widgets.guardCard(null, { info: { profile: 'adblock-fast', enabled: false, available: true } }, () => {}, false);
+  assert.equal(fast.querySelector('button'), null);
+  assert.match(fast.textContent, /Protection off/);
+});
+
+test('writable protection still toggles for an authorized admin', async () => {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  let enabled = true;
+  const changes = [];
+  api.engine = async () => ({ profile: 'adguardhome', available: true, enabled });
+  api.toggle = async value => { changes.push(value); enabled = value; return { ok: true }; };
+  env.cui.store = () => ['adguard'];
+  const v = { snap: { clients: [], radios: [] }, widgets: tag('div'), protectionRoute: true, protectionWritable: true };
+  widgets.draw(v); await tick(); widgets.draw(v);
+  const button = () => v.widgets.querySelector('header [role=switch]');
+  assert.ok(button());
+  window.confirm = () => true;
+  button().click(); await tick();
+  assert.deepEqual(changes, [false]);
+  assert.equal(button().getAttribute('aria-checked'), 'false');
+});
+
+
+test('protection card keeps status and dependency warning without DNS activity', () => {
+  const enabled = widgets.guardCard(null, { info: { profile: 'adguardhome', enabled: true, available: true } }, () => {}, true, { dnsActivity: null });
+  assert.match(enabled.textContent, /Protection on/);
+  assert.ok(enabled.querySelector('button[role=switch]'));
+  const readOnly = widgets.guardCard(null, { info: { profile: 'adguardhome', enabled: true, available: true } }, () => {}, false, { dnsActivity: null });
+  assert.match(readOnly.textContent, /Protection on/);
+  assert.equal(readOnly.querySelector('button'), null);
+  const dependency = widgets.guardCard(null, { info: {
+    profile: 'adguardhome', configured: true, enabled: null, available: false,
+    error: 'dependency', missing: ['ucode-mod-socket']
+  } }, () => {}, true, { dnsActivity: null });
+  assert.match(dependency.textContent, /ucode-mod-socket/);
+  assert.match(dependency.textContent, /Configured on/);
+});

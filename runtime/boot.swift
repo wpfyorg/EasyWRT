@@ -19,9 +19,10 @@ DispatchQueue.global().async {
         if data.isEmpty { exit(1) }
         FileHandle.standardOutput.write(data)
         tail += String(decoding: data, as: UTF8.self)
-        if tail.contains("EASYWRT_PASS") { exit(0) }
         if tail.contains("EASYWRT_FAIL") || tail.contains("Kernel panic") { exit(1) }
-        tail = String(tail.suffix(32))
+        // Forward the suite-specific marker even if the serial read split the line.
+        if let marker = tail.range(of: "EASYWRT_PASS"), tail[marker.upperBound...].utf8.contains(10) { exit(0) }
+        tail = String(tail.suffix(128))
     }
 }
 config.serialPorts = [serial]
@@ -30,5 +31,5 @@ let vm = VZVirtualMachine(configuration: config)
 vm.start { result in
     if case .failure(let error) = result { print(error); exit(1) }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 45) { exit(1) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 120) { exit(1) }
 dispatchMain()

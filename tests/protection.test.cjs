@@ -15,11 +15,12 @@ test('only normalized hostnames reach rule configuration', () => {
 	for (const input of ['https://user:secret@example.com/', '127.0.0.1', '||evil.example^', 'a.b\nfoo.bar', 'ftp://example.com', 'localhost']) assert.equal(host(input), null);
 });
 
-test('read ACL cannot write', () => {
+test('read ACL cannot write and direct helper exec grants are removed', () => {
 	const acl = JSON.parse(read('overlay/usr/share/rpcd/acl.d/easywrt-protection.json'))['easywrt-protection'];
 	assert.deepEqual(acl.read.ubus['easywrt.protection'], ['engine']);
 	assert.deepEqual(acl.write.ubus['easywrt.protection'], ['snapshot','configure','toggle','pair','unpair']);
 	assert.equal(acl.read.file, undefined);
+	assert.equal(acl.write.file, undefined);
 });
 
 const lib = path.join(root, '.work/ctest25');
@@ -158,6 +159,8 @@ assert(!setupPending());
 	const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'easywrt-'));
 	t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 	const source = rpc.replace("import { blocking } from 'cortex.blocking';", "function blocking() { return {}; }")
+		.replace("import { service as service_ownership, set_service } from 'cortex.service_ownership';",
+			"function service_ownership() { return {}; } function set_service() { return { ok: true }; }")
 		.replace('/etc/adguardhome/adguardhome.yaml', path.join(dir,'config'))
 		.replace('/etc/easywrt-protection', path.join(dir,'private'))
 		.replace(/st\.uid (==|!=) 0/g, `st.uid $1 ${process.getuid()}`)

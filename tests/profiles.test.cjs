@@ -9,9 +9,9 @@ const source = fs.readFileSync(path.join(resources, 'cortex/profiles.js'), 'utf8
 const steering = fs.readFileSync(path.join(resources, 'view/cortex/set/profiles.js'), 'utf8');
 const normal = {roam_scan_snr:-68,signal_diff_threshold:8,roam_trigger_snr:-72,roam_kick_delay:10000,min_snr:0,band_steering_interval:120000,band_steering_min_snr:-60,local_mode:false};
 
-function fixture() {
+function fixture(options = {}) {
 	const { document } = new JSDOM().window;
-	const rows = [], writes = [], modal = document.createElement('div');
+	const rows = [], writes = [], modal = document.createElement('div'), calls = [];
 	const add = (c,t,id,opts={}) => {
 		const row = { '.name':id, '.type':t, ...opts };
 		rows.push([c,row]); return row;
@@ -31,11 +31,20 @@ function fixture() {
 		return node;
 	};
 	const ui = {changes:{init(){writes.push('review');}},showModal(title,body){modal.replaceChildren(title,...body);},hideModal(){}};
-	const api = Function('uci','ui','_','document','E',source.split('return baseclass.extend')[0] + 'return {plan,networks,issues,hasPeer,tuning,steeringState,preset,review};')(uci,ui,s=>s,document,E);
-	const editor = Function('profiles','document','E','_','data','L',steering.split('return view.extend')[0] + 'return editor;')(api,document,E,s=>s,{bandLabel:s=>s},{url:s=>s});
+	const handlers = {
+		usteer_service_state: async () => options.state || { ok: true, ownership: { mode: 'managed', origin: 'import' }, detected: { present: true } },
+		usteer_service_review: async (...args) => { calls.push(['usteer_service_review', ...args]); return options.review || { ok: true, can_apply: true, steps: ['Scope uSteer to the selected network'], warnings: [] }; },
+		usteer_service_apply: async (...args) => { calls.push(['usteer_service_apply', ...args]); return options.apply || { ok: true, accepted: true, job: { id: 'job-1', done: false } }; },
+		usteer_job_status: async (...args) => { calls.push(['usteer_job_status', ...args]); return options.job || { id: 'job-1', done: true, ok: true, result: { applied: true } }; }
+	};
+	const rpc = { declare: ({ object, method }) => async (...args) => object === 'easywrt.addons' && handlers[method] ? handlers[method](...args) : null };
+	const L = { resolveDefault: (promise, fallback) => Promise.resolve(promise).catch(() => fallback), url: s => s };
+	const api = Function('uci','ui','_','document','E','rpc','L', source.split('return baseclass.extend')[0] + 'return {plan,networks,issues,hasPeer,tuning,steeringState,preset,review,setReadOnly};')(uci,ui,s=>s,document,E,rpc,L);
+	const editor = Function('profiles','document','E','_','data','L', steering.split('return view.extend')[0] + 'return editor;')(api,document,E,s=>s,{bandLabel:s=>s},{url:s=>s});
 	document.body.append(E('p',{role:'status'}), modal);
-	return {...api,add,writes,modal,document,editor,E};
+	return {...api,add,writes,modal,document,editor,E,calls};
 }
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 test('requires compatible distinct bands and scopes k/v to matching APs', () => {
 	const {plan,networks,issues,add} = fixture();
@@ -53,7 +62,7 @@ test('requires compatible distinct bands and scopes k/v to matching APs', () => 
 	b.network='lan'; b.key='other'; checkBlocked();
 	b.key=ap.key; b.disabled='1'; checkBlocked();
 	b.disabled='0';
-	const edits = plan({group:'0',steer:'dense'});
+	const edits = plan({group:'0',steer:'dense',neighbors:true,transitions:true});
 	assert.deepEqual(edits.map(e=>e.id), ['a','b','main']);
 	const delta = Object.fromEntries(edits[2].delta);
 	assert.equal(delta.band_steering_min_snr,'-50');
@@ -61,13 +70,16 @@ test('requires compatible distinct bands and scopes k/v to matching APs', () => 
 	assert.equal(delta.enabled,'1');
 	assert.doesNotMatch(JSON.stringify(edits), /fixture|ieee80211r/);
 	const custom = tuning => plan({group:'0',steer:'normal',tuning});
-	assert.equal(Object.fromEntries(custom({band_steering_interval:'45'})[2].delta).band_steering_interval,'45000');
+	const customEdits = custom({band_steering_interval:'45'});
+	assert.deepEqual(customEdits.map(e=>e.config),['usteer']);
+	assert.equal(Object.fromEntries(customEdits[0].delta).band_steering_interval,'45000');
 	assert.throws(()=>custom({roam_trigger_snr:'-45'}),/threshold/);
 	assert.throws(()=>custom({band_steering_interval:'0'}),/seconds/);
 	service.ssid_list=['home','office'];
 	assert.throws(()=>custom({}),/different networks/);
 	service.enabled='1';
-	assert.deepEqual(plan({group:'0',enableKV:true}).map(e=>e.config),['wireless','wireless']);
+	assert.deepEqual(plan({group:'0',enableKV:true,neighbors:true,transitions:true}).map(e=>e.config),['wireless','wireless']);
+	assert.deepEqual(plan({group:'0',enableKV:true}).map(e=>e.config),[]);
 });
 
 test('a single local band does not hide running Normal steering or restrict the service to one SSID', () => {
@@ -100,26 +112,35 @@ test('a single local band does not hide running Normal steering or restrict the 
 });
 
 test('peer coordination and band requests are independent and require fresh confirmation', async () => {
-	const {plan,add,review,writes,modal,document} = fixture();
+	const {plan,add,review,writes,modal,document,calls} = fixture();
 	add('usteer','usteer','main',{network:'lan',local_mode:'0'});
 	assert.deepEqual(plan({peers:false})[0].delta,[['local_mode','1']]);
 	assert.deepEqual(plan({steer:'off'})[0].delta,[['band_steering_interval','0']]);
-	const open = () => review(document.body,{peers:false},'Review',['Only peer coordination']);
-	open();
-	modal.querySelector('input').click();
-	modal.querySelector('.button-row button').click();
-	open();
+	const open = () => review(document.body,{network:'home',peers:false},'Review',['Only peer coordination']);
+	await open();
 	const save = modal.querySelector('.primary');
 	assert.ok(save.disabled);
-	await save.onclick();
-	assert.deepEqual(writes,[]);
+	modal.querySelector('.button-row button').click();
+	await open();
+	const save2 = modal.querySelector('.primary');
 	modal.querySelector('input').click();
-	await save.onclick();
-	assert.deepEqual(writes,[['usteer','main','local_mode','1'],'save','review']);
+	await save2.onclick();
+	assert.deepEqual(writes,[]);
+	assert.deepEqual(calls.filter(([name]) => name === 'usteer_service_apply'), [['usteer_service_apply','configure','configure',{network:'home',confirm_coordination:true,settings:{local_mode:'1'}},true]]);
+	assert.ok(calls.some(([name, id]) => name === 'usteer_job_status' && id === 'job-1'));
+});
+
+test('read-only sessions and external or connected ownership cannot mutate steering', async () => {
+	const {review,setReadOnly,document,calls,writes} = fixture();
+	setReadOnly(true);
+	await review(document.body,{network:'home'},'Review',[]);
+	assert.match(document.querySelector('[role=status]').textContent,/Read-only/);
+	assert.deepEqual(calls,[]);
+	assert.deepEqual(writes,[]);
 });
 
 test('single-band setup requires a matching peer and never stages local band requests', async () => {
-	const {plan,add,editor,E,document,modal,writes,steeringState} = fixture();
+	const {plan,add,editor,E,document,modal,writes,steeringState,calls} = fixture();
 	const service = add('usteer','usteer','main',{network:'lan',enabled:'0',band_steering_interval:'120000'});
 	const ap = {network:'lan',mode:'ap',device:'5g',encryption:'sae',key:'private',ieee80211r:'1'};
 	add('wireless','wifi-device','5g',{band:'5g'});
@@ -147,35 +168,79 @@ test('single-band setup requires a matching peer and never stages local band req
 	peers.click(); assert.ok(review.disabled); peers.click();
 	k.click();
 	review.click();
+	await tick();
 	assert.deepEqual(writes,[]);
 	assert.match(modal.textContent,/Higher-band requestsOff/);
 	assert.match(modal.textContent,/home · This router/);
 	assert.doesNotMatch(modal.textContent,/private/);
 	modal.querySelector('input').click();
 	await modal.querySelector('.primary').onclick();
-	assert.deepEqual(writes.filter(w=>w[0]==='wireless'),[['wireless','a','ieee80211k','0'],['wireless','a','bss_transition','1']]);
-	const delta = Object.fromEntries(writes.filter(w=>w[0]==='usteer').map(w=>w.slice(2)));
-	assert.equal(delta.band_steering_interval,'0');
-	assert.equal(delta.local_mode,'0');
-	assert.deepEqual(delta.ssid_list,['home']);
+	assert.deepEqual(writes,[]);
+	const applied = calls.filter(([name]) => name === 'usteer_service_apply');
+	assert.equal(applied.length,1);
+	assert.deepEqual(applied[0].slice(1), ['configure','configure',{network:'home',confirm_coordination:true,neighbors:false,transitions:true,settings:{roam_scan_snr:'-68',signal_diff_threshold:'8',roam_trigger_snr:'-72',roam_kick_delay:'10000',min_snr:'0',band_steering_min_snr:'-60',band_steering_interval:'0',local_mode:'0'}},true]);
 });
 
-test('editing reviews all scoped networks and keeps disabled requests off across preset changes', async () => {
-	const {add,editor,E,document,modal,writes,steeringState} = fixture();
-	const service = add('usteer','usteer','main',{network:'lan',ssid_list:['home','office'],band_steering_interval:'0'});
+test('editing keeps the active scope and refuses multi-SSID overwrite or saving outside it', async () => {
+	const {add,editor,E,document,modal,writes,steeringState,calls} = fixture();
+	const service = add('usteer','usteer','main',{network:'lan',ssid_list:['home'],band_steering_interval:'0'});
 	const state = steeringState(service,{...normal,band_steering_interval:0});
 	const form = editor(document.body,state,E('select'),false,()=>{});
 	document.body.append(form);
 	assert.ok(form.querySelector('input[type=radio]').checked);
 	form.querySelectorAll('input[type=radio]')[1].click();
 	form.querySelector('.primary').click();
-	assert.match(modal.textContent,/home, office · This router/);
+	await tick();
+	assert.match(modal.textContent,/home · This router/);
 	assert.match(modal.textContent,/Roaming presetDense/);
 	assert.deepEqual(writes,[]);
 	modal.querySelector('input').click();
 	await modal.querySelector('.primary').onclick();
-	assert.doesNotMatch(JSON.stringify(writes),/ssid_list|wireless|band_steering_interval/);
-	assert.ok(writes.some(w=>w[2]==='roam_kick_delay' && w[3]==='3000'));
+	assert.deepEqual(writes,[]);
+	const applied = calls.filter(([name]) => name === 'usteer_service_apply');
+	assert.equal(applied.length,1);
+	const options = applied[0][3];
+	assert.equal(options.network,'home');
+	assert.equal('neighbors' in options,false);
+	assert.equal('transitions' in options,false);
+	assert.equal('steer' in options,false);
+
+	const multi = fixture();
+	const multiService = multi.add('usteer','usteer','main',{network:'lan',ssid_list:['home','office'],band_steering_interval:'0'});
+	const multiState = multi.steeringState(multiService,{...normal,band_steering_interval:0});
+	const multiForm = multi.editor(multi.document.body,multiState,multi.E('select'),false,()=>{});
+	multi.document.body.append(multiForm);
+	multiForm.querySelector('.primary').click();
+	await tick();
+	assert.equal(multi.modal.querySelector('.ew-steering-review'), null);
+	assert.match(multi.document.querySelector('[role=status]').textContent,/different networks/);
+	assert.equal(multi.calls.filter(([name]) => name === 'usteer_service_apply').length,0);
+
+	const outside = fixture();
+	outside.add('usteer','usteer','main',{network:'lan',ssid_list:['office'],band_steering_interval:'120000'});
+	outside.review(outside.document.body,{network:'home'},'Review',[]);
+	assert.match(outside.document.querySelector('[role=status]').textContent,/outside the current steering settings/);
+	assert.equal(outside.calls.length,0);
+});
+
+test('threshold-only review omits hidden switches and validates explicit flags', async () => {
+	const {add,review,document,calls} = fixture();
+	add('usteer','usteer','main',{network:'lan',ssid_list:['home'],roam_scan_snr:'-68',roam_trigger_snr:'-72'});
+	await review(document.body,{network:'home',tuning:{roam_kick_delay:'8'}},'Review',[]);
+	assert.deepEqual(calls.filter(([name]) => name === 'usteer_service_review'), [['usteer_service_review','configure','configure',{
+		network:'home',confirm_coordination:true,settings:{roam_kick_delay:'8000'}
+	}]]);
+	await review(document.body,{network:'home',neighbors:'yes'},'Review',[]);
+	assert.match(document.querySelector('[role=status]').textContent,/Invalid steering setting/);
+	assert.equal(calls.filter(([name]) => name === 'usteer_service_review').length,1);
+});
+
+test('saved AP inventory confirms a peer only when online with a client on that network', () => {
+	const {hasPeer} = fixture();
+	assert.equal(hasPeer({saved:{aps:[{online:true,clients:[{ssid:'home'}]}]}},'home'), true);
+	assert.equal(hasPeer({saved:{aps:[{online:false,clients:[{ssid:'home'}]}]}},'home'), false);
+	assert.equal(hasPeer({saved:{aps:[{online:true,clients:[{ssid:'other'}]}]}},'home'), false);
+	assert.equal(hasPeer({peers:{remote:{ssid:'home'}}},'home'), true);
 });
 
 test('track observed moves, not ambiguous reports or missing bands', () => {

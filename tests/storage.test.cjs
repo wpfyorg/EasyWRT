@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/storage.js', 'utf8');
+const cloudSrc = fs.readFileSync('overlay/www/luci-static/resources/cortex/cloud.js', 'utf8');
 const tick = () => new Promise(setImmediate);
 const disk = {name:'sda1', kind:'ext4', id:'disk-id', bytes:8000000000, token:'identity'};
 const mounted = {mode:disk.id, managed:'mount-id', volumes:[{...disk,mounted:true}], choices:{[disk.id]:'/tmp/easywrt-log-drive/volume'}};
@@ -25,16 +26,21 @@ function setup(responses = {}, url = 'https://router.test/') {
     return node;
   }
   const calls = [];
-  const rpc = { declare: ({ method }) => async (...args) => {
-    calls.push([method, ...args]);
-    if (method in responses) return responses[method];
-    return method === 'status' ? memory : {ok:true};
+  const rpc = { declare: ({ object, method }) => async (...args) => {
+    const name = object === 'easywrt.cloud' ? ({status:'cloudStatus',scope:'cloudScope',disconnect:'cloudDisconnect'}[method] || method) : method;
+    calls.push([name, ...args]);
+    if (name in responses) return responses[name];
+    return name === 'status' ? memory : {ok:true};
   }};
   const ui = {showModal(title, children) { document.body.append(...children); }, hideModal() { document.body.replaceChildren(); }};
+  const data = {icon: () => E('i'), loadCss: async () => {}, repoUrl: path => 'https://github.com/wpfyorg/EasyWRT' + path};
+  const translate = x => ({toString: () => x, format: s => x.replace('%s', s)});
+  const loader = {url: route => route, require: name => name === 'cortex.cloud' ? Promise.resolve(cloud) : Promise.reject(new Error(name))};
+  const cloud = Function('baseclass','rpc','data','window','E','_','L',cloudSrc)(
+    {extend: x => x}, rpc, data, window, E, translate, loader);
   const mod = Function('baseclass','rpc','window','E','_','ui','L','fs','data',src)(
-    {extend: x => x}, rpc, window, E, x => ({toString: () => x, format: s => x.replace('%s', s)}),
-    ui, {url: route => route}, {exec_direct: async (...args) => { calls.push(args); return responses.install; }},
-    {icon: () => E('i'), loadCss: async () => {}, repoUrl: path => 'https://github.com/wpfyorg/EasyWRT' + path});
+    {extend: x => x}, rpc, window, E, translate,
+    ui, loader, {exec_direct: async (...args) => { calls.push(args); return responses.install; }}, data);
   const show = state => document.body.append(mod.editor(state));
   const find = selector => document.querySelector(selector);
   const click = label => {
@@ -237,6 +243,7 @@ test('whole drive requires tools, exact phrase and final consent; partial succes
 async function setupCloud(responses = {}, url, state = memory) {
   const c = setup({cloudStatus:{curl:true}, ...responses}, url);
   c.show(state);
+  await tick();
   if (state.mode !== 'cloud') await c.select('cloud');
   await tick(); return c;
 }
