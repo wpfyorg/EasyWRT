@@ -1521,7 +1521,7 @@ http_ubus() {
     if grep -q 'Access denied' /tmp/ubus-http.out; then
         return 1
     fi
-    if grep -q '"result"' /tmp/ubus-http.out; then
+    if [ "$(jsonfilter -i /tmp/ubus-http.out -e '@.result[0]' 2>/dev/null)" = 0 ]; then
         return 0
     fi
     return 2

@@ -29,7 +29,8 @@ PATHS = [
 
 
 class Fixture:
-    def __init__(self, tmp):
+    def __init__(self, tmp, add_cleanup):
+        self.add_cleanup = add_cleanup
         self.root = Path(tmp)
         self.etc = self.root / 'etc'
         self.module = self.root / 'mod/cortex/service_ownership.uc'
@@ -83,7 +84,15 @@ print(sprintf('%J\\n', r));
         cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
                '-L', str(self.root / 'mod/*.uc'), str(self.harness), op]
         cmd += [json.dumps(a) for a in args]
-        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.add_cleanup(self.stop, proc)
+        return proc
+
+    @staticmethod
+    def stop(proc):
+        if proc.returncode is None:
+            proc.kill()
+            proc.communicate()
 
     def run(self, op, *args):
         proc = self.start(op, *args)
@@ -105,7 +114,7 @@ class ServiceOwnershipTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.fx = Fixture(tmp.name)
+        self.fx = Fixture(tmp.name, self.addCleanup)
 
     def test_exports_contract(self):
         harness = self.fx.root / 'orig.uc'
@@ -445,7 +454,7 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         for case in cases:
             with self.subTest(case=case):
                 with tempfile.TemporaryDirectory() as tmp:
-                    fx = Fixture(tmp)
+                    fx = Fixture(tmp, self.addCleanup)
                     a = fx.file('config/a', 'A\n')
                     b = fx.file('adguardhome/b', 'B\n')
                     snap = fx.run('snapshot', 'adguard', 'staging', [str(a), str(b)])
@@ -545,7 +554,7 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         for exe in BINS:
             with self.subTest(ucode=str(exe)):
                 with tempfile.TemporaryDirectory() as tmp:
-                    fx = Fixture(tmp)
+                    fx = Fixture(tmp, self.addCleanup)
                     fx.exe = exe
                     a = fx.file('config/usteer', "config usteer 'usteer'\n")
                     self.assertTrue(fx.run('set_service', 'usteer', {'mode': 'connected'})['ok'])

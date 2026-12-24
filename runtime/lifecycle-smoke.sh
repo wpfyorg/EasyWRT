@@ -42,7 +42,7 @@ snapshot=$work/snapshot
 mkdir -p "$snapshot"
 cp -R "$root/overlay" "$root/packaging" "$root/install.sh" "$snapshot/"
 out=$work/artifacts
-if [ -n "$apk" ]; then
+if [ "$pm" = apk ]; then
     if ! APK="$apk" python3 "$snapshot/packaging/build-pilot.py" --output "$out" >"$work/build.log" 2>&1; then
         cat "$work/build.log" >&2
         exit 1

@@ -68,7 +68,14 @@ function setup(first = false, hash = '#password', saveIsp, routes, opts = {}) {
 }
 
 const tick = () => new Promise(setImmediate);
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+function confirmInstall({ view, document }) {
+	const apply = view.applyFeature.bind(view);
+	let completion;
+	view.applyFeature = id => (completion = apply(id));
+	[...document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
+	assert.ok(completion);
+	return completion;
+}
 
 test('Management shows router settings, preferences, backups and maintenance even without optional services', () => {
 	const { view, form } = setup(false, '');
@@ -458,8 +465,7 @@ test('protection package installs that still need rpcd reload show the manual re
 	stillMissing.view.jobPollMs = 0;
 	stillMissing.view.root.querySelector('[data-feature-action="install"][data-feature="protection"]').click();
 	await tick(); await tick();
-	[...stillMissing.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(20);
+	await confirmInstall(stillMissing);
 	const stillNotice = stillMissing.view.root.querySelector('.u-feat-body [role="alert"]');
 	assert.ok(stillNotice);
 	assert.match(stillNotice.textContent, /still missing: ucode-mod-socket/);
@@ -480,8 +486,7 @@ test('protection package installs that still need rpcd reload show the manual re
 	reloadFailed.view.jobPollMs = 0;
 	reloadFailed.view.root.querySelector('[data-feature-action="install"][data-feature="protection_pairing"]').click();
 	await tick(); await tick();
-	[...reloadFailed.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(20);
+	await confirmInstall(reloadFailed);
 	const failedNotice = reloadFailed.view.root.querySelector('.u-feat-body [role="alert"]');
 	assert.ok(failedNotice);
 	assert.match(failedNotice.textContent, /Could not reload rpcd after installing packages\./);
@@ -501,8 +506,7 @@ test('protection package installs that still need rpcd reload show the manual re
 	unsupported.view.jobPollMs = 0;
 	unsupported.view.root.querySelector('[data-feature-action="install"][data-feature="protection_pairing"]').click();
 	await tick(); await tick();
-	[...unsupported.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(20);
+	await confirmInstall(unsupported);
 	const unsupportedNotice = unsupported.view.root.querySelector('.u-feat-body [role="alert"]');
 	assert.ok(unsupportedNotice);
 	assert.match(unsupportedNotice.textContent, /Required packages installed\./);
@@ -527,8 +531,7 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	transient.view.jobPollMs = 0;
 	transient.view.root.querySelector('[data-feature-action="install"][data-feature="history"]').click();
 	await tick(); await tick();
-	[...transient.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(30);
+	await confirmInstall(transient);
 	assert.equal(polls, 3);
 	assert.deepEqual(transient.calls.job_status, [ [ 'job-transient' ], [ 'job-transient' ], [ 'job-transient' ] ]);
 	assert.equal(transient.view.root.querySelector('.u-feat-body [role="status"]').textContent, 'Required packages installed.');
@@ -547,8 +550,7 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	persistent.view.jobPollMs = 0;
 	persistent.view.root.querySelector('[data-feature-action="install"][data-feature="history"]').click();
 	await tick(); await tick();
-	[...persistent.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(30);
+	await confirmInstall(persistent);
 	assert.equal(persistentPolls, 3);
 	const persistentNotice = persistent.view.root.querySelector('.u-feat-body [role="alert"]');
 	assert.ok(persistentNotice);
@@ -567,8 +569,7 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	notFound.view.jobPollMs = 0;
 	notFound.view.root.querySelector('[data-feature-action="install"][data-feature="history"]').click();
 	await tick(); await tick();
-	[...notFound.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(20);
+	await confirmInstall(notFound);
 	assert.equal(notFound.calls.job_status.length, 1);
 	assert.match(notFound.view.root.querySelector('.u-feat-body [role="alert"]').textContent, /No matching job was found\./);
 	assert.doesNotMatch(notFound.view.root.textContent, /Required packages installed\./);
@@ -585,8 +586,7 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	timedOut.view.jobPollMs = 0;
 	timedOut.view.root.querySelector('[data-feature-action="install"][data-feature="history"]').click();
 	await tick(); await tick();
-	[...timedOut.document.querySelector('dialog').querySelectorAll('button')].find(b => b.textContent === 'Install packages').click();
-	await wait(20);
+	await confirmInstall(timedOut);
 	assert.equal(timedOut.calls.job_status.length, 1);
 	assert.match(timedOut.view.root.querySelector('.u-feat-body [role="alert"]').textContent, /The change is still running\. Reload this page to check the result\./);
 });
