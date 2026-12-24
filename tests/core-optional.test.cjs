@@ -1,0 +1,460 @@
+// NODE_PATH=.work/tests/node_modules node --test tests/core-optional.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const resources = path.join(__dirname, '../overlay/www/luci-static/resources');
+const owned = [
+  'view/cortex/dashboard.js',
+  'view/cortex/clients.js',
+  'view/cortex/devices.js',
+  'cortex/dashw.js',
+  'cortex/data.js',
+  'cortex/recognition.js'
+];
+const OPTIONAL = [ 'nlbw.js', 'latency.js', 'activity.js', 'storage.js', 'history.js', 'sqm.js', 'chanai.js' ];
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
+String.prototype.format ||= format;
+
+function copyResources(remove = []) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-core-'));
+  const copy = path.join(dir, 'resources');
+  fs.cpSync(resources, copy, { recursive: true });
+  for (const file of remove) fs.rmSync(path.join(copy, 'cortex', file), { force: true });
+  return { dir, copy, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+function makeDom(url = 'https://router.test/admin/dashboard') {
+  const dom = new JSDOM('<!doctype html><body></body>', { url });
+  const { window } = dom;
+  const { document } = window;
+  window.matchMedia = () => ({ matches: true, addEventListener() {} });
+  window.requestAnimationFrame = () => 0;
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+  window.String.prototype.format = format;
+  function E(tag, attrs, children = []) {
+    const el = document.createElement(tag);
+    for (const [key, val] of Object.entries(attrs || {})) {
+      if (typeof val === 'function') el.addEventListener(key, val);
+      else if (val != null && val !== false) el.setAttribute(key, val);
+    }
+    el.append(...[children].flat(Infinity).filter(x => x != null && x !== false));
+    return el;
+  }
+  return { window, document, E };
+}
+
+function makeLoader(copy, modules = {}) {
+  const required = [];
+  return {
+    required, env: {}, url: s => '/' + s,
+    resolveDefault: (p, fallback) => Promise.resolve(p).catch(() => fallback),
+    toArray: v => v ?? [],
+    require(name) {
+      required.push(name);
+      const file = path.join(copy, name.replace(/\./g, '/') + '.js');
+      if (!fs.existsSync(file) || !Object.prototype.hasOwnProperty.call(modules, name))
+        return Promise.reject(new Error(`HTTP error 404 while loading class file "${name}"`));
+      return Promise.resolve(modules[name]);
+    }
+  };
+}
+
+test('core files compile with optional helpers physically absent and keep no top-level optional imports', () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    for (const file of owned) {
+      const source = fs.readFileSync(path.join(copy, file), 'utf8');
+      assert.doesNotMatch(source, /^'require cortex\.(?:nlbw|latency|activity|storage|history|sqm|chanai|clientid)\b/m, file);
+      assert.doesNotThrow(() => Function(source), file);
+      for (const match of source.matchAll(/'require (cortex\.[^']+?)(?: as [^']+)?'/g))
+        assert.ok(fs.existsSync(path.join(copy, match[1].replaceAll('.', '/') + '.js')), `${file} imports ${match[1]}`);
+    }
+  } finally { cleanup(); }
+});
+
+function dashboardEnv(copy, modules, routes = {}) {
+  const { window, document, E } = makeDom();
+  const element = () => E('div');
+  const calls = [];
+  const timers = [];
+  const pollers = [];
+  const settings = {};
+  for (const [ name, allowed ] of Object.entries(routes)) settings[name] = { satisfied: allowed !== false, readonly: allowed === 'readonly' };
+  const tree = { children: { admin: { children: { settings: { children: settings } } } } };
+  const snap = {
+    board: { hostname: 'Gateway', model: 'Test', release: { distribution: 'OpenWrt', version: '25.12.6', revision: 'r1' } },
+    info: { uptime: 100 },
+    clients: [{ mac: 'AA:BB:CC:DD:EE:FF', display: 'Laptop', online: true, rx_bytes: 100, tx_bytes: 50 }],
+    radios: [], ports: [], wans: [], ifaces: [], wifaces: [], uplink: null, lan: { device: 'br-lan' }, netcfg: {}
+  };
+  const chart = {
+    RANGES: { '1h': { label: '1H' } },
+    create: () => ({ tip: element(), legend: element(), node: element(), update() {}, hide() {} }),
+    spark() {}, sparkScroll() {}, labels: () => [],
+    rrd: async () => { calls.push(['chart.rrd']); return null; }
+  };
+  const L = makeLoader(copy, modules);
+  const data = {
+    loadOpt: async (names) => { calls.push(['loadOpt', ...names]); return names; },
+    useStyles: async () => {}, load: async () => snap, loadCss: async () => {},
+    isp: async () => null, poll: (fn, interval) => pollers.push([fn, interval]), info: async () => snap.info,
+    netLabel: s => s, fmtDuration: String, fmtRate: String, fmtMs: String, fmtBytes: String,
+    fmtMbit: String, DATETIME: {}, BAND: {}, svgEl: () => element(), icon: () => element(),
+    isLinkLocal: () => false, isULA: () => false
+  };
+  const env = {
+    view: { extend: obj => obj },
+    rpc: { declare: ({ object, method }) => async (...args) => {
+      calls.push(['rpc', object, method, ...args]);
+      if (object === 'easywrt' && method === 'health') return {};
+      return method === 'history' ? [] : {};
+    } },
+    dom: { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter(x => x != null && x !== false)) },
+    _: s => s, E, window, document, L,
+    ui: { menu: { load: async () => tree }, showModal() {}, hideModal() {} },
+    uci: { get_first: () => null, sections: (...a) => { calls.push(['uci.sections', ...a]); return []; } },
+    data,
+    cui: {
+      store: () => null, icon: () => element(), glyph: () => element(),
+      kv: rows => E('div', {}, rows.map(([k, v]) => E('div', {}, [k, v]))),
+      cap: () => element(), Panel: function () { this.open = () => {}; this.close = () => {}; }
+    },
+    chart,
+    dashw: { period: () => null, tooltip: () => '', box: (t, body) => E('section', {}, body), draw() {}, customize() {} }
+  };
+  window.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  window.clearTimeout = () => {};
+  return { env, calls, timers, pollers, E, document, window };
+}
+
+async function loadDashboard(copy, modules, routes) {
+  const ctx = dashboardEnv(copy, modules, routes);
+  const source = fs.readFileSync(path.join(copy, 'view/cortex/dashboard.js'), 'utf8');
+  const view = Function(...Object.keys(ctx.env), source)(...Object.values(ctx.env));
+  const loaded = await view.load();
+  const root = view.render(loaded);
+  ctx.document.body.append(root);
+  await tick(); await tick();
+  return { view, root, ...ctx };
+}
+
+test('dashboard works with all optional modules absent, hides their UI and makes no optional calls', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { view, root, calls, timers, pollers } = await loadDashboard(copy, {});
+    assert.ok(root.classList.contains('u-dash'));
+    assert.ok(root.textContent.includes('Gateway'));
+    assert.ok(view.liveEl);
+    assert.equal(root.textContent.includes('Data Usage'), false);
+    assert.equal(root.textContent.includes('Not installed'), false);
+    assert.equal(root.textContent.includes('Traffic Prioritization'), false);
+    assert.equal(root.textContent.includes('Internet Latency'), false);
+    assert.equal(calls.some(c => c[0] === 'loadOpt' && c.includes('sqm')), false);
+    assert.equal(calls.some(c => c[0] === 'loadOpt' && c.includes('nlbwmon')), false);
+    assert.equal(calls.some(c => c[0] === 'chart.rrd'), false);
+    for (const fn of timers) fn();
+    for (const [ fn ] of pollers) await fn();
+    assert.equal(calls.some(c => c[0] === 'rpc' && ['cortex.latency', 'cortex.nlbw', 'cortex.clientid', 'easywrt.activity', 'easywrt.storage', 'cortex.chanai', 'easywrt.aps'].includes(c[1])), false);
+    assert.equal(calls.some(c => c[0] === 'uci.sections' && c[1] === 'sqm'), false);
+  } finally { cleanup(); }
+});
+
+test('dashboard still loads and uses optional modules when present', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const { E } = makeDom();
+    const calls = [];
+    const nlbw = {
+      periods: async () => { calls.push('nlbw.periods'); return { periods: [] }; },
+      names: async () => { calls.push('nlbw.names'); return {}; },
+      dependencies: async () => { calls.push('nlbw.deps'); return { ok: true, missing: {} }; },
+      run: async () => { calls.push('nlbw.run'); return { columns: [], data: [] }; },
+      runState: async () => { calls.push('nlbw.runState'); return { ok: true, data: { columns: [], data: [] } }; },
+      key: (p, port) => `${p} ${port || 0}`
+    };
+    const latency = {
+      GOOD: 50,
+      status: async () => { calls.push('latency.status'); return { targets: [] }; },
+      widget: () => ({ node: E('div'), bar: E('div'), load() { calls.push('latency.load'); }, history: async () => null }),
+      fmt: { level: () => 'good', label: () => 'Good' }
+    };
+    const activity = { snapshot: async () => { calls.push('activity.snapshot'); return null; }, guardTotals: () => E('div'), message: () => '' };
+    const storage = { prompt() { calls.push('storage.prompt'); } };
+    const history = { rrd: async () => { calls.push('history.rrd'); return null; } };
+    const sqm = { have: true, load: async () => { calls.push('sqm.load'); return true; }, widget: (v) => E('section', { class: 'u-qos' }, ['Traffic Prioritization']) };
+    const modules = { 'cortex.nlbw': nlbw, 'cortex.latency': latency, 'cortex.activity': activity, 'cortex.storage': storage, 'cortex.history': history, 'cortex.sqm': sqm };
+    const { root, calls: envCalls, timers, pollers } = await loadDashboard(copy, modules, { activity: true, storage: true });
+    for (const fn of timers) fn();
+    for (const [ fn ] of pollers) await fn();
+    assert.ok(calls.includes('nlbw.periods'));
+    assert.ok(calls.includes('nlbw.names'));
+    assert.ok(calls.includes('nlbw.deps'));
+    assert.ok(calls.includes('latency.status'));
+    assert.ok(calls.includes('activity.snapshot'));
+    assert.ok(calls.includes('storage.prompt'));
+    assert.ok(calls.includes('sqm.load'));
+    assert.ok(root.textContent.includes('Traffic Prioritization'));
+    assert.ok(envCalls.some(c => c[0] === 'loadOpt' && c.includes('nlbwmon')));
+  } finally { cleanup(); }
+});
+
+function dataModule(copy, modules, access) {
+  const calls = [];
+  const rpc = {
+    declare: (spec) => async (...args) => {
+      const { object, method } = spec;
+      calls.push([object, method, ...args]);
+      if (object === 'session' && method === 'access') return { access: access === true };
+      if (object === 'cortex.clientid') {
+        if (method === 'list') return { clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias', alias: { name: 'Work' }, class: 'laptop' } } };
+        if (method === 'get_settings') return { device_icons: false };
+        return { ok: true };
+      }
+      if (object === 'file' && method === 'exec') return { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
+      if (object === 'file' && method === 'list') return [];
+      if (object === 'file' && method === 'read') return '';
+      if (object === 'system' && method === 'board') return { hostname: 'Gateway' };
+      if (object === 'system' && method === 'info') return { uptime: 10 };
+      if (object === 'luci-rpc' && method === 'getDHCPLeases') return { dhcp_leases: [{ macaddr: 'AA:BB:CC:DD:EE:FF', hostname: 'Laptop', ipaddr: '192.168.1.2' }] };
+      if (object === 'luci-rpc' && method === 'getHostHints') return { 'AA:BB:CC:DD:EE:FF': { name: 'Laptop' } };
+      if (object === 'luci-rpc' && method === 'getNetworkDevices') return {};
+      if (object === 'network.interface' && method === 'dump') return [];
+      if (object === 'network.wireless' && method === 'status') return {};
+      if (object === 'luci' && method === 'getBuiltinEthernetPorts') return [];
+      if (object === 'uci' && method === 'get') return {};
+      return {};
+    }
+  };
+  const env = {
+    baseclass: { extend: x => x }, rpc, poll: {}, uci: {},
+    models: { lookup: () => null }, _: s => s,
+    L: makeLoader(copy, modules), window: new JSDOM('').window, document: new JSDOM('').window.document,
+    E: (t, a, c) => ({ t, a, c })
+  };
+  const data = Function(...Object.keys(env), fs.readFileSync(path.join(copy, 'cortex/data.js'), 'utf8'))(...Object.values(env));
+  return { data, calls };
+}
+
+test('data loads basic clients without optional modules and makes no absent-module RPC/file calls', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { data, calls } = dataModule(copy, {}, false);
+    const snap = await data.load();
+    assert.equal(snap.clients.length, 1);
+    assert.equal(snap.clients[0].display, 'Laptop');
+    assert.equal(snap.identify, false);
+    assert.equal(snap.clientidAvailable, false);
+    assert.equal(calls.some(c => c[0] === 'cortex.clientid'), false);
+    assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec'), false);
+    await data.setAlias('AA:BB:CC:DD:EE:FF', 'Work');
+    await data.deviceIcons();
+    await data.searchDevices('', '', 10);
+    assert.equal(calls.some(c => c[0] === 'cortex.clientid'), false);
+  } finally { cleanup(); }
+});
+
+test('data keeps clientid enrichment and traffic counters when those modules are present', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true);
+    const snap = await data.load();
+    assert.equal(snap.clients.length, 1);
+    assert.equal(snap.clients[0].ident.name, 'Alias');
+    assert.equal(snap.identify, true);
+    assert.equal(snap.clientidAvailable, true);
+    assert.ok(calls.some(c => c[0] === 'cortex.clientid' && c[1] === 'list'));
+    assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'));
+  } finally { cleanup(); }
+});
+
+function clientsView(copy, modules, snap) {
+  const { window, document, E } = makeDom('https://router.test/admin/clients');
+  const calls = [];
+  const L = makeLoader(copy, modules);
+  const data = {
+    CLASS_GROUP: {}, CLASS_NAME: {}, SIGNAL_TIERS: [], useStyles() {}, poll() {}, experience: () => 'Good',
+    load: async () => snap, fmtRate: String, fmtDuration: String, fmtBytes: String, ip2n: () => 1, isULA: () => false,
+    icon: () => E('span'), devImage: () => null, classGlyph: () => 'generic', signalLevel: () => ({ tone: 'ok', word: 'Good' }),
+    setAlias: async () => ({ ok: true })
+  };
+  const cui = {
+    Table: class { constructor(cols, opts) { this.cols = cols; this.opts = opts; this.node = E('div'); this.foot = E('div'); this.rows = []; } update(rows) { this.rows = rows; } customize() {} select() {} },
+    Panel: class { constructor() { this.node = E('div'); this.isOpen = false; } open(title, tabs, active) { this.title = title; this.tabs = tabs; this.active = active; this.isOpen = true; } close() { this.isOpen = false; } },
+    group: () => E('div'), check: () => E('label'), search: () => E('div', {}, [E('input')]),
+    links: items => E('div', {}, items.filter(Boolean).map(([label, click]) => E('button', { click }, [label]))),
+    side: items => E('div', {}, items), ticks() {}, toggle: () => E('div'),
+    cap: (items) => E('div', {}, items.map(i => E('button', {}, [i.label]))),
+    client: (c) => E('span', {}, [c.display || c.mac]), dot: () => E('span'), quick: () => E('div'),
+    section: (title, body) => E('section', {}, [title, body]), kv: rows => rows.map(([k, v]) => E('div', {}, [k, v])),
+    danger: () => E('div'), note: text => E('p', {}, [text]), ident: o => E('div', {}, [o.title]),
+    cardAction: () => E('button')
+  };
+  const tree = { children: { admin: { children: { clients: { satisfied: true }, ports: { satisfied: true }, network: { children: { dhcp: { satisfied: true } } }, settings: { children: {} } } } } };
+  const env = {
+    view: { extend: o => o }, dom: { content: (el, c) => el.replaceChildren(...[c].flat(Infinity).filter(x => x != null && x !== false)) },
+    E, window, document, L, data, cui,
+    rpc: { declare: (spec) => { calls.push(['declare', spec.object, spec.method]); return async (...args) => { calls.push(['rpc', spec.object, spec.method, ...args]); return []; }; } },
+    fs: { exec_direct: async () => '' }, chart: { card: () => E('div') },
+    uci: { load: async () => {}, sections: () => [], add() {}, set() {}, remove() {}, save: async () => {} },
+    ui: { menu: { load: async () => tree }, showModal() {}, hideModal() {}, changes: { init() {} } },
+    _: s => s, location: window.location, history: window.history
+  };
+  const source = fs.readFileSync(path.join(copy, 'view/cortex/clients.js'), 'utf8');
+  return { env, calls, source };
+}
+
+test('clients hides traffic and clientid features when absent and makes no their calls', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const snap = { clients: [{ mac: 'AA:BB:CC:DD:EE:FF', display: 'Laptop', online: true, ipaddrs: ['192.168.1.2'] }], llonly: [], identify: false, clientidAvailable: false };
+    const { env, calls, source } = clientsView(copy, {}, snap);
+    const view = Function(...Object.keys(env), source)(...Object.values(env));
+    const loaded = await view.load();
+    const root = view.render(loaded);
+    env.document.body.append(root);
+    await tick();
+    assert.equal(view.table.rows.length, 1);
+    assert.equal(view.table.cols.some(c => [ 'activity', 'down', 'up', 'usage' ].includes(c.key)), false);
+    assert.equal(calls.some(c => c[0] === 'rpc' && c[1] === 'cortex.clientid'), false);
+    assert.equal(calls.some(c => c[1] === 'cortex.clientid'), false);
+    const identity = env.document.createElement('div');
+    identity.append(...view.identity(snap.clients[0]));
+    assert.equal(identity.textContent.includes('unavailable'), false);
+    view.open('AA:BB:CC:DD:EE:FF');
+    const insights = env.document.createElement('div');
+    insights.append(...[view.insights(snap.clients[0])].flat(Infinity).filter(Boolean));
+    assert.equal(calls.some(c => c[0] === 'rpc' && c[1] === 'cortex.clientid'), false);
+    assert.equal(insights.textContent.includes('Traffic Activity'), false);
+  } finally { cleanup(); }
+});
+
+test('clients keeps traffic and clientid features when present', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const snap = { clients: [{ mac: 'AA:BB:CC:DD:EE:FF', display: 'Work', online: true, ipaddrs: ['192.168.1.2'], rx_bytes: 10, tx_bytes: 5 }], llonly: [], identify: true, clientidAvailable: true };
+    const modules = { 'cortex.nlbw': { dependencies: async () => ({ ok: true, missing: {} }) } };
+    const { env, calls, source } = clientsView(copy, modules, snap);
+    const view = Function(...Object.keys(env), source)(...Object.values(env));
+    const loaded = await view.load();
+    view.render(loaded);
+    assert.ok(view.table.cols.some(c => c.key === 'usage'));
+    assert.ok(view.table.cols.some(c => c.key === 'activity'));
+    const identity = env.document.createElement('div');
+    identity.append(...view.identity(snap.clients[0]));
+    assert.ok(identity.querySelector('input'));
+  } finally { cleanup(); }
+});
+
+function devicesView(copy, modules, routes = {}) {
+  const { window, document, E } = makeDom('https://router.test/admin/devices');
+  const L = makeLoader(copy, modules);
+  const settings = { accesspoints: { satisfied: true }, wifi: { satisfied: true }, ...routes };
+  const tree = { children: { admin: { children: { settings: { children: settings }, system: { children: { flash: { satisfied: true } } } } } } };
+  const snap = {
+    board: { hostname: 'Gateway', model: 'Test', release: { distribution: 'OpenWrt', version: '25.12.6' } },
+    clients: [], radios: [{ name: 'radio0', band: '2.4 GHz', channel: 6, disabled: false, ifaces: [{ ifname: 'wlan0', ssid: 'Home', clients: [] }] }],
+    ports: [], devices: {}, lan: { 'ipv4-address': [{ address: '192.168.1.1' }] }, info: { uptime: 100 }
+  };
+  const calls = [];
+  const data = {
+    BAND: { '2g': '2.4 GHz', '5g': '5 GHz' }, HOSTNAME: /^[a-z0-9-]+$/i, icon: () => E('span'), store: () => null,
+    useStyles: async () => {}, poll() {}, load: async () => snap, loadOpt: async () => [], fmtDuration: String, fmtBytes: String, fmtRate: String,
+    linkSpeed: s => `${s} Mbps`, signalLevel: () => ({ tone: 'ok', word: 'Good' }), trafficDevice: () => null, rrdPath: (h, d) => `/rrd/${h}/${d}`, ago: () => null
+  };
+  const cui = {
+    Table: class { constructor(cols, opts) { this.cols = cols; this.opts = opts; this.node = E('div'); this.foot = E('div'); this.rows = []; } update(rows) { this.rows = rows; } customize() {} select() {} },
+    Panel: class { constructor() { this.node = E('div'); this.isOpen = false; } open() {} close() {} draw() {} },
+    group: () => E('div'), check: () => E('label'), ticks: () => E('div'), search: () => E('div', {}, [E('input')]),
+    links: items => E('div', {}, items.filter(Boolean).map(([label]) => E('button', {}, [label]))),
+    side: items => E('div', {}, items), toggle: label => E('label', {}, [label]), section: (t, b) => E('section', {}, [t, b]),
+    note: text => E('p', {}, [text]), kv: rows => E('div', {}, rows.map(([k, v]) => E('div', {}, [k, v]))),
+    cap: () => E('div'), card: children => E('div', {}, children), cardAction: () => E('div'),
+    dot: () => E('span'), glyph: () => E('span'), ident: () => E('div')
+  };
+  const chart = {
+    card: (opts) => { calls.push(['chart.card', opts.title]); return { resume() {}, load: opts.load }; },
+    rrd: async (...args) => { calls.push(['chart.rrd', ...args]); return null; }
+  };
+  const uci = { load: async () => {}, sections: () => [], get: () => ({}) };
+  function Form() { this.node = E('div'); }
+  Form.prototype.input = () => ({ ctl: E('input'), row: E('div') });
+  Form.prototype.check = () => {};
+  Form.prototype.text = () => {};
+  Form.prototype.head = () => {};
+  const set = { useStyles: async () => {}, radios: async () => [], MTU_MIN: 576, MTU_MAX: 9000, Form, editor: () => E('div'), put() {}, delete() {}, has() {}, add() {}, cidr: () => '' };
+  const env = {
+    view: { extend: o => o }, ui: { menu: { load: async () => tree }, showModal() {}, hideModal() {} },
+    dom: { content: (el, c) => el.replaceChildren(...[c].flat(Infinity).filter(x => x != null && x !== false)) },
+    data, cui, chart, uci, set, radio: { devices: () => [], load: async () => ({}), rows: () => {} },
+    releases: { openwrt: async () => ({ updates: new Map() }) }, vui: { lanBridge: () => null },
+    L, E, _: s => s, window, document, location: window.location, history: window.history
+  };
+  return { env, calls, source: fs.readFileSync(path.join(copy, 'view/cortex/devices.js'), 'utf8') };
+}
+
+test('devices hides history charts and activity links when absent and keeps local devices', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { env, calls, source } = devicesView(copy, {}, {});
+    const view = Function(...Object.keys(env), source)(...Object.values(env));
+    const snap = await view.load();
+    const root = view.render(snap);
+    env.document.body.append(root);
+    await tick();
+    assert.ok(view.table.rows.length >= 1);
+    assert.equal(view.activityRoute, false);
+    assert.equal(calls.some(c => c[0] === 'chart.rrd'), false);
+    assert.equal(calls.some(c => c[0] === 'chart.card'), false);
+    assert.equal(root.querySelector('a[href^="/admin/settings/activity"]'), null);
+  } finally { cleanup(); }
+});
+
+test('devices keeps history charts and activity links when modules and routes are present', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const modules = {
+      'cortex.history': { rrd: async () => null },
+      'cortex.activity': { snapshot: async () => null }
+    };
+    const { env, calls, source } = devicesView(copy, modules, { activity: { satisfied: true } });
+    const view = Function(...Object.keys(env), source)(...Object.values(env));
+    const snap = await view.load();
+    view.render(snap);
+    await tick();
+    assert.equal(view.activityRoute, true);
+    assert.equal(view.activityAvailable, true);
+    const wifi = view.wifi();
+    assert.ok(wifi.some(n => n && n.classList && n.classList.contains('u-cx-wcard')) || calls.some(c => c[0] === 'chart.card'));
+    assert.ok(calls.some(c => c[0] === 'chart.card'));
+    const card = calls.find(c => c[0] === 'chart.card');
+    assert.ok(card);
+  } finally { cleanup(); }
+});
+
+test('dashw hides DNS activity and traffic widgets when their modules are absent', () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const node = (tag, attrs) => ({ tag, attrs, children: [], appendChild(child) { this.children.push(child); return child; } });
+    const env = {
+      baseclass: { extend: x => x }, dom: { content() {} }, rpc: { declare: () => async () => null },
+      L: { url: x => x }, _: s => s, E: (t, a, c) => node(t, a),
+      data: { BAND: {}, fmtBytes: String, fmtRate: String, fmtMs: String, signalLevel: () => null, block5: () => null, svgEl: node },
+      cui: { icon: () => node('svg'), svgEl: node, store: () => null, Panel: function () {} },
+      recognition: { ranking: () => [], app: () => node('span'), device: () => null }
+    };
+    const widgets = Function(...Object.keys(env), fs.readFileSync(path.join(copy, 'cortex/dashw.js'), 'utf8'))(...Object.values(env));
+    const names = widgets.names({ activityAvailable: false, dnsActivity: null, trafficAvailable: false, protectionRoute: false });
+    assert.equal(names.apps, undefined);
+    assert.equal(names.traffic, undefined);
+    assert.equal(names.adguard, undefined);
+    assert.ok(names.clients);
+    const empty = widgets.guardCard(null, { info: { profile: 'adguardhome', configured: true, enabled: true, available: true } });
+    assert.equal(empty, '');
+  } finally { cleanup(); }
+});

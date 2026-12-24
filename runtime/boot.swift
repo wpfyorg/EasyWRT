@@ -30,5 +30,5 @@ let vm = VZVirtualMachine(configuration: config)
 vm.start { result in
     if case .failure(let error) = result { print(error); exit(1) }
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 45) { exit(1) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 120) { exit(1) }
 dispatchMain()

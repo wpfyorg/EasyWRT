@@ -184,3 +184,76 @@ export function change"""))
                 self.assertTrue(run('checkpoint')['ok'])
                 self.assertTrue(run('clear')['ok'])
                 self.assertFalse(list(disk.iterdir()))
+
+
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+class StorageWithoutCloudTest(unittest.TestCase):
+    def test_storage_without_cloud_or_sync_files(self):
+        for binary in BUILDS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                conf = base / 'conf'
+                conf.mkdir()
+                (conf / 'enabled').write_text('adguard')
+                state = base / 'state.json'
+                key = base / 'uuid'
+                mounts = base / 'mounts'
+                mounts.touch()
+                (base / 'cortex').mkdir()
+                usb = (ROOT / 'overlay/usr/share/ucode/cortex/usb.uc').read_text()
+                (base / 'cortex/usb.uc').write_text(
+                    usb.replace('/proc/self/mountinfo', str(mounts))
+                    .replace('/sys/', str(base / 'sys') + '/')
+                    .replace('/tmp/easywrt-log-drive', str(base / 'private'))
+                    .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+                    .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
+                # Deliberately omit cloud.uc and sync.uc from the module path.
+                module = (ROOT / 'overlay/usr/share/ucode/cortex/storage.uc').read_text()
+                module = (module.replace('/etc/easywrt-activity', str(conf))
+                          .replace('/tmp/easywrt-activity/state.json', str(state))
+                          .replace('/proc/sys/kernel/random/uuid', str(key))
+                          .replace('/proc/self/mountinfo', str(mounts))
+                          .replace("fs.stat('/etc').uid", str(os.getuid())))
+                (base / 'store.uc').write_text(module)
+
+                def run(action, mode=''):
+                    key.write_text(str(uuid.uuid4()))
+                    expr = f'import {{ storage }} from "store"; print(storage("{action}", {json.dumps(mode)}));'
+                    out = subprocess.check_output([binary, '-L', str(binary.parent / '*.so'),
+                                                   '-L', str(base / '*.uc'), '-e', expr], timeout=3)
+                    return json.loads(out)
+
+                self.assertTrue(run('status')['first'])
+                self.assertTrue(run('save', 'flash')['ok'])
+                data = dict(since=int(time.time()), domains={'example.org': 3}, dropped=0, position=50, secret='omit')
+                state.write_text(json.dumps(data))
+                self.assertTrue(run('checkpoint')['ok'])
+                checkpoint, = conf.glob('counts-*')
+                self.assertEqual(set(json.loads(checkpoint.read_text())), {'since', 'domains', 'total', 'dropped'})
+                state.unlink()
+                self.assertTrue(run('restore')['ok'])
+                self.assertEqual(json.loads(state.read_text())['domains'], data['domains'])
+                self.assertTrue(run('clear')['ok'])
+                self.assertFalse(checkpoint.exists())
+                self.assertEqual(run('export')['counts']['domains'], data['domains'])
+
+                # A retained Cloudflare preference stays inert without the optional module.
+                (conf / 'storage.json').write_text(json.dumps(dict(mode='cloud', key=str(uuid.uuid4()), scope='domains')))
+                self.assertEqual(run('status')['mode'], 'cloud')
+                info = run('cloudStatus')
+                self.assertFalse(info['configured'])
+                self.assertFalse(info['active'])
+                self.assertFalse(info['available'])
+                self.assertEqual(run('sync'), {'idle': True})
+                self.assertEqual(run('seal'), {'idle': True})
+                for action, arg in [('cloudScope', 'totals'), ('history', {'days': 7}),
+                                    ('cloudDisconnect', ''), ('connect', dict(origin='https://a.b.workers.dev', token='a' * 64))]:
+                    self.assertEqual(run(action, arg), {'error': 'unavailable'})
+                self.assertEqual(run('status')['mode'], 'cloud')
+                result = run('save', 'ram')
+                self.assertTrue(result['ok'])
+                self.assertFalse(result.get('stopped'))
+                self.assertEqual(run('status')['mode'], 'ram')
+                self.assertEqual(run('sync'), {'idle': True})
+                # No cloud credentials file is created or touched by storage.
+                self.assertFalse((base / 'etc/easywrt-cloud').exists())

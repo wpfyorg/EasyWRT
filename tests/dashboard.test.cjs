@@ -287,3 +287,37 @@ test('Cortex views compile and every local module import resolves', () => {
       assert.ok(fs.existsSync(`${root}/cortex/${name}.js`), `${path} imports ${name}`);
   }
 });
+
+function dashboardWithMenu(menu) {
+  const element = () => ({});
+  const env = {
+    view: { extend: o => o }, rpc: { declare: () => async () => ({}) },
+    dom: { content() {} }, _: s => s, E: element,
+    ui: { menu: { load: async () => menu } },
+    uci: { get_first: () => null },
+    data: { loadOpt: async () => [], useStyles: async () => {}, load: async () => ({}), loadCss: async () => {}, isp: async () => null },
+    nlbw: { periods: async () => ({}), names: async () => ({}) },
+    latency: { status: async () => ({}) },
+    chart: {}, dashw: {}, dnsActivity: {}, storage: {},
+    L: { env: {}, require: async () => null }, window: {}, document: {},
+  };
+  return Function(...Object.keys(env), code)(...Object.values(env));
+}
+
+test('dashboard derives protection read/write permission from its route', async () => {
+  const tree = (protection) => ({ children: { admin: { children: { settings: { children: protection ? { protection } : {} } } } } });
+  const missing = dashboardWithMenu(tree(null));
+  await missing.load();
+  assert.equal(missing.protectionRoute, false);
+  assert.equal(missing.protectionWritable, false);
+
+  const readonly = dashboardWithMenu(tree({ satisfied: true, readonly: true }));
+  await readonly.load();
+  assert.equal(readonly.protectionRoute, true);
+  assert.equal(readonly.protectionWritable, false);
+
+  const admin = dashboardWithMenu(tree({ satisfied: true, readonly: false }));
+  await admin.load();
+  assert.equal(admin.protectionRoute, true);
+  assert.equal(admin.protectionWritable, true);
+});

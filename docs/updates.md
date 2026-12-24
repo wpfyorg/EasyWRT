@@ -47,6 +47,14 @@ The tool never generates keys. It preserves earlier releases in an existing `pac
 
 The public key shipped with r19 has `usign` fingerprint `eec189a3eaed1d82`. Keep using the matching signing key for subsequent releases. Never include the private key in a package or commit it to the repository.
 
+## Pilot packages and the public channel
+
+The public updater described above is unchanged: it updates the bundled `luci-theme-easywrt` package from the signed release metadata channel. The opt-in split pilot is **not publicly available** and has no public update channel. Its add-on install/remove actions use a separate signed pilot catalog (`easywrt-pilot-catalog`) verified with `usign` against `/etc/easywrt/addons.pub`; without the catalog or a valid signature, mutations stay disabled. The catalog and packages are staged locally on a disposable guest or test router, not downloaded from a public feed.
+
+For split installations, the updater requires signed matching package sets for both the running and target releases, stages every artifact, records a recovery journal across interruption and rolls back the whole set on failure. A staged installer helper (`packaging/pilot/stage-install.sh`) preflights, stages and applies or rolls back a compatible set with a single package-manager command; preflight guards reject missing, duplicate, unsafe or low-space sets before mutation. For bundled migration it requires the full set, refuses the pre-cortex 1.0.0 layout, records the bundled rollback package, snapshots targeted managed EasyWRT configuration and pre-existing sidecars, preserves service enabled/running state for previously installed managed services, and journals the transaction so an interrupted apply or rollback recovers preserved state; ambiguous or conflicting sidecars are preserved for explicit recovery rather than deleted. Direct native downgrades are unguarded. These paths are host/unit tested and the split updater smoke passes for APK and OPKG, but real OpenWrt `procd`/`ubus` detached execution and real OPKG `lockf` contention remain pending guest validation. Public migration, public channel and public rollout remain gated.
+
+On OpenWrt 25.12.6 AX6000, signed Speed Test removal and reinstall worked through authenticated LuCI on the r21 full APK set, alongside the r19 bundled → staged r20 → r21 upgrade. No real reboot persistence was tested. Public migration and default installer/updater changes remain gated.
+
 ## Limitations
 
 - Packages remain unsigned by the APK/OPKG package manager; the updater trusts the package hash only after the signed metadata passes `usign` verification. Compromise of the release signing key would compromise updates.
@@ -55,3 +63,4 @@ The public key shipped with r19 has `usign` fingerprint `eec189a3eaed1d82`. Keep
 - Health checks verify package version, local assets, theme selection and the EasyWRT rpcd object. They do not exercise every page or radio feature. The browser may need a reload after an update because the web assets changed.
 - EasyWRT does not flash OpenWrt firmware. AP firmware updates remain separate under **Devices**.
 - r18 and earlier have no in-app updater. Upgrade them with the installer or package manager; the r19 updater was tested with local signed fixtures in isolated OpenWrt APK and OPKG VMs.
+- Pilot limitations: direct `apk del` ignores pre-deinstall hook failures (use the signed add-on action); direct native downgrades and unguarded native core-only installs bypass the guarded wrapper; real AdGuard Home/uSteer daemon states and physical reboot persistence remain unverified.
