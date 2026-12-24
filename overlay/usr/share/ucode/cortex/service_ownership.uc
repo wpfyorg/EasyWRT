@@ -302,12 +302,16 @@ export function service(name) {
 
 export function set_service(name, entry) {
 	if (!valid_service(name)) return { ok: false, error: 'service' };
-	let state = read_state();
-	state.services[name] = normalize_entry(entry);
 	let dir = dirname(STATE_PATH);
 	if (!ensure_dir(dir, 0o700)) return { ok: false, error: 'directory' };
-	if (!atomic_write(STATE_PATH, sprintf('%J', state), 0o600))
-		return { ok: false, error: 'write' };
+	let lock = fs.open(dir, 'r');
+	if (!lock) return { ok: false, error: 'directory' };
+	if (!lock.lock('x')) { lock.close(); return { ok: false, error: 'lock' }; }
+	let state = read_state();
+	state.services[name] = normalize_entry(entry);
+	let ok = atomic_write(STATE_PATH, sprintf('%J', state), 0o600);
+	lock.close();
+	if (!ok) return { ok: false, error: 'write' };
 	return { ok: true };
 };
 
@@ -558,45 +562,48 @@ export function restore_snapshot(name, id) {
 	let loaded = load_manifest(name, id);
 	if (loaded.error) return { ok: false, error: loaded.error };
 	let dir = loaded.dir, doc = loaded.doc, staged = [];
+	let cleanup_staged = function() {
+		for (let s in staged) fs.unlink(s.tmp);
+	};
 	for (let entry in doc.files) {
-		if (!valid_path(entry.path)) return { ok: false, error: 'path' };
+		if (!valid_path(entry.path)) { cleanup_staged(); return { ok: false, error: 'path' }; }
 		let target = entry.path;
 		let existing = fs.lstat(target);
 		if (existing && existing.type != 'file') {
-			for (let s in staged) fs.unlink(s.tmp);
+			cleanup_staged();
 			return { ok: false, error: 'target' };
 		}
 		let parent = dirname(target);
-		if (!ensure_dir(parent, 0o700)) return { ok: false, error: 'directory' };
+		if (!ensure_dir(parent, 0o700)) { cleanup_staged(); return { ok: false, error: 'directory' }; }
 		let pst = fs.lstat(parent);
-		if (!pst || pst.type != 'directory') return { ok: false, error: 'directory' };
+		if (!pst || pst.type != 'directory') { cleanup_staged(); return { ok: false, error: 'directory' }; }
 		let data;
 		try { data = fs.readfile(dir + '/' + entry.file, entry.size); } catch (e) { data = null; }
-		if (data == null || length(data) != entry.size) return { ok: false, error: 'read' };
+		if (data == null || length(data) != entry.size) { cleanup_staged(); return { ok: false, error: 'read' }; }
 		let tmp = target + '.restore.' + time() + '.' + (tmp_seq++);
-		if (fs.lstat(tmp)) return { ok: false, error: 'temp' };
+		if (fs.lstat(tmp)) { cleanup_staged(); return { ok: false, error: 'temp' }; }
 		let f = fs.open(tmp, 'wx', entry.mode);
-		if (!f) return { ok: false, error: 'write' };
+		if (!f) { cleanup_staged(); return { ok: false, error: 'write' }; }
 		let ok = f.write(data) == length(data);
 		if (ok) f.flush();
 		f.close();
-		if (!ok || !fs.chmod(tmp, entry.mode)) { fs.unlink(tmp); return { ok: false, error: 'write' }; }
+		if (!ok || !fs.chmod(tmp, entry.mode)) { fs.unlink(tmp); cleanup_staged(); return { ok: false, error: 'write' }; }
 		let tst = fs.lstat(tmp);
-		if (!tst || tst.type != 'file') { fs.unlink(tmp); return { ok: false, error: 'write' }; }
+		if (!tst || tst.type != 'file') { fs.unlink(tmp); cleanup_staged(); return { ok: false, error: 'write' }; }
 		let want_uid = type(entry.uid) == 'int' ? entry.uid : (existing && existing.type == 'file' ? existing.uid : tst.uid);
 		let want_gid = type(entry.gid) == 'int' ? entry.gid : (existing && existing.type == 'file' ? existing.gid : tst.gid);
 		if (want_uid != tst.uid || want_gid != tst.gid) {
 			let ch = sh('chown ' + want_uid + ':' + want_gid + ' ' + shq(tmp) + ' >/dev/null 2>&1');
 			if (ch.rc != 0) {
 				fs.unlink(tmp);
-				for (let s in staged) fs.unlink(s.tmp);
+				cleanup_staged();
 				return { ok: false, error: 'owner' };
 			}
 		}
 		let hash = sha256_file(tmp);
 		if (!hash || hash != entry.sha256) {
 			fs.unlink(tmp);
-			for (let s in staged) fs.unlink(s.tmp);
+			cleanup_staged();
 			return { ok: false, error: 'hash' };
 		}
 		push(staged, { tmp, target });

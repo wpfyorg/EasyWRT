@@ -486,6 +486,7 @@ return view.extend({
 		this.featureBusy = id;
 		st.busy = true;
 		st.blocked = false;
+		st.status = null;
 		st.reason = null;
 		st.blockers = [];
 		this.featureNotice = null;
@@ -498,11 +499,21 @@ return view.extend({
 		}
 		st.busy = false;
 		this.featureBusy = null;
-		if (missing || failed || !raw || typeof raw !== 'object') {
+		if (missing) {
 			st.blocked = true;
-			st.reason = missing ? _('Installing packages from this page is not available on this router.')
-				: failed ? _('Could not check the required packages. Check the router connection and try again.')
-				: _('Could not check the required packages. Try again.');
+			st.reason = _('Installing packages from this page is not available on this router.');
+			this.drawFeatures();
+			return;
+		}
+		if (failed || !raw || typeof raw !== 'object') {
+			st.blocked = false;
+			st.reason = null;
+			st.blockers = [];
+			this.featureNotice = {
+				tone: 'u-warn', alternative: true,
+				text: failed ? _('Could not check the required packages. Check the router connection and try again.')
+					: _('Could not check the required packages. Try again.')
+			};
 			this.drawFeatures();
 			return;
 		}

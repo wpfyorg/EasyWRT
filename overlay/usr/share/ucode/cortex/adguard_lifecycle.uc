@@ -1183,7 +1183,9 @@ function restore_dns(options) {
 	if (dns_failed(plan)) return { ok: false, error: 'dns_plan', plan: plan };
 	let res = null;
 	try { res = dns.restore_prior(options?.fallback === true ? { fallback: true } : {}); } catch (e) { res = { ok: false, error: e.message }; }
-	if (dns_failed(res)) return { ok: false, error: 'dns_restore', plan: plan, result: res };
+	if (dns_failed(res)) return { ok: false, error: 'dns_restore', plan: plan, result: res,
+		partial: res?.partial === true,
+		recovery: type(res?.recovery) == 'array' ? res.recovery : null };
 	let verified = dns_verify();
 	let verify_ok = resolution_ok(verified);
 	if (!verify_ok) return { ok: false, error: 'dns_verify', plan: plan, result: res, verify: verified };
@@ -1273,7 +1275,8 @@ function apply_install(options, review_result) {
 			return {
 				ok: false, error: dns_res.error || 'dns_enable',
 				reason: 'DNS verification failed and the previous DNS configuration could not be restored; AdGuard Home was kept for recovery.',
-				dns: dns_res, steps: steps, partial: true
+				dns: dns_res, steps: steps, partial: true,
+				recovery: type(dns_res.rollback?.recovery) == 'array' ? dns_res.rollback.recovery : null
 			};
 		}
 		let rb = rollback_setup(setup.snapshot, true, setup.was_running, reinstall, setup.account_changed);
@@ -1286,10 +1289,10 @@ function apply_install(options, review_result) {
 	push(steps, { action: 'record_ownership', ok: owned });
 	if (!owned) {
 		let dns_rb_ok = true;
+		let dns_restored = null;
 		if (dns_res.changed) {
-			let restored = null;
-			try { restored = dns.restore_prior({}); } catch (e) { restored = { ok: false, error: e.message }; }
-			dns_rb_ok = !dns_failed(restored);
+			try { dns_restored = dns.restore_prior({}); } catch (e) { dns_restored = { ok: false, error: e.message }; }
+			dns_rb_ok = !dns_failed(dns_restored);
 			push(steps, { action: 'rollback_dns', ok: dns_rb_ok });
 		}
 		if (!dns_rb_ok) {
@@ -1297,7 +1300,8 @@ function apply_install(options, review_result) {
 			return {
 				ok: false, error: 'ownership',
 				reason: 'Could not record AdGuard Home ownership or restore DNS; the installation was kept for recovery.',
-				dns: dns_res, steps: steps, partial: true
+				dns: dns_res, steps: steps, partial: true,
+				recovery: type(dns_restored?.recovery) == 'array' ? dns_restored.recovery : null
 			};
 		}
 		let rb = rollback_setup(setup.snapshot, true, setup.was_running, reinstall, setup.account_changed);
@@ -1476,7 +1480,9 @@ function apply_remove(options, purge) {
 	if (!dns_res.ok) {
 		update_tx(SERVICE, { failed: dns_res.error });
 		finish_tx(SERVICE);
-		return { ok: false, error: dns_res.error || 'dns_restore', dns: dns_res, steps: steps, partial: false };
+		return { ok: false, error: dns_res.error || 'dns_restore', dns: dns_res, steps: steps,
+			partial: dns_res.partial === true,
+			recovery: type(dns_res.recovery) == 'array' ? dns_res.recovery : null };
 	}
 	partial = true;
 	let entry = original_entry;
@@ -1648,7 +1654,8 @@ function apply_setup(options) {
 			return {
 				ok: false, error: dns_res.error || 'dns_enable',
 				reason: 'DNS verification failed and the previous DNS configuration could not be restored; AdGuard Home was kept for recovery.',
-				dns: dns_res, steps: steps, partial: true
+				dns: dns_res, steps: steps, partial: true,
+				recovery: type(dns_res.rollback?.recovery) == 'array' ? dns_res.rollback.recovery : null
 			};
 		}
 		let rb = rollback_setup(setup.snapshot, false, setup.was_running, null, setup.account_changed);
@@ -1664,10 +1671,10 @@ function apply_setup(options) {
 	push(steps, { action: 'record_ownership', ok: owned });
 	if (!owned) {
 		let dns_rb_ok = true;
+		let dns_restored = null;
 		if (dns_res.changed) {
-			let restored = null;
-			try { restored = dns.restore_prior({}); } catch (e) { restored = { ok: false, error: e.message }; }
-			dns_rb_ok = !dns_failed(restored);
+			try { dns_restored = dns.restore_prior({}); } catch (e) { dns_restored = { ok: false, error: e.message }; }
+			dns_rb_ok = !dns_failed(dns_restored);
 			push(steps, { action: 'rollback_dns', ok: dns_rb_ok });
 		}
 		if (!dns_rb_ok) {
@@ -1675,7 +1682,8 @@ function apply_setup(options) {
 			return {
 				ok: false, error: 'ownership',
 				reason: 'Could not record AdGuard Home ownership or restore DNS; the setup was kept for recovery.',
-				dns: dns_res, steps: steps, partial: true
+				dns: dns_res, steps: steps, partial: true,
+				recovery: type(dns_restored?.recovery) == 'array' ? dns_restored.recovery : null
 			};
 		}
 		let rb = rollback_setup(setup.snapshot, false, setup.was_running, null, setup.account_changed);
@@ -1746,6 +1754,8 @@ function apply_restore(options) {
 			let applied_ok = !dns_failed(applied);
 			push(steps, { action: 'update_dns_port', ok: applied_ok });
 			if (!applied_ok) {
+				let dns_rolled_back = type(applied) == 'object' && applied ? applied.rolled_back : null;
+				let dns_recovered = dns_rolled_back !== false;
 				let rolled = before.id ? restore_snapshot(SERVICE, before.id) : null;
 				let restored = !before.id || (!!rolled && rolled.ok === true);
 				if (!restored && rolled && type(rolled.recovery) == 'array') recovery = rolled.recovery;
@@ -1756,11 +1766,14 @@ function apply_restore(options) {
 					if (!rr.ok) restored = false;
 				}
 				return {
-					ok: false, error: 'dns', partial: !restored, recovery: recovery,
-					reason: restored
+					ok: false, error: 'dns', partial: !restored || !dns_recovered, recovery: recovery,
+					reason: restored && dns_recovered
 						? 'AdGuard Home DNS forwarding could not be updated for the restored port; the previous configuration was kept.'
-						: 'AdGuard Home DNS forwarding could not be updated for the restored port or rolled back.',
-					steps: steps, dns: { change: false }
+						: restored
+							? 'AdGuard Home DNS forwarding could not be updated for the restored port; the previous configuration was kept but DNS forwarding could not be restored.'
+							: 'AdGuard Home DNS forwarding could not be updated for the restored port or rolled back.',
+					steps: steps,
+					dns: { change: false, result: applied, rolled_back: dns_rolled_back, recovered: dns_recovered }
 				};
 			}
 			dns_changed = true;
@@ -1802,12 +1815,23 @@ function apply_restore(options) {
 				push(steps, { action: 'rollback_service', ok: rr.ok });
 				if (!rr.ok) restored = false;
 			}
+			let dns_recovery = null;
+			let dns_recovered = true;
+			if (dns_changed) {
+				try { dns_recovery = dns.capture_and_apply(); } catch (e) { dns_recovery = { ok: false, error: e.message }; }
+				dns_recovered = !dns_failed(dns_recovery);
+				push(steps, { action: 'rollback_dns', ok: dns_recovered });
+			}
 			return {
-				ok: false, error: !removed ? 'access' : 'ownership', partial: !restored, recovery: recovery,
-				reason: restored
+				ok: false, error: !removed ? 'access' : 'ownership',
+				partial: !restored || !dns_recovered, recovery: recovery,
+				reason: restored && dns_recovered
 					? 'Saved access could not be reconciled with the restored configuration; the previous configuration was kept.'
-					: 'Saved access could not be reconciled with the restored configuration or rolled back.',
-				steps: steps, dns: { change: false }
+					: restored
+						? 'Saved access could not be reconciled with the restored configuration; the previous configuration was kept but DNS forwarding could not be restored.'
+						: 'Saved access could not be reconciled with the restored configuration or rolled back.',
+				steps: steps,
+				dns: dns_changed ? { change: false, result: dns_recovery, restored: dns_recovered } : { change: false }
 			};
 		}
 	}

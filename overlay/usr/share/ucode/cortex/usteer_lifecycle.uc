@@ -553,6 +553,12 @@ function failure(error, reason, own, steps, partial) {
 	};
 }
 
+function restore_failure(error, reason, own, steps, rr, partial) {
+	let out = failure(error, reason, own, steps, partial === true || rr?.partial === true);
+	if (rr?.recovery != null) out.recovery = rr.recovery;
+	return out;
+}
+
 function success(own, result, steps) {
 	return {
 		ok: true,
@@ -876,7 +882,7 @@ function apply_remove(opts, own, steps) {
 	if (snap_id && !external) {
 		let rr = restore_snapshot(SERVICE, snap_id);
 		if (!rr || !rr.ok)
-			return failure('restore_failed', 'Owned configuration changes could not be restored.', own, steps, false);
+			return restore_failure('restore_failed', 'Owned configuration changes could not be restored.', own, steps, rr, false);
 		result.restored = true;
 		push(steps, 'Restored owned configuration changes');
 		let wr = wireless_reload();
@@ -953,7 +959,7 @@ function apply_restore(opts, own, steps) {
 	let before_service = service_state();
 	let rr = restore_snapshot(SERVICE, tx.snapshot);
 	if (!rr || !rr.ok)
-		return failure('restore_failed', 'The saved baseline could not be restored.', own, steps, false);
+		return restore_failure('restore_failed', 'The saved baseline could not be restored.', own, steps, rr, false);
 	tx_update({ owned: hash_paths(snapshot_paths()) });
 	push(steps, 'Restored the saved EasyWRT baseline');
 	let wr = wireless_reload();
@@ -1034,34 +1040,36 @@ function apply_configure(opts, own, steps) {
 		ok = ok && c.set('usteer', sid, 'enabled', '1');
 	if (c.get('usteer', sid, 'network') != 'lan')
 		ok = ok && c.set('usteer', sid, 'network', 'lan');
-	if (!has_scope && (flags || created))
+	if (!has_scope)
 		ok = ok && c.set('usteer', sid, 'ssid_list', [ network ]);
 	if (type(opts.settings) == 'object')
 		for (let key in keys(opts.settings))
 			ok = ok && c.set('usteer', sid, key, opts.settings[key]);
 	let committed = ok && (!wireless_dirty || c.commit('wireless')) && c.commit('usteer');
 	if (!committed) {
-		let restored = !rollback_id || (restore_snapshot(SERVICE, rollback_id)?.ok === true);
+		let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
+		let restored = !rollback_id || rr?.ok === true;
 		tx_update({ action: old.action ?? 'baseline', rollback: null });
-		return failure('config_failed', restored
+		return restore_failure('config_failed', restored
 			? 'The uSteer steering configuration could not be saved; the previous configuration was restored.'
 			: 'The uSteer steering configuration could not be saved and the previous configuration could not be restored.',
-			own, steps, !restored);
+			own, steps, rr, !restored);
 	}
 	if (flags) push(steps, 'Updated 802.11k/v on the selected network without changing 802.11r');
-	if (!has_scope && (flags || created)) push(steps, 'Scoped uSteer steering to the selected network');
+	if (!has_scope) push(steps, 'Scoped uSteer steering to the selected network');
 	let wireless_reloaded = false;
 	if (wireless_dirty) {
 		let wr = wireless_reload();
 		push(steps, wr.ok ? 'Reloaded Wi-Fi to activate 802.11k/v changes' : 'Wi-Fi reload reported an error');
 		if (!wr.ok) {
-			let restored = !rollback_id || (restore_snapshot(SERVICE, rollback_id)?.ok === true);
+			let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
+			let restored = !rollback_id || rr?.ok === true;
 			if (restored) wireless_reload();
 			tx_update({ action: old.action ?? 'baseline', rollback: null });
-			return failure('wireless_reload', restored
+			return restore_failure('wireless_reload', restored
 				? 'Wi-Fi reload failed; EasyWRT restored the previous configuration.'
 				: 'Wi-Fi reload failed and the previous configuration could not be restored.',
-				own, steps, !restored);
+				own, steps, rr, !restored);
 		}
 		wireless_reloaded = true;
 	}
@@ -1073,41 +1081,44 @@ function apply_configure(opts, own, steps) {
 		if (!r.ok) r = init_run('start');
 		reload_ok = r.ok;
 		if (!reload_ok) {
-			let restored = !rollback_id || (restore_snapshot(SERVICE, rollback_id)?.ok === true);
+			let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
+			let restored = !rollback_id || rr?.ok === true;
 			if (restored) {
 				if (wireless_dirty) wireless_reload();
 				restore_service_state(before_service);
 			}
 			tx_update({ action: old.action ?? 'baseline', rollback: null });
-			return failure('service_reload', restored
+			return restore_failure('service_reload', restored
 				? 'uSteer reload failed; EasyWRT restored the previous configuration.'
 				: 'uSteer reload failed and the previous configuration could not be restored.',
-				own, steps, !restored);
+				own, steps, rr, !restored);
 		}
 		push(steps, 'Reloaded the owned uSteer service');
 	} else {
-		let restored = !rollback_id || (restore_snapshot(SERVICE, rollback_id)?.ok === true);
+		let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
+		let restored = !rollback_id || rr?.ok === true;
 		if (restored && wireless_dirty) wireless_reload();
 		tx_update({ action: old.action ?? 'baseline', rollback: null });
-		return failure('service_reload', restored
+		return restore_failure('service_reload', restored
 			? 'The uSteer service is unavailable; EasyWRT restored the previous configuration.'
 			: 'The uSteer service is unavailable and the previous configuration could not be restored.',
-			own, steps, !restored);
+			own, steps, rr, !restored);
 	}
 	let owned = hash_paths(snapshot_paths());
 	let saved_tx = tx_update({ action: 'configure', origin: own.origin, snapshot: baseline, owned: owned, rollback: null });
 	if (!saved_tx) {
-		let restored = !rollback_id || (restore_snapshot(SERVICE, rollback_id)?.ok === true);
+		let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
+		let restored = !rollback_id || rr?.ok === true;
 		if (restored) {
 			if (wireless_dirty) wireless_reload();
 			restore_service_state(before_service);
 			if (reload_ok && before_service.running) init_run('reload');
 		}
 		tx_update({ action: old.action ?? 'baseline', rollback: null });
-		return failure('ownership_failed', restored
+		return restore_failure('ownership_failed', restored
 			? 'The steering baseline could not be recorded; the previous configuration was restored.'
 			: 'The steering baseline could not be recorded and the previous configuration could not be restored.',
-			own, steps, !restored);
+			own, steps, rr, !restored);
 	}
 	return success(ownership_state(), {
 		configured: true, network: network, reloaded: reload_ok, wireless_reloaded: wireless_reloaded

@@ -59,7 +59,7 @@ fi
 
 # Existing trust, user state or non-factory config is ambiguous/restored.
 ambiguous=
-for path in "$ROOT/etc/cortex" "$ROOT/etc/easywrt-aps"; do
+for path in "$ROOT/etc/config/cortex-"* "$ROOT/etc/cortex" "$ROOT/etc/easywrt-aps"; do
     if [ -e "$path" ] || [ -L "$path" ]; then
         ambiguous=1
     fi

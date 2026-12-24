@@ -621,6 +621,31 @@ export function plan_restore(options) {
 	};
 };
 
+function restore_failed_after_restore(safety_id, error, reason) {
+	let recovered = restore_snapshot(SNAPSHOT_NAME, safety_id);
+	let reloaded = reload_dnsmasq();
+	if (recovered.ok && reloaded)
+		return {
+			ok: false, error: error, reason: reason,
+			restored: false, verified: false, preserved_external: false,
+			partial: false, recovery: null
+		};
+	let recovery = [];
+	if (!recovered.ok) {
+		if (type(recovered.recovery) == 'array' && length(recovered.recovery))
+			for (let item in recovered.recovery) push(recovery, item);
+		else
+			push(recovery, { target: DHCP_CONFIG, error: recovered.error || 'restore' });
+	}
+	if (!reloaded) push(recovery, { target: DHCP_CONFIG, error: 'reload' });
+	return {
+		ok: false, error: error,
+		reason: reason + '; the previous DNS settings could not be fully restored',
+		restored: false, verified: false, preserved_external: false,
+		partial: true, recovery: recovery
+	};
+}
+
 export function restore_prior(options) {
 	if (connect_only(options)) {
 		return {
@@ -674,24 +699,20 @@ export function restore_prior(options) {
 	}
 	let restored = restore_snapshot(SNAPSHOT_NAME, backup_id);
 	if (!restored.ok) {
-		return { ok: false, error: 'restore', reason: 'Saved DNS settings could not be restored', restored: false, verified: false, preserved_external: false };
+		return {
+			ok: false, error: 'restore', reason: 'Saved DNS settings could not be restored',
+			restored: false, verified: false, preserved_external: false,
+			partial: restored.partial === true,
+			recovery: type(restored.recovery) == 'array' ? restored.recovery : null
+		};
 	}
-	if (!reload_dnsmasq()) {
-		restore_snapshot(SNAPSHOT_NAME, safety.id);
-		reload_dnsmasq();
-		return { ok: false, error: 'reload', reason: 'dnsmasq did not reload after restore', restored: false, verified: false, preserved_external: false };
-	}
+	if (!reload_dnsmasq())
+		return restore_failed_after_restore(safety.id, 'reload', 'dnsmasq did not reload after restore');
 	let check = basic_verify();
-	if (!check.ok) {
-		restore_snapshot(SNAPSHOT_NAME, safety.id);
-		reload_dnsmasq();
-		return { ok: false, error: 'verify', reason: 'Prior DNS did not resolve; restored previous settings', restored: false, verified: false, preserved_external: false };
-	}
-	if (!set_dns_owned(false)) {
-		restore_snapshot(SNAPSHOT_NAME, safety.id);
-		reload_dnsmasq();
-		return { ok: false, error: 'ownership', reason: 'Could not clear DNS ownership; previous settings restored', restored: false, verified: false, preserved_external: false };
-	}
+	if (!check.ok)
+		return restore_failed_after_restore(safety.id, 'verify', 'Prior DNS did not resolve; restored previous settings');
+	if (!set_dns_owned(false))
+		return restore_failed_after_restore(safety.id, 'ownership', 'Could not clear DNS ownership; previous settings restored');
 	update_tx(TX_NAME, { state: 'restored', backup_id: null, restored_at: time() });
 	return {
 		ok: true, error: null, reason: null,

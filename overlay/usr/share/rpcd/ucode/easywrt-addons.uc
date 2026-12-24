@@ -1721,25 +1721,54 @@ function new_job_id() {
 	return match(id, JOB_RE) ? id : 'a' + time() + '-' + pid();
 }
 
-function job_view(job) {
+function job_stopped_reason(job) {
+	if (type(job) != 'object' || job.done === true) return null;
+	if (job.pid && !job_pid_alive(+job.pid))
+		return 'The add-on job stopped before it finished.';
+	if (!job.pid && job.t0 != null && time() - job.t0 > LOCK_GRACE)
+		return 'The add-on job did not start.';
+	return null;
+}
+
+function safe_recovery(raw) {
+	if (type(raw) != 'array') return null;
+	let out = [];
+	for (let item in raw) {
+		if (type(item) == 'string' && length(item)) {
+			push(out, item);
+		} else if (type(item) == 'object' && item &&
+			type(item.target) == 'string' && length(item.target)) {
+			let entry = { target: item.target };
+			if (type(item.backup) == 'string' && length(item.backup))
+				entry.backup = item.backup;
+			push(out, entry);
+		}
+	}
+	return out;
+}
+
+function job_view(job, allow_stop) {
 	if (type(job) != 'object') return null;
 	let done = job.done === true;
 	let ok = done ? (job.ok === true ? true : (job.ok === false ? false : null)) : null;
 	let error = job.error ?? null;
 	let reason = job.reason ?? null;
-	if (!done) {
-		if (job.pid && !job_pid_alive(+job.pid)) {
+	if (!done && allow_stop !== false) {
+		let stopped = job_stopped_reason(job);
+		if (stopped) {
 			done = true; ok = false; error = 'stopped';
-			reason = 'The add-on job stopped before it finished.';
-		} else if (!job.pid && job.t0 != null && time() - job.t0 > LOCK_GRACE) {
-			done = true; ok = false; error = 'stopped';
-			reason = 'The add-on job did not start.';
+			reason = stopped;
 		}
 	}
 	let steps = [];
 	for (let st in (type(job.steps) == 'array' ? job.steps : []))
 		push(steps, { id: st.id, text: st.text, status: st.status, detail: st.detail ?? null });
 	let result = type(job.result) == 'object' ? job.result : null;
+	if (result != null && 'recovery' in result) {
+		let safe = safe_recovery(result.recovery);
+		if (safe != null) result.recovery = safe;
+		else delete result.recovery;
+	}
 	let v = {
 		id: job.id, kind: job.kind ?? null, operation: job.operation ?? null,
 		service: job.service ?? null, action: job.action ?? null,
@@ -1768,6 +1797,7 @@ function job_view(job) {
 		if (result.ownership != null) v.ownership = result.ownership;
 		if (result.dns != null) v.dns = result.dns;
 		if (result.choice != null) v.choice = result.choice;
+		if (result.recovery != null) v.recovery = result.recovery;
 	}
 	return v;
 }
@@ -1808,7 +1838,25 @@ function job_status(args, service) {
 		return empty;
 	}
 	let v = job_view(job);
-	if (v.done) lock_recover_stale();
+	if (v.done) {
+		let resolved = lock_with_guard(() => {
+			let cur = read_job_record(id);
+			if (!cur) return null;
+			if (cur.done !== true) {
+				let reason = job_stopped_reason(cur);
+				if (!reason) return job_view(cur);
+				cur.done = true;
+				cur.ok = false;
+				cur.error = 'stopped';
+				cur.reason = reason;
+				if (!write_job_record(id, cur)) return null;
+			}
+			lock_remove_stale_raw();
+			return job_view(cur);
+		});
+		if (type(resolved) == 'object' && resolved) v = resolved;
+		else v = job_view(job, false);
+	}
 	return v;
 }
 
@@ -2101,6 +2149,24 @@ function feature_steps(missing) {
 	];
 }
 
+function feature_reload_path(feature) {
+	return JOB_DIR + '/feature-reload-' + feature;
+}
+
+function feature_reload_pending(feature) {
+	return !!stat(feature_reload_path(feature));
+}
+
+function feature_set_reload_pending(feature, pending) {
+	let path = feature_reload_path(feature);
+	if (!pending) {
+		if (stat(path)) unlink(path);
+		return true;
+	}
+	if (!ensure_job_dir()) return false;
+	return writefile(path, feature + '\n') != null;
+}
+
 function feature_preflight(feature, opts) {
 	let def = feature_def(feature);
 	if (!def) return null;
@@ -2111,28 +2177,32 @@ function feature_preflight(feature, opts) {
 		let st = package_state(mgr, pkg);
 		if (!st.installed) push(missing, pkg);
 	}
+	let pending_reload = feature_reload_pending(feature);
+	let reload_only = pending_reload && length(missing) == 0;
 	let blockers = [], warnings = [];
 	let block = function(text) { add_blocker(blockers, text); };
 	if (!mgr) block(NO_MANAGER_REASON);
-	else if (!feature_feed_ready(mgr)) block('No trusted package feeds are configured.');
-	if (!!stat(OFFLINE_FLAG)) block('Router is offline.');
-	if (!access(WRITABLE_PATH, 'w')) block('Router storage is not writable.');
+	else if (!reload_only && !feature_feed_ready(mgr)) block('No trusted package feeds are configured.');
+	if (!reload_only && !!stat(OFFLINE_FLAG)) block('Router is offline.');
+	if (!reload_only && !access(WRITABLE_PATH, 'w')) block('Router storage is not writable.');
 	if (!access(LOCK_PARENT, 'w')) block('Add-on operations are not permitted on this router.');
-	if (manager_busy()) block('The package manager is busy.');
+	if (!reload_only && manager_busy()) block('The package manager is busy.');
 	if (update_busy()) block('An update is in progress.');
 	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
-	let storage = storage_path();
-	let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
-	let ov = free_kb(storage);
-	let tp = free_kb(TMP_PATH);
-	if (ov == null) block('Free space on ' + label + ' could not be determined.');
-	else if (ov < 4096) block('Not enough free space on ' + label + '.');
-	if (tp == null) block('Free space on /tmp could not be determined.');
-	else if (tp < 4096) block('Not enough free space on /tmp.');
+	if (!reload_only) {
+		let storage = storage_path();
+		let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
+		let ov = free_kb(storage);
+		let tp = free_kb(TMP_PATH);
+		if (ov == null) block('Free space on ' + label + ' could not be determined.');
+		else if (ov < 4096) block('Not enough free space on ' + label + '.');
+		if (tp == null) block('Free space on /tmp could not be determined.');
+		else if (tp < 4096) block('Not enough free space on /tmp.');
+	}
 	let ok = length(blockers) == 0;
-	let can_apply = ok && length(missing) > 0;
+	let can_apply = ok && (length(missing) > 0 || pending_reload);
 	let reason = length(blockers) ? blockers[0]
-		: (length(missing) == 0 ? 'All required packages are already installed.' : null);
+		: (length(missing) == 0 && !pending_reload ? 'All required packages are already installed.' : null);
 	return {
 		ok: ok, feature: feature, name: def.name, packages: packages, missing: missing,
 		blockers: blockers, warnings: warnings, can_apply: can_apply, reason: reason,
@@ -2250,60 +2320,66 @@ function run_feature_job(job) {
 	let steps = feature_steps(missing);
 	job.steps = steps;
 	let feed_step = steps[0], install_step = steps[1], reload_step = steps[2];
-	feed_step.status = 'running';
-	write_job_record(job.id, job);
-	let refresh = sh(shq(mgr.path) + ' update 2>&1');
-	if (refresh.rc != 0) {
-		let why = 'The package feeds could not be refreshed for ' + def.name + '.';
-		feed_step.status = 'failed';
-		feed_step.detail = why;
-		install_step.status = 'pending';
-		reload_step.status = 'pending';
-		feature_fail(job, 'feed_refresh_failed', why, [], []);
-		return;
+	let results = [], installed = [];
+	if (length(missing) > 0) {
+		feed_step.status = 'running';
+		write_job_record(job.id, job);
+		let refresh = sh(shq(mgr.path) + ' update 2>&1');
+		if (refresh.rc != 0) {
+			let why = 'The package feeds could not be refreshed for ' + def.name + '.';
+			feed_step.status = 'failed';
+			feed_step.detail = why;
+			install_step.status = 'pending';
+			reload_step.status = 'pending';
+			feature_fail(job, 'feed_refresh_failed', why, [], []);
+			return;
+		}
+		feed_step.status = 'ok';
+		feed_step.detail = null;
+		install_step.status = 'running';
+		write_job_record(job.id, job);
+		let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
+		let r = sh(cmd);
+		if (r.rc != 0) {
+			let why = 'The package manager could not install the missing packages for ' + def.name + '.';
+			for (let pkg in missing)
+				push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
+			install_step.status = 'failed';
+			install_step.detail = why;
+			reload_step.status = 'pending';
+			feature_fail(job, 'package_manager_failed', why, results, []);
+			return;
+		}
+		let failed = null;
+		for (let pkg in missing) {
+			let st = package_state(mgr, pkg);
+			let ok = st.installed === true;
+			if (ok) push(installed, pkg);
+			else if (!failed) failed = pkg;
+			push(results, { id: pkg, package: pkg, action: 'install', ok: ok,
+				error: ok ? null : 'Package ' + pkg + ' did not install correctly.' });
+		}
+		if (failed) {
+			let why = 'Package ' + failed + ' did not install correctly.';
+			install_step.status = 'failed';
+			install_step.detail = why;
+			reload_step.status = 'pending';
+			feature_fail(job, 'postcondition_failed', why, results, installed);
+			return;
+		}
+		install_step.status = 'ok';
+		install_step.detail = null;
+	} else {
+		feed_step.status = 'skipped';
+		install_step.status = 'ok';
 	}
-	feed_step.status = 'ok';
-	feed_step.detail = null;
-	install_step.status = 'running';
-	write_job_record(job.id, job);
-	let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
-	let r = sh(cmd);
-	if (r.rc != 0) {
-		let why = 'The package manager could not install the missing packages for ' + def.name + '.';
-		let results = [];
-		for (let pkg in missing)
-			push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
-		install_step.status = 'failed';
-		install_step.detail = why;
-		reload_step.status = 'pending';
-		feature_fail(job, 'package_manager_failed', why, results, []);
-		return;
-	}
-	let results = [], failed = null, installed = [];
-	for (let pkg in missing) {
-		let st = package_state(mgr, pkg);
-		let ok = st.installed === true;
-		if (ok) push(installed, pkg);
-		else if (!failed) failed = pkg;
-		push(results, { id: pkg, package: pkg, action: 'install', ok: ok,
-			error: ok ? null : 'Package ' + pkg + ' did not install correctly.' });
-	}
-	if (failed) {
-		let why = 'Package ' + failed + ' did not install correctly.';
-		install_step.status = 'failed';
-		install_step.detail = why;
-		reload_step.status = 'pending';
-		feature_fail(job, 'postcondition_failed', why, results, installed);
-		return;
-	}
-	install_step.status = 'ok';
-	install_step.detail = null;
 	reload_step.status = 'running';
 	write_job_record(job.id, job);
 	if (!feature_clear_cache()) {
 		let why = 'Could not clear LuCI caches after installing packages.';
 		reload_step.status = 'failed';
 		reload_step.detail = why;
+		feature_set_reload_pending(feature, true);
 		feature_fail(job, 'reload_failed', why, results, installed);
 		return;
 	}
@@ -2312,11 +2388,13 @@ function run_feature_job(job) {
 		let why = 'Could not reload rpcd after installing packages.';
 		reload_step.status = 'failed';
 		reload_step.detail = why;
+		feature_set_reload_pending(feature, true);
 		feature_fail(job, 'reload_failed', why, results, installed);
 		return;
 	}
 	reload_step.status = 'ok';
 	reload_step.detail = null;
+	feature_set_reload_pending(feature, false);
 	finish_job(job, {
 		ok: true, error: null, reason: null, blockers: [], warnings: [],
 		feature: feature, packages: installed, applied: true, reloaded: rr.reloaded,
@@ -3212,7 +3290,9 @@ function run_service_job(job) {
 	let previous = type(job.steps) == 'array' ? job.steps : [];
 	job.steps = normalize_service_result_steps(out, previous);
 	let terminal = {};
-	for (let k in keys(out)) terminal[k] = out[k];
+	for (let k in [ 'cleanup', 'cleanup_failed', 'was_running', 'snapshot',
+		'account_changed', 'plan', 'verify', 'rollback', 'changed' ])
+		if (out[k] != null) terminal[k] = out[k];
 	terminal.ok = out.ok === true;
 	terminal.error = terminal.ok ? null : (out.error ?? 'failed');
 	terminal.reason = terminal.ok ? null : (out.reason ?? terminal.error);
@@ -3226,6 +3306,11 @@ function run_service_job(job) {
 	terminal.result = out.result ?? null;
 	terminal.dns = out.dns ?? null;
 	terminal.steps = type(out.steps) == 'array' ? out.steps : [];
+	if (out.recovery != null) {
+		let safe = safe_recovery(out.recovery);
+		if (safe != null) terminal.recovery = safe;
+		else delete terminal.recovery;
+	}
 	finish_job(job, terminal, job.owner);
 }
 
@@ -3275,13 +3360,30 @@ function run_addon_job(id) {
 			return;
 		}
 	}
-	job.owner = token;
-	job.pid = self;
-	job.started = time();
-	if (!write_job_record(id, job)) {
+	let claimed = lock_with_guard(() => {
+		let cur = read_job_record(id);
+		if (!cur || cur.id != id || cur.done === true) return { ok: false };
+		let stopped = job_stopped_reason(cur);
+		if (stopped) {
+			cur.done = true;
+			cur.ok = false;
+			cur.error = 'stopped';
+			cur.reason = stopped;
+			write_job_record(id, cur);
+			return { ok: false };
+		}
+		if (lock_owner() != token) return { ok: false };
+		cur.owner = token;
+		cur.pid = self;
+		cur.started = time();
+		if (!write_job_record(id, cur)) return { ok: false };
+		return { ok: true, job: cur };
+	});
+	if (type(claimed) != 'object' || !claimed || claimed.ok !== true) {
 		lock_release(token);
 		return;
 	}
+	job = claimed.job;
 	try {
 		if (job.kind == 'apply') run_apply_job(job);
 		else if (job.kind == 'mode') run_mode_job(job);

@@ -413,6 +413,13 @@ verify_all() {
             [ -n "$path" ] || fail "missing staged package $name"
             printf '%s|%s\n' "$name" "$path" >> "$INSTALL_LIST"
         done
+    else
+        while IFS='|' read -r name path; do
+            [ "$name" = luci-theme-easywrt ] && continue
+            if installed "$name" && ! installed_at "$name" "$CORE_VER"; then
+                fail "core-only set $CORE_VER would leave split module $name at a different version; use --mode full"
+            fi
+        done < "$ALL_LIST"
     fi
 }
 
@@ -950,11 +957,26 @@ apply_cmd() {
         return 0
     fi
     if [ -n "$staged_bundled_file" ]; then
-        installed_at luci-theme-easywrt "$staged_bundled_version" ||
-            fail "staged migration expects bundled $staged_bundled_version installed"
-        if [ ! -f "$ROOT/etc/config/cortex-speedtest" ] ||
-            [ ! -x "$ROOT/usr/libexec/easywrt-services" ]; then
-            fail "bundled $staged_bundled_version uses the pre-cortex 1.0.0 layout (no cortex configs/services); not a supported migration source"
+        if installed_at luci-theme-easywrt "$staged_bundled_version"; then
+            if [ ! -f "$ROOT/etc/config/cortex-speedtest" ] ||
+                [ ! -x "$ROOT/usr/libexec/easywrt-services" ]; then
+                fail "bundled $staged_bundled_version uses the pre-cortex 1.0.0 layout (no cortex configs/services); not a supported migration source"
+            fi
+        elif installed_at luci-theme-easywrt "$CORE_VER"; then
+            while IFS='|' read -r _pkg _path; do
+                [ "$_pkg" = luci-theme-easywrt ] && continue
+                installed "$_pkg" || continue
+                if ! installed_at "$_pkg" "$CORE_VER" &&
+                    ! installed_at "$_pkg" "$staged_bundled_version"; then
+                    fail "staged migration found $_pkg at an unexpected version; cannot resume partial target installation"
+                fi
+            done < "$ALL_LIST"
+            if [ ! -f "$ROOT/etc/config/cortex-speedtest" ] ||
+                [ ! -x "$ROOT/usr/libexec/easywrt-services" ]; then
+                fail "target $CORE_VER layout missing; cannot continue migration"
+            fi
+        else
+            fail "staged migration expects bundled $staged_bundled_version or partial target $CORE_VER installed"
         fi
     fi
     current=$(classify_state)

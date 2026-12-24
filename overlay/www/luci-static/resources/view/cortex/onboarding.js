@@ -388,10 +388,17 @@ return view.extend({
 			this.reviewSeq = (this.reviewSeq || 0) + 1;
 			this.reviewLoading = false;
 		}
-		if ((step === 5 || step === 6) && !opts?.apply) await this.loadReview();
-		if (seq !== this.stepSeq || this.applying) return;
 		this.step = step;
 		this.focusHeading = true;
+		if ((step === 5 || step === 6) && !opts?.apply) {
+			this.review = null;
+			this.reviewLoading = true;
+			this.draw();
+			await this.loadReview();
+			if (seq !== this.stepSeq || this.applying) return;
+			this.draw();
+			return;
+		}
 		if (opts?.apply && this.review?.can_apply && this.applyConfirmed) { await this.runApply(); return; }
 		this.draw();
 	},
@@ -623,6 +630,7 @@ return view.extend({
 		const installed = [];
 		const warnings = [];
 		let failed = null;
+		let modeSucceeded = false;
 		let successReason = '';
 		let called = 0;
 		if (modeOp) {
@@ -650,6 +658,7 @@ return view.extend({
 				failed = { id: 'mode', index: -1, result: { ok: false, error: 'postcondition_failed',
 					reason: _('The router did not switch to %s.').format(MODE_TITLE[this.mode] || _('the selected mode')) } };
 			} else {
+				modeSucceeded = true;
 				if (typeof r.reason === 'string' && r.reason) successReason = r.reason;
 				if (Array.isArray(r.warnings)) warnings.push(...r.warnings);
 			}
@@ -691,7 +700,7 @@ return view.extend({
 			}
 		}
 		if (!called) await this.refreshInventory();
-		if (installed.length > 0) await this.refreshPermissions();
+		if (installed.length > 0 || modeSucceeded) await this.refreshPermissions();
 		this.applying = false;
 		this.jobProgress = null;
 		if (failed) {
