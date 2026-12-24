@@ -804,7 +804,7 @@ test('detached apply polls job_status with progress until done, then closes the 
 	assert.equal(reloads.length, 1);
 });
 
-test('failed detached add-on job reports the reason, keeps the review usable and never claims success', async () => {
+test('failed detached add-on job refreshes inventory, reports the reason and requires a fresh review', async () => {
 	let inventoryCalls = 0;
 	const { root, document, calls } = await mount({
 		inventory: async () => { inventoryCalls++; return fixture(packages()); },
@@ -826,14 +826,19 @@ test('failed detached add-on job reports the reason, keeps the review usable and
 	confirm.click();
 	await tick();
 	await tick();
+	await tick();
 	const alert = modal.querySelector('[role="alert"]');
 	assert.ok(alert);
 	assert.match(alert.textContent, /could not install New Tool/);
 	assert.doesNotMatch(alert.textContent, /installed on the router|removed from the router/i);
 	assert.equal(document.activeElement, alert);
-	assert.equal(confirm.disabled, false);
-	assert.equal(inventoryCalls, 1);
-	assert.equal(calls.filter((c) => c[0] === 'inventory').length, 1);
+	assert.equal(confirm.disabled, true);
+	assert.equal(inventoryCalls, 2);
+	assert.equal(calls.filter((c) => c[0] === 'inventory').length, 2);
+	confirm.removeAttribute('disabled');
+	confirm.click();
+	await tick();
+	assert.equal(calls.filter((c) => c[0] === 'apply').length, 1, 'stale review must not be applied again');
 });
 
 test('partial detached job and missing or timed-out job status are reported honestly without a stuck modal', async () => {
@@ -853,7 +858,7 @@ test('partial detached job and missing or timed-out job status are reported hone
 	confirm.click();
 	await tick(); await tick();
 	assert.match(modal.querySelector('[role="alert"]').textContent, /Only part of the change was applied\. Some packages could not be configured\./);
-	assert.equal(confirm.disabled, false);
+	assert.equal(confirm.disabled, true);
 
 	const missing = await mount({ review, apply,
 		job_status: async () => ({ id: 'job-3', done: true, ok: false, error: 'not_found', reason: 'No matching add-on job was found.' })
@@ -866,7 +871,7 @@ test('partial detached job and missing or timed-out job status are reported hone
 	confirm.click();
 	await tick(); await tick();
 	assert.match(modal.querySelector('[role="alert"]').textContent, /No matching add-on job was found\./);
-	assert.equal(confirm.disabled, false);
+	assert.equal(confirm.disabled, true);
 	assert.equal(missing.root.querySelector('[role="alert"]'), null);
 
 	const broken = await mount({ review, apply,
@@ -880,7 +885,7 @@ test('partial detached job and missing or timed-out job status are reported hone
 	confirm.click();
 	await tick(); await tick();
 	assert.match(modal.querySelector('[role="alert"]').textContent, /Could not check whether the change finished\./);
-	assert.equal(confirm.disabled, false);
+	assert.equal(confirm.disabled, true);
 
 	const pending = await mount({ review, apply,
 		job_status: async () => ({ id: 'job-3', done: false, ok: null, steps: [{ id: 'newtool', text: 'Install New Tool', status: 'running' }] })
@@ -896,7 +901,7 @@ test('partial detached job and missing or timed-out job status are reported hone
 		if (modal.querySelector('[role="alert"]')) break;
 	}
 	assert.match(modal.querySelector('[role="alert"]').textContent, /The change is still running\. Refresh the add-ons list to check the result\./);
-	assert.equal(confirm.disabled, false);
+	assert.equal(confirm.disabled, true);
 	assert.equal(pending.root.querySelector('[role="alert"]'), null);
 });
 

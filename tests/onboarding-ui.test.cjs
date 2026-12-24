@@ -55,7 +55,7 @@ function makeHarness(opts = {}) {
 		return el;
 	}
 
-	const calls = { inventory: 0, review: [], apply: [], job_status: [], onboarding: 0, saves: [] };
+	const calls = { inventory: 0, review: [], apply: [], mode_review: [], mode_apply: [], job_status: [], onboarding: 0, saves: [] };
 	const menuFlushes = [];
 	let onboarding = opts.onboarding || { state: 'pending', step: null, mode: null, addons: [] };
 	let inventory = opts.inventory === undefined ? defaultInventory() : opts.inventory;
@@ -92,7 +92,20 @@ function makeHarness(opts = {}) {
 
 	const rpc = {
 		declare: ({ method, params }) => {
-			if (method === 'inventory') return async () => { calls.inventory++; return opts.inventoryFn ? opts.inventoryFn(inventory) : inventory; };
+			if (method === 'inventory') return async () => {
+				calls.inventory++;
+				const raw = opts.inventoryFn ? opts.inventoryFn(inventory) : inventory;
+				return raw == null ? raw : JSON.parse(JSON.stringify(raw));
+			};
+			if (method === 'mode_review') return async (mode) => {
+				calls.mode_review.push(mode);
+				return opts.modeReviewFn ? opts.modeReviewFn(mode, inventory) : null;
+			};
+			if (method === 'mode_apply') return async (mode, confirm) => {
+				calls.mode_apply.push({ mode, confirm });
+				return opts.modeApplyFn ? opts.modeApplyFn(mode, confirm, inventory)
+					: { ok: false, error: 'unavailable', reason: 'Mode changes are not available.' };
+			};
 			if (method === 'review') {
 				assert.equal(JSON.stringify(params), JSON.stringify([ 'ids', 'operation' ]));
 				return async (ids, operation) => {
@@ -1204,4 +1217,115 @@ test('detached onboarding apply polls job progress and treats missing status hon
 	assert.match(failed.document.body.textContent, /No job status/);
 	assert.doesNotMatch(failed.document.body.textContent, /Installed/);
 	assert.ok(failed.nodes().some((n) => n.matches('.u-chip') && n.textContent.trim() === 'Failed'));
+});
+
+
+test('restores saved selections from supported optional inventory ids', async () => {
+	const inv = defaultInventory();
+	inv.packages.push({ id: 'cloud', name: 'Cloud Backup', summary: 'Save settings off-router.', installed: false,
+		available: true, state: 'available', version: '1.0', update_available: false, action: 'install',
+		route: null, reason: null, dependencies: [] });
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 4, mode: 'single', addons: [ 'cloud' ] },
+		inventory: inv
+	});
+	await h.run();
+	const input = h.nodes().find((n) => n.matches('input[type=checkbox]') && n.closest('label')?.textContent.includes('Cloud Backup'));
+	assert.ok(input);
+	assert.equal(input.checked, true);
+	assert.deepEqual(h.view.addons, [ 'cloud' ]);
+});
+
+test('reviews and applies mode removals when the installed mode differs', async () => {
+	const inv = installedInventory([ 'wifi', 'multiap' ], 'multiap');
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 5, mode: 'single', addons: [] },
+		inventory: inv,
+		modeReviewFn: (mode) => {
+			assert.equal(mode, 'single');
+			return { ok: true, current: 'multiap', target: 'single',
+				items: [ { id: 'multiap', name: 'Multi AP', action: 'remove', reason: 'Removes access point management.' },
+					{ id: 'wifi', name: 'Wi-Fi', action: 'keep', reason: 'Already installed.' } ],
+				install_ids: [], remove_ids: [ 'multiap' ], blockers: [], warnings: [], can_apply: true,
+				reason: null, operation: 'mode' };
+		},
+		modeApplyFn: (mode, confirm) => {
+			assert.equal(mode, 'single');
+			assert.equal(confirm, true);
+			inv.mode = 'wifi';
+			inv.packages.find((p) => p.id === 'multiap').installed = false;
+			return { ok: true, mode: 'single', applied: [ 'multiap' ] };
+		}
+	});
+	await h.run();
+	assert.deepEqual(h.calls.mode_review, [ 'single' ]);
+	assert.match(h.document.body.textContent, /Will be removed/);
+	assert.match(h.document.body.textContent, /Multi AP/);
+	await h.click('Remove 1 item');
+	assert.deepEqual(h.calls.mode_apply, [ { mode: 'single', confirm: true } ]);
+	assert.equal(h.calls.apply.length, 0);
+	assert.equal(h.calls.inventory, 2);
+	assert.match(h.document.body.textContent, /Installation finished/);
+});
+
+test('does not skip a mode downgrade when no packages are missing', async () => {
+	const inv = installedInventory([ 'wifi' ], 'wifi');
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 5, mode: 'router', addons: [] },
+		inventory: inv,
+		modeReviewFn: (mode) => ({ ok: true, current: 'single', target: mode,
+			items: [ { id: 'wifi', name: 'Wi-Fi', action: 'remove', reason: 'Removes local Wi-Fi settings.' } ],
+			install_ids: [], remove_ids: [ 'wifi' ], blockers: [], warnings: [], can_apply: true,
+			reason: null, operation: 'mode' }),
+		modeApplyFn: (mode, confirm) => {
+			assert.equal(mode, 'router');
+			assert.equal(confirm, true);
+			inv.mode = 'core';
+			inv.packages.find((p) => p.id === 'wifi').installed = false;
+			return { ok: true, mode: 'router', applied: [ 'wifi' ] };
+		}
+	});
+	await h.run();
+	assert.deepEqual(h.calls.mode_review, [ 'router' ]);
+	assert.match(h.document.body.textContent, /Review before installing/);
+	await h.click('Remove 1 item');
+	assert.deepEqual(h.calls.mode_apply, [ { mode: 'router', confirm: true } ]);
+	assert.equal(h.calls.apply.length, 0);
+	assert.equal(h.calls.inventory, 2);
+	assert.match(h.document.body.textContent, /Installation finished/);
+});
+
+test('reviews and applies mode installs through the mode RPC and combines optional add-ons', async () => {
+	const inv = defaultInventory();
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 5, mode: 'single', addons: [ 'speedtest' ] },
+		inventory: inv,
+		modeReviewFn: (mode) => ({ ok: true, current: 'router', target: mode,
+			items: [ { id: 'wifi', name: 'Wi-Fi', action: 'install', reason: 'Adds local Wi-Fi settings.' } ],
+			install_ids: [ 'wifi' ], remove_ids: [], blockers: [], warnings: [], can_apply: true,
+			reason: null, operation: 'mode' }),
+		modeApplyFn: (mode, confirm) => {
+			assert.equal(mode, 'single');
+			assert.equal(confirm, true);
+			inv.mode = 'wifi';
+			const p = inv.packages.find((x) => x.id === 'wifi');
+			p.installed = true; p.action = 'open'; p.state = 'installed';
+			return { ok: true, mode: 'single', applied: [ 'wifi' ] };
+		},
+		applyFn: (args) => {
+			assert.deepEqual(args, { ids: [ 'speedtest' ], operation: 'install', confirm: true });
+			const p = inv.packages.find((x) => x.id === 'speedtest');
+			p.installed = true; p.action = 'open'; p.state = 'installed';
+			return { ok: true, ids: args.ids, operation: 'install' };
+		}
+	});
+	await h.run();
+	assert.deepEqual(h.calls.mode_review, [ 'single' ]);
+	assert.deepEqual(h.calls.review, [ { ids: [ 'speedtest' ] } ]);
+	assert.match(h.document.body.textContent, /Install 2 items/);
+	await h.click('Install 2 items');
+	assert.deepEqual(h.calls.mode_apply, [ { mode: 'single', confirm: true } ]);
+	assert.deepEqual(h.calls.apply, [ { ids: [ 'speedtest' ], operation: 'install', confirm: true } ]);
+	assert.equal(h.calls.inventory, 3);
+	assert.match(h.document.body.textContent, /Installation finished/);
 });

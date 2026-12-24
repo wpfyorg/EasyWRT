@@ -134,7 +134,7 @@ class PilotHookTest(unittest.TestCase):
         self.assertEqual(self.read_crontab(root), '*/5 * * * * /bin/keep # other\n')
         self.assertEqual((root / 'etc/config/cortex-speedtest').read_bytes(), config)
         self.assertEqual((root / 'etc/cortex/speedtest.jsonl').read_bytes(), history)
-        self.assertFalse((root / 'tmp/.easywrt-speedtest-config').exists())
+        self.assertFalse((root / 'var/run/easywrt/.easywrt-speedtest-config').exists())
         self.assertFalse((log / 'crontab.log').exists())
 
     def test_install_without_tools_disables_and_cleans_tag(self):
@@ -253,7 +253,7 @@ class PilotHookTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.read_crontab(root), crontab)
                 self.assertFalse((run / 'cancel').exists())
-                self.assertFalse((root / 'tmp/.easywrt-speedtest-config').exists())
+                self.assertFalse((root / 'var/run/easywrt/.easywrt-speedtest-config').exists())
                 self.assertFalse((log / 'init.log').exists())
                 self.assertFalse((log / 'rpcd.log').exists())
                 self.assertFalse((log / 'kill.log').exists())
@@ -304,7 +304,7 @@ class PilotHookTest(unittest.TestCase):
         self.assertFalse((root / 'tmp/luci-indexcache.1').exists())
         self.assertFalse((root / 'tmp/luci-modulecache/a').exists())
         self.assertIn('reload', (log / 'rpcd.log').read_text())
-        self.assertFalse((root / 'tmp/.easywrt-speedtest-config').exists())
+        self.assertFalse((root / 'var/run/easywrt/.easywrt-speedtest-config').exists())
 
     def test_post_remove_keeps_backup_when_restore_fails(self):
         root, bin_dir, log, env, wrapper = self.make_root()
@@ -313,7 +313,7 @@ class PilotHookTest(unittest.TestCase):
         original = config_path.read_bytes()
         result = self.run_hook('remove', env, wrapper)
         self.assertEqual(result.returncode, 0, result.stderr)
-        backup = root / 'tmp/.easywrt-speedtest-config'
+        backup = root / 'var/run/easywrt/.easywrt-speedtest-config'
         self.assertEqual(backup.read_bytes(), original)
         config_path.unlink()
         cp = bin_dir / 'cp'
@@ -337,13 +337,14 @@ class PilotHookTest(unittest.TestCase):
         root, bin_dir, log, env, wrapper = self.make_root()
         (root / 'proc').mkdir()
         (root / 'var/lock').mkdir(parents=True)
+        (root / 'var/run/easywrt').mkdir(parents=True)
         sleep = bin_dir / 'sleep'
         sleep.unlink()
         sleep.write_text('#!/bin/sh\nexec /bin/sleep 0.05\n')
         sleep.chmod(0o755)
         env['EASYWRT_RPCD_DEFER'] = '1'
-        worker = root / 'tmp/.easywrt-rpcd-reload.worker'
-        marker = root / 'tmp/.easywrt-rpcd-reload'
+        worker = root / 'var/run/easywrt/.easywrt-rpcd-reload.worker'
+        marker = root / 'var/run/easywrt/.easywrt-rpcd-reload'
         lock = root / 'var/lock/easywrt-addons.lock'
         reload_log = log / 'rpcd.log'
 
@@ -401,6 +402,7 @@ class PilotHookTest(unittest.TestCase):
         root, bin_dir, log, env, wrapper = self.make_root()
         (root / 'proc').mkdir()
         (root / 'var/lock').mkdir(parents=True)
+        (root / 'var/run/easywrt').mkdir(parents=True)
         sleep = bin_dir / 'sleep'
         sleep.unlink()
         sleep.write_text('#!/bin/sh\nexec /bin/sleep 0.05\n')
@@ -424,11 +426,76 @@ class PilotHookTest(unittest.TestCase):
         self.assertTrue(reload_log.exists())
         time.sleep(0.2)
         self.assertEqual(reload_log.read_text().count('reload'), 1)
-        worker = root / 'tmp/.easywrt-rpcd-reload.worker'
+        worker = root / 'var/run/easywrt/.easywrt-rpcd-reload.worker'
         deadline = time.time() + 5
         while worker.exists() and time.time() < deadline:
             time.sleep(0.02)
         self.assertFalse(worker.exists())
+
+    def test_private_dir_rejects_symlinked_marker_and_backup(self):
+        root, _, log, env, wrapper = self.make_root()
+        (root / 'var/run/easywrt').mkdir(parents=True)
+        victim = root / 'etc/config/victim'
+        victim.write_text('keep\n')
+        (root / 'var/run/easywrt/.easywrt-rpcd-reload').symlink_to(victim)
+        env['EASYWRT_RPCD_DEFER'] = '1'
+        result = self.run_hook('post-remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(victim.read_text(), 'keep\n')
+        self.assertEqual((root / 'var/run/easywrt').stat().st_mode & 0o777, 0o700)
+
+        (root / 'var/run/easywrt/.easywrt-speedtest-config').symlink_to(victim)
+        result = self.run_hook('remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(victim.read_text(), 'keep\n')
+
+    def test_mismatched_done_job_keeps_fresh_lock_busy(self):
+        root, bin_dir, log, env, wrapper = self.make_root()
+        (root / 'proc').mkdir()
+        (root / 'var/lock').mkdir(parents=True)
+        sleep = bin_dir / 'sleep'
+        sleep.unlink()
+        sleep.write_text('#!/bin/sh\nexec /bin/sleep 0.05\n')
+        sleep.chmod(0o755)
+        env['EASYWRT_RPCD_DEFER'] = '1'
+        lock = root / 'var/lock/easywrt-addons.lock'
+        lock.mkdir()
+        (lock / 'owner').write_text('job:mine')
+        job = root / 'tmp/easywrt-update/job.json'
+        job.parent.mkdir(parents=True)
+        job.write_text('{"id":"other","done":true}\n')
+        result = self.run_hook('post-remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        time.sleep(0.2)
+        self.assertFalse((log / 'rpcd.log').exists())
+        job.write_text('{"id":"mine","done":true}\n')
+        deadline = time.time() + 5
+        while time.time() < deadline and not (log / 'rpcd.log').exists():
+            time.sleep(0.02)
+        self.assertTrue((log / 'rpcd.log').exists())
+
+    def test_fresh_pidless_worker_schedules_retry(self):
+        root, bin_dir, log, env, wrapper = self.make_root()
+        (root / 'proc').mkdir()
+        (root / 'var/run/easywrt').mkdir(parents=True)
+        sleep = bin_dir / 'sleep'
+        sleep.unlink()
+        sleep.write_text('#!/bin/sh\nexec /bin/sleep 0.05\n')
+        sleep.chmod(0o755)
+        env['EASYWRT_RPCD_DEFER'] = '1'
+        worker = root / 'var/run/easywrt/.easywrt-rpcd-reload.worker'
+        worker.mkdir()
+        result = self.run_hook('post-remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        time.sleep(0.2)
+        self.assertTrue(worker.exists(), 'fresh pidless worker lost its grace period')
+        self.assertFalse((log / 'rpcd.log').exists())
+        worker.rmdir()
+        reload_log = log / 'rpcd.log'
+        deadline = time.time() + 5
+        while time.time() < deadline and not reload_log.exists():
+            time.sleep(0.02)
+        self.assertTrue(reload_log.exists(), 'skipped request had no scheduled retry')
 
     def test_pre_upgrade_is_a_noop(self):
         root, _, log, env, wrapper = self.make_root()
@@ -503,6 +570,7 @@ class PilotMultiAPHookTest(unittest.TestCase):
             'EASYWRT_ROOT': str(root),
             'PATH': str(bin_dir),
             'PILOT_TEST_LOG': str(log),
+            'EASYWRT_PILOT_LIB': str(ROOT / 'packaging/pilot/hook-lib.sh'),
         })
         wrapper = Path(tmp.name) / 'hook-wrapper.sh'
         wrapper.write_text('#!/bin/sh\n' f'. {shlex.quote(str(MULTIAP_HOOK))}\n')

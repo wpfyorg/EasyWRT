@@ -117,7 +117,7 @@ test('profiles view loads without accesspoints.js and without its ACL', async ()
 });
 
 
-function viewEnv({ modules = {}, accesspoints = { satisfied: true } } = {}) {
+function viewEnv({ modules = {}, accesspoints = { satisfied: true }, profiles: profileOverrides = {}, uci: uciOverride } = {}) {
 	const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/admin/settings/profiles' });
 	const { window } = dom, { document } = window;
 	window.String.prototype.format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
@@ -147,7 +147,8 @@ function viewEnv({ modules = {}, accesspoints = { satisfied: true } } = {}) {
 		issues: () => [], hasPeer: () => false, preset: () => ({}), tuning: [],
 		review: () => {}, roams: async () => ({}),
 		steering: async () => { steeringCalls++; return { here: {}, peers: {}, clients: {}, hosts: {}, live: null, conflict: null }; },
-		apData: async () => ({})
+		apData: async () => ({}),
+		...profileOverrides
 	};
 	const settings = { profiles: { satisfied: true } };
 	if (accesspoints) settings.accesspoints = accesspoints;
@@ -155,7 +156,7 @@ function viewEnv({ modules = {}, accesspoints = { satisfied: true } } = {}) {
 		view: { extend: o => o },
 		ui: { menu: { load: async () => ({ children: { admin: { children: { settings: { children: settings } } } } }) } },
 		dom: { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter(x => x != null && x !== false)) },
-		uci: { sections: (c, t) => c === 'usteer' && t === 'usteer' ? [{ '.name': 'main', network: 'lan', enabled: '1', band_steering_interval: '120000' }] : [] },
+		uci: uciOverride || { sections: (c, t) => c === 'usteer' && t === 'usteer' ? [{ '.name': 'main', network: 'lan', enabled: '1', band_steering_interval: '120000' }] : [] },
 		set: {
 			useStyles: async () => {}, loadOpt: async () => [],
 			status: (live, text) => E('span', {}, [text]),
@@ -211,4 +212,30 @@ test('profiles loads saved AP data only when the AP module and route are authori
 	assert.equal(loadedAbsent[6].saved, null);
 	assert.equal(absentRoot.querySelector('a[href="/admin/settings/accesspoints"]'), null);
 	assert.equal(absent.required.includes('cortex.accesspoints'), true);
+});
+
+
+test('profiles refresh rebuilds network groups and select options from current UCI', async () => {
+	let groups = [[{ ap: { ssid: 'old', ieee80211k: '1', bss_transition: '1' }, band: '2.4 GHz', off: false }]];
+	const uci = {
+		unload() {},
+		sections: (c, t) => c === 'usteer' && t === 'usteer' ? [{ '.name': 'main', network: 'lan', enabled: '1', band_steering_interval: '120000' }] : []
+	};
+	const env = viewEnv({
+		uci,
+		profiles: {
+			networks: () => groups,
+			serviceState: async () => ({ ok: true, ownership: { mode: 'external' }, detected: { present: true } }),
+			consentFlow: async (...args) => { await args[args.length - 1](); }
+		}
+	});
+	const root = env.view.render(await env.view.load());
+	const optionText = () => [...root.querySelectorAll('select[aria-label="Wi-Fi network"] option')].map(o => o.textContent);
+	assert.deepEqual(optionText(), ['old']);
+	groups = [[{ ap: { ssid: 'new', ieee80211k: '1', bss_transition: '1' }, band: '5 GHz', off: false }]];
+	const importButton = [...root.querySelectorAll('button')].find(b => b.textContent === 'Import and manage');
+	assert.ok(importButton);
+	importButton.click();
+	for (let i = 0; i < 8; i++) await new Promise(resolve => setTimeout(resolve, 0));
+	assert.deepEqual(optionText(), ['new']);
 });

@@ -52,7 +52,8 @@ function makeHistory({ execResult = { code: 0, stdout: '' }, execReject = false 
   return { mod, calls, env };
 }
 
-function makeChart({ historyPresent = false, historyMod = null, source = null, LOverride } = {}) {
+function makeChart(options = {}) {
+  const { historyPresent = false, historyMod = null, source = null } = options;
   const { window, document, E } = makeDom();
   const calls = { required: [], exec: 0 };
   const data = {
@@ -90,7 +91,7 @@ function makeChart({ historyPresent = false, historyMod = null, source = null, L
     dom: { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter(x => x != null && x !== false)) },
     poll: { add() {}, remove() {} },
     data, E, _: (s) => s, window, document, Intl,
-    L: LOverride !== undefined ? LOverride : L
+    L: Object.prototype.hasOwnProperty.call(options, 'LOverride') ? options.LOverride : L
   };
   const chart = loadModule(source || path.join(resources, 'cortex/chart.js'), env);
   return { chart, calls, env };

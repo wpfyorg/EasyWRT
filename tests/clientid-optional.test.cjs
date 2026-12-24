@@ -75,9 +75,9 @@ test('clientid backend never accesses network or cloud', () => {
   assert.doesNotMatch(read(`${clientidDir}/fingerprint.uc`), /export function fetch\b/);
 });
 
-test('clientid backend degrades safely without optional socket/rtnl/digest/uloop modules', () => {
+test('clientid backend degrades safely without optional socket/rtnl/digest/uloop modules', (t) => {
   const builds = ucodeBuilds();
-  if (!builds.length) return;
+  if (!builds.length) return t.skip('ucode build unavailable');
   for (const build of builds) {
     const { tmp, cleanup } = withStubs();
     try {
@@ -97,9 +97,9 @@ test('clientid backend degrades safely without optional socket/rtnl/digest/uloop
   }
 });
 
-test('clientid rpcd plugin loads and exposes the ACL schema without optional modules', () => {
+test('clientid rpcd plugin loads and exposes the ACL schema without optional modules', (t) => {
   const builds = ucodeBuilds();
-  if (!builds.length) return;
+  if (!builds.length) return t.skip('ucode build unavailable');
   for (const build of builds) {
     const { tmp, cleanup } = withStubs();
     try {
@@ -142,4 +142,50 @@ test('clientid removal and service lifecycle preserve user configuration and cac
   const daemon = read('usr/sbin/cortex-clientid');
   assert.match(daemon, /fs\.rename\(PERSIST \+ '\.new', PERSIST\)/);
   assert.doesNotMatch(daemon, /fs\.unlink\((?:PERSIST|OUT)|fs\.unlink\([^)]*\/etc\//);
+});
+
+test('local devicelist.json builds fp.idx and picker for the daemon', t => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const { tmp, cleanup } = withStubs();
+  try {
+    const lib = path.join(tmp, 'lib');
+    fs.mkdirSync(path.join(lib, 'cortex'), { recursive: true });
+    fs.cpSync(path.join(overlay, 'usr/share/ucode/cortex/clientid'),
+      path.join(lib, 'cortex/clientid'), { recursive: true });
+    const run = path.join(tmp, 'run');
+    fs.mkdirSync(run);
+    const stateFile = path.join(lib, 'cortex/clientid/state.uc');
+    fs.writeFileSync(stateFile, fs.readFileSync(stateFile, 'utf8')
+      .replace("export const RUNDIR = '/tmp/cortex-clientid';", `export const RUNDIR = '${run}';`));
+    const devices = {
+      dev_ids: {}, vendor_ids: { '1': 'Others' },
+      family_ids: { '9': 'Smartphone' }, dev_type_ids: { '6': 'Smartphone' },
+    };
+    for (let i = 1; i <= 11; i++)
+      devices.dev_ids[i] = { name: `Device ${i}`, vendor_id: '1', family_id: '9', dev_type_id: '6' };
+    fs.writeFileSync(path.join(run, 'devicelist.json'), JSON.stringify(devices));
+    for (const build of builds) {
+      const runCli = arg => spawnSync(build.exe, [
+        '-L', path.join(build.dir, '*.so'),
+        '-L', path.join(lib, '*.uc'),
+        '-L', path.join(tmp, '*.uc'),
+        path.join(overlay, 'usr/sbin/cortex-clientid'), arg,
+      ], { encoding: 'utf8', timeout: 5000 });
+      let res = runCli('fp-build');
+      assert.equal(res.status, 0, res.stderr);
+      assert.match(fs.readFileSync(path.join(run, 'fp.idx'), 'utf8'),
+        /^#cortex-fp 1\nV\t1\tOthers\nD\t1\t1\thandheld\tDevice 1\n/m);
+      res = runCli('fp-index');
+      assert.equal(res.status, 0, res.stderr);
+      const picker = JSON.parse(fs.readFileSync(path.join(run, 'fp-picker.json'), 'utf8'));
+      assert.ok(picker.devs.some(d => d.id === 1 && d.name === 'Device 1'));
+      fs.rmSync(path.join(run, 'fp.idx'), { force: true });
+      fs.rmSync(path.join(run, 'fp-picker.json'), { force: true });
+    }
+    const daemon = read('usr/sbin/cortex-clientid');
+    assert.match(daemon, /fp_child\('fp-build'/);
+    assert.match(daemon, /fs\.stat\(RUNDIR \+ '\/' \+ fp\.DEVICE_LIST\)/);
+    assert.match(daemon, /src\.mtime > st\.mtime/);
+  } finally { cleanup(); }
 });

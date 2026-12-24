@@ -405,7 +405,9 @@ class PilotMigrationSafeguardsTest(unittest.TestCase):
         self.assertTrue((root / 'etc/init.d/easywrt-activity').exists())
         self.assertTrue(list((root / 'etc/rc.d').glob('S*easywrt-activity')))
         self.assertTrue((root / '.running-easywrt-activity').exists())
-        self.assertNotIn('easywrt-activity', self.init_log(log))
+        init_log = self.init_log(log)
+        self.assertNotIn(str(root / 'etc/init.d/easywrt-activity') + ' stop', init_log)
+        self.assertNotIn(str(root / 'etc/init.d/easywrt-activity') + ' disable', init_log)
 
     def test_unrelated_external_services_are_not_mutated(self):
         root, log, env = self.make_root(

@@ -12,7 +12,7 @@ rootfs=$root/.work/runtime/$base-rootfs.cpio.gz
 boot=$root/.work/runtime/boot
 for file in "$kernel" "$rootfs" "$boot"; do
     if [ ! -e "$file" ]; then
-        echo "missing cached $file; run runtime/smoke.sh once to prepare it" >&2
+        echo "missing cached $file; run OPENWRT_RELEASE=$release runtime/smoke.sh once to prepare it" >&2
         exit 1
     fi
 done

@@ -252,7 +252,7 @@ case "$1" in
     if [ ! -f "{self.usteer_cfg}" ]; then
       printf "config usteer 'usteer'\\n\\toption enabled '0'\\n\\toption network 'lan'\\n" > "{self.usteer_cfg}"
     fi
-    printf '#!/bin/sh\necho "usteer $*" >> "{self.init_log}"\nif [ "$1" = "running" ]; then test -f "{self.root}/running"; exit $?; fi\nif [ "${{FAKE_USTEER_FAIL:-0}}" = "1" ]; then exit 1; fi\ncase "$1" in start) : > "{self.root}/running" ;; stop) rm -f "{self.root}/running" ;; enable) : > "{self.root}/rc.d/S95usteer" ;; disable) rm -f "{self.root}/rc.d/S95usteer" ;; esac\nexit 0\n' > "{self.init}"
+    printf '#!/bin/sh\necho "usteer $*" >> "{self.init_log}"\nif [ "$1" = "running" ]; then test -f "{self.root}/running"; exit $?; fi\nif [ "${{FAKE_USTEER_FAIL:-0}}" = "1" ]; then exit 1; fi\ncase " ${{FAKE_USTEER_FAIL_ACTIONS:-}} " in *" $1 "*) exit 1 ;; esac\ncase "$1" in start) : > "{self.root}/running" ;; stop) rm -f "{self.root}/running" ;; enable) : > "{self.root}/rc.d/S95usteer" ;; disable) rm -f "{self.root}/rc.d/S95usteer" ;; esac\nexit 0\n' > "{self.init}"
     chmod 755 "{self.init}"
     : > "{self.marker}"
     exit 0 ;;
@@ -284,6 +284,7 @@ exit 1
 echo "usteer $*" >> "{self.init_log}"
 if [ "$1" = "running" ]; then test -f "{self.root}/running"; exit $?; fi
 if [ "${{FAKE_USTEER_FAIL:-0}}" = "1" ]; then exit 1; fi
+case " ${{FAKE_USTEER_FAIL_ACTIONS:-}} " in *" $1 "*) exit 1 ;; esac
 case "$1" in
   start) : > "{self.root}/running" ;;
   stop) rm -f "{self.root}/running" ;;
@@ -1028,11 +1029,14 @@ exit 1
             'network': 'Home', 'confirm_coordination': True, 'confirm': True,
             'neighbors': True, 'transitions': True,
             'settings': {'roam_scan_snr': '-60'}
-        }, env={'FAKE_USTEER_FAIL': '1'})
+        }, env={'FAKE_USTEER_FAIL_ACTIONS': 'reload start'})
         self.assertFalse(res['ok'])
         self.assertEqual(res['error'], 'service_reload')
         self.assertEqual(fx.usteer_cfg.read_text(), base_cfg)
         self.assertEqual(fx.wireless_cfg.read_text(), base_wl)
+        calls = fx.init_calls()
+        self.assertIn('usteer enable', calls)
+        self.assertIn('usteer disable', calls)
         self.assertFalse((fx.root / 'rc.d/S95usteer').exists())
         self.assertFalse((fx.root / 'running').exists())
 
@@ -1053,6 +1057,128 @@ exit 1
         self.assertEqual(fx2.wireless_cfg.read_text(), base_wl2)
         self.assertTrue((fx2.root / 'rc.d/S95usteer').exists())
         self.assertTrue((fx2.root / 'running').exists())
+
+    def test_configure_rejects_external_changes_before_recording_ownership(self):
+        fx = Fixture(self.tmp, external=True)
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        base_cfg = fx.usteer_cfg.read_text()
+        changed_wl = fx.wireless_cfg.read_text().replace("option key 'secret'", "option key 'changed'", 1)
+        fx.wireless_cfg.write_text(changed_wl)
+        tx_before = fx.tx.read_text()
+        r = fx.review('configure', 'configure', {'network': 'Home', 'confirm_coordination': True})
+        self.assertFalse(r['can_apply'])
+        self.assertIn('outside EasyWRT', r['reason'])
+        res = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertFalse(res['ok'])
+        self.assertEqual(fx.wireless_cfg.read_text(), changed_wl)
+        self.assertEqual(fx.usteer_cfg.read_text(), base_cfg)
+        self.assertEqual(fx.tx.read_text(), tx_before)
+        self.assertEqual(fx.init_calls(), '')
+
+    def test_configure_validates_thresholds_with_omitted_current_value(self):
+        fx = Fixture(self.tmp, external=True)
+        fx.usteer_cfg.write_text(
+            "config usteer 'usteer'\n\toption enabled '1'\n\toption network 'lan'\n"
+            "\toption roam_scan_snr '-68'\n\toption roam_trigger_snr '-72'\n")
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        base_cfg = fx.usteer_cfg.read_text()
+        for settings in ({'roam_trigger_snr': '-60'}, {'roam_scan_snr': '-75'}):
+            r = fx.review('configure', 'configure', {
+                'network': 'Home', 'confirm_coordination': True, 'settings': settings
+            })
+            self.assertFalse(r['can_apply'], settings)
+            self.assertIn('trigger', r['reason'].lower())
+        res = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_trigger_snr': '-60'}
+        })
+        self.assertFalse(res['ok'])
+        self.assertEqual(fx.usteer_cfg.read_text(), base_cfg)
+        ok = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_trigger_snr': '-75'}
+        })
+        self.assertTrue(ok['ok'], ok)
+        cfg = fx.usteer_cfg.read_text()
+        self.assertIn("option roam_scan_snr '-68'", cfg)
+        self.assertIn("option roam_trigger_snr '-75'", cfg)
+
+    def test_configure_rejects_network_outside_existing_scope(self):
+        fx = Fixture(self.tmp, external=True)
+        fx.usteer_cfg.write_text(
+            "config usteer 'usteer'\n\toption enabled '1'\n\toption network 'lan'\n"
+            "\tlist ssid_list 'Home'\n\tlist ssid_list 'Other'\n")
+        with fx.wireless_cfg.open('a') as f:
+            f.write("\nconfig wifi-iface 'office'\n\toption device 'radio1'\n\toption mode 'ap'\n"
+                    "\toption ssid 'Office'\n\toption network 'lan'\n")
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        base_cfg = fx.usteer_cfg.read_text()
+        r = fx.review('configure', 'configure', {
+            'network': 'Office', 'confirm_coordination': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertFalse(r['can_apply'])
+        self.assertIn('scope', r['reason'].lower())
+        res = fx.apply('configure', 'configure', {
+            'network': 'Office', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertFalse(res['ok'])
+        self.assertEqual(fx.usteer_cfg.read_text(), base_cfg)
+        ok = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertTrue(ok['ok'], ok)
+        cfg = fx.usteer_cfg.read_text()
+        self.assertIn("list ssid_list 'Home'", cfg)
+        self.assertIn("list ssid_list 'Other'", cfg)
+        self.assertNotIn("option ssid_list", cfg)
+
+    def test_configure_rollback_reloads_only_previously_running_service_after_ownership_failure(self):
+        def make_fixture(path, running):
+            fx = Fixture(path, external=True)
+            self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+            fx.set_service(running=running, enabled=True)
+            fx.init.write_text(f'''#!/bin/sh
+echo "usteer $*" >> "{fx.init_log}"
+if [ "$1" = "running" ]; then test -f "{fx.root}/running"; exit $?; fi
+if [ "$1" = "reload" ]; then rm -f "{fx.tx}"; fi
+case "$1" in
+  start) : > "{fx.root}/running" ;;
+  stop) rm -f "{fx.root}/running" ;;
+  enable) : > "{fx.root}/rc.d/S95usteer" ;;
+  disable) rm -f "{fx.root}/rc.d/S95usteer" ;;
+esac
+exit 0
+''')
+            fx.init.chmod(0o755)
+            return fx
+
+        fx = make_fixture(self.tmp + '/running', True)
+        base_cfg = fx.usteer_cfg.read_text()
+        base_wl = fx.wireless_cfg.read_text()
+        res = fx.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'ownership_failed')
+        self.assertEqual(fx.usteer_cfg.read_text(), base_cfg)
+        self.assertEqual(fx.wireless_cfg.read_text(), base_wl)
+        self.assertEqual(fx.init_calls().count('usteer reload'), 2)
+
+        fx2 = make_fixture(self.tmp + '/stopped', False)
+        res2 = fx2.apply('configure', 'configure', {
+            'network': 'Home', 'confirm_coordination': True, 'confirm': True,
+            'settings': {'roam_scan_snr': '-60'}
+        })
+        self.assertFalse(res2['ok'])
+        self.assertEqual(res2['error'], 'ownership_failed')
+        self.assertEqual(fx2.init_calls().count('usteer reload'), 1)
 
     def test_no_arbitrary_inputs_or_commands(self):
         fx = Fixture(self.tmp)

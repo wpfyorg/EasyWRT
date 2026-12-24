@@ -13,8 +13,6 @@ SOURCE = ROOT / 'overlay/usr/share/ucode/cortex/service_ownership.uc'
 OVERLAY = ROOT / 'overlay/usr/share/ucode'
 BINS = [p / 'ucode' for p in sorted((ROOT / '.work').glob('ctest*'))
         if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
-if not BINS:
-    raise SystemExit('missing local ucode test binaries in .work/ctest*')
 
 PATHS = [
     '/etc/easywrt/service-ownership.json',
@@ -98,6 +96,7 @@ print(sprintf('%J\\n', r));
         return p
 
 
+@unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ServiceOwnershipTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -379,13 +378,33 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         for p in (a, b, c):
             self.assertEqual((p.stat().st_uid, p.stat().st_gid), original_owner[str(p)])
         self.assertEqual(c.read_text(), json.dumps({'user': 'easywrt_x', 'password': 'ACCESS-SECRET'}))
-        leftovers = [p.name for p in self.fx.etc.rglob('*') if '.restore.' in p.name or '.tmp.' in p.name]
+        leftovers = [p.name for p in self.fx.etc.rglob('*')
+                     if '.restore.' in p.name or '.restore-old.' in p.name or '.tmp.' in p.name]
         self.assertEqual(leftovers, [])
 
         self.assertTrue(self.fx.run('delete_snapshot', 'adguard', sid)['ok'])
         self.assertFalse(sdir.exists())
         self.assertEqual(self.fx.run('list_snapshots', 'adguard'), [])
         self.assertEqual(self.fx.run('delete_snapshot', 'adguard', sid)['error'], 'missing')
+
+    def test_restore_rolls_back_completed_renames_on_later_failure(self):
+        a, b, _ = self._snapshot_files()
+        snap = self.fx.run('snapshot', 'adguard', 'rollback', [str(a), str(b)])
+        self.assertTrue(snap['ok'], snap)
+        a.write_text('current-a\n')
+        b.write_text('current-b\n')
+        # Fail only the second staged rename; allow the recovery renames.
+        src = self.fx.module.read_text()
+        rename = 'fs.rename(s.tmp, s.target)'
+        self.assertEqual(src.count(rename), 1)
+        self.fx.module.write_text(src.replace(rename, f'(s.target != {json.dumps(str(b))} && {rename})'))
+        result = self.fx.run('restore_snapshot', 'adguard', snap['id'])
+        self.assertEqual(result, {'ok': False, 'error': 'write'})
+        self.assertEqual(a.read_text(), 'current-a\n')
+        self.assertEqual(b.read_text(), 'current-b\n')
+        leftovers = [p.name for p in self.fx.etc.rglob('*')
+                     if '.restore.' in p.name or '.restore-old.' in p.name or '.tmp.' in p.name]
+        self.assertEqual(leftovers, [])
 
     def test_snapshot_tamper_symlink_and_restore_safety(self):
         a, b, c = self._snapshot_files()

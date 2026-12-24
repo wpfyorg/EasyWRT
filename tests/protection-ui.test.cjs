@@ -1019,3 +1019,27 @@ test('job polling retries transient failures and still reports persistent failur
 	await notFound.click('Install');
 	assert.match(notFound.statusText(), /No matching job was found\./);
 });
+
+
+test('transient feature review failures stay retryable', async () => {
+	let attempts = 0;
+	const p = await panel({ error: 'dependency', protection: null }, { error: 'dependency', missing: ['ucode-mod-socket'] }, null, {
+		dependencies: { missing: { protection: ['ucode-mod-socket'] } },
+		feature_review: () => {
+			attempts++;
+			if (attempts === 1) throw new Error('rpc offline');
+			return { ok: true, can_apply: true, missing: ['ucode-mod-socket'], packages: ['ucode-mod-socket'], blockers: [], warnings: [], steps: [] };
+		}
+	});
+	const install = () => p.nodes().find(n => n.tag === 'button' && n.children[0] === 'Install required packages');
+	assert.ok(install());
+	install().attrs.click();
+	await tick(); await tick();
+	assert.equal(attempts, 1);
+	assert.match(p.nodes().filter(n => typeof n === 'string').join(' '), /Could not check the required packages/);
+	assert.ok(install(), 'install remains retryable');
+	install().attrs.click();
+	await tick(); await tick();
+	assert.equal(attempts, 2);
+	assert.match(String(p.dialog.children[0]), /Install required packages/);
+});

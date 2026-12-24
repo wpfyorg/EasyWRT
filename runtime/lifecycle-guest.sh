@@ -209,7 +209,7 @@ rpcd_reload() {
 }
 rpcd_reload_wait() {
     i=0
-    while [ -e /tmp/.easywrt-rpcd-reload.worker ] && [ "$i" -lt 12 ]; do
+    while [ -e /var/run/easywrt/.easywrt-rpcd-reload.worker ] && [ "$i" -lt 12 ]; do
         sleep 1
         i=$((i + 1))
     done
@@ -1725,6 +1725,15 @@ if [ "$backend_ready" = 1 ]; then
     fi
 fi
 if [ "$partial_blocked" = 1 ]; then
+    config_before_repair=$(sha_file /etc/config/cortex-speedtest)
+    if apply_addon_op speedtest repair true &&
+        cmp -s /tmp/speedtest.uc.partial /usr/share/ucode/cortex/speedtest.uc &&
+        pkg_installed easywrt-addon-speedtest "$version" &&
+        [ -n "$config_before_repair" ] && [ "$(sha_file /etc/config/cortex-speedtest)" = "$config_before_repair" ]; then
+        pass "[rpc] same-version repair restored the missing Speed Test file and preserved settings"
+    else
+        fail "[rpc] same-version Speed Test repair failed: $(cat /tmp/rpc.json 2>/dev/null)"
+    fi
     restore_speedtest_partial
     if remove_addon speedtest; then
         pass "[$(addon_mode_label speedtest)] Speed Test remove succeeded after restoring integration file"

@@ -134,3 +134,44 @@ test('storage UI loads the optional cloud helper and uses the easywrt.cloud RPC'
   assert.equal(c.document.querySelector('[type=password]').value, '');
   assert.doesNotMatch(c.document.body.textContent, /Bearer|Worker token:/);
 });
+
+
+test('late cloud module load adds the option even after the user selected another location', async () => {
+  const { window } = new JSDOM('', { url: 'https://router.test/' });
+  const { document } = window;
+  function E(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) typeof v === 'function' ? node.addEventListener(k, v) : node.setAttribute(k, v);
+    node.append(...children);
+    return node;
+  }
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const rpc = { declare: ({ method }) => async () => method === 'status' ? { mode: 'ram', volumes: [] } : { ok: true } };
+  const data = { icon: () => E('i'), loadCss: async () => {}, repoUrl: path => path };
+  const translate = x => ({ toString: () => x, format: s => x.replace('%s', s) });
+  const loader = {
+    url: route => route,
+    require: name => name === 'cortex.cloud' ? pending : Promise.reject(new Error('HTTP error 404'))
+  };
+  const mod = Function('baseclass', 'rpc', 'window', 'E', '_', 'ui', 'L', 'fs', 'data', storageSrc)(
+    { extend: x => x }, rpc, window, E, translate, { showModal() {}, hideModal() {} }, loader,
+    { exec_direct: async () => ({ code: 0 }) }, data);
+  document.body.append(mod.editor({ mode: 'ram', volumes: [] }));
+  document.querySelector('[value=flash]').click();
+  await tick();
+  release({ render() {}, status: async () => ({}) });
+  await tick(); await tick();
+  assert.ok(document.querySelector('[value=cloud]'));
+  assert.equal(document.querySelector('[value=flash]').checked, true);
+});
+
+test('stale Cloud mode is reported as unavailable instead of current memory', async () => {
+  const stale = ui(false);
+  stale.document.body.append(stale.mod.editor({ mode: 'cloud', volumes: [] }));
+  await tick(); await tick();
+  assert.equal(stale.document.querySelector('[value=cloud]'), null);
+  assert.equal(stale.document.querySelector('[value=ram]').checked, false);
+  assert.match(stale.document.body.textContent, /Cloud module is unavailable|Cloud module is not installed/);
+  assert.equal(stale.calls.some(([object]) => object === 'easywrt.cloud'), false);
+});

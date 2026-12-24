@@ -143,6 +143,14 @@ class ImageFirstbootTest(unittest.TestCase):
         self.assertEqual(self.config(root), PENDING)
         self.assertTrue(self.done(root))
 
+    def test_double_dot_entry_is_user_state(self):
+        root, env = self.make_root(dirs=('etc/config', 'etc/easywrt'))
+        (root / 'etc/easywrt/..hidden').write_text('state\n')
+        result = self.run_helper(env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((root / 'etc/config/easywrt').exists())
+        self.assertTrue(self.done(root))
+
     def test_interrupted_first_boot_reconciles_without_rewriting(self):
         # Crash after writing the pending config but before the done marker.
         root, env = self.make_root(config=PENDING)
@@ -176,6 +184,14 @@ class ImageFirstbootTest(unittest.TestCase):
         config_dir = root / 'etc/config'
         config_dir.chmod(0o555)
         try:
+            probe = config_dir / '.write-probe'
+            try:
+                probe.write_text('x')
+            except OSError:
+                pass
+            else:
+                probe.unlink()
+                self.skipTest('runner can write through 0555 directory')
             result = self.run_helper(env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((config_dir / 'easywrt').exists())

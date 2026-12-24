@@ -207,10 +207,16 @@ class StorageWithoutCloudTest(unittest.TestCase):
                     .replace('/tmp/easywrt-log-drive', str(base / 'private'))
                     .replace('st.uid == 0', f'st.uid == {os.getuid()}')
                     .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
+                cloud_config = base / 'cloud/config.json'
+                cloud_config.parent.mkdir()
+                credentials = json.dumps(dict(origin='https://example.workers.dev', token='a' * 64))
+                cloud_config.write_text(credentials)
                 # Deliberately omit cloud.uc and sync.uc from the module path.
                 module = (ROOT / 'overlay/usr/share/ucode/cortex/storage.uc').read_text()
                 module = (module.replace('/etc/easywrt-activity', str(conf))
                           .replace('/tmp/easywrt-activity/state.json', str(state))
+                          .replace('/etc/easywrt-cloud/config.json', str(cloud_config))
+                          .replace('/etc/easywrt-cloud', str(cloud_config.parent))
                           .replace('/proc/sys/kernel/random/uuid', str(key))
                           .replace('/proc/self/mountinfo', str(mounts))
                           .replace("fs.stat('/etc').uid", str(os.getuid())))
@@ -255,5 +261,5 @@ class StorageWithoutCloudTest(unittest.TestCase):
                 self.assertFalse(result.get('stopped'))
                 self.assertEqual(run('status')['mode'], 'ram')
                 self.assertEqual(run('sync'), {'idle': True})
-                # No cloud credentials file is created or touched by storage.
-                self.assertFalse((base / 'etc/easywrt-cloud').exists())
+                # Existing cloud credentials are left untouched by storage.
+                self.assertEqual(cloud_config.read_text(), credentials)

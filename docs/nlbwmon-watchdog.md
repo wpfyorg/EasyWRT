@@ -67,10 +67,10 @@ rm -f /etc/init.d/easywrt-nlbwmon-watchdog /usr/libexec/easywrt-nlbwmon-watchdog
 rm -rf /var/run/easywrt-nlbwmon-watchdog
 ```
 
-`/usr/libexec/easywrt-services start` enables and starts the watchdog again on
-EasyWRT activation; `/usr/libexec/easywrt-services stop` (also used by package
-deactivation) stops and disables it. Disabling or stopping `nlbwmon` itself is
-enough to stop watchdog recovery because no enabled procd instance is found.
+The `easywrt-addon-traffic` pilot package hook enables and starts the watchdog on
+install or upgrade, and stops and disables it on removal. `/usr/libexec/easywrt-services`
+does not manage the watchdog. Disabling or stopping `nlbwmon` itself is enough
+to stop watchdog recovery because no enabled procd instance is found.
 
 ## Standalone side-load on OpenWrt 25.12.6 r21
 

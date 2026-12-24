@@ -1,6 +1,6 @@
 # Feature setup and troubleshooting
 
-The published bundled release includes the features below in one package. The opt-in split pilot (not publicly available) moves local Wi-Fi, Multi AP, Speed Test, AdGuard Home and uSteer integration into separate packages selected in guided setup or **Settings → Add-ons**; core keeps the dashboard, network settings, DNS Activity collector and recovery pages. Pages and controls for absent packages are hidden, and a signed pilot catalog is required before the Add-ons page can install or remove anything. See [installation](installation.md#pilot-packages-not-publicly-available).
+The published bundled release includes the features below in one package. The opt-in split pilot (not publicly available) moves local Wi-Fi, Multi AP, Speed Test, AdGuard Home and uSteer integration into separate packages selected in guided setup or **Settings → Add-ons**; core keeps the dashboard, network settings and recovery pages; the DNS Activity collector is part of the optional `easywrt-addon-dns-activity` pilot package. Pages and controls for absent packages are hidden, and a signed pilot catalog is required before the Add-ons page can install or remove anything. See [installation](installation.md#pilot-packages-not-publicly-available).
 
 Check **Settings → Management → EasyWRT feature dependencies** first. Install only the optional services you need. See [installation](../README.md#install-or-upgrade) for the core package.
 

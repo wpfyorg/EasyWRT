@@ -210,7 +210,7 @@ function dataModule(copy, modules, access) {
     declare: (spec) => async (...args) => {
       const { object, method } = spec;
       calls.push([object, method, ...args]);
-      if (object === 'session' && method === 'access') return { access: access === true };
+      if (object === 'session' && method === 'access') return typeof access === 'function' ? access() : { access: access === true };
       if (object === 'cortex.clientid') {
         if (method === 'list') return { clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias', alias: { name: 'Work' }, class: 'laptop' } } };
         if (method === 'get_settings') return { device_icons: false };
@@ -308,6 +308,32 @@ function clientsView(copy, modules, snap) {
   const source = fs.readFileSync(path.join(copy, 'view/cortex/clients.js'), 'utf8');
   return { env, calls, source };
 }
+
+test('data retries clientid access after rejected session.access and caches explicit denial', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    let attempts = 0, mode = 'reject';
+    const access = () => {
+      attempts++;
+      if (mode === 'reject') throw new Error('rpc unavailable');
+      return { access: mode === 'allow' };
+    };
+    const first = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, access);
+    let snap = await first.data.load();
+    assert.equal(snap.clientidAvailable, false);
+    assert.equal(attempts, 1);
+    mode = 'allow';
+    snap = await first.data.load();
+    assert.equal(snap.clientidAvailable, true);
+    assert.equal(attempts, 2);
+
+    let denied = 0;
+    const second = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, () => { denied++; return { access: false }; });
+    assert.equal((await second.data.load()).clientidAvailable, false);
+    assert.equal((await second.data.load()).clientidAvailable, false);
+    assert.equal(denied, 1);
+  } finally { cleanup(); }
+});
 
 test('clients hides traffic and clientid features when absent and makes no their calls', async () => {
   const { copy, cleanup } = copyResources(OPTIONAL);
@@ -454,7 +480,7 @@ test('dashw hides DNS activity and traffic widgets when their modules are absent
     assert.equal(names.traffic, undefined);
     assert.equal(names.adguard, undefined);
     assert.ok(names.clients);
-    const empty = widgets.guardCard(null, { info: { profile: 'adguardhome', configured: true, enabled: true, available: true } });
-    assert.equal(empty, '');
+    const card = widgets.guardCard(null, { info: { profile: 'adguardhome', configured: true, enabled: true, available: true } });
+    assert.equal(card.tag, 'section');
   } finally { cleanup(); }
 });

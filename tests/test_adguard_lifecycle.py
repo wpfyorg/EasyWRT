@@ -66,9 +66,14 @@ class Fixture:
         body = f'''#!/bin/sh
 echo "$1" >> {str(self.events)!r}
 case "$1" in
-  running) test -f {str(self.root / 'running')!r};;
+  running)
+    if [ -f {str(self.root / 'stop-pending')!r} ]; then
+      n=$(cat {str(self.root / 'stop-pending')!r})
+      if [ "$n" -le 0 ]; then rm -f {str(self.root / 'stop-pending')!r} {str(self.root / 'running')!r}; else echo $((n-1)) > {str(self.root / 'stop-pending')!r}; fi
+    fi
+    test -f {str(self.root / 'running')!r};;
   start) touch {str(self.root / 'running')!r};;
-  stop) rm -f {str(self.root / 'running')!r};;
+  stop) if [ -f {str(self.root / 'stop-delay')!r} ]; then cp {str(self.root / 'stop-delay')!r} {str(self.root / 'stop-pending')!r}; else rm -f {str(self.root / 'running')!r}; fi;;
   enable) if [ -f {str(self.root / 'enable-fail')!r} ]; then exit 1; fi; touch {str(self.root / 'rc.d/S90adguardhome')!r};;
   disable) rm -f {str(self.root / 'rc.d/S90adguardhome')!r};;
 esac
@@ -83,6 +88,7 @@ echo "helper $1" >> {str(self.events)!r}
 if [ -f {str(self.root / 'helper-fail')!r} ]; then exit 1; fi
 case "$1" in
   create)
+    if [ "$2" = "--bootstrap" ] && [ -f {str(self.root / 'running')!r} ]; then exit 1; fi
     if [ "$2" != "--bootstrap" ] && ! grep -q '^  - name:' {str(self.cfg)!r}; then exit 1; fi
     mkdir -p {str(self.access_dir)!r} && chmod 700 {str(self.access_dir)!r}
     printf '{{"user":"easywrt_0123456789abcdef0123456789abcdef","password":"private","managed":true,"host":"127.0.0.1","port":3081}}\\n' > {str(self.access)!r}
@@ -123,9 +129,14 @@ esac
         tpl.write_text(f'''#!/bin/sh
 echo "$1" >> {str(self.events)!r}
 case "$1" in
-  running) test -f {str(self.root / 'running')!r};;
+  running)
+    if [ -f {str(self.root / 'stop-pending')!r} ]; then
+      n=$(cat {str(self.root / 'stop-pending')!r})
+      if [ "$n" -le 0 ]; then rm -f {str(self.root / 'stop-pending')!r} {str(self.root / 'running')!r}; else echo $((n-1)) > {str(self.root / 'stop-pending')!r}; fi
+    fi
+    test -f {str(self.root / 'running')!r};;
   start) touch {str(self.root / 'running')!r};;
-  stop) rm -f {str(self.root / 'running')!r};;
+  stop) if [ -f {str(self.root / 'stop-delay')!r} ]; then cp {str(self.root / 'stop-delay')!r} {str(self.root / 'stop-pending')!r}; else rm -f {str(self.root / 'running')!r}; fi;;
   enable) if [ -f {str(self.root / 'enable-fail')!r} ]; then exit 1; fi; touch {str(self.root / 'rc.d/S90adguardhome')!r};;
   disable) rm -f {str(self.root / 'rc.d/S90adguardhome')!r};;
 esac
@@ -230,10 +241,16 @@ const PATH = {str(self.dns_state)!r};
 function read() {{ try {{ return json(fs.readfile(PATH, 65536)); }} catch (e) {{ return {{}}; }} }}
 function save(d) {{ fs.writefile(PATH, sprintf('%J', d)); }}
 export function detect() {{ return read(); }}
-export function plan_enable() {{ return {{ ok: true, will_change: true, steps: ['route DNS'], blockers: [] }}; }}
+export function plan_enable() {{
+  let d = read();
+  let blockers = d.plan_blockers || [];
+  return {{ ok: !blockers.length, will_change: true, steps: ['route DNS'], blockers: blockers, reason: blockers[0] || null }};
+}}
 export function capture_and_apply() {{
   let d = read();
   if (d.fail_enable) return {{ ok: false, error: 'dns_failed' }};
+  if (d.fail_enable_rollback) return {{ ok: false, error: 'write', rolled_back: false }};
+  if (d.fail_enable_rolled_back) return {{ ok: false, error: 'verify', rolled_back: true }};
   d.owned = true; d.current = 'adguard'; d.applies = (d.applies || 0) + 1; save(d);
   return {{ ok: true }};
 }}
@@ -1242,23 +1259,203 @@ class AdguardLifecycleTest(unittest.TestCase):
 
     def test_purge_failure_keeps_ownership_for_retry(self):
         self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
-        blocked = self.fx.cfg.parent / 'blocked'
-        blocked.mkdir()
-        (blocked / 'keep.txt').write_text('x')
-        blocked.chmod(0o500)
-        try:
-            res = self.fx.apply('purge', None, confirm=True, confirm_purge=True)
-            self.assertFalse(res['ok'])
-            self.assertEqual(res['error'], 'purge_data')
-            self.assertTrue(res['partial'])
-            self.assertEqual(self.fx.ownership_entry()['mode'], 'managed')
-        finally:
-            blocked.chmod(0o755)
+        orig_prepare = self.fx.prepare
+        data_dir = str(self.fx.cfg.parent)
+
+        def prepare_fail_remove():
+            orig_prepare()
+            path = self.fx.moddir / 'cortex/adguard_lifecycle.uc'
+            src = path.read_text()
+            needle = 'function remove_tree(path) {\n'
+            inject = needle + '\tif (path == ' + json.dumps(data_dir) + ') return false;\n'
+            self.assertIn(needle, src)
+            path.write_text(src.replace(needle, inject, 1))
+
+        self.fx.prepare = prepare_fail_remove
+        res = self.fx.apply('purge', None, confirm=True, confirm_purge=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'purge_data')
+        self.assertTrue(res['partial'])
+        self.assertEqual(self.fx.ownership_entry()['mode'], 'managed')
+        self.fx.prepare = orig_prepare
         retry = self.fx.apply('purge', None, confirm=True, confirm_purge=True)
         self.assertTrue(retry['ok'], retry)
         self.assertFalse(self.fx.cfg.parent.exists())
         self.assertFalse(self.fx.access_dir.exists())
         self.assertNotEqual(self.fx.detect()['ownership']['mode'], 'managed')
+
+
+    def test_prospective_dns_review_allows_adguard_state_blockers(self):
+        self.fx.set_dns(plan_blockers=['adguard_inactive', 'adguard_config'])
+        review = self.fx.review('install', None, {})
+        self.assertTrue(review['ok'], review)
+        self.assertEqual(review['dns_impact']['plan']['blockers'], [])
+        self.fx.set_dns(plan_blockers=['unsupported'])
+        blocked = self.fx.review('install', None, {})
+        self.assertFalse(blocked['ok'])
+        self.assertIn('unsupported', blocked['blockers'])
+
+        self.fx.set_dns(plan_blockers=[])
+        self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
+        self.fx.set_dns(plan_blockers=['adguard_inactive'])
+        setup = self.fx.review('setup', None, {})
+        self.assertTrue(setup['ok'], setup)
+        self.assertEqual(setup['dns_impact']['plan']['blockers'], [])
+
+        self.fx.set_dns(plan_blockers=[])
+        self._configure_genuine_admin()
+        self.assertTrue(self.fx.apply('remove', None, confirm=True)['ok'])
+        self.fx.set_dns(plan_blockers=['adguard_inactive', 'adguard_config'])
+        reinstall = self.fx.review('reinstall', None, {})
+        self.assertTrue(reinstall['ok'], reinstall)
+        self.assertEqual(reinstall['dns_impact']['plan']['blockers'], [])
+
+    def test_full_dns_plan_still_blocks_immediately_before_mutation(self):
+        self.fx.set_dns(plan_blockers=['adguard_inactive'])
+        review = self.fx.review('install', None, {})
+        self.assertTrue(review['ok'], review)
+        res = self.fx.apply('install', None, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns_plan')
+        self.assertFalse(res['partial'])
+        self.assertFalse(self.fx.cfg.exists())
+        self.assertFalse(self.fx.access.exists())
+        self.assertFalse(self.fx.bin.exists())
+        self.assertFalse(self.fx.init.exists())
+        self.assertFalse(self.fx.dns()['owned'])
+
+    def test_dns_failed_rollback_keeps_install_for_recovery(self):
+        self.fx.set_dns(fail_enable_rollback=True)
+        res = self.fx.apply('install', None, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns_enable')
+        self.assertTrue(res['partial'])
+        self.assertIn('kept for recovery', res['reason'])
+        self.assertTrue(self.fx.cfg.exists())
+        self.assertTrue(self.fx.access.exists())
+        self.assertTrue(self.fx.bin.exists())
+        self.assertTrue(self.fx.init.exists())
+        self.assertEqual(self.fx.helper_calls(), ['create'])
+        self.assertEqual(self.fx.pmc_calls(), [
+            'install adguardhome ucode-mod-socket python3-light python3-bcrypt coreutils-stat curl'])
+
+    def test_dns_failed_rollback_keeps_setup_for_recovery(self):
+        self.assertTrue(self.fx.apply('install', None, confirm=True)['ok'])
+        self.fx.set_dns(fail_enable_rollback=True)
+        res = self.fx.apply('setup', None, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns_enable')
+        self.assertTrue(res['partial'])
+        self.assertIn('kept for recovery', res['reason'])
+        self.assertTrue(self.fx.cfg.exists())
+        self.assertTrue(self.fx.access.exists())
+        self.assertTrue((self.fx.root / 'running').exists())
+        self.assertEqual(self.fx.helper_calls(), ['create'])
+
+    def test_dns_failed_with_successful_rollback_still_rolls_back(self):
+        self.fx.set_dns(fail_enable_rolled_back=True)
+        res = self.fx.apply('install', None, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'dns_enable')
+        self.assertFalse(res['partial'])
+        self.assertFalse(self.fx.cfg.exists())
+        self.assertFalse(self.fx.access.exists())
+        self.assertFalse(self.fx.bin.exists())
+        self.assertFalse(self.fx.init.exists())
+
+    def test_restore_config_only_snapshot_removes_stale_saved_access(self):
+        self.fx.install_existing()
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        self.assertTrue(self.fx.apply('setup', None, confirm=True)['ok'])
+        self.assertTrue(self.fx.access.exists())
+        self.assertIn('easywrt_', self.fx.cfg.read_text())
+        self.assertTrue(self.fx.ownership_entry()['account_owned'])
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertTrue(res['ok'], res)
+        self.assertFalse(self.fx.access.exists())
+        self.assertNotIn('easywrt_', self.fx.cfg.read_text())
+        self.assertFalse(self.fx.ownership_entry()['account_owned'])
+
+    def test_restore_snapshot_with_access_preserves_credentials(self):
+        self.fx.install_existing()
+        self.fx.saved(managed=True)
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        saved_text = self.fx.access.read_text()
+        self.fx.access.unlink()
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertTrue(res['ok'], res)
+        self.assertTrue(self.fx.access.exists())
+        self.assertEqual(self.fx.access.read_text(), saved_text)
+
+    def test_setup_waits_for_stop_before_bootstrap(self):
+        cfg = CONFIG.replace('  - name: admin\n    password: $2a$10$' + 'A' * 53 + '\n', '')
+        self.fx.install_existing(config=cfg, running=True)
+        self.assertTrue(self.fx.apply('import', 'import', confirm=True)['ok'])
+        (self.fx.root / 'stop-delay').write_text('1\n')
+        res = self.fx.apply('setup', None, confirm=True)
+        self.assertTrue(res['ok'], res)
+        events = self.fx.events.read_text().splitlines()
+        self.assertLess(events.index('stop'), events.index('helper create'))
+
+    def test_restore_failure_propagates_partial_and_recovery(self):
+        self.fx.install_existing()
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        orig_prepare = self.fx.prepare
+        recovery = [{'target': str(self.fx.cfg)}]
+
+        def prepare_fail_restore():
+            orig_prepare()
+            path = self.fx.moddir / 'cortex/service_ownership.uc'
+            src = path.read_text()
+            needle = 'export function restore_snapshot(name, id) {\n'
+            inject = (needle + '\tif (id == ' + json.dumps(snap) +
+                      ') return { ok: false, error: \'target\', partial: true, recovery: ' +
+                      json.dumps(recovery) + ' };\n')
+            self.assertIn(needle, src)
+            path.write_text(src.replace(needle, inject, 1))
+
+        self.fx.prepare = prepare_fail_restore
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'target')
+        self.assertTrue(res['partial'])
+        self.assertEqual(res['recovery'], recovery)
+
+    def test_restore_rollback_failure_propagates_recovery(self):
+        self.fx.install_existing()
+        imp = self.fx.apply('import', 'import', confirm=True)
+        self.assertTrue(imp['ok'], imp)
+        snap = imp['result']['snapshot']
+        init_text = self.fx.init.read_text()
+        self.fx.init.write_text(init_text.replace('case "$1" in\n',
+                                                  'case "$1" in\n  reload|restart) exit 1;;\n', 1))
+        orig_prepare = self.fx.prepare
+        recovery = [{'target': str(self.fx.cfg), 'backup': str(self.fx.cfg) + '.old'}]
+
+        def prepare_fail_rollback():
+            orig_prepare()
+            path = self.fx.moddir / 'cortex/service_ownership.uc'
+            src = path.read_text()
+            needle = 'export function restore_snapshot(name, id) {\n'
+            inject = ('let __restore_calls = 0;\n' + needle +
+                      '\t__restore_calls++;\n\tif (__restore_calls > 1) return ' +
+                      json.dumps({'ok': False, 'error': 'write', 'partial': True,
+                                  'recovery': recovery}).replace('false', 'false') + ';\n')
+            self.assertIn(needle, src)
+            path.write_text(src.replace(needle, inject, 1))
+
+        self.fx.prepare = prepare_fail_rollback
+        res = self.fx.apply('restore', None, snapshot=snap, confirm=True)
+        self.assertFalse(res['ok'])
+        self.assertEqual(res['error'], 'service')
+        self.assertTrue(res['partial'])
+        self.assertEqual(res['recovery'], recovery)
 
 if __name__ == '__main__':
     unittest.main()

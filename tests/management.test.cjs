@@ -561,3 +561,41 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	assert.equal(timedOut.calls.job_status.length, 1);
 	assert.match(timedOut.view.root.querySelector('.u-feat-body [role="alert"]').textContent, /The change is still running\. Reload this page to check the result\./);
 });
+
+
+test('dependency refresh accepts an unwrapped map and replaces the old missing list', async () => {
+	const h = setup(false, '', undefined, undefined, {
+		missing: { history: [ 'old-package' ] },
+		handlers: { dependencies: () => ({ history: [], live: [ 'new-package' ] }) }
+	});
+	assert.equal(await h.view.refreshDependencies(), true);
+	assert.deepEqual(h.view.missing, { history: [], live: [ 'new-package' ] });
+	h.view.drawFeatures();
+	assert.match(h.view.featureBody.textContent, /Missing: new-package/);
+	assert.doesNotMatch(h.view.featureBody.textContent, /old-package/);
+});
+
+test('read-only Management keeps the password notice visible and skips missing form focus', () => {
+	const { view, document, window } = setup(false, '#password', async (enabled) => ({ enabled }),
+		{ wifi: true, onboarding: true, management: false });
+	assert.equal(view.managementWritable, false);
+	const notice = [...view.root.querySelectorAll('[data-sec="password"] p')]
+		.find((p) => /Changing the password requires administrator write access/.test(p.textContent));
+	assert.ok(notice);
+	assert.equal(notice.hidden, false);
+	assert.equal(view.root.querySelector('#u-admin-password'), null);
+	assert.equal(view.root.querySelector('.u-mgmt-toggle'), null);
+	window.location.hash = '#backups';
+	view.jump();
+	assert.equal(notice.hidden, false);
+});
+
+test('read-only preferences ignore changes without an ISP field', () => {
+	let saves = 0;
+	const { view } = setup(false, '', async () => { saves++; return { enabled: false }; },
+		{ wifi: true, onboarding: true, management: false });
+	const chip = view.root.querySelector('.u-chips [role="radio"][aria-checked="false"]');
+	assert.ok(chip);
+	chip.click();
+	assert.equal(saves, 0);
+});

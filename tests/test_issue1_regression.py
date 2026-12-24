@@ -700,6 +700,9 @@ class FeatureRepairPreflightTest(unittest.TestCase):
         finally:
             self.fx.close()
 
+        proc = self.fx.proc / str(os.getpid())
+        proc.mkdir(parents=True, exist_ok=True)
+        (proc / 'stat').write_text('fixture\n')
         self.fx.lock_dir.mkdir(parents=True)
         (self.fx.lock_dir / 'owner').write_text(
             f'addon:{os.getpid()}:{int(__import__("time").time())}\n')
@@ -711,9 +714,6 @@ class FeatureRepairPreflightTest(unittest.TestCase):
         self.assertEqual(self.fx.mutation_calls(), [])
         shutil.rmtree(self.fx.lock_dir)
 
-        proc = self.fx.proc / str(os.getpid())
-        proc.mkdir(parents=True, exist_ok=True)
-        (proc / 'stat').write_text('fixture\n')
         self.fx.update_job.write_text(json.dumps({
             'id': 'issue1-update', 'done': False, 'pid': os.getpid(),
             't0': int(__import__('time').time())}))

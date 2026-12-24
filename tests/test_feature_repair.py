@@ -441,19 +441,24 @@ class FeatureRepairTest(unittest.TestCase):
     def test_existing_external_services_are_not_adopted_or_restarted(self):
         self.ready()
         events = self.tmp / 'service-events'
-        for name in ('adguardhome', 'nlbwmon', 'collectd', 'usteer'):
-            script = self.fx.etc / 'init.d' / name
+        scripts = {
+            self.fx.adguard_init: 'adguardhome',
+            self.fx.etc / 'init.d/nlbwmon': 'nlbwmon',
+            self.fx.etc / 'init.d/collectd': 'collectd',
+            self.fx.usteer_init: 'usteer',
+        }
+        for script, name in scripts.items():
             script.parent.mkdir(parents=True, exist_ok=True)
             script.write_text(f'#!/bin/sh\necho "{name} $1" >> {events}\nexit 0\n')
             script.chmod(0o700)
-        adguard_config = self.fx.etc / 'adguardhome/adguardhome.yaml'
+        adguard_config = self.fx.adguard_config
         adguard_config.parent.mkdir(parents=True, exist_ok=True)
         adguard_config.write_text('http:\n  address: 0.0.0.0:3000\n')
         uci_config = self.fx.config / 'adguardhome'
         uci_config.write_text("config adguardhome 'main'\n\toption enabled '1'\n")
-        ownership = self.fx.etc / 'easywrt/service-ownership.json'
-        ownership.parent.mkdir(parents=True, exist_ok=True)
-        ownership.write_text('{"adguard":{"mode":"external"}}\n')
+        ownership = self.fx.ownership_state
+        ownership.write_text('{"schema":1,"services":{"adguard":{"mode":"external"}}}\n')
+        ownership.chmod(0o600)
         before_config = {p: p.read_bytes() for p in self.fx.config.iterdir() if p.is_file()}
         before_adguard = adguard_config.read_bytes()
         before_ownership = ownership.read_bytes()

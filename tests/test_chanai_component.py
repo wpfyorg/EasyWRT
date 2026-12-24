@@ -132,7 +132,12 @@ class ChanaiComponentTest(unittest.TestCase):
             run = tmp / 'run'
             run.mkdir()
             (run / 'status.json').write_text('{bad json')
-            base = [str(BIN), '-L', str(BIN.parent / '*.so'), '-L', str(mod / '*.uc'),
+            lib = tmp / 'lib'
+            lib.mkdir()
+            for so in BIN.parent.glob('*.so'):
+                if so.name != 'uloop.so':
+                    (lib / so.name).symlink_to(so)
+            base = [str(BIN), '-L', str(lib / '*.so'), '-L', str(mod / '*.uc'),
                     str(OVERLAY / 'usr/sbin/cortex-chanai')]
             out = subprocess.check_output(base + ['status', '--run', str(run)], text=True)
             self.assertEqual(json.loads(out), {'running': False})

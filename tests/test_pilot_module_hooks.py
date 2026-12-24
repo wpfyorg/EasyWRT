@@ -189,7 +189,7 @@ class LatencyChanaiHookTest(ModuleHookBase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'{service} stop', self.read_log(log, 'init.log'))
         self.assertIn(f'{service} disable', self.read_log(log, 'init.log'))
-        backup = root / 'tmp' / f'.easywrt-{key}-config'
+        backup = root / 'var/run/easywrt' / f'.easywrt-{key}-config'
         self.assertEqual(backup.read_bytes(), before[f'etc/config/{config_name}'][0])
         self.assertEqual(self.snapshot(root, files), before)
 

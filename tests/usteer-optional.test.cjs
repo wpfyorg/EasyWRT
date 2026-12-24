@@ -233,12 +233,14 @@ test('profiles view disables editing and explains an active DAWN conflict', asyn
   try {
     const { window, document, E } = makeDom();
     const groups = [[{ ap: { ssid: 'home', ieee80211k: '1', bss_transition: '1' }, band: '2.4 GHz', off: false }]];
+    let conflict = null;
     const profiles = {
       networks: () => groups,
       steeringState: () => ({ preset: 'normal', values: { band_steering_interval: '120000' }, peers: false, scope: [] }),
       issues: () => [], hasPeer: () => false, preset: () => ({}), tuning: [],
       review: () => {}, roams: async () => ({}),
-      steering: async () => ({ here: {}, peers: {}, clients: {}, hosts: {}, saved: {}, live: null, conflict: 'dawn' }),
+      serviceState: async () => ({ ownership: { mode: 'managed' } }),
+      steering: async () => ({ here: {}, peers: {}, clients: {}, hosts: {}, saved: {}, live: null, conflict }),
       apData: async () => ({}),
     };
     const L = makeLoader();
@@ -261,8 +263,13 @@ test('profiles view disables editing and explains an active DAWN conflict', asyn
     const view = Function(...Object.keys(env), source)(...Object.values(env));
     const loaded = await view.load();
     const root = view.render(loaded);
-    assert.ok(root.textContent.includes('DAWN is active. Disable DAWN before changing uSteer settings.'));
-    const edit = [...root.querySelectorAll('button')].find(b => /Edit settings|Set up/.test(b.textContent));
+    let edit = [...root.querySelectorAll('button')].find(b => /Edit settings|Set up/.test(b.textContent));
+    assert.ok(edit);
+    assert.equal(edit.disabled, false);
+    conflict = 'dawn';
+    const conflicted = view.render(await view.load());
+    assert.ok(conflicted.textContent.includes('DAWN is active. Disable DAWN before changing uSteer settings.'));
+    edit = [...conflicted.querySelectorAll('button')].find(b => /Edit settings|Set up/.test(b.textContent));
     assert.ok(edit);
     assert.equal(edit.disabled, true);
   } finally {

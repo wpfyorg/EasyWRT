@@ -77,7 +77,8 @@ class MultiAPHookPollingTest(unittest.TestCase):
             tool.chmod(0o755)
         env = os.environ.copy()
         env.update({'EASYWRT_ROOT': str(root), 'PATH': str(bin_dir),
-                    'PILOT_TEST_LOG': str(log)})
+                    'PILOT_TEST_LOG': str(log),
+                    'EASYWRT_PILOT_LIB': str(ROOT / 'packaging/pilot/hook-lib.sh')})
         wrapper = Path(tmp.name) / 'hook.sh'
         wrapper.write_text(f'#!/bin/sh\n. {shlex.quote(str(HOOK))}\n')
         wrapper.chmod(0o755)
@@ -201,6 +202,26 @@ class MultiAPBootReconcileTest(unittest.TestCase):
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(marker.exists())
+
+    def test_init_uses_ipkg_instroot_when_easywrt_root_unset(self):
+        root = self.make_root()
+        base = root / 'etc/easywrt-aps'
+        marker = base / 'poll-disabled'
+        (root / 'etc/rc.d').mkdir(parents=True)
+        env = dict(os.environ, IPKG_INSTROOT=str(root))
+        env.pop('EASYWRT_ROOT', None)
+        script = f'. {shlex.quote(str(INIT))}\ndisable\n'
+        result = subprocess.run(['/bin/sh', '-c', script], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+        self.assertFalse((root / 'etc/rc.d/S96easywrt-aps').exists())
+        script = f'. {shlex.quote(str(INIT))}\nenable\n'
+        result = subprocess.run(['/bin/sh', '-c', script], env=env,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertTrue((root / 'etc/rc.d/S96easywrt-aps').is_symlink())
 
     def test_stop_clears_cache_but_preserves_trust_and_marker(self):
         root = self.make_root(marker=True)

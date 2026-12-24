@@ -87,14 +87,14 @@ function setup(status, handlers = {}, opts = {}) {
 		data: { icon: () => '', store: () => null, fmtBytes: n => `${n} B` },
 		uci: { sections: () => [], get: () => null },
 		L: { env: { cgi_base: '/cgi-bin' }, resolveDefault: (p, fallback) => p.catch(() => fallback), url: s => '/' + s, toArray: value => value ?? [] },
-		requestAnimationFrame: fn => window.queueMicrotask(fn)
+		requestAnimationFrame: fn => window.queueMicrotask(() => { if (window.document) fn(); })
 	};
 	const load = name => window.Function(...Object.keys(env), fs.readFileSync(`overlay/www/luci-static/resources/${name}.js`, 'utf8'))(...Object.values(env));
 	env.set = load('cortex/set');
 	const view = load('view/cortex/set/management');
 	document.body.append(view.render([ null, null, {}, [], {}, {}, null, {}, status, true, true,
 		{ mode: 'core', capabilities: {}, packages: [] }, opts.readOnly !== true ]));
-	return { window, document, view, modal, calls, close: () => { if (view.upd.poll) clearTimeout(view.upd.poll); } };
+	return { window, document, view, modal, calls, close: () => { if (view.upd.poll) clearTimeout(view.upd.poll); window.close(); } };
 }
 
 const baseStatus = (over = {}) => ({
@@ -103,7 +103,7 @@ const baseStatus = (over = {}) => ({
 	notes: [], more: 0, job: null, can_install: false, why: 'interrupted', ...over
 });
 
-test('interrupted update shows why, requires explicit restore confirmation and follows recovery progress', async () => {
+test('interrupted update shows why, requires explicit restore confirmation and follows recovery progress', async (t) => {
 	let status = baseStatus();
 	const h = setup(status, {
 		install: async () => {
@@ -114,6 +114,7 @@ test('interrupted update shows why, requires explicit restore confirmation and f
 		},
 		status: async () => { h.calls.push('status'); return status; }
 	});
+	t.after(h.close);
 	let sec = h.document.querySelector('[data-sec="updates"]');
 	assert.match(sec.textContent, /Update interrupted/);
 	assert.match(sec.textContent, /An update was interrupted\. Restore the previous version before updating again\./);
@@ -142,8 +143,9 @@ test('interrupted update shows why, requires explicit restore confirmation and f
 	h.close();
 });
 
-test('read-only sessions see interrupted state and copy without restore or other update mutations', () => {
+test('read-only sessions see interrupted state and copy without restore or other update mutations', (t) => {
 	const h = setup(baseStatus(), {}, { readOnly: true });
+	t.after(h.close);
 	const sec = h.document.querySelector('[data-sec="updates"]');
 	assert.match(sec.textContent, /Update interrupted/);
 	assert.match(sec.textContent, /Restore the previous version before updating again\./);
@@ -154,28 +156,32 @@ test('read-only sessions see interrupted state and copy without restore or other
 	assert.equal(h.calls.filter((c) => c === 'install' || c === 'check').length, 0);
 });
 
-test('split_update, split_mismatch and rollback_failed show specific status and error copy', () => {
+test('split_update, split_mismatch and rollback_failed show specific status and error copy', (t) => {
 	const splitUpdate = setup(baseStatus({ why: 'split_update', can_install: false }));
+	t.after(splitUpdate.close);
 	const a = splitUpdate.document.querySelector('[data-sec="updates"]');
 	assert.match(a.textContent, /cannot update the installed package set directly/);
 	assert.equal([...a.querySelectorAll('button')].some((b) => b.textContent === 'Restore previous version'), false);
 
 	const splitMismatch = setup(baseStatus({ why: 'split_mismatch', can_install: false }));
+	t.after(splitMismatch.close);
 	assert.match(splitMismatch.document.querySelector('[data-sec="updates"]').textContent, /installed EasyWRT packages are from different versions/);
 
 	const rollback = setup(baseStatus({ why: null, can_install: false, job: { id: 'u1', from: '1.1.0-r18', to: '1.1.0-r19',
 		done: true, ok: false, error: 'rollback_failed', steps: [ { id: 'rollback', text: 'Restore 1.1.0-r18', status: 'failed' } ] } }));
+	t.after(rollback.close);
 	const r = rollback.document.querySelector('[data-sec="updates"]');
 	assert.match(r.textContent, /The previous version could not be restored\. The router needs attention before another update\./);
 	assert.match(r.textContent, /Restore 1\.1\.0-r18/);
 });
 
-test('failed restore reports the error honestly and never claims success', async () => {
+test('failed restore reports the error honestly and never claims success', async (t) => {
 	let status = baseStatus();
 	const h = setup(status, {
 		install: async () => ({ ok: false, error: 'recovery', job: null }),
 		status: async () => status
 	});
+	t.after(h.close);
 	const restore = [...h.document.querySelectorAll('[data-sec="updates"] button')].find((b) => b.textContent === 'Restore previous version');
 	restore.click();
 	const confirm = [...h.modal.querySelectorAll('button')].find((b) => b.textContent === 'Restore previous version');
@@ -186,9 +192,10 @@ test('failed restore reports the error honestly and never claims success', async
 	assert.doesNotMatch(sec.textContent, /Restored 1\.1\.0-r18/);
 });
 
-test('interrupted partial update confirmation names the previous version, not the partially installed one', () => {
+test('interrupted partial update confirmation names the previous version, not the partially installed one', (t) => {
 	const h = setup(baseStatus({ current: '1.1.0-r19', newer: false, why: 'interrupted', can_install: false,
 		job: { id: 'u1', from: '1.1.0-r18', to: '1.1.0-r19', done: true, ok: false, error: 'stopped', steps: [] } }));
+	t.after(h.close);
 	const sec = h.document.querySelector('[data-sec="updates"]');
 	const restore = [...sec.querySelectorAll('button')].find((b) => b.textContent === 'Restore previous version');
 	assert.ok(restore);
@@ -215,6 +222,7 @@ test('cleanup failure after a successful update keeps the target and offers safe
 	let status = baseStatus({ current: '1.1.0-r19', latest: '1.1.0-r19', newer: false,
 		why: 'cleanup_pending', can_install: false, job: cleanupJob });
 	const readOnly = setup(status, {}, { readOnly: true });
+	t.after(readOnly.close);
 	let sec = readOnly.document.querySelector('[data-sec="updates"]');
 	assert.match(sec.textContent, /Updated to 1\.1\.0-r19; cleanup needed/);
 	assert.match(sec.textContent, /Temporary update files could not be removed\. Retry cleanup to finish\./);
@@ -234,6 +242,7 @@ test('cleanup failure after a successful update keeps the target and offers safe
 		},
 		status: async () => { h.calls.push('status'); return status; }
 	});
+	t.after(h.close);
 	sec = h.document.querySelector('[data-sec="updates"]');
 	assert.match(sec.textContent, /Updated to 1\.1\.0-r19; cleanup needed/);
 	assert.doesNotMatch(sec.textContent, /Update interrupted|Restore previous version|The update to 1\.1\.0-r19 did not finish/);
@@ -270,6 +279,7 @@ test('cleanup failure after a successful update keeps the target and offers safe
 		steps: [ { id: 'rollback', text: 'Restore 1.1.0-r18', status: 'ok' } ] };
 	const restored = setup(baseStatus({ current: '1.1.0-r18', latest: '1.1.0-r19', newer: true,
 		why: 'cleanup_pending', can_install: false, job: ucodeJobView(restoredRaw) }));
+	t.after(restored.close);
 	sec = restored.document.querySelector('[data-sec="updates"]');
 	assert.match(sec.textContent, /Restored 1\.1\.0-r18; cleanup needed/);
 	assert.ok([...sec.querySelectorAll('button')].some((b) => b.textContent === 'Retry cleanup'));
@@ -302,6 +312,7 @@ test('actual ucode recovery job projection drives running, restored and ordinary
 		},
 		status: async () => { h.calls.push('status'); return status; }
 	});
+	t.after(h.close);
 	let sec = h.document.querySelector('[data-sec="updates"]');
 	const restore = [...sec.querySelectorAll('button')].find((b) => b.textContent === 'Restore previous version');
 	assert.ok(restore);
@@ -379,6 +390,7 @@ test('actual ucode recovery job projection drives running, restored and ordinary
 	assert.equal(ordinaryDone.recovery, false);
 	const h2 = setup(baseStatus({ current: '1.1.0-r19', latest: '1.1.0-r19', newer: false,
 		why: null, can_install: false, job: ordinaryDone }));
+	t.after(h2.close);
 	const sec2 = h2.document.querySelector('[data-sec="updates"]');
 	assert.match(sec2.textContent, /Updated to 1\.1\.0-r19/);
 	assert.match(sec2.textContent, /Reload the page to use the new version/);

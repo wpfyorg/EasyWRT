@@ -35,7 +35,7 @@ function menuTree(settings = {}) {
   return { children: { admin: { children: { settings: { children: settings } } } } };
 }
 
-function activityView({ storageRoute = false, protectionRoute = false, adguard = true, state, menuReject = false } = {}) {
+function activityView({ storageRoute = false, protectionRoute = false, adguard = true, source = 'dnsmasq', state, menuReject = false } = {}) {
   const { window, document, E } = makeDom();
   const calls = { configure: 0 };
   const tree = menuTree({
@@ -43,7 +43,7 @@ function activityView({ storageRoute = false, protectionRoute = false, adguard =
     ...(protectionRoute ? { protection: { satisfied: true } } : {})
   });
   const snap = state === null ? null : {
-    enabled: true, source: 'dnsmasq', available: true, total: 10, unique: 2, since: 1,
+    enabled: true, source, available: true, total: 10, unique: 2, since: 1,
     adguard, apps: [], sites: [], domains: []
   };
   const env = {
@@ -163,4 +163,17 @@ test('DNS Activity renders safely when the menu or snapshot is unavailable', asy
   assert.equal(hrefs.some(href => href.includes('admin/settings/storage') || href.includes('admin/settings/protection')), false);
   assert.ok(root.textContent.includes('DNS Activity'));
   assert.equal(unavailable.calls.configure, 0);
+});
+
+
+test('DNS Activity guidance follows the selected source rather than the AdGuard capability flag', async () => {
+  const adguard = activityView({ source: 'adguard', adguard: false });
+  const adguardRoot = adguard.view.render(await adguard.view.load());
+  assert.match(adguardRoot.textContent, /Counts update when AdGuard Home writes its log/);
+  assert.doesNotMatch(adguardRoot.textContent, /Enable dnsmasq query logging/);
+
+  const dnsmasq = activityView({ source: 'dnsmasq', adguard: true });
+  const dnsmasqRoot = dnsmasq.view.render(await dnsmasq.view.load());
+  assert.match(dnsmasqRoot.textContent, /Enable dnsmasq query logging/);
+  assert.doesNotMatch(dnsmasqRoot.textContent, /Counts update when AdGuard Home writes its log/);
 });

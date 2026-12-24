@@ -231,6 +231,7 @@ test('WAN form keeps Smart Queue fields and staging when cortex.sqm is present',
   ctx.mod.save('wan', { ...wanSection, advmode: 'manual', sqm: false }, ['eth0'], before);
   assert.deepEqual(ctx.calls.put.at(-1), ['sqm', 'wanq', 'enabled', '0']);
 
+  ctx.calls.put = [];
   ctx.mod.removeExtras('wan');
   assert.ok(ctx.calls.put.some(([conf, sid, opt, val]) => conf === 'sqm' && sid === 'wanq' && opt === 'enabled' && val === '0'));
 });

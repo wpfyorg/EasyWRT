@@ -246,9 +246,18 @@ sys.exit(0 if Path(sig).read_text() == os.environ.get('FAKE_SIG', 'good') else 1
 """)
         script('df', """
 import os, sys
+from pathlib import Path
 if os.environ.get('FAKE_DF_FAIL') == '1':
     sys.exit(1)
-kb = os.environ.get('FAKE_DF_KB', '9999999')
+kb = int(os.environ.get('FAKE_DF_KB', '9999999'))
+path = sys.argv[1] if len(sys.argv) > 1 else ''
+if os.environ.get('FAKE_DF_STAGE_USED') == '1' and path == os.environ.get('EASYWRT_UPDATE_DIR'):
+    used = 0
+    for stage in Path(path).glob('stage-*'):
+        for f in stage.rglob('*'):
+            if f.is_file():
+                used += f.stat().st_size
+    kb = max(0, kb - (used + 1023) // 1024)
 print('Filesystem 1024-blocks Used Available Capacity Mounted on')
 print(f'fake 1000000 0 {kb} 100% /')
 """)
@@ -497,6 +506,20 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertIn('Not enough free space', finished['job']['reason'])
         self.assertEqual(self.fx.mutations(), [])
         self.assertEqual(self.fx.installed()[CORE], V19)
+
+    def test_post_staging_tmp_space_does_not_require_plan_need_again(self):
+        doc = self.fx.metadata()
+        self.fx.publish(doc)
+        total = sum(doc['releases'][v]['ipk']['size'] for v in (V19, V20))
+        for key, _ in MODULES.items():
+            for v in (V19, V20):
+                total += doc['sets'][v][key]['ipk']['size']
+        need = (total + 1023) // 1024
+        env = dict(self.fx.env, FAKE_DF_KB=str(need + 2), FAKE_DF_STAGE_USED='1')
+        job_id = self.fx.write_job()
+        finished = self.fx.run('run', job_id, env=env)
+        self.assertTrue(finished['job']['ok'], finished)
+        self.assertEqual(self.fx.installed()[CORE], V20)
 
     def test_mismatched_core_and_module_versions_block(self):
         state = self.fx.installed()
@@ -1193,6 +1216,19 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertFalse((self.fx.recovery / 'split.json').exists())
         self.assertFalse(self.fx.lock.exists())
 
+    def test_target_dependency_is_checked_after_source_traversal(self):
+        installed = {CORE: V19, 'easywrt-wifi': V19}
+        self.fx.state.write_text(json.dumps(installed))
+        doc = self.fx.metadata(modules=ALL_MODULES)
+        doc['sets'][V20]['wifi']['depends'] = [CORE, 'easywrt-addon-traffic']
+        self.fx.publish(doc)
+        job_id = self.fx.write_job()
+        finished = self.fx.run('run', job_id)
+        self.assertEqual(finished['job']['error'], 'preflight')
+        self.assertIn('Missing dependency: easywrt-addon-traffic', finished['job']['reason'])
+        self.assertEqual(self.fx.mutations(), [])
+        self.assertEqual(self.fx.installed(), installed)
+
     def test_installed_new_module_blocks_target_set_without_it(self):
         installed = {CORE: V19, 'easywrt-wifi': V19, 'easywrt-addon-traffic': V19}
         self.fx.state.write_text(json.dumps(installed))
@@ -1241,7 +1277,7 @@ fi
                 folder = base / f'split-{version}'
                 folder.mkdir()
                 for kind in ('apk', 'ipk'):
-                    for key_id, (pkg, _) in MODULES.items():
+                    for key_id, (pkg, _) in ALL_MODULES.items():
                         write_pkg(folder / pkg_name(pkg, version, kind), pkg, version)
                 write_pkg(pkgdir / pkg_name(CORE, version, 'apk'), CORE, version)
                 write_pkg(pkgdir / pkg_name(CORE, version, 'ipk'), CORE, version)
@@ -1265,6 +1301,9 @@ fi
             self.assertEqual(wifi['ipk']['sha256'],
                              hashlib.sha256((base / f'split-{V20}' /
                                              pkg_name('easywrt-wifi', V20, 'ipk')).read_bytes()).hexdigest())
+            self.assertEqual(set(doc['sets'][V20]), set(ALL_MODULES))
+            self.assertEqual(doc['sets'][V20]['chanai']['depends'], [CORE, 'easywrt-wifi'])
+            self.assertEqual(doc['sets'][V20]['cloud']['depends'], [CORE, 'easywrt-addon-storage'])
             # A later release without new split artifacts preserves prior sets.
             changelog.write_text('## [1.1.0-r21](https://x) — 2026-12-23\n\n- Later.\n\n' + changelog.read_text())
             core21_apk = base / pkg_name(CORE, '1.1.0-r21', 'apk')

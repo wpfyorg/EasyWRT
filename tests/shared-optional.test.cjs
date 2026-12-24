@@ -563,10 +563,10 @@ test('Onboarding only offers known packages unless catalog inventory reports new
   input.dispatchEvent(new reported.window.Event('change'));
   assert.ok(reported.view.addons.includes('traffic'), 'user can still select a reported module');
 
-  const staleDraft = await onboarding(baseInventory([
+  const saved = await onboarding(baseInventory([
     { id: 'traffic', name: 'Traffic Analytics', installed: false, available: true, action: 'install', dependencies: [] }
-  ]), { state: 'pending', step: null, mode: null, addons: ['traffic'] });
-  assert.deepEqual(staleDraft.view.addons, [], 'new optional modules are not auto-selected from saved drafts');
+  ]), { state: 'pending', step: null, mode: null, addons: ['traffic', 'unknown'] });
+  assert.deepEqual(saved.view.addons, ['traffic'], 'restore only explicit selections still in inventory');
 });
 
 /* ---------- Topology ---------- */

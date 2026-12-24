@@ -532,6 +532,54 @@ class DnsLifecycle(unittest.TestCase):
         self.assertFalse(result['verification']['lan_resolution'])
         self.assertEqual(self.dhcp.read_text(), original)
 
+    def test_owned_reconfiguration_failure_restores_managed_dns_and_backup(self):
+        cases = (
+            ('write', lambda: self.set_uci_fail(fail_cmds=['commit']), 'write'),
+            ('reload', lambda: self.set_init(reload_fail_once=True), 'reload'),
+            ('verify', lambda: self.set_probe(filtering=False), 'verify'),
+            ('ownership', lambda: self.write_json(self.root / 'own-fail.json', {'dns_owned': True}), 'ownership'),
+        )
+        for name, inject, expected in cases:
+            with self.subTest(name=name):
+                self.setUp()
+                applied = self.call('dns.capture_and_apply()')
+                self.assertTrue(applied['ok'], applied)
+                original_backup = applied['backup_id']
+                original_dhcp = self.dhcp.read_text()
+                original_tx = self.read_json(self.tx_path())
+                self.adguard.write_text(ADGUARD_DNS.replace('  port: 3053', '  port: 4053'))
+                inject()
+                result = self.call('dns.capture_and_apply()')
+                self.assertFalse(result['ok'], result)
+                self.assertEqual(result['error'], expected)
+                self.assertTrue(result['rolled_back'])
+                self.assertIn('safety', result['steps'])
+                self.assertEqual(self.dhcp.read_text(), original_dhcp)
+                self.assertTrue(self.dns_owned())
+                tx = self.read_json(self.tx_path())
+                self.assertEqual(tx['state'], 'applied')
+                self.assertEqual(tx['backup_id'], original_backup)
+                self.assertEqual(tx['applied_digest'], original_tx['applied_digest'])
+                self.assertIn(original_backup, self.backups())
+                self.assertGreater(len(self.backups()), 1)
+                self.assertFalse(self.call('dns.detect()')['external_changes'])
+
+    def test_owned_reconfiguration_keeps_original_removal_backup(self):
+        original = self.dhcp.read_text()
+        applied = self.call('dns.capture_and_apply()')
+        self.assertTrue(applied['ok'], applied)
+        original_backup = applied['backup_id']
+        self.adguard.write_text(ADGUARD_DNS.replace('  port: 3053', '  port: 4053'))
+        result = self.call('dns.capture_and_apply()')
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['backup_id'], original_backup)
+        self.assertIn('safety', result['steps'])
+        self.assertIn("list server '127.0.0.1#4053'", self.dhcp.read_text())
+        restored = self.call('dns.restore_prior({})')
+        self.assertTrue(restored['ok'], restored)
+        self.assertEqual(self.dhcp.read_text(), original)
+        self.assertFalse(self.dns_owned())
+
     # --- restore, external changes, imported setups ----------------------
 
     def test_restore_prior_from_durable_backup(self):
@@ -1021,6 +1069,13 @@ class DnsProbeTests(unittest.TestCase):
                 self.set_nslookup('ads.doubleclick.net', '127.0.0.1',
                                   self.busybox_answer('127.0.0.1', 'ads.doubleclick.net', [address]))
                 self.assertEqual(self.run_probe('filtering').returncode, 0)
+
+        # A mixed reply with a public address must fail even if NXDOMAIN is present.
+        self.set_nslookup('ads.doubleclick.net', '127.0.0.1',
+                          self.busybox_answer('127.0.0.1', 'ads.doubleclick.net',
+                                              ['0.0.0.0', '142.250.72.14']) +
+                          "** server can't find ads.doubleclick.net: NXDOMAIN\n")
+        self.assertNotEqual(self.run_probe('filtering').returncode, 0)
 
         # Non-blocked replies, NODATA, and broken upstream are not filtering.
         self.set_nslookup('ads.doubleclick.net', '127.0.0.1',

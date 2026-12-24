@@ -523,6 +523,18 @@ class ModeTransitionsTest(unittest.TestCase):
             self.assertTrue(any('Single AP mode is unavailable' in b for b in review['blockers']),
                             review['blockers'])
 
+        with self.subTest('quoted wifi-device section types allow single'):
+            for text in ("config 'wifi-device' 'radio0'\n", 'config "wifi-device" "radio0"\n'):
+                fx = self.new_fixture(packages={CORE: VERSION}, radios=False)
+                (fx.config / 'wireless').write_text(text)
+                review = fx.run(self.exe, 'mode_review', mode='single')
+                self.assertTrue(review['ok'], (text, review['blockers']))
+                self.assertTrue(review['can_apply'])
+                applied = fx.run(self.exe, 'mode_apply', mode='single', confirm=True)
+                self.assertTrue(applied['ok'], (text, applied))
+                self.assertTrue(applied['applied'])
+                self.assertEqual(applied['current'], 'single')
+
         with self.subTest('board explicit empty wifi blocks single'):
             fx = self.new_fixture(packages={CORE: VERSION}, radios=False)
             fx.board_json.write_text(json.dumps({'model': 'wired', 'wifi': {}}))

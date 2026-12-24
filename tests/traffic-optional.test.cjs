@@ -196,3 +196,15 @@ test('feature review and apply keep the Issue #1 activity feature contract', asy
 	assert.equal(apply.reason, 'Router is offline.');
 	assert.deepEqual(reviewCalls, ['activity', ['activity', true]]);
 });
+
+
+test('nlbw dependencies preserves the response envelope for the missing map', async () => {
+	let spec;
+	const rpc = { declare: options => { if (options.method === 'dependencies') spec = options; return async () => ({ missing: { activity: ['nlbwmon'] } }); } };
+	const mod = Function('baseclass', 'rpc', 'fs', 'L', '_', nlbwSource)(
+		{ extend: obj => obj }, rpc, { exec_direct: async () => null, read: async () => '' },
+		{ resolveDefault: (p, fallback) => Promise.resolve(p).catch(() => fallback) }, s => s);
+	const deps = await mod.dependencies();
+	assert.deepEqual(spec.expect, { '': {} });
+	assert.deepEqual(deps.missing.activity, ['nlbwmon']);
+});

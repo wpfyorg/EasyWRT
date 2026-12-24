@@ -499,6 +499,7 @@ class WatchdogBehaviorTest(unittest.TestCase):
                 self.assertEqual(self.fx.spawned_pids(), [])
 
     def test_single_transient_timeout_does_not_restart(self):
+        self.fx.mode.write_text('hang-list\n')
         result = self.fx.run(
             'watchdog_cycle\n'
             'echo ok > "$FAKE_ROOT/mode"\n'

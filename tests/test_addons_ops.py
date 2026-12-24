@@ -242,7 +242,8 @@ version_of() {{
 control_flag() {{
   ctl_line=
   if [ -r "$CONTROL" ]; then IFS= read -r ctl_line < "$CONTROL" 2>/dev/null || true; fi
-  case "$ctl_line" in *'"$1": true'*|*'"$1":true'*) return 0 ;; esac
+  q='"'
+  case "$ctl_line" in *"$q$1$q: true"*|*"$q$1$q:true"*) return 0 ;; esac
   return 1
 }}
 if [ "$KIND" = "apk" ]; then
@@ -391,12 +392,15 @@ class Fixture:
             self.www / 'view/cortex/set/protection.js',
             self.rpcd / 'acl.d/easywrt-protection.json',
             self.rpcd / 'ucode/easywrt-protection.uc',
+            self.usr_share / 'ucode/cortex/adguard_lifecycle.uc',
             self.usr_share / 'ucode/cortex/blocking.uc',
+            self.usr_share / 'ucode/cortex/dns_lifecycle.uc',
         ]
         self.usteer_files = [
             self.usr_share / 'luci/menu.d/easywrt-usteer.json',
             self.rpcd / 'acl.d/easywrt-profiles.json',
             self.rpcd / 'ucode/easywrt-usteer.uc',
+            self.usr_share / 'ucode/cortex/usteer_lifecycle.uc',
             self.www / 'cortex/profiles.js',
             self.www / 'cortex/steering-form.css',
             self.www / 'view/cortex/set/profiles.js',
@@ -590,6 +594,8 @@ if KIND == 'apk' and 'add' in args:
     action = 'install'
 elif KIND == 'apk' and 'del' in args:
     action = 'remove'
+elif KIND == 'opkg' and args[:2] == ['--force-reinstall', 'install']:
+    action = 'repair'
 elif KIND == 'opkg' and args[:1] == ['install']:
     action = 'install'
 elif KIND == 'opkg' and args[:1] == ['remove']:
@@ -610,13 +616,19 @@ fail_pkg = control().get('fail_package')
 if mode == 'fail':
     sys.exit(1)
 
-if action == 'install':
-    target = args[-1]
-    m = re.search(r'(easywrt-(?:addon-[a-z0-9-]+|wifi|multiap))[-_]([0-9]+\\.[0-9]+\\.[0-9]+-r[0-9]+)', target)
-    if not m:
-        sys.exit(2)
-    pkg = m.group(1)
-    version = m.group(2)
+if action in ('install', 'repair'):
+    if action == 'repair' and KIND == 'apk':
+        pkg = args[-1]
+        if pkg not in state:
+            sys.exit(1)
+        version = state[pkg]
+    else:
+        target = args[-1]
+        m = re.search(r'(easywrt-(?:addon-[a-z0-9-]+|wifi|multiap))[-_]([0-9]+\\.[0-9]+\\.[0-9]+-r[0-9]+)', target)
+        if not m:
+            sys.exit(2)
+        pkg = m.group(1)
+        version = m.group(2)
     if fail_pkg == pkg:
         sys.exit(1)
     if mode == 'wrong_version':
@@ -996,6 +1008,12 @@ class AddonsOpsTest(unittest.TestCase):
         self.assertTrue(pkg['installed'])
         self.assertEqual(pkg['version'], '1.1.0-r19')
         self.assertTrue(pkg['can_remove'])
+        verbose = subprocess.run(
+            [str(self.fx.apk), 'info', '-v', 'easywrt-addon-speedtest'],
+            capture_output=True, text=True)
+        self.assertEqual(verbose.returncode, 0, verbose.stderr)
+        self.assertIn('Name: easywrt-addon-speedtest', verbose.stdout)
+        self.assertIn('Version: 1.1.0-r19', verbose.stdout)
 
     def test_speedtest_preserved_config_alone_is_not_installed_or_broken(self):
         self.ready()
@@ -1569,7 +1587,7 @@ class AddonsOpsTest(unittest.TestCase):
                     fx = self.new_fixture(self.base_packages(addon), manager=manager)
                     pkg = ADDON_PACKAGES[addon]
                     files = fx.addon_files[addon]
-                    self.assertEqual(len(files), 6)
+                    self.assertEqual(len(files), 8 if addon == 'adguard' else 7)
                     inv = fx.run(self.exe, 'inventory')
                     item = {p['id']: p for p in inv['packages']}[addon]
                     self.assertFalse(item['installed'])
@@ -2532,6 +2550,70 @@ class AddonsOpsTest(unittest.TestCase):
         a = fx2.run(self.exe, 'apply', ids=['traffic'], operation='repair', confirm=True)
         self.assertTrue(a['ok'], a)
         self.assertEqual(fx2.packages()['easywrt-addon-traffic'], '1.1.0-r19')
+
+    def test_repair_uses_manager_reinstall_and_restores_missing_files(self):
+        for manager in ('apk', 'opkg'):
+            with self.subTest(manager=manager):
+                fx = self.new_fixture(
+                    {'luci-theme-easywrt': '1.1.0-r19',
+                     'easywrt-addon-latency': '1.1.0-r19'},
+                    catalog_ids=('latency',), manager=manager)
+                fx.install_integration('latency')
+                cfg = fx.config / 'cortex-latency'
+                cfg.write_text("config latency 'main'\n\toption enabled '1'\n")
+                before = cfg.read_bytes()
+                missing = fx.addon_files['latency'][-1]
+                missing.unlink()
+                inv = fx.run(self.exe, 'inventory')
+                item = {p['id']: p for p in inv['packages']}['latency']
+                self.assertEqual(item['state'], 'broken')
+                review = fx.run(self.exe, 'review', ids=['latency'], operation='repair')
+                self.assertTrue(review['ok'], review['blockers'])
+                self.assertEqual(review['items'][0]['action'], 'repair')
+                applied = fx.run(self.exe, 'apply', ids=['latency'],
+                                 operation='repair', confirm=True)
+                self.assertTrue(applied['ok'], applied)
+                self.assertEqual(applied['operation'], 'repair')
+                self.assertTrue(missing.exists(), missing)
+                self.assertEqual(cfg.read_bytes(), before)
+                calls = fx.mutation_calls()
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn('--force-reinstall', calls[0])
+                if manager == 'apk':
+                    self.assertIn('--no-network', calls[0])
+                    self.assertIn('--repositories-file /dev/null', calls[0])
+                    self.assertIn('--force-non-repository', calls[0])
+                    self.assertIn('--allow-untrusted', calls[0])
+                    self.assertIn('easywrt-addon-latency-1.1.0-r19.apk', calls[0])
+                    self.assertNotIn('mkndx', calls[0])
+                    self.assertNotIn('upgrade', calls[0])
+                    self.assertNotIn('fix', calls[0])
+                else:
+                    self.assertIn('--force-reinstall install', calls[0])
+                    self.assertIn('easywrt-addon-latency_1.1.0-r19_all.ipk', calls[0])
+
+    def test_lifecycle_runtime_files_are_tracked_for_repair(self):
+        cases = (
+            ('adguard', 'adguard_lifecycle.uc'),
+            ('adguard', 'dns_lifecycle.uc'),
+            ('usteer', 'usteer_lifecycle.uc'),
+        )
+        for addon, name in cases:
+            with self.subTest(addon=addon, file=name):
+                fx = self.new_fixture(self.base_packages(addon), catalog_ids=(addon,))
+                fx.install_addon(addon)
+                path = fx.usr_share / 'ucode/cortex' / name
+                path.unlink()
+                inv = fx.run(self.exe, 'inventory')
+                item = {p['id']: p for p in inv['packages']}[addon]
+                self.assertEqual(item['state'], 'broken')
+                review = fx.run(self.exe, 'review', ids=[addon], operation='repair')
+                self.assertTrue(review['ok'], review['blockers'])
+                self.assertEqual(review['items'][0]['action'], 'repair')
+                applied = fx.run(self.exe, 'apply', ids=[addon],
+                                 operation='repair', confirm=True)
+                self.assertTrue(applied['ok'], applied)
+                self.assertTrue(path.exists(), path)
 
     def test_new_module_preflight_gates_never_mutate(self):
         cases = [

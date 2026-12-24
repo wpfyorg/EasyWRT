@@ -57,6 +57,10 @@ class UsteerComponentTest(unittest.TestCase):
         self.assertIn("call('easywrt.usteer', 'status')", helper)
         self.assertIn("call('easywrt.usteer', 'roams')", helper)
 
+        rpc = (SHARE / 'rpcd/ucode/easywrt-usteer.uc').read_text()
+        for method in ('review', 'apply'):
+            self.assertIn(f"{method}: {{ args: {{ action: '', choice: '', options: {{}} }}, call:", rpc)
+
 
 @unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
 class UsteerBackendTest(unittest.TestCase):

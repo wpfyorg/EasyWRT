@@ -144,13 +144,18 @@ class ProtectionFixture:
 
 
 class OneShotServer(threading.Thread):
-    def __init__(self, response):
+    def __init__(self, response, host='127.0.0.1'):
         super().__init__(daemon=True)
         self.response = response
         self.received = b''
-        self.sock = socket.socket()
-        self.sock.bind(('127.0.0.1', 0))
-        self.sock.listen(1)
+        family = socket.AF_INET6 if ':' in host else socket.AF_INET
+        self.sock = socket.socket(family)
+        try:
+            self.sock.bind((host, 0))
+            self.sock.listen(1)
+        except OSError:
+            self.sock.close()
+            raise
         self.port = self.sock.getsockname()[1]
 
     def run(self):
@@ -372,6 +377,34 @@ class ProtectionRpcTest(unittest.TestCase):
         bad.write_config(port=3000, host='192.168.254.253')
         self.assertEqual(bad.call('snapshot', user='admin', password='dummy'),
                          {'error': 'listener'})
+
+    def test_bracketed_ipv6_loopback_listener_and_client(self):
+        fx = ProtectionFixture(self.tmp, self.exe, socket_present=True, installed=True)
+        for raw, expected in (
+                ("'[::1]:3081'", {'host': '::1', 'port': 3081}),
+                ('"[::1]:3081"', {'host': '::1', 'port': 3081}),
+                ('[::1]:3081', {'host': '::1', 'port': 3081}),
+                ("'[::]:3081'", None),
+                ("'[2001:db8::1]:3081'", None)):
+            with self.subTest(address=raw):
+                config = "http:\n  address: " + raw + "\n"
+                output = fx.run_source(
+                    f"print(sprintf('%J', listener({json.dumps(config)})));\n")
+                self.assertEqual(json.loads(output), expected)
+
+        try:
+            server = OneShotServer(
+                b'HTTP/1.0 200 OK\r\n\r\n{"protection_enabled":true}', host='::1')
+        except OSError:
+            self.skipTest('IPv6 loopback unavailable')
+        server.start()
+        fx.config_path.write_text(f"http:\n  address: '[::1]:{server.port}'\n")
+        result = fx.call('pair', user='admin', password='dummy')
+        server.join(5)
+        self.assertEqual(result, {'ok': True})
+        self.assertIn(f'Host: [::1]:{server.port}'.encode(), server.received)
+        saved = json.loads(fx.access_dir.joinpath('access.json').read_text())
+        self.assertEqual((saved['host'], saved['port']), ('::1', server.port))
 
     def test_present_socket_engine_reports_normal_status(self):
         server = OneShotServer(

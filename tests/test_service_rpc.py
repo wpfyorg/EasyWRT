@@ -199,7 +199,17 @@ export function apply(action, choice, options) {
 
     def write_script(self, exe):
         script = self.tmp / 'addons.uc'
-        script.write_text(self.source())
+        fd, tmp = tempfile.mkstemp(dir=script.parent, prefix='addons.uc.', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w') as handle:
+                handle.write(self.source())
+            os.replace(tmp, script)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         self.job_helper.write_text(
             '#!/bin/sh\n'
             f'exec {shlex.quote(str(exe))} -L {shlex.quote(str(exe.parent / "*.so"))} '

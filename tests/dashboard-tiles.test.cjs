@@ -167,3 +167,19 @@ test('writable protection still toggles for an authorized admin', async () => {
   assert.deepEqual(changes, [false]);
   assert.equal(button().getAttribute('aria-checked'), 'false');
 });
+
+
+test('protection card keeps status and dependency warning without DNS activity', () => {
+  const enabled = widgets.guardCard(null, { info: { profile: 'adguardhome', enabled: true, available: true } }, () => {}, true, { dnsActivity: null });
+  assert.match(enabled.textContent, /Protection on/);
+  assert.ok(enabled.querySelector('button[role=switch]'));
+  const readOnly = widgets.guardCard(null, { info: { profile: 'adguardhome', enabled: true, available: true } }, () => {}, false, { dnsActivity: null });
+  assert.match(readOnly.textContent, /Protection on/);
+  assert.equal(readOnly.querySelector('button'), null);
+  const dependency = widgets.guardCard(null, { info: {
+    profile: 'adguardhome', configured: true, enabled: null, available: false,
+    error: 'dependency', missing: ['ucode-mod-socket']
+  } }, () => {}, true, { dnsActivity: null });
+  assert.match(dependency.textContent, /ucode-mod-socket/);
+  assert.match(dependency.textContent, /Configured on/);
+});

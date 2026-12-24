@@ -198,12 +198,14 @@ class Fixture:
         for rel in ('usr/libexec/easywrt-adguard-account',
                     'usr/share/luci/menu.d/easywrt-adguard.json',
                     'www/view/cortex/set/protection.js', 'rpcd/acl.d/easywrt-protection.json',
-                    'rpcd/ucode/easywrt-protection.uc', 'usr/share/ucode/cortex/blocking.uc'):
+                    'rpcd/ucode/easywrt-protection.uc', 'usr/share/ucode/cortex/blocking.uc',
+                    'usr/share/ucode/cortex/adguard_lifecycle.uc', 'usr/share/ucode/cortex/dns_lifecycle.uc'):
             self.install(rel)
 
     def install_usteer(self):
         for rel in ('usr/share/luci/menu.d/easywrt-usteer.json',
                     'rpcd/acl.d/easywrt-profiles.json', 'rpcd/ucode/easywrt-usteer.uc',
+                    'usr/share/ucode/cortex/usteer_lifecycle.uc',
                     'www/cortex/profiles.js', 'www/cortex/steering-form.css',
                     'www/view/cortex/set/profiles.js'):
             self.install(rel)
@@ -328,8 +330,7 @@ exit 0
         src = src.replace("'/usr/share/luci/menu.d/easywrt-adguard.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-adguard.json'))
         src = src.replace("'/usr/share/luci/menu.d/easywrt-usteer.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-usteer.json'))
         src = src.replace("'/usr/libexec/easywrt-adguard-account'", q(self.tmp / 'usr/libexec/easywrt-adguard-account'))
-        src = src.replace("'/usr/share/ucode/cortex/speedtest.uc'", q(self.tmp / 'usr/share/ucode/cortex/speedtest.uc'))
-        src = src.replace("'/usr/share/ucode/cortex/blocking.uc'", q(self.tmp / 'usr/share/ucode/cortex/blocking.uc'))
+        src = src.replace("'/usr/share/ucode/cortex/", "'" + str(self.tmp / 'usr/share/ucode/cortex') + '/')
         src = src.replace("'/etc/config'", q(self.config))
         src = src.replace("'/www/luci-static/resources'", q(self.www))
         src = src.replace("'/usr/share/rpcd'", q(self.rpcd))
@@ -886,7 +887,8 @@ class AddonsRpcTest(unittest.TestCase):
                     'www/view/cortex/set/protection.js',
                     'rpcd/acl.d/easywrt-protection.json',
                     'rpcd/ucode/easywrt-protection.uc',
-                    'usr/share/ucode/cortex/blocking.uc'):
+                    'usr/share/ucode/cortex/blocking.uc',
+                    'usr/share/ucode/cortex/adguard_lifecycle.uc', 'usr/share/ucode/cortex/dns_lifecycle.uc'):
             self.fx.path_for(rel).unlink()
         self.fx.apk_tool(packages={})
         self.assertEqual(self.fx.ownership_state.read_bytes(), before)
