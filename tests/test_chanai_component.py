@@ -13,8 +13,9 @@ SHARE = OVERLAY / 'usr/share'
 
 BINS = [p / 'ucode' for p in sorted((ROOT / '.work').glob('ctest*'))
         if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
-if shutil.which('ucode'):
-    BINS.append(Path(shutil.which('ucode')))
+candidate = shutil.which('ucode')
+if candidate and Path(candidate).with_name('fs.so').is_file():
+    BINS.append(Path(candidate))
 BIN = sorted(set(BINS), key=lambda p: p.parent.name)[-1] if BINS else None
 
 CHANAI_FILES = (

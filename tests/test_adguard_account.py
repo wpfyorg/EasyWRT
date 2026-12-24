@@ -213,7 +213,7 @@ exec /bin/rm "$@"''')
 
     def test_bootstrap_refuses_existing_users_public_listener_and_running_service(self):
         cases = [
-            ('existing user', CONFIG, True),
+            ('existing user', CONFIG.replace('0.0.0.0:3081', '127.0.0.1:3081'), False),
             ('public listener', 'http:\n  address: 0.0.0.0:3081\nusers:\ndns:\n  port: 3053\n', False),
             ('running service', 'http:\n  address: 127.0.0.1:3081\nusers:\ndns:\n  port: 3053\n', True),
         ]

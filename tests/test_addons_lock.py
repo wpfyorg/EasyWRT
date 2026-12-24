@@ -485,6 +485,21 @@ class AddonsUpdateLockTest(unittest.TestCase):
         self.assertFalse(Path(str(fx.lock_dir) + '.guard').exists())
 
 
+    def signal_release_retry(self, module, writer):
+        signal = module.parent / 'release-retry'
+        # Production flock blocks; force EWOULDBLOCK in this fixture to exercise retry.
+        src = module.read_text().replace("f.lock('x')", "f.lock('xn')")
+        retry = 'sleep(10);'
+        self.assertEqual(src.count(retry), 1)
+        module.write_text(src.replace(retry, f'{writer}({q(signal)}, "retry"); {retry}'))
+        return signal
+
+    def wait_for_retry(self, signal):
+        deadline = time.monotonic() + 5
+        while not signal.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(signal.exists(), 'worker did not retry the contended release')
+
     def test_addon_apply_release_retries_while_guard_contended(self):
         sub = self.tmp / 'guard-contended-addon'
         sub.mkdir()
@@ -495,6 +510,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
             'mutation_block': {'ready': str(ready), 'go': str(go)},
         }))
         fx.write_script(self.exe)
+        retry = self.signal_release_retry(sub / 'addons.uc', 'writefile')
         started = fx.invoke(self.exe, 'apply', {'ids': ['speedtest'], 'confirm': True})
         self.assertTrue(started.get('accepted'), started)
         job_id = started['job']['id']
@@ -507,7 +523,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             go.write_text('go')
-            time.sleep(0.25)
+            self.wait_for_retry(retry)
             mid = fx.invoke(self.exe, 'job_status', {'id': job_id})
             self.assertFalse(mid['done'], 'worker should wait for the contended guard to release')
             self.assertTrue(fx.lock_dir.exists())
@@ -531,6 +547,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
         sub = self.tmp / 'guard-contended-update'
         sub.mkdir()
         fx, up = self.make(sub)
+        retry = self.signal_release_retry(up.module / 'cortex/update.uc', 'fs.writefile')
         started = up.run('start')
         self.assertTrue(started['ok'], started)
         job_id = started['job']['id']
@@ -545,7 +562,7 @@ class AddonsUpdateLockTest(unittest.TestCase):
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             up.release_file.write_text('go')
-            time.sleep(0.25)
+            self.wait_for_retry(retry)
             self.assertIsNone(proc.poll(), 'updater should wait for the contended guard to release')
         finally:
             try:

@@ -279,14 +279,16 @@ test('malformed inventory and review payloads render safely', async () => {
 			capabilities: null,
 			packages: [
 				null, {}, { id: 'odd', name: 42, summary: {}, state: 'weird', route: 'javascript:alert(1)', action: 'install' },
-				{ id: 'ok', name: 'Ok', installed: true, state: 'installed', route: 'admin/settings/internet#speedtest' }
+				{ id: 'unsafe', name: 'Unsafe', installed: true, state: 'installed', action: 'open', route: 'javascript:alert(1)' },
+				{ id: 'ok', name: 'Ok', installed: true, state: 'installed', action: 'open', route: 'admin/settings/internet#speedtest' }
 			]
 		}),
 		review: async () => null,
 		apply: async () => null
 	});
 	assert.equal(root.querySelector('a[href^="javascript"]'), null);
-	assert.match(root.textContent, /Ok/);
+	assert.equal(root.querySelector('[data-addon="unsafe"]').querySelector('a'), null);
+	assert.ok(root.querySelector('[data-addon="ok"] a[href="/luci/admin/settings/internet#speedtest"]'));
 	filter(root, 'available').click();
 	const odd = root.querySelector('[data-addon="odd"]');
 	assert.ok(odd);

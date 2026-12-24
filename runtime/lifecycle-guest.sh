@@ -1515,7 +1515,9 @@ rpcd_restart || true
 http_ubus() {
     sid=$1; obj=$2; meth=$3; args=${4:-'{}'}
     body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"call\",\"params\":[\"$sid\",\"$obj\",\"$meth\",$args]}"
+    rm -f /tmp/ubus-http.out || return 2
     wget -q -O /tmp/ubus-http.out --header='Content-Type: application/json' --post-data "$body" http://127.0.0.1/ubus >/dev/null 2>&1
+    [ -s /tmp/ubus-http.out ] || return 2
     if grep -q 'Access denied' /tmp/ubus-http.out; then
         return 1
     fi

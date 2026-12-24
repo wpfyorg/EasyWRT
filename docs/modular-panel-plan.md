@@ -302,16 +302,18 @@ Outputs under `dist/pilot/` by default:
 Exact opt-in pilot lifecycle commands on a disposable test router/guest (never production):
 
 ```sh
+# Run in the directory containing a single build copied from dist/pilot/.
+VERSION=1.1.0-r19  # Change to match the version in your package filenames.
 # Core first (fresh install records the pending setup marker only on clean state)
-opkg install luci-theme-easywrt_<version>_all.ipk
+opkg install luci-theme-easywrt_${VERSION}_all.ipk
 # Optional packages; catalog enables signed install/remove for Speed Test, AdGuard Home and uSteer
 # and signed install for required Wi-Fi/Multi AP packages from onboarding
-opkg install easywrt-wifi_<version>_all.ipk easywrt-multiap_<version>_all.ipk \
-    easywrt-addon-speedtest_<version>_all.ipk easywrt-addon-adguard_<version>_all.ipk \
-    easywrt-addon-usteer_<version>_all.ipk easywrt-pilot-catalog_<version>_all.ipk
+opkg install easywrt-wifi_${VERSION}_all.ipk easywrt-multiap_${VERSION}_all.ipk \
+    easywrt-addon-speedtest_${VERSION}_all.ipk easywrt-addon-adguard_${VERSION}_all.ipk \
+    easywrt-addon-usteer_${VERSION}_all.ipk easywrt-pilot-catalog_${VERSION}_all.ipk
 # APK equivalents when built:
-# apk --no-network add --force-non-repository --allow-untrusted luci-theme-easywrt-<version>.apk
-# apk --no-network add --force-non-repository --allow-untrusted easywrt-wifi-<version>.apk ...
+# apk --no-network add --force-non-repository --allow-untrusted luci-theme-easywrt-${VERSION}.apk
+# apk --no-network add --force-non-repository --allow-untrusted easywrt-wifi-${VERSION}.apk easywrt-multiap-${VERSION}.apk
 ```
 
 Do not install the pilot on top of the published bundled r19 package: the public package owns all overlay files. Keep the public installer and updater on the bundled build.
