@@ -279,6 +279,32 @@ function script(id, kind, proof, updates, chanai, manage) {
 	template = replace(template, '@MANAGE@', manage === true ? '1' : '0');
 	return replace(template, '@PROOF@', proof || '');
 }
+function enrolled() {
+	for (let id in (fs.lsdir(base) || [])) {
+		if (!match(id, /^[a-f0-9]{12}$/)) continue;
+		let dir = base + '/' + id;
+		if (fs.lstat(dir)?.type != 'directory') continue;
+		if (fs.lstat(dir + '/enabled')?.type == 'file') return true;
+	}
+	return false;
+}
+function pollDisabled() {
+	try { return !!fs.lstat(base + '/poll-disabled'); } catch (e) { return false; }
+}
+function service(action) {
+	if (!fs.access('/etc/init.d/easywrt-aps', 'x')) return;
+	system(['/etc/init.d/easywrt-aps', action]);
+}
+function reconcile() {
+	if (!enrolled()) {
+		service('stop');
+		service('disable');
+		return;
+	}
+	if (pollDisabled()) return;
+	service('enable');
+	service('start');
+}
 function clear(id) {
 	let dir = base + '/' + id;
 	for (let key in files) fs.unlink(dir + '/' + key);
@@ -333,8 +359,10 @@ function confirm(req) {
 	if (!ready()) return { error: 'dependencies' };
 	if (system(['/usr/libexec/easywrt-ap-poll', 'pair', id]) != 0) return { error: 'verify' };
 	fs.unlink(cache + '/' + id + '.json');
+	const first = !enrolled();
 	if (!put(dir, 'enabled', '1')) return { error: 'write' };
 	fs.unlink(dir + '/proof');
+	if (first) reconcile();
 	return { ok: true };
 }
 function upgrade(req) {
@@ -585,7 +613,12 @@ function deployApply(req) {
 }
 function remove(req) {
 	let id = idof(req.args.mac);
-	return id && clear(id) ? { ok: true } : { error: 'unknown' };
+	if (!id || !clear(id)) return { error: 'unknown' };
+	if (!enrolled()) {
+		service('stop');
+		service('disable');
+	}
+	return { ok: true };
 }
 return { 'easywrt.aps': {
 	list: { call: list },

@@ -1,12 +1,33 @@
 'use strict';
 'require view';
+'require ui';
 'require rpc';
 'require dom';
 'require cortex.data as data';
 'require cortex.recognition as recognition';
-'require cortex.accesspoints as accesspoints';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
+
+let apModule = null;
+
+async function optionalModule(name, has) {
+	const loader = typeof L != 'undefined' && L && typeof L.require == 'function' ? L
+		: (typeof window != 'undefined' && window.L && typeof window.L.require == 'function' ? window.L : null);
+	if (!loader) return null;
+	let pending;
+	try { pending = loader.require(name); } catch (e) { return null; }
+	const mod = await Promise.resolve(pending).catch(() => null);
+	return mod && has(mod) ? mod : null;
+}
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
 
 /*
  * Cortex topology: a top-down tree, internet -> upstream gateway -> this
@@ -57,7 +78,7 @@ const liveSample = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'co
 async function snapshot(refresh) {
 	const [ s, remote ] = await Promise.all([
 		data.load(refresh, { bandwidth: false }),
-		Promise.resolve().then(() => accesspoints.snapshot()).catch(() => null)
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => null) : null
 	]);
 	const aps = Array.isArray(remote?.aps) ? remote.aps : [];
 	const local = new Map(s.clients.map((c) => [ c.mac, c ]));
@@ -86,7 +107,10 @@ async function snapshot(refresh) {
 }
 
 return view.extend({
-	load() {
+	async load() {
+		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
+		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
+		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
 		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null) ])
 			.then((r) => { this.isp = r[2]; return r[1]; });
 	},
@@ -97,6 +121,7 @@ return view.extend({
 		this.opts = Object.assign({ clients: true, idle: false, ip: true, speed: true, traffic: false, offline: false,
 			ssid: false, signal: true, channel: false, wifi: false, wired: false, extra: false, twin: true, mode: 'hand' },
 			cui.store('cortex.topo.opts') || {});
+		if (!apModule) this.opts.pending = false;
 		this.mode = cui.store('cortex.topo.view') == 'infra' ? 'infra' : 'topology';
 		this.view = { x: 0, y: 0, k: 1 };
 
@@ -118,7 +143,7 @@ return view.extend({
 			cui.cap([ { id: 'topology', label: _('Topology'), icon: 'waypoints' }, { id: 'infra', label: _('Infrastructure'), icon: 'server-cog' } ],
 				this.mode, (v) => { this.mode = v; cui.store('cortex.topo.view', v); this.drawSide(); this.draw(); this.fit(); }),
 			this.sideBox,
-			E('a', { 'class': 'u-link', 'href': L.url('admin/settings/accesspoints') }, [ _('Access Points') ])
+			apModule ? E('a', { 'class': 'u-link', 'href': L.url('admin/settings/accesspoints') }, [ _('Access Points') ]) : ''
 		]);
 
 		/* the sprite has no minus; draw one so Zoom out matches the other icons */
@@ -204,9 +229,9 @@ return view.extend({
 						[ String(p.label).replace(/\D+/g, '') || '?' ]))),
 					E('span', { 'class': 'u-muted' }, [ _('Online') ])
 				]) : '',
-				cui.links([
+				apModule ? cui.links([
 					[ _('Adopt access point'), () => { location.href = L.url('admin/settings/accesspoints'); } ]
-				]),
+				]) : '',
 				navRow
 			]);
 			return;
@@ -216,7 +241,7 @@ return view.extend({
 			cui.toggle(_('Show Internet Traffic'), o.traffic, (v) => this.setOpt('traffic', v)),
 			cui.group('topo.status', _('Device Status'), [
 				cui.check(_('Offline'), offline, o.offline, set('offline')),
-				cui.check(_('Pending Adoption'), s.aps.filter(ap => ap.pending).length, o.pending, set('pending'))
+				apModule ? cui.check(_('Pending Adoption'), s.aps.filter(ap => ap.pending).length, o.pending, set('pending')) : ''
 			]),
 			cui.group('topo.labels', _('Labels'), [
 				lbl('ssid', _('SSID'), noWifi),
@@ -280,7 +305,7 @@ return view.extend({
 		};
 		/* Device Status › Offline keeps only what is offline */
 		const offline = !infra && o.offline;
-		const pending = !infra && o.pending;
+		const pending = !infra && o.pending && !!apModule;
 		const keep = (c) => !pending && !s.managed.has(c.mac) && (!offline || !c.online);
 
 		/* the WAN port is the uplink, drawn as the line above the router: it

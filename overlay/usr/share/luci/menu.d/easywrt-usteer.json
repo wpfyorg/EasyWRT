@@ -1,0 +1,8 @@
+{
+	"admin/settings/profiles": {
+		"title": "Wi-Fi Optimization",
+		"order": 3,
+		"action": { "type": "view", "path": "cortex/set/profiles" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-profiles" ] }
+	}
+}

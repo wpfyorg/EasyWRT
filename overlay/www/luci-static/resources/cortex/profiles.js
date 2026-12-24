@@ -2,8 +2,134 @@
 'require baseclass';
 'require ui';
 'require uci';
+'require rpc';
 
 const list = v => v == null ? [] : Array.isArray(v) ? v : [v];
+let liveCalls;
+function calls() {
+	if (!liveCalls) {
+		const call = (object, method, params = []) => rpc.declare({ object, method, params, reject: true });
+		liveCalls = {
+			remotes: call('usteer', 'remote_info'),
+			local: call('usteer', 'local_info'),
+			config: call('usteer', 'get_config'),
+			stations: call('usteer', 'get_clients'),
+			hints: call('luci-rpc', 'getHostHints'),
+			roams: call('easywrt.usteer', 'roams'),
+			status: call('easywrt.usteer', 'status'),
+			serviceState: call('easywrt.addons', 'usteer_service_state', []),
+			serviceReview: call('easywrt.addons', 'usteer_service_review', ['action', 'choice', 'options']),
+			serviceApply: call('easywrt.addons', 'usteer_service_apply', ['action', 'choice', 'options', 'confirm']),
+			jobStatus: call('easywrt.addons', 'usteer_job_status', ['id'])
+		};
+	}
+	return liveCalls;
+}
+let readOnly = false;
+function setReadOnly(value) { readOnly = !!value; }
+async function serviceState() {
+	try {
+		const result = await calls().serviceState();
+		return result && typeof result == 'object' ? result : null;
+	} catch (err) { return null; }
+}
+async function serviceReview(action, choice, options) {
+	try { return await calls().serviceReview(action, choice ?? null, options ?? {}); }
+	catch (err) { return null; }
+}
+async function serviceApply(action, choice, options) {
+	try { return await calls().serviceApply(action, choice ?? null, options ?? {}, true); }
+	catch (err) { return null; }
+}
+async function jobStatus(id) {
+	try { return await calls().jobStatus(id); }
+	catch (err) { return null; }
+}
+async function followJob(id, onProgress) {
+	for (let i = 0; i < 300; i++) {
+		const job = await jobStatus(id);
+		if (!job || typeof job != 'object') return { done: true, ok: false, reason: _('Could not check whether the change finished. Refresh this page before trying again.') };
+		if (job.error === 'not_found' || job.error === 'invalid_id') return { ...job, done: true, ok: false };
+		if (onProgress) onProgress(job);
+		if (job.done === true) return job;
+		await new Promise(resolve => setTimeout(resolve, 800));
+	}
+	return { done: true, ok: false, reason: _('The change is still running. Refresh this page to check the result.') };
+}
+async function applyService(host, action, choice, options, busyText) {
+	const status = host?.querySelector ? host.querySelector('[role=status]') : null;
+	if (readOnly) {
+		if (status) status.textContent = _('Read-only access. Changing steering settings requires administrator write access.');
+		return { ok: false, reason: _('Read-only access. Changing steering settings requires administrator write access.') };
+	}
+	if (status && busyText) status.textContent = busyText;
+	const res = await serviceApply(action, choice, options);
+	if (!res || res.ok !== true)
+		return { ok: false, reason: res?.reason || res?.blockers?.[0] || _('The router did not allow this change.') };
+	if (res.accepted === true) {
+		const job = res.job && typeof res.job == 'object' ? res.job : null;
+		if (!job || !job.id) return { ok: false, reason: _('The router accepted the change but did not return a job to follow. Refresh this page to check the result.') };
+		const final = await followJob(job.id, j => {
+			if (!status) return;
+			const steps = Array.isArray(j?.steps) ? j.steps : [];
+			const active = steps.find(s => s && s.status === 'running') || steps.find(s => s && s.status === 'pending');
+			const progress = active ? (active.text || active.detail || '') : '';
+			if (progress) status.textContent = progress;
+		});
+		if (!final || final.done !== true || final.ok !== true || final.result?.applied === false)
+			return { ok: false, reason: final?.reason || final?.blockers?.[0] || _('The router did not finish this change.') };
+	}
+	if (status) status.textContent = _('Changes applied.');
+	return { ok: true };
+}
+async function consentFlow(host, action, choice, options, title, paragraphs, confirmLabel, onDone) {
+	const status = host?.querySelector ? host.querySelector('[role=status]') : null;
+	if (readOnly) {
+		if (status) status.textContent = _('Read-only access. Changing steering settings requires administrator write access.');
+		return;
+	}
+	const pre = await serviceReview(action, choice, options);
+	if (!pre || pre.ok !== true || pre.can_apply !== true) {
+		if (status) status.textContent = pre?.reason || pre?.blockers?.[0] || _('The router did not allow this change.');
+		return;
+	}
+	const note = s => E('p', { class: 'ew-guard-note' }, [document.createTextNode(s)]);
+	const extras = [];
+	if (Array.isArray(pre.warnings) && pre.warnings.length) extras.push(note(pre.warnings.join(' ')));
+	if (Array.isArray(pre.steps) && pre.steps.length) {
+		const steps = pre.steps.map(s => typeof s == 'string' ? s : (s?.detail || s?.text || '')).filter(Boolean);
+		if (steps.length) extras.push(note(steps.join(' ')));
+	}
+	const confirm = E('button', { type: 'button', class: 'btn primary' }, [confirmLabel || _('Continue')]);
+	confirm.onclick = async () => {
+		if (confirm.disabled) return;
+		confirm.disabled = true;
+		ui.hideModal();
+		const result = await applyService(host, action, choice, options, confirmLabel ? _('Applying changes…') : null);
+		if (!result.ok) {
+			if (status) status.textContent = result.reason;
+			return;
+		}
+		if (onDone) await onDone();
+	};
+	ui.showModal(title, [
+		...(paragraphs || []).map(note),
+		...extras,
+		E('div', { class: 'button-row' }, [E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [_('Cancel')]), confirm])
+	], 'ew-guard-modal');
+}
+async function steering() {
+	const c = calls();
+	const [here, peers, clients, hosts, live, status] = await Promise.all([c.local, c.remotes, c.stations, c.hints, c.config, c.status].map(fn => L.resolveDefault(fn(), null)));
+	return { here, peers, clients, hosts, live, status, conflict: status?.conflict || null };
+}
+async function apData() {
+	const c = calls();
+	const [radios, clients] = await Promise.all([c.remotes, c.stations].map(fn => L.resolveDefault(fn(), null)));
+	return { radios, clients };
+}
+const roams = () => calls().roams().then(r => r && typeof r == 'object'
+	? { ...r, moves: Array.isArray(r.moves) ? r.moves : [] } : { moves: [] });
 const check = (ok, message) => { if (!ok) throw new Error(message); };
 // UCI key, label, minimum, maximum, Normal, Dense, units per displayed unit.
 const tuning = [
@@ -68,6 +194,7 @@ function plan(choice) {
 		const delta = Object.entries(values).filter(([key, v]) => JSON.stringify(section[key]) !== JSON.stringify(v));
 		if (delta.length) edits.push({ config, id: section['.name'], delta });
 	}
+	check(!choice.conflict, choice.conflict === 'dawn' ? _('DAWN is active. Disable DAWN before changing uSteer settings.') : _('Another steering service is active. Disable it before changing uSteer settings.'));
 	const services = uci.sections('usteer', 'usteer'), u = services[0];
 	const setup = ['normal','dense'].includes(choice.steer);
 	check(services.length === 1 && String(u.network) === 'lan' && (setup || u.enabled !== '0'), _('Check the steering service on the main network.'));
@@ -83,9 +210,17 @@ function plan(choice) {
 		check(!single || (choice.higher !== true && choice.tuning?.band_steering_interval == null), _('Higher-band requests need two compatible bands.'));
 		const scope = list(u.ssid_list);
 		check(!scope.length || (setup ? scope.every(v => v === ssid) : scope.includes(ssid)), _('Existing steering settings cover different networks. Review them first.'));
-		for (const { ap, off } of group) if (!off) update('wireless', ap, {
-			ieee80211k: choice.neighbors === false ? '0' : '1', bss_transition: choice.transitions === false ? '0' : '1'
-		});
+		const flags = {};
+		if (choice.neighbors != null) {
+			check(typeof choice.neighbors === 'boolean', _('Invalid neighbor report setting.'));
+			flags.ieee80211k = choice.neighbors ? '1' : '0';
+		}
+		if (choice.transitions != null) {
+			check(typeof choice.transitions === 'boolean', _('Invalid transition request setting.'));
+			flags.bss_transition = choice.transitions ? '1' : '0';
+		}
+		if (Object.keys(flags).length)
+			for (const { ap, off } of group) if (!off) update('wireless', ap, flags);
 		if (setup) {
 			values.enabled = '1';
 			if (!scope.length) values.ssid_list = [ssid];
@@ -97,10 +232,11 @@ function plan(choice) {
 		values.local_mode = choice.peers ? '0' : '1';
 	}
 	const requested = { ...(setup ? preset(choice.steer) : {}), ...choice.tuning };
-	for (const [key,label,min,max,,,scale = 1] of tuning) {
+	for (const [key,label,min,max,normal,,scale = 1] of tuning) {
 		if (values.band_steering_interval === '0' && key === 'band_steering_interval') continue;
-		const v = requested[key];
+		let v = requested[key];
 		if (v == null) continue;
+		if (v === '' || v === 'default') v = String(normal);
 		check(/^-?\d+$/.test(v) && ((+v >= min && +v <= max) || (key === 'min_snr' && +v === 0)), `${label}: ${min} – ${max}`);
 		values[key] = String(+v * scale);
 	}
@@ -113,41 +249,107 @@ function plan(choice) {
 	return edits;
 }
 
-function review(host, choice, title, summary) {
+async function review(host, choice, title, summary, onDone) {
 	const status = host.querySelector('[role=status]');
-	let edits;
-	try { edits = plan(choice); }
-	catch (err) { status.textContent = err.message; return; }
-	if (!edits.length) { status.textContent = _('These settings are already in place.'); return; }
+	if (choice?.conflict) {
+		status.textContent = choice.conflict === 'dawn' ? _('DAWN is active. Disable DAWN before changing uSteer settings.') : _('Another steering service is active. Disable it before changing uSteer settings.');
+		return;
+	}
+	if (readOnly) {
+		status.textContent = _('Read-only access. Changing steering settings requires administrator write access.');
+		return;
+	}
+	const network = choice?.network;
+	if (!network) {
+		status.textContent = _('Choose a Wi-Fi network first.');
+		return;
+	}
+	const settings = {};
+	const setup = ['normal', 'dense'].includes(choice?.steer);
+	const requested = { ...(setup ? preset(choice.steer) : {}), ...(choice?.tuning || {}) };
+	for (const [key,label,min,max,normal,,scale = 1] of tuning) {
+		let value = requested[key];
+		if (value == null) continue;
+		if (value === '' || value === 'default') value = String(normal);
+		if (!/^-?\d+$/.test(String(value)) || (!(+value >= min && +value <= max) && !(key === 'min_snr' && +value === 0))) {
+			status.textContent = `${label}: ${min} – ${max}`;
+			return;
+		}
+		settings[key] = String(+value * scale);
+	}
+	if (choice?.steer === 'off' || choice?.higher === false) settings.band_steering_interval = '0';
+	if (choice?.peers != null) settings.local_mode = choice.peers ? '0' : '1';
+	const services = uci.sections('usteer', 'usteer');
+	if (services.length === 1) {
+		const scope = list(services[0].ssid_list);
+		if (scope.length > 1) {
+			status.textContent = _('Existing steering settings cover different networks. Review them first.');
+			return;
+		}
+		if (scope.length === 1 && scope[0] !== network) {
+			status.textContent = _('This network is outside the current steering settings.');
+			return;
+		}
+	}
+	const options = { network, confirm_coordination: true };
+	for (const key of ['neighbors', 'transitions']) {
+		if (choice?.[key] == null) continue;
+		if (typeof choice[key] !== 'boolean') {
+			status.textContent = _('Invalid steering setting.');
+			return;
+		}
+		options[key] = choice[key];
+	}
+	options.settings = settings;
+	let pre;
+	try { pre = await serviceReview('configure', 'configure', options); }
+	catch (err) { pre = null; }
+	if (!pre || pre.ok !== true || pre.can_apply !== true) {
+		status.textContent = pre?.reason || pre?.blockers?.[0] || _('The router did not allow this change.');
+		return;
+	}
 	const confirm = E('input', { type: 'checkbox' });
-	const save = E('button', { type: 'button', class: 'btn primary', disabled: '' }, [_('Save for review')]);
+	const save = E('button', { type: 'button', class: 'btn primary', disabled: '' }, [_('Apply changes')]);
 	confirm.onchange = () => { save.disabled = !confirm.checked; };
 	save.onclick = async () => {
 		if (!confirm.checked || save.disabled) return;
 		save.disabled = true;
 		ui.hideModal();
-		for (const el of host.querySelectorAll('.u-ap-head button,.ew-editor button,.ew-editor input,.ew-editor select')) el.disabled = true;
-		try {
-			for (const { config, id, delta } of edits)
-				for (const [key, value] of delta) uci.set(config, id, key, value);
-			await uci.save();
-			await ui.changes.init();
-			status.textContent = _('Saved for review. Choose Save & Apply to use these changes or Revert to cancel.');
-		} catch (err) { status.textContent = err.message + ' ' + _('Check pending changes before reloading.'); }
+		const locked = [];
+		for (const el of host.querySelectorAll('.u-ap-head button,.ew-editor button,.ew-editor input,.ew-editor select')) {
+			if (el.disabled) continue;
+			el.disabled = true;
+			locked.push(el);
+		}
+		const unlock = () => { for (const el of locked) el.disabled = false; };
+		let result;
+		try { result = await applyService(host, 'configure', 'configure', options, _('Applying steering changes…')); }
+		catch (err) { result = { ok: false, reason: _('Could not apply steering changes.') }; }
+		if (!result.ok) {
+			unlock();
+			status.textContent = result.reason + ' ' + _('Check the steering service before reloading.');
+			return;
+		}
+		status.textContent = _('Steering changes applied.');
+		if (onDone) await onDone();
 	};
 	const note = s => E('p', { class: 'ew-guard-note' }, [document.createTextNode(s)]);
 	const row = ([label, value]) => E('div', { class: 'ew-review-row' }, [E('span', {}, [label]), E('strong', {}, [document.createTextNode(value)])]);
+	const extras = [];
+	if (Array.isArray(pre.warnings) && pre.warnings.length) extras.push(note(pre.warnings.join(' ')));
+	if (Array.isArray(pre.steps) && pre.steps.length) {
+		const steps = pre.steps.map(s => typeof s == 'string' ? s : (s?.detail || s?.text || '')).filter(Boolean);
+		if (steps.length) extras.push(note(steps.join(' ')));
+	}
 	ui.showModal(title, [
-		note(_('Saving stages these settings. Nothing changes until you choose Save & Apply.')),
+		note(_('You can undo this change later from EasyWRT.')),
 		...(Array.isArray(summary) ? summary.map(note) : [E('div', { class: 'ew-review-values' }, [
-			E('strong', {}, [_('Settings to save')]), ...summary.rows.map(row)
-		]), row([_('Affected networks'), summary.scope])]),
-		E('details', {}, [E('summary', {}, [_('Technical details')]),
-			...edits.map(e => note(e.id + ': ' + e.delta.map(([k,v]) => k + ' = ' + v).join(', ')))]),
+			E('strong', {}, [_('Settings to apply')]), ...(summary?.rows || []).map(row)
+		]), summary?.scope ? row([_('Affected networks'), summary.scope]) : '']),
+		...extras,
 		E('p', { class: 'ew-review-warning' }, [_('Applying may briefly interrupt Wi-Fi. Network names, credentials and 802.11r stay unchanged. Other access points keep their own settings.')]),
 		E('label', {}, [confirm, _(' I understand these changes may interrupt my connection.')]),
 		E('div', { class: 'button-row' }, [E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [_('Cancel')]), save])
 	], 'ew-steering-review');
 }
-
-return baseclass.extend({ networks, issues, hasPeer, tuning, preset, steeringState, review });
+return baseclass.extend({ networks, issues, hasPeer, tuning, preset, steeringState, review, steering, apData, roams, serviceState, serviceReview, serviceApply, jobStatus, followJob, applyService, consentFlow, setReadOnly });

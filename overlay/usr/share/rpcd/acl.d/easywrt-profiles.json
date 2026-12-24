@@ -1,7 +1,38 @@
 {
 	"easywrt-profiles": {
-		"description": "Review and stage EasyWRT Wi-Fi steering settings",
-		"read": { "uci": [ "wireless", "usteer" ] },
-		"write": { "uci": [ "wireless", "usteer" ] }
+		"description": "Review and manage EasyWRT Wi-Fi steering settings",
+		"read": {
+			"ubus": {
+				"usteer": [
+					"local_info",
+					"remote_info",
+					"get_clients",
+					"get_config"
+				],
+				"easywrt.usteer": [
+					"status",
+					"roams"
+				],
+				"easywrt.addons": [
+					"usteer_service_state",
+					"usteer_service_review",
+					"usteer_job_status"
+				],
+				"luci-rpc": [
+					"getHostHints"
+				]
+			},
+			"uci": [
+				"wireless",
+				"usteer"
+			]
+		},
+		"write": {
+			"ubus": {
+				"easywrt.addons": [
+					"usteer_service_apply"
+				]
+			}
+		}
 	}
 }

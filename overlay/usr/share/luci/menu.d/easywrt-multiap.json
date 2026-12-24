@@ -1,0 +1,8 @@
+{
+	"admin/settings/accesspoints": {
+		"title": "Access Points",
+		"order": 4,
+		"action": { "type": "view", "path": "cortex/set/accesspoints" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-aps" ] }
+	}
+}

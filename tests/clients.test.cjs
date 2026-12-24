@@ -16,14 +16,14 @@ test('changing the page size before the first Flows update uses an empty row set
 	assert.equal(table.pageSize, 50);
 });
 
-async function clients(snapshot) {
+async function clients(snapshot, opts = {}) {
 	const native = [
 		{ mac: 'A', display: 'Alias', ident: { override: 'phone' }, port: 'lan1', tech: '1 Gbps' },
 		{ mac: 'B', wireless: { iface: { ssid: 'Home' } }, online: true },
 		{ mac: 'C', online: true, port: 'lan2', via: 'LAN 2' }
 	];
 	const data = { CLASS_GROUP: {}, useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
-		load: () => ({ clients: native }) };
+		fmtBytes: n => `${n} B`, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children });
 	const dom = { content(node, children) { node.children = children; } };
 	const cui = {
@@ -32,8 +32,8 @@ async function clients(snapshot) {
 		group: (id, title, children) => ({ id, children }), check: (name, count, checked, click) => ({ name, count, checked, click }),
 		search: () => ({ querySelector: () => ({}) }), links: items => items, side: items => items, ticks() {}, toggle: (label, checked, click) => ({ label, checked, click })
 	};
-	const view = new Function('view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', source)(
-		{ extend: x => x }, data, { snapshot }, { declare() {} }, cui, dom, E, x => x, { addEventListener() {}, setTimeout() {} });
+	const view = new Function('view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', source)(
+		{ extend: x => x }, data, { snapshot }, { declare() {} }, cui, dom, E, x => x, { addEventListener() {}, setTimeout() {} }, opts.nlbw);
 	const [buttons, , box, links] = view.render(await view.load()).children[0];
 	const option = (id, name) => box.children.find(g => g.id == `clients.${id}`).children.find(c => c.name == name);
 	return { view, native, buttons, option, clear: links[0][1] };
@@ -73,4 +73,32 @@ test('Visibility filters live AP associations; Filters preserves active filters 
 test('failed remote inventory does not affect native clients', async () => {
 	const { view, native } = await clients(async () => { throw Error('offline'); });
 	assert.deepEqual(view.table.rows, native);
+});
+
+test('Data Usage column keeps valid zeroes and distinguishes missing, denied, unavailable and stopped states', async () => {
+	const row = extra => Object.assign({ mac: 'A', display: 'Alias', online: true }, extra);
+	const base = { ok: true, missing: {} };
+	let ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row({ rx_bytes: 0, tx_bytes: 0 })] }, nlbw: { dependencies: async () => base } });
+	assert.equal(ctx.view.usageCell(row({ rx_bytes: 0, tx_bytes: 0 })), '0 B');
+
+	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'unavailable' } },
+		nlbw: { dependencies: async () => ({ ok: true, missing: { activity: ['nlbwmon', 'luci-app-nlbwmon'] } }) } });
+	let cell = ctx.view.usageCell(row());
+	assert.equal(cell.children[0], '-');
+	assert.match(cell.attrs['data-tip'], /not installed/i);
+	assert.match(cell.attrs['data-tip'], /Management/);
+
+	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'denied' } }, nlbw: { dependencies: async () => base } });
+	cell = ctx.view.usageCell(row());
+	assert.match(cell.attrs['data-tip'], /not available for this account/i);
+	assert.doesNotMatch(cell.attrs['data-tip'], /not installed/i);
+
+	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'absent' } }, nlbw: { dependencies: async () => base } });
+	assert.match(ctx.view.usageCell(row()).attrs['data-tip'], /not installed/i);
+
+	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'unavailable' } }, nlbw: { dependencies: async () => base } });
+	assert.match(ctx.view.usageCell(row()).attrs['data-tip'], /unavailable/i);
+
+	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'ok' } }, nlbw: { dependencies: async () => base } });
+	assert.match(ctx.view.usageCell(row()).attrs['data-tip'], /No traffic recorded/i);
 });

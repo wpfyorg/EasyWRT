@@ -7,14 +7,7 @@
 'require cortex.vlanui as vui';
 'require cortex.wan as wan';
 'require cortex.wanform as wanform';
-'require cortex.speedtest as speedtest';
-'require cortex.latency as latency';
 'require cortex.chart as chart';
-'require cortex.wifiwan as wifiwan';
-'require cortex.wifiwanui as wwui';
-'require cortex.repeater as repeater';
-'require cortex.repeaterui as rpui';
-'require cortex.chanai as chanai';
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
@@ -30,18 +23,96 @@ const TYPE = set.PROTO_LABEL;
 const EDITABLE = set.EDITABLE_PROTO;
 const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
 
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+function optionalModule(name, has, injected) {
+	const L = getLoader();
+	if (!L) return Promise.resolve(injected && has(injected) ? injected : null);
+	let pending;
+	try { pending = L.require(name); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod && has(mod) ? mod : null);
+}
+
+function loadSpeedtest() {
+	const L = getLoader();
+	if (!L) return Promise.resolve(null);
+	let pending;
+	try { pending = L.require('cortex.speedtest'); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod &&
+		typeof mod.schedule == 'function' && typeof mod.history == 'function' && typeof mod.settings == 'function' ? mod : null);
+}
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
+
+async function loadLatency() {
+	return optionalModule('cortex.latency', (m) => typeof m.status == 'function' && typeof m.settings == 'function',
+		typeof latency != 'undefined' ? latency : null);
+}
+
+async function loadSqmAvailability() {
+	if (typeof set.loadOpt != 'function') return true;
+	try {
+		const have = await set.loadOpt([ 'sqm' ]);
+		return Array.isArray(have) && have.indexOf('sqm') >= 0;
+	} catch (e) { return false; }
+}
+
+async function loadWifi() {
+	const L = getLoader();
+	if (!L) return null;
+	const load = (name, has) => {
+		let pending;
+		try { pending = L.require(name); } catch (e) { return Promise.resolve(null); }
+		return Promise.resolve(pending).catch(() => null).then((mod) => mod && has(mod) ? mod : null);
+	};
+	const [ wifiwan, wwui, repeater, rpui ] = await Promise.all([
+		load('cortex.wifiwan', (m) => typeof m.radios == 'function' && typeof m.uplink == 'function' && typeof m.isUplink == 'function' && typeof m.remove == 'function'),
+		load('cortex.wifiwanui', (m) => typeof m.build == 'function' && typeof m.clashBoxes == 'function' && typeof m.noRadios == 'function'),
+		load('cortex.repeater', (m) => typeof m.find == 'function' && typeof m.available == 'function'),
+		load('cortex.repeaterui', (m) => typeof m.box == 'function' && typeof m.pending == 'function' && typeof m.extend == 'function')
+	]);
+	if (!wifiwan || !wwui || !repeater || !rpui) return null;
+	if (!(await routeAllowed([ 'admin', 'settings', 'wifi' ]))) return null;
+	return { wifiwan, wwui, repeater, rpui };
+}
+
 
 return view.extend({
-	load() {
+	async load() {
+		/* optional add-ons: absent or malformed helpers must not break Internet settings */
+		const speedtest = loadSpeedtest();
+		this.wifi = await loadWifi();
+		this.latency = await loadLatency();
+		this.sqmAvailable = await loadSqmAvailability();
+		const sqm = this.sqmAvailable;
+		const wf = Promise.resolve().then(() => wanform.load()).then(() => {
+			if (!sqm && wanform.have) wanform.have.sqm = false;
+		});
+		const latP = this.latency ? Promise.resolve().then(() => this.latency.status()).catch(() => null) : Promise.resolve(null);
+
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ])
-			/* no wireless config on a router without radios */
-			.then(() => set.quiet(uci.load('wireless'), null)).then(() => wanform.load()), set.ifaces(), set.ports(), data.load(),
-			speedtest.schedule(), speedtest.history(20), latency.status(), data.isp(null) ]);
+			/* no wireless config when Wi-Fi management is not installed */
+			.then(() => this.wifi ? set.quiet(uci.load('wireless'), null) : null).then(() => wf), set.ifaces(), set.ports(), data.load(false, { bandwidth: false }),
+			speedtest.then((st) => st ? st.schedule() : null),
+			speedtest.then((st) => st ? st.history(20) : null),
+			latP, data.isp(null), speedtest ]);
 	},
 
-	render([ , , ifaces, ports, snap, sched, hist, lat, isp ]) {
+	render([ , , ifaces, ports, snap, sched, hist, lat, isp, speedtest ]) {
 		this.isp = isp;
-		const speed = location.hash == '#speedtest';
+		this.speedtest = speedtest;
+		const speed = !!speedtest && location.hash == '#speedtest';
 		const latHash = location.hash == '#latency';
 
 		this.lat = lat;
@@ -53,10 +124,10 @@ return view.extend({
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
 		if (location.hash == '#new') this.edit(null);
-		else if (location.hash == '#wifi') { this.list(); repeater.find() ? this.editWifi(repeater.find(), true) : this.editWifi(wifiwan.uplink()); }
+		else if (location.hash == '#wifi' && this.wifi) { this.list(); this.wifi.repeater.find() ? this.editWifi(this.wifi.repeater.find(), true) : this.editWifi(this.wifi.wifiwan.uplink()); }
 		else this.list();
 
-		if (speed || latHash)
+		if (speed || (latHash && this.lat))
 			requestAnimationFrame(() => document.getElementById(speed ? 'u-speedtest' : 'u-latency')?.scrollIntoView());
 
 		return this.root;
@@ -83,7 +154,8 @@ return view.extend({
 		if (!i?.up || !dev || !host)
 			return null;
 
-		const q = uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0];
+		const sqmOn = this.sqmAvailable !== false;
+		const q = sqmOn ? uci.sections('sqm', 'queue').filter((x) => x.enabled == '1' && [ dev, i.device, s['.name'] ].indexOf(x.interface) >= 0)[0] : null;
 		const mine = (r) => r.iface ? [ dev, i.device ].indexOf(r.iface) >= 0 : this.isUplink(s['.name']);
 		const t = (this.hist || []).filter((r) => r.down > 0 && r.up > 0 && mine(r)).sort((a, b) => b.time - a.time)[0];
 		/* Mbit/s */
@@ -99,7 +171,11 @@ return view.extend({
 			if (!r || (!d && !u))
 				return cell.dataset.tip = _('No peak-rate history yet; it starts after a few minutes.');
 			if (!cap) {
-				cell.dataset.tip = _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Run a speed test through this WAN (or set Smart Queues rates) to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1));
+				cell.dataset.tip = this.speedtest ?
+					(sqmOn ? _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Run a speed test through this WAN (or set Smart Queues rates) to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1))
+						: _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Run a speed test through this WAN to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1))) :
+					(sqmOn ? _('Peak in the last day: ↓ %s, ↑ %s Mbit/s. Set Smart Queues rates to see it against the line capacity.').format(d.toFixed(1), u.toFixed(1))
+						: _('Peak in the last day: ↓ %s, ↑ %s Mbit/s.').format(d.toFixed(1), u.toFixed(1)));
 				return dom.content(cell, `${data.fmtMbit(d)} / ${data.fmtMbit(u)}`);
 			}
 
@@ -183,7 +259,7 @@ return view.extend({
 	},
 
 	list() {
-		const advanced = this.advanced ??= ['#speedtest', '#latency'].includes(location.hash);
+		const advanced = this.advanced ??= (!!this.speedtest && location.hash == '#speedtest') || (!!this.lat && location.hash == '#latency');
 		history.replaceState(null, '', location.pathname);
 		const wans = this.wans();
 		const gw = this.snap?.uplink;
@@ -223,7 +299,7 @@ return view.extend({
 			} ],
 			[ _('Port'), (s) => {
 				const [ dev, vid ] = wan.baseDev(s.device).split('.');
-				const u = wifiwan.uplink(s['.name']);
+				const u = this.wifi ? this.wifi.wifiwan.uplink(s['.name']) : null;
 
 				return u ? `${_('WiFi')} · ${data.BAND[data.bandOf(uci.get('wireless', u.radio))] || u.radio}` :
 					dev ? `${wanform.portLabel(dev)}${vid ? ` · VLAN ${vid}` : ''}` : null;
@@ -236,11 +312,11 @@ return view.extend({
 		const portRows = (this.snap?.ports || []);
 		const adv = E('div', { 'class': 'u-it-adv', 'hidden': advanced ? null : '' }, [
 			/* speed test (package cortex-speedtest): only when it is installed */
-			this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
-				speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
+			this.speedtest && this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
+				this.speedtest.settings(set, this.sched, this.hist, () => ui.changes.init()), null, 'internet-speedtest')) : '',
 			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
-			this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
-				latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
+			this.latency && this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
+				this.latency.settings(set, this.lat), [ [ _('Dashboard'), L.url('admin/dashboard') ] ], 'internet-latency')) : '',
 			set.links([ [ _('Interfaces (LuCI)'), L.url('admin/network/network') ], [ _('Diagnostics (LuCI)'), L.url('admin/network/diagnostics') ] ])
 		]);
 		const fold = E('button', { 'type': 'button', 'class': 'u-fold', 'aria-expanded': String(advanced), 'click': (ev) => {
@@ -248,12 +324,13 @@ return view.extend({
 			adv.hidden = !adv.hidden;
 			ev.currentTarget.setAttribute('aria-expanded', String(!adv.hidden));
 		} }, [ _('Advanced'), data.icon('chevron-down') ]);
-		const rp = repeater.find();
+		const wifi = this.wifi;
+		const rp = wifi ? wifi.repeater.find() : null;
 
 		dom.content(this.root, [
 			/* the WiFi repeater: not a WAN, so above the WAN list */
-			rp ? rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : rpui.pending(wifiwan.uplink(), Object.values(this.live)),
-			...wwui.clashBoxes(Object.values(this.live)),
+			rp ? wifi.rpui.box(rp, Object.values(this.live), () => this.editWifi(rp, true)) : wifi ? wifi.rpui.pending(wifi.wifiwan.uplink(), Object.values(this.live)) : '',
+			...(wifi ? wifi.wwui.clashBoxes(Object.values(this.live)) : []),
 			set.box(wans.length > 1 ? _('Multi-WAN') : _('Internet connections'), null, [
 				set.table(cols, wans, (s) => this.edit(s)),
 				wans.length > 1 ? set.info(_('Lower numbers take priority within the same routing table. Priority alone cannot detect an ISP outage.')) : ''
@@ -269,7 +346,7 @@ return view.extend({
 					[ _('Speed'), (p) => p.up ? data.linkSpeed(p.speed) : null ],
 					[ _('Connection'), (p) => p.up ? _('Connected') : _('Not Connected') ]
 				], portRows)) : '',
-			this.sched?.enabled ? set.info(_('Automatic speed tests are on. See Advanced → Speed Test.')) : '',
+			this.speedtest && this.sched?.enabled ? set.info(_('Automatic speed tests are on. See Advanced → Speed Test.')) : '',
 			wans.length || rp ? '' : set.info([ _('No Internet connection is configured on this router.'),
 				gw ? _('It reaches the Internet through %s on %s.').format(gw.gateway, data.netLabel(gw.iface.interface)) : '' ].filter(Boolean).join(' ')),
 			fold,
@@ -280,8 +357,18 @@ return view.extend({
 	edit(s) {
 		const n = s ? s['.name'] : null;
 
-		if (n && wifiwan.isUplink(n))
-			return this.editWifi(wifiwan.uplink(n));
+		if (n && this.wifi && this.wifi.wifiwan.isUplink(n))
+			return this.editWifi(this.wifi.wifiwan.uplink(n));
+
+		/* A WiFi uplink is a DHCP/static interface without a device. Without the
+		   WiFi helpers it must not open the Ethernet editor. */
+		if (s && !s.device && !s.ifname) {
+			cui.drawer(data.netLabel(n), () => E('div', {}, [
+				set.info(_('This Internet connection uses WiFi. WiFi management is not installed, so it cannot be edited here.')),
+				set.links([ [ _('Interface settings'), L.url('admin/network/network') ] ])
+			]));
+			return;
+		}
 
 		if (s && EDITABLE.indexOf(s.proto) < 0) {
 			cui.drawer(data.netLabel(n), () => E('div', {}, [
@@ -335,14 +422,16 @@ return view.extend({
 	 * when the router has a radio; one WiFi connection per router.
 	 */
 	newPage(kind, body) {
-		const radios = wifiwan.radios().length > 0;
-		const up = wifiwan.uplink() || repeater.find();
+		const wifi = this.wifi;
+		const radios = wifi ? wifi.wifiwan.radios().length > 0 : false;
+		const up = wifi ? wifi.wifiwan.uplink() || wifi.repeater.find() : null;
 		const k = new set.Form();
-
-		k.cards('kind', _('Connect Through'), kind, [
+		const cards = [
 			[ 'port', _('A port'), _('A cable to a modem or ONT'), 'cable' ],
-			[ 'wifi', _('WiFi'), up ? _('Already set up: %s').format(up.s.ssid || data.netLabel(up.net)) : radios ? _('Join another WiFi network') : _('This router has no WiFi radio'), 'wifi', !radios || !!up ]
-		]);
+			...(wifi ? [ [ 'wifi', _('WiFi'), up ? _('Already set up: %s').format(up.s.ssid || data.netLabel(up.net)) : radios ? _('Join another WiFi network') : _('This router has no WiFi radio'), 'wifi', !radios || !!up ] ] : [])
+		];
+
+		k.cards('kind', _('Connect Through'), wifi ? kind : 'port', cards);
 		k.node.addEventListener('cortex-form-change', () => {
 			const v = k.values().kind;
 
@@ -362,18 +451,26 @@ return view.extend({
 	/* the WiFi connection: uplink u in the drawer (rep: u is the repeater,
 	   repeater.find()), or a new one on the page */
 	editWifi(u, rep) {
-		const devs = wifiwan.radios();
+		const wifi = this.wifi;
+
+		if (!wifi)
+			return this.list();
+
+		const devs = wifi.wifiwan.radios();
 
 		if (!devs.length && !u)
-			return this.newPage('wifi', wwui.noRadios());
+			return this.newPage('wifi', wifi.wwui.noRadios());
 
-		return Promise.all([ set.radios(), chanai.status(), Promise.all(devs.map((d) => set.freqs(d.name))) ]).then(([ rinfo, ai, fl ]) => {
+		const chanai = optionalModule('cortex.chanai', (m) => typeof m.status == 'function')
+			.then((m) => m ? Promise.resolve().then(() => m.status()).catch(() => null) : null);
+
+		return Promise.all([ set.radios(), chanai, Promise.all(devs.map((d) => set.freqs(d.name))) ]).then(([ rinfo, ai, fl ]) => {
 			const freqs = {};
 
 			devs.forEach((d, i) => freqs[d.name] = fl[i] || []);
 
-			const { form: f, save } = wwui.build(u, { rinfo, ai, freqs, repeater: !!rep,
-				extend: () => rpui.extend(u, Object.values(this.live)) });
+			const { form: f, save } = wifi.wwui.build(u, { rinfo, ai, freqs, repeater: !!rep,
+				extend: () => wifi.rpui.extend(u, Object.values(this.live)) });
 
 			/* a repeater is stopped or removed from its box (repeaterui.undo()),
 			   which picks the apply that keeps the router reachable */
@@ -395,7 +492,7 @@ return view.extend({
 					back: () => { close(); if (gone) this.list(); },
 					saved: () => { close(); this.list(); },
 					save: save,
-					remove: () => { gone = true; wanform.removeExtras(u.net); wifiwan.remove(u); },
+					remove: () => { gone = true; wanform.removeExtras(u.net); wifi.wifiwan.remove(u); },
 					removeLabel: _('Remove Connection'),
 					removeText: _('Remove the WiFi Internet connection to %s? This router\'s own WiFi stays as it is.').format(u.s.ssid || data.netLabel(u.net))
 				}));

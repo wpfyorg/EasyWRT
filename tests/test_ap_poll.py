@@ -96,6 +96,14 @@ cat "$BASE/data"
                 self.assertIsNone(run(mode='remove'))
                 cache.touch()
                 self.assertIsNone(run())
+                (ap / 'enabled').touch()
+                (base / 'aps' / 'poll-disabled').write_text('1\n')
+                cache.unlink(missing_ok=True)
+                log.unlink(missing_ok=True)
+                self.assertIsNone(run())
+                self.assertFalse(log.exists())
+                (base / 'aps' / 'poll-disabled').unlink()
+                self.assertTrue(run()['online'])
 
 @unittest.skipUnless(BUILDS, 'requires local ucode builds with fs.so')
 class ManagePollTest(unittest.TestCase):

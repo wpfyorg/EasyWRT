@@ -22,7 +22,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, stat, writefile, mkdir } from 'fs';
+import { readfile, stat, writefile, mkdir, access } from 'fs';
 import { cursor } from 'uci';
 import * as lat from 'cortex.latency';
 
@@ -36,7 +36,12 @@ function readjson(path) {
 }
 
 function alive(pid) {
-	const cmd = pid > 0 ? readfile(`/proc/${pid}/cmdline`) : null;
+	pid = +pid;
+
+	if (!(pid > 0) || pid != int(pid))
+		return false;
+
+	const cmd = readfile(`/proc/${pid}/cmdline`);
 
 	return cmd != null && index(cmd, 'cortex-latency') >= 0;
 }
@@ -46,8 +51,14 @@ function config(c) {
 	const out = [];
 
 	c.foreach(CONF, 'target', (t) => {
+		const id = lat.valid_id(t['.name']);
+		const host = lat.valid_host(t.host);
+
+		if (!id || !host || length(out) >= lat.MAX_TARGETS)
+			return;
+
 		push(out, {
-			id: t['.name'], name: t.name ?? t.host, host: t.host, enabled: t.enabled != '0',
+			id, name: lat.valid_name(t.name) ?? host, host, enabled: t.enabled != '0',
 			method: t.method in lat.METHODS ? t.method : 'auto'
 		});
 	});
@@ -55,7 +66,7 @@ function config(c) {
 	return {
 		enabled: s.enabled == '1',
 		interval: lat.interval_of(s.interval),
-		targets: slice(out, 0, lat.MAX_TARGETS)
+		targets: out
 	};
 }
 
@@ -93,14 +104,18 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			const cfg = config(c);
-			const st = readjson(`${RUN}/status.json`) ?? {};
-			const ts = st.targets ?? {};
+			let st = readjson(`${RUN}/status.json`);
+
+			if (!st || type(st) != 'object')
+				st = {};
+
+			const ts = st.targets && type(st.targets) == 'object' ? st.targets : {};
 
 			return {
 				running: alive(st.pid ?? 0),
 				enabled: cfg.enabled,
 				interval: cfg.interval,
-				updated: st.updated,
+				updated: (type(st.updated) == 'int' || type(st.updated) == 'double') ? st.updated : null,
 				max: lat.MAX_TARGETS,
 				defaults: lat.DEFAULTS,
 				intervals: lat.INTERVALS,
@@ -108,14 +123,14 @@ const methods = {
 				targets: map(cfg.targets, (t) => {
 					/* the daemon's data only while it is for this host */
 					const d = ts[t.id]?.host == t.host ? ts[t.id] : null;
-					const s = d?.stats ?? {};
+					const s = d?.stats && type(d.stats) == 'object' ? d.stats : {};
 
 					return {
 						id: t.id, name: t.name, host: t.host, enabled: t.enabled, method: t.method,
 						address: d?.address, probe: d?.method, error: d?.error,
 						current: d?.last?.avg, avg: s.avg, min: s.min, max: s.max, jitter: s.jitter, loss: s.loss,
 						samples: s.samples ?? 0, last: d?.last?.t,
-						spark: d?.spark ?? [],
+						spark: type(d?.spark) == 'array' ? d.spark : [],
 						icon: icon_state(t.id, t.host)
 					};
 				})
@@ -135,7 +150,7 @@ const methods = {
 			if (!(range in [ '1h', '24h' ]))
 				return { error: 'range must be 1h or 24h' };
 
-			const host = cursor().get(CONF, id, 'host');
+			const host = lat.valid_host(cursor().get(CONF, id, 'host'));
 
 			if (!host)
 				return { error: 'no such target' };
@@ -177,28 +192,36 @@ const methods = {
 	set_targets: {
 		args: { targets: [], interval: 0, enabled: false },
 		call: function(req) {
-			const v = lat.check_targets(req.args?.targets);
-			const iv = req.args?.interval;
+			const a = req.args && type(req.args) == 'object' ? req.args : {};
+			const v = lat.check_targets(a.targets);
+			const rawIv = a.interval;
+			let iv = null;
 
 			if (v.error)
 				return { ok: false, error: v.message, index: v.index, field: v.field };
 
-			if (iv != null && iv != 0 && lat.check_interval(iv) == null)
-				return { ok: false, error: `interval must be one of ${join(', ', lat.INTERVALS)} seconds`, field: 'interval' };
+			if (rawIv != null && rawIv !== '' && rawIv !== 0 && rawIv !== '0') {
+				iv = lat.check_interval(rawIv);
 
+				if (iv == null)
+					return { ok: false, error: `interval must be one of ${join(', ', lat.INTERVALS)} seconds`, field: 'interval' };
+			}
+
+			const hasEnabled = a.enabled != null;
+			const enabled = a.enabled === true || a.enabled == 1 || a.enabled == '1' || a.enabled == 'true';
 			const c = cursor();
 			const old = {};
 
-			c.foreach(CONF, 'target', (s) => { old[s['.name']] = s.host; });
+			c.foreach(CONF, 'target', (s) => { old[s['.name']] = true; });
 
 			if (c.get(CONF, 'settings') == null)
 				c.set(CONF, 'settings', 'settings');
 
-			if (req.args?.enabled != null)
-				c.set(CONF, 'settings', 'enabled', req.args.enabled ? '1' : '0');
+			if (hasEnabled)
+				c.set(CONF, 'settings', 'enabled', enabled ? '1' : '0');
 
-			if (iv)
-				c.set(CONF, 'settings', 'interval', `${lat.check_interval(iv)}`);
+			if (iv != null)
+				c.set(CONF, 'settings', 'interval', `${iv}`);
 
 			/* rewrite the target sections in the new order */
 			for (let id in keys(old))
@@ -228,8 +251,11 @@ const methods = {
 			const id = lat.valid_id(req.args?.target);
 			const c = cursor();
 
-			if (!id || c.get(CONF, id) != 'target')
+			if (!id || c.get(CONF, id) != 'target' || !lat.valid_host(c.get(CONF, id, 'host')))
 				return { ok: false, error: 'no such target' };
+
+			if (!access(BIN, 'x'))
+				return { ok: false, error: 'the latency helper is unavailable' };
 
 			mark_pending([ id ]);
 			background(`${BIN} icons --no-http --force ${id} --quiet 1`);

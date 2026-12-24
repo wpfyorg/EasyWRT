@@ -4,10 +4,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
-'require cortex.chanai as chanai';
-'require cortex.radio as radio';
 'require cortex.recognition as recognition';
-'require cortex.activity as dnsActivity';
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:
@@ -32,6 +29,11 @@ function guardMark(home) {
 	return svg;
 }
 
+const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
+function activityModule(v) {
+	if (v && v.dnsActivity) return v.dnsActivity;
+	return typeof dnsActivity !== 'undefined' && dnsActivity ? dnsActivity : null;
+}
 const TOP = [ 'aps', 'clients', 'apps' ], WIFI = [ 'retries', 'connectivity', 'signal' ];
 const RETRY = [ 35, 25, 20, 15, 10, 5, 0 ];
 const GEN = [ [ 7, 'WiFi 7', 'var(--u-blue)' ], [ '6e', 'WiFi 6E', 'var(--u-up)' ], [ 6, 'WiFi 6', 'var(--u-green)' ], [ 5, 'WiFi 5', 'var(--u-down)' ],
@@ -150,10 +152,10 @@ return baseclass.extend({
 	   data or the reference empty state (no AP/client telemetry invented). */
 	draw(v) {
 		const s = v.snap;
-		const on = this.layout();
+		const on = this.layout(v);
 		const wclients = s.clients.filter((c) => c.online && c.wireless);
 		const radios = s.radios.filter((r) => !r.disabled);
-		const N = this.names();
+		const N = this.names(v);
 		const W = {
 			adguard: () => {
 				const state = v.guardState ||= {};
@@ -167,7 +169,9 @@ return baseclass.extend({
 						this.draw(v);
 					});
 				}
-				return this.guardCard(v.activity, state, () => this.draw(v));
+				const act = activityModule(v);
+				return this.guardCard(v.activity, state, () => this.draw(v), v.protectionWritable !== false,
+					{ dnsActivity: act, activityLink: v.activityRoute !== false && !!act });
 			},
 			/* Application: traffic per application this period (nlbwmon) */
 			traffic: () => {
@@ -183,7 +187,12 @@ return baseclass.extend({
 							E('td', {}, [ E('i', { 'style': `background:${APP_COLOURS[i]}` }), E('span', { 'class': 'u-dapp' }, [ (Array.from(a.name)[0] || '?').toUpperCase() ]), E('span', {}, [ a.name ]) ]),
 							E('td', { 'class': 'u-down' }, [ data.fmtBytes(a.rx) ]), E('td', { 'class': 'u-up' }, [ data.fmtBytes(a.tx) ]),
 							E('td', {}, [ data.fmtBytes(a.bytes) ]), E('td') ])) ]) ]) :
-					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No protocol traffic yet') : _('The bandwidth monitor is not running') ]), null, 'u-w-half u-dringw');
+					E('div', { 'class': 'u-wempty sm' }, [ v.apps ? _('No protocol traffic yet') :
+						(Array.isArray(v.nlbwMissing) && v.nlbwMissing.length) ? _('Bandwidth monitor packages are not installed') :
+						(v.nlbwRun && v.nlbwRun.denied) ? _('Traffic accounting is not available for this account') :
+						(v.nlbwRun && v.nlbwRun.absent) ? _('Traffic accounting is not installed') :
+						(v.nlbwRun && v.nlbwRun.ok === false && v.nlbwRun.error && v.nlbwRun.error !== 'empty') ? _('Traffic accounting is unavailable') :
+						_('No bandwidth monitor data yet') ]), null, 'u-w-half u-dringw');
 			},
 			/* WiFi technology: clients per generation and band, their traffic, signal and number */
 			tech: () => {
@@ -225,8 +234,8 @@ return baseclass.extend({
 				const lit = {};
 
 				radios.forEach((r) => {
-					const ai = chanai.radio(v.chanai, r.name);
-					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || radio.widthOf(r.htmode) || 20);
+					const ai = (v.chanai?.radios || []).find((x) => x.name == r.name) || null;
+					const ch = +(ai?.channel ?? r.channel) || 0, width = +(ai?.width || widthOf(r.htmode) || 20);
 					const blk = r.band == data.BAND['5g'] ? data.block5(ch, width, v.chanai?.blocks_5g) : null;
 					const tip = `${r.band} · ${_('Ch %d').format(ch)} · ${_('%d MHz').format(width)}${ai?.ext_busy != null ? ` · ${_('%d%% used by other networks').format(Math.round(ai.ext_busy * 100))}` : ''}`;
 
@@ -270,35 +279,49 @@ return baseclass.extend({
 		dom.content(v.widgets, out);
 	},
 
-	guardCard(activity, state = {}, redraw) {
+	guardCard(activity, state = {}, redraw, writable = true, opts = {}) {
 		let control = null;
+		const canWrite = writable !== false && state.writable !== false && state.protectionWritable !== false;
 		const info = state.info;
+		const act = Object.prototype.hasOwnProperty.call(opts, 'dnsActivity') ? opts.dnsActivity : activityModule(null);
+		const canLink = !!act && opts.activityLink !== false;
 		const home = info?.profile === 'adguardhome', fast = ['adblock-fast','https-dns-proxy','dnsproxy'].includes(info?.profile);
 		const title = fast ? (info.profile === 'adblock-fast' ? 'adblock-fast' : info.profile + ' + adblock-fast') : home ? _('AdGuard Home') : info ? _('DNS protection') : _('AdGuard');
 		const heading = E('span', { class: 'ew-guard-title' }, [home || fast ? guardMark(home) : '', title]);
 		const body = [];
 		const card = () => box(heading, body, control, 'u-w-half u-dtop ew-guard');
+		const dependency = info && (info.error === 'dependency' || (Array.isArray(info.missing) && info.missing.length));
 		if ((home || fast) && info.available && typeof info.enabled === 'boolean') {
-			const enable = !info.enabled;
-			const click = async () => {
-				const question = fast && !enable ? _('Pause blocking until resumed, lists refresh, or the router restarts?') :
-					(enable ? _('Turn on %s?') : _('Turn off %s?')).format(title);
-				if (state.busy || state.info !== info || !window.confirm(question)) return;
-				state.busy = true;
-				state.error = false;
-				redraw();
-				const result = await toggle(enable).catch(() => null);
-				state.error = !result?.ok;
-				state.busy = false;
-				state.next = 0;
-				redraw();
-			};
-			control = E('button', { type: 'button', class: 'ew-guard-switch', role: 'switch',
-				'aria-label': _('%s protection').format(title), 'aria-checked': String(info.enabled),
-				disabled: state.busy ? '' : null, click }, [
-				info.enabled ? _('Protection on') : _('Protection off'),
-				E('span', { class: 'ew-guard-track', 'aria-hidden': 'true' })
-			]);
+			if (canWrite) {
+				const enable = !info.enabled;
+				const click = async () => {
+					if (!canWrite) return;
+					const question = fast && !enable ? _('Pause blocking until resumed, lists refresh, or the router restarts?') :
+						(enable ? _('Turn on %s?') : _('Turn off %s?')).format(title);
+					if (state.busy || state.info !== info || !window.confirm(question)) return;
+					state.busy = true;
+					state.error = false;
+					redraw();
+					const result = await toggle(enable).catch(() => null);
+					state.error = !result?.ok;
+					state.busy = false;
+					state.next = 0;
+					redraw();
+				};
+				control = E('button', { type: 'button', class: 'ew-guard-switch', role: 'switch',
+					'aria-label': _('%s protection').format(title), 'aria-checked': String(info.enabled),
+					disabled: state.busy ? '' : null, click }, [
+					info.enabled ? _('Protection on') : _('Protection off'),
+					E('span', { class: 'ew-guard-track', 'aria-hidden': 'true' })
+				]);
+			}
+			else body.push(E('span', {}, [ info.enabled ? _('Protection on') : _('Protection off') ]));
+		}
+		else if (dependency) {
+			const missing = Array.isArray(info.missing) ? info.missing.filter(Boolean) : [];
+			const label = home && typeof info.configured === 'boolean' ? (info.configured ? _('Configured on') : _('Configured off')) : null;
+			const text = _('Missing router package: %s').format(missing.join(', ') || 'ucode-mod-socket');
+			body.push(E('span', {}, [ label ? `${label} · ${text}` : text ]));
 		}
 		else if (info || state.info === null)
 			body.push(E('span', {}, [home && typeof info.configured === 'boolean' ? (info.configured ? _('Configured on · connect to manage') : _('Configured off · connect to manage')) :
@@ -306,17 +329,24 @@ return baseclass.extend({
 		if (state.error) body.push(E('div', { role: 'alert' }, [_('Could not change protection. Check settings.')]));
 		if (info && !home) return card();
 		if (Number.isFinite(info?.stats?.queries)) {
-			body.push(dnsActivity.guardTotals(info.stats, true),
-				E('div', { class: 'ew-guard-footer' }, [
-					E('small', {}, [info.stats.history?.queries?.length === 24 ? _('Last 24 hours') : _('AdGuard Home statistics')]),
-					E('a', { href: L.url('admin/settings/protection') }, [_('View details')])
-				]));
+			if (act && typeof act.guardTotals === 'function')
+				body.push(act.guardTotals(info.stats, true));
+			else
+				body.push(E('dl', { class: 'ew-guard-stats' }, [
+					[ _('DNS queries'), Number.isFinite(info.stats.queries) ? info.stats.queries.toLocaleString() : '—', 'globe' ],
+					[ _('Blocked'), Number.isFinite(info.stats.blocked) ? info.stats.blocked.toLocaleString() : '—', 'ban' ]
+				].map(([title, value, icon]) => E('div', {}, [ E('dt', {}, [cui.icon(icon), title]), E('dd', {}, [value]) ]))));
+			body.push(E('div', { class: 'ew-guard-footer' }, [
+				E('small', {}, [info.stats.history?.queries?.length === 24 ? _('Last 24 hours') : _('AdGuard Home statistics')]),
+				E('a', { href: L.url('admin/settings/protection') }, [_('View details')])
+			]));
 			return card();
 		}
+		if (!act) return '';
 		const g = activity?.source === 'adguard' && activity.available && !activity.unavailable && !activity.stale && activity.guard;
 		if (!g || !g.queries) {
 			const hint = activity?.source === 'adguard' ? _('Waiting for AdGuard Home logs') : _('Set up DNS activity');
-			body.push(E('a', { href: L.url('admin/settings/activity') }, [hint]));
+			body.push(canLink ? E('a', { href: L.url('admin/settings/activity') }, [hint]) : E('span', { class: 'u-muted' }, [hint]));
 			return card();
 		}
 		const metrics = [
@@ -339,15 +369,20 @@ return baseclass.extend({
 		const count = n => n === 1 ? _('1 client') : _('%d clients').format(n);
 		const empty = (t) => E('div', { 'class': 'u-wempty' }, [ t ]);
 		const link = L.url('admin/settings/activity') + '#apps';
+		const act = activityModule(v);
 		const activity = () => {
+			if (!act) return empty('');
 			const rows = recognition.ranking(v.activity, 'apps').slice(0, 7);
-			if (!rows.length) return empty(E('a', { href: link }, [ dnsActivity.message(v.activity, 'apps') ]));
+			if (!rows.length) {
+				const text = typeof act.message === 'function' ? act.message(v.activity, 'apps') : _('No recognized services yet');
+				return empty(v.activityRoute === false ? text : E('a', { href: link }, [ text ]));
+			}
 			return rows.map(a => tile(link, `${a.name} · ${a.queries.toLocaleString()} ${_('DNS queries')}`,
 				recognition.app(a.app || a.name, 24), a.name, a.queries === 1 ? _('1 query') : _('%s queries').format(a.queries.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 }))));
 		};
 		const col = {
 			aps: () => {
-				const tiles = radios.map(r => {
+				const tiles = (v.wifiRoute ? radios : []).map(r => {
 					const stat = count(r.ifaces.reduce((n, w) => n + w.clients.length, 0));
 					return tile(L.url('admin/settings/wifi'), `${r.band} · ${stat}`, cui.icon('wifi'), r.band, stat);
 				});
@@ -439,30 +474,36 @@ return baseclass.extend({
 	},
 
 	/* Stored widget order and visibility (this browser). */
-	layout() {
+	layout(v) {
 		const saved = cui.store('cortex.dash.widgets');
 
-		if (!Array.isArray(saved)) return DEFAULT;
-		const keys = saved.map(k => k === 'devices' ? 'adguard' : k === 'sites' || k === 'domains' ? 'apps' : k);
-		return [...new Set(keys.filter(k => Object.prototype.hasOwnProperty.call(this.names(), k)))];
+		const keys = (Array.isArray(saved) ? saved : DEFAULT).map(k => k === 'devices' ? 'adguard' : k === 'sites' || k === 'domains' ? 'apps' : k);
+		const names = this.names(v);
+		return [...new Set(keys.filter(k => Object.prototype.hasOwnProperty.call(names, k)))];
 	},
 
-	names() {
-		return { aps: _('Top APs'), clients: _('Top Devices'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
+	names(v) {
+		const names = { aps: _('Top APs'), clients: _('Top Devices'), apps: _('Top Apps'), retries: _('AP Radio TX Retries'), connectivity: _('WiFi Connectivity'),
 			signal: _('Signal Strength'), channels: _('Active Channels'), tech: _('WiFi Technology'), adguard: _('AdGuard'), traffic: _('Protocols') };
+		if (v?.protectionRoute === false) delete names.adguard;
+		if (v && (v.activityAvailable === false || v.activityRoute === false ||
+			(Object.prototype.hasOwnProperty.call(v, 'dnsActivity') && !v.dnsActivity))) delete names.apps;
+		if (v && v.trafficAvailable === false) delete names.traffic;
+		return names;
 	},
 
 	/* D06: Dashboard Widgets drawer: choose, one Reorder mode (drag the
 	   grip, or arrow keys on it) and Restore Default at the foot. */
 	customize(v) {
-		const names = this.names();
+		const names = this.names(v);
+		const defaults = DEFAULT.filter((k) => names[k]);
 		const panel = v.wpanel ??= new cui.Panel({ onclose: () => { v.reorder = false; } });
 		const save = (list) => { cui.store('cortex.dash.widgets', list); this.draw(v); panel.draw(); v.loadCalls?.(); };
 
 		v.lpanel?.close();
 
 		const render = () => {
-			const on = this.layout();
+			const on = this.layout(v);
 			const order = v.worder = (v.worder || on).filter((k) => names[k]);
 
 			Object.keys(names).forEach((k) => { if (order.indexOf(k) < 0) order.push(k); });
@@ -514,7 +555,7 @@ return baseclass.extend({
 				]),
 				cui.note(_('The chart stays at the top. Choices are kept in this browser.')),
 				E('div', { 'class': 'u-wfoot' }, [ E('button', { 'type': 'button', 'class': 'u-link u-wrestore',
-					'disabled': JSON.stringify(on) == JSON.stringify(DEFAULT) ? '' : null,
+					'disabled': JSON.stringify(on) == JSON.stringify(defaults) ? '' : null,
 					'click': () => { v.worder = null; v.reorder = false; cui.store('cortex.dash.widgets', null); this.draw(v); panel.draw(); v.loadCalls?.(); } }, [ _('Restore Default') ]) ])
 			]);
 		};

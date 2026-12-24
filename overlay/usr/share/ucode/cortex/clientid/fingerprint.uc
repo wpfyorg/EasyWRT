@@ -1,19 +1,15 @@
 // Device fingerprints in the UniFi Network format: map a client to a
-// device id of Ubiquiti's public device list, so a browser can show the
-// product image from static.ui.com the way the UniFi Network app does.
+// device id of a locally supplied device list, so a browser can show the
+// matching product image when one is available.
 //
-// Nothing of that list ships with the firmware. The collector downloads it
-// (at most once a day, into /tmp) from Ubiquiti's own URL; build() turns
-// it into a compact index there, and match() runs in a short-lived child
-// process (it costs a few MB and about a second), so the daemon itself
-// only keeps the answers. Icons are loaded by the browser straight from
-// Ubiquiti's server; the router never fetches them.
+// The catalog is local-only: no network or cloud service is contacted.
+// build() turns a locally provided device list into a compact index under
+// RUNDIR, and match() runs in a short-lived child process (it costs a few MB
+// and about a second), so the daemon itself only keeps the answers.
 //
 // Format of devicelist.json (source 0 of the UniFi app):
 //   { dev_ids: { "<id>": { name, vendor_id, family_id, dev_type_id, ... } },
 //     vendor_ids: { "<id>": "<name>" }, family_ids: {...}, dev_type_ids: {...} }
-// Icons: https://static.ui.com/fingerprint/0/<dev_id>_<n>x<n>.png and
-// .../0/vendors/<vendor_id>_<n>x<n>.png, n = 25, 51, 101, 129 or 257.
 //
 // The catalog contains product data and image IDs. Cortex matches it to
 // the class, OS, brand and model inferred from locally collected evidence.
@@ -22,9 +18,6 @@
 import * as fs from 'fs';
 import { brand_name, icon_for } from 'cortex.clientid.classify';
 
-// the device image server (cortex/data.js FP_CDN in the UI, checked by the tests)
-export const CDN = 'https://static.ui.com/fingerprint/0/';
-export const URL = CDN + 'devicelist.json';
 export const MAX_BYTES = 16 * 1024 * 1024;
 const MAGIC = '#cortex-fp 1';
 
@@ -131,7 +124,7 @@ function id_ok(k) {
 	return type(k) == 'string' && match(k, /^[0-9]{1,7}$/) != null;
 }
 
-// Parse a downloaded devicelist.json and write the index to dst
+// Parse a locally supplied devicelist.json and write the index to dst
 // (atomically). Returns the number of devices, or null when the file is
 // not a device list.
 export function build(src, dst) {
@@ -711,25 +704,6 @@ export function load_picker(path) {
 	catch (e) {
 		return null;
 	}
-};
-
-// Download the list from Ubiquiti and index it (TLS verified by
-// uclient-fetch against the system CA store). Returns the number of
-// devices, or null.
-export function fetch(dir) {
-	const part = dir + '/fp-list.json.part';
-
-	fs.unlink(part);
-
-	const rc = system([ '/bin/uclient-fetch', '-q', '-T', '30', '-O', part, URL ], 180000);
-	const n = (rc == 0) ? build(part, dir + '/' + INDEX) : null;
-
-	fs.unlink(part);
-
-	if (n)
-		build_picker(dir);
-
-	return n;
 };
 
 // Matcher process: answer every query in dir/fp-query.json into

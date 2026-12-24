@@ -19,10 +19,16 @@
 'use strict';
 
 import * as fs from 'fs';
-import * as nl80211 from 'nl80211';
 import { cursor } from 'uci';
 import { router_seed } from 'cortex.common';
 import * as ai from 'cortex.chanai';
+
+let nl80211 = null;
+try {
+	nl80211 = require('nl80211');
+} catch (e) {
+	nl80211 = null;
+}
 
 let syslog_mod = null;
 try {
@@ -37,7 +43,8 @@ export const RUN = ai.RUN;
 export const PERSIST = ai.PERSIST;
 export const CONF = ai.CONF;
 
-const NL = nl80211.const;
+const NL = nl80211?.const ?? {};
+export const available = () => !!nl80211;
 const SCAN_FLAG_AP = 1 << 2;
 const FEATURE_AP_SCAN = 1 << 8;		/* NL80211_FEATURE_AP_SCAN */
 const RADAR_DETECTED = 0;		/* NL80211_RADAR_DETECTED */
@@ -136,6 +143,8 @@ export function phy_by_config(cfg, sysfs) {
  * null (nl80211.error() says why).
  */
 export function listen(queue, wake) {
+	if (!nl80211) return null;
+
 	return nl80211.listener((ev) => {
 		const m = ev?.msg;
 		let e = null;
@@ -184,6 +193,8 @@ export function create(opts) {
 	}
 
 	function iface(ifname) {
+		if (!nl80211) return null;
+
 		const r = nl80211.request(NL.NL80211_CMD_GET_INTERFACE, 0, { dev: ifname });
 
 		return type(r) == 'object' ? r : null;
@@ -262,6 +273,8 @@ export function create(opts) {
 		/* the wiphy needs no interface: a radio that is off is found by
 		 * its phy name (radios() resolves it from the device path) */
 		phy: function(r) {
+			if (!nl80211) return null;
+
 			const it = r.up && length(r.ifnames ?? []) ? iface(r.ifnames[0]) : null;
 			const by_idx = it?.wiphy != null;
 
@@ -300,6 +313,8 @@ export function create(opts) {
 		},
 
 		iface_state: function(r) {
+			if (!nl80211) return null;
+
 			const it = iface(r.ifnames[0]);
 
 			if (!it?.wiphy_freq) return null;
@@ -322,6 +337,8 @@ export function create(opts) {
 		survey: function(r) {
 			const out = [];
 
+			if (!nl80211) return out;
+
 			for (let e in nl80211.request(NL.NL80211_CMD_GET_SURVEY, NL.NLM_F_DUMP, { dev: r.ifnames[0] }) ?? []) {
 				const s = e?.survey_info;
 
@@ -338,6 +355,8 @@ export function create(opts) {
 
 		/* off-channel: the engine calls this only in a run */
 		scan: function(r, freqs) {
+			if (!nl80211) return { ok: false, error: 'nl80211 module is not installed' };
+
 			const dev = r.ifnames[0];
 			const done = [ NL.NL80211_CMD_NEW_SCAN_RESULTS, NL.NL80211_CMD_SCAN_ABORTED ];
 

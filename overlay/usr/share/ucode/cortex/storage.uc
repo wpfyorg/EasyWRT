@@ -1,8 +1,21 @@
 'use strict';
 import * as fs from 'fs';
 import { scan, change, detectUSB } from 'cortex.usb';
-import { cloud } from 'cortex.cloud';
-import { sync } from 'cortex.sync';
+
+// Cloud upload support is an optional add-on. Keep it lazy so storage works
+// when cloud.uc and sync.uc are not installed.
+function optional(name) {
+	try {
+		let load = loadstring("import * as mod from '" + name + "'; return mod;");
+		if (type(load) != 'function') return null;
+		let mod = load();
+		return type(mod) == 'object' ? mod : null;
+	} catch (e) { return null; }
+}
+const cloudModule = optional('cortex.cloud');
+const syncModule = optional('cortex.sync');
+const cloud = cloudModule && type(cloudModule.cloud) == 'function' ? cloudModule.cloud : null;
+const sync = syncModule && type(syncModule.sync) == 'function' ? syncModule.sync : null;
 
 const dir = '/etc/easywrt-activity';
 const pref = dir + '/storage.json';
@@ -73,25 +86,30 @@ function locked(action, mode) {
 	// signed-link preference, by contrast, is not cloud consent.
 	let scope = remote && (cfg.scope == 'domains' || !exists(cfg, 'scope')) ? 'domains' : 'totals';
 	if (action == 'cloudScope') {
+		if (!cloud) return { error: 'unavailable' };
 		if (!remote || (mode !== 'domains' && mode !== 'totals')) return { error: 'invalid_scope' };
 		if (mode === scope) return { ok: true };
 		return atomic(pref, { mode: 'cloud', key: cfg.key, scope: mode }) ? { ok: true } : { error: 'save' };
 	}
 	if (action == 'cloudStatus') {
+		if (!cloud) return { configured: false, origin: '', curl: false, scope, collecting, active: false, lastUpload: null, lastError: null, available: false };
 		let info = cloud('status');
-		return { ...info, scope, collecting, active: remote && info.configured && info.curl && collecting, ...sync('status', null, cfg.key) };
+		let synced = sync ? sync('status', null, cfg.key) : { lastUpload: null, lastError: null };
+		return { ...info, scope, collecting, active: remote && info.configured && info.curl && collecting, ...synced };
 	}
 	if (action == 'sync' || action == 'seal') {
-		if (!remote || !collecting) return { idle: true };
+		if (!remote || !collecting || !cloud || !sync) return { idle: true };
 		return sync(action, aggregate(ram, action == 'seal'), cfg.key, scope);
 	}
-	if (action == 'history') return remote ? cloud('history', mode) : { error: 'not_configured' };
+	if (action == 'history') return remote && cloud ? cloud('history', mode) : { error: cloud ? 'not_configured' : 'unavailable' };
 	if (action == 'cloudDisconnect') {
+		if (!cloud) return { error: 'unavailable' };
 		if (!remote) return cloud('disconnect');
 		action = 'save';
 		mode = 'ram';
 	}
 	let connect = action == 'connect';
+	if (connect && !cloud) return { error: 'unavailable' };
 	if (connect && (remote || cloud('status').configured)) return { error: 'already_connected' };
 	if (remote && action == 'clear') return { ok: true };
 	if (remote && (action == 'checkpoint' || action == 'restore')) return {};
@@ -134,10 +152,10 @@ function locked(action, mode) {
 			if (connect) cloud('disconnect');
 			return { error: 'save' };
 		}
-		if (remote || connect) sync('forget');
-		if (remote && !cloud('disconnect').ok) return { error: 'credentials' };
+		if ((remote || connect) && sync) sync('forget');
+		if (remote && cloud && !cloud('disconnect').ok) return { error: 'credentials' };
 		let removed = remote || cfg.mode == 'ram' || cfg.mode == 'online' || (old && (!fs.lstat(old.path) || fs.unlink(old.path)));
-		return { ok: true, orphan: !removed, stopped: remote };
+		return { ok: true, orphan: !removed, stopped: remote && !!cloud };
 	}
 	let source = enabled;
 	if (!old || !collecting) return {};

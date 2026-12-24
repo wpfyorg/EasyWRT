@@ -43,10 +43,55 @@ const LEVEL = { good: _('Good'), fair: _('Fair'), poor: _('Poor'), none: _('No d
  * the cortex-latency tests check they are the same. */
 const FALLBACK = { intervals: [ 30, 60, 120, 300 ], interval: 60, max: 6, tcp_port: 443 };
 let known = FALLBACK;
+const finite = (v) => typeof v == 'number' && Number.isFinite(v) ? v : null;
+const finitePos = (v, max) => { const n = finite(+v); return n != null && n > 0 && (!max || n <= max) ? n : null; };
+
+function cleanTarget(t) {
+	if (!t || typeof t != 'object' || Array.isArray(t) || typeof t.id != 'string' || !t.id || typeof t.host != 'string' || !t.host)
+		return null;
+
+	const spark = Array.isArray(t.spark) ? t.spark.filter((p) => Array.isArray(p) && p.length >= 2 && finite(+p[0]) != null && (p[1] == null || finite(+p[1]) != null)).map((p) => [ +p[0], p[1] == null ? null : +p[1] ]) : [];
+	const icon = t.icon && typeof t.icon == 'object' && !Array.isArray(t.icon) ? {
+		state: [ 'ok', 'pending', 'failed', 'none' ].includes(t.icon.state) ? t.icon.state : 'none',
+		mtime: finite(t.icon.mtime), type: typeof t.icon.type == 'string' ? t.icon.type : null,
+		error: typeof t.icon.error == 'string' ? t.icon.error : null, stale: t.icon.stale === true
+	} : { state: 'none' };
+
+	return {
+		...t, id: t.id, host: t.host, name: typeof t.name == 'string' && t.name.trim() ? t.name : t.host,
+		enabled: t.enabled !== false && t.enabled !== '0' && t.enabled !== 0, method: [ 'auto', 'icmp', 'tcp' ].includes(t.method) ? t.method : 'auto',
+		current: finite(t.current), avg: finite(t.avg), min: finite(t.min), max: finite(t.max), jitter: finite(t.jitter), loss: finite(t.loss),
+		samples: finite(+t.samples) ?? 0, address: typeof t.address == 'string' ? t.address : null,
+		probe: [ 'icmp', 'tcp' ].includes(t.probe) ? t.probe : null, error: typeof t.error == 'string' ? t.error : null,
+		last: finite(t.last), spark, icon
+	};
+}
+
+/* keep only the shape the widgets and editor expect; null when this is not a status */
+function cleanStatus(st) {
+	if (!st || typeof st != 'object' || Array.isArray(st) || !Array.isArray(st.targets))
+		return null;
+
+	const intervals = Array.isArray(st.intervals) ? st.intervals.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+	const list = intervals.length ? intervals : FALLBACK.intervals;
+	const interval = finitePos(st.interval) != null && list.includes(+st.interval) ? +st.interval : FALLBACK.interval;
+	const defaults = Array.isArray(st.defaults) ? st.defaults.map(cleanTarget).filter((t) => t && t.id && t.host) : [];
+
+	const flag = (v) => v === true || v === '1' || v === 1;
+
+	return {
+		...st, running: flag(st.running), enabled: flag(st.enabled),
+		updated: finite(st.updated), interval, intervals: list,
+		max: Math.max(1, Math.min(FALLBACK.max, finitePos(st.max) ?? FALLBACK.max)),
+		tcp_port: finitePos(st.tcp_port, 65535) ?? FALLBACK.tcp_port,
+		defaults, targets: st.targets.map(cleanTarget).filter(Boolean)
+	};
+}
+
 /* the last status's choices, with the fallbacks for what it leaves out */
 function learn(st) {
 	if (st)
-		known = { intervals: Array.isArray(st.intervals) && st.intervals.length ? st.intervals : FALLBACK.intervals,
+		known = { intervals: st.intervals?.length ? st.intervals : FALLBACK.intervals,
 			interval: st.interval || FALLBACK.interval, max: st.max || FALLBACK.max, tcp_port: st.tcp_port || FALLBACK.tcp_port };
 
 	return st;
@@ -59,6 +104,8 @@ const PALETTE = [ 'var(--u-blue)', 'var(--u-green)', 'var(--u-orange)', 'var(--u
 const ICON_POLL = { ms: 2000, tries: 20 };
 
 function level(t) {
+	t = t && typeof t == 'object' ? t : {};
+
 	if (t.current == null)
 		return t.samples ? 'poor' : 'none';
 
@@ -88,17 +135,22 @@ const providers = new Map([
 const iconState = (t) => providers.has(t.host) ? 'bundled' : t.icon?.state;
 
 function syncIcons(targets) {
-	const want = targets.filter((t) => iconState(t) == 'ok' && (icons[t.id]?.mtime != t.icon.mtime || icons[t.id]?.host != t.host));
+	if (!Array.isArray(targets))
+		return Promise.resolve();
 
-	targets.forEach((t) => { if (icons[t.id] && icons[t.id].host != t.host) delete icons[t.id]; });
+	const want = targets.filter((t) => t && iconState(t) == 'ok' && (icons[t.id]?.mtime != t.icon.mtime || icons[t.id]?.host != t.host));
+
+	targets.forEach((t) => { if (t && icons[t.id] && icons[t.id].host != t.host) delete icons[t.id]; });
 
 	if (!want.length)
 		return Promise.resolve();
 
 	return callIcons(want.map((t) => t.id)).then((r) => {
 		want.forEach((t) => {
-			if (r?.[t.id]?.uri)
-				icons[t.id] = { uri: r[t.id].uri, mtime: r[t.id].mtime, host: t.host };
+			const got = r && typeof r == 'object' ? r[t.id] : null;
+
+			if (got && typeof got.uri == 'string' && got.uri.indexOf('data:image/') == 0)
+				icons[t.id] = { uri: got.uri, mtime: got.mtime, host: t.host };
 		});
 	}).catch(() => {});
 }
@@ -114,6 +166,7 @@ function hue(s) {
 
 /* Match the actual target, never its editable display name. */
 function avatar(t) {
+	t = t && typeof t == 'object' ? t : {};
 	const provider = providers.get(t.host);
 	if (provider)
 		return E('span', { 'class': 'u-lat-ico' }, [ recognition.app(provider, 16) ]);
@@ -124,9 +177,9 @@ function avatar(t) {
 	if (c?.uri && c.host == t.host)
 		return E('span', { 'class': `u-lat-ico${busy ? ' busy' : ''}` }, [ E('img', { 'src': c.uri, 'alt': '', 'width': '16', 'height': '16', 'decoding': 'async' }) ]);
 
-	const name = (t.name || t.host || '?').trim();
+	const name = String(t.name || t.host || '?').trim();
 
-	return E('span', { 'class': `u-lat-ico u-lat-letter${busy ? ' busy' : ''}`, 'style': `--u-lat-hue:${hue(t.host || name)}`, 'aria-hidden': 'true' },
+	return E('span', { 'class': `u-lat-ico u-lat-letter${busy ? ' busy' : ''}`, 'style': `--u-lat-hue:${hue(String(t.host || name))}`, 'aria-hidden': 'true' },
 		[ (Array.from(name)[0] || '?').toUpperCase() ]);
 }
 
@@ -175,9 +228,10 @@ const Editor = baseclass.extend({
 	/* st: status; o: { onSaved(result), interval: true (also edit the interval) } */
 	__init__(st, o) {
 		this.o = o || {};
-		this.st = st;
-		this.max = learn(st).max || known.max;
-		this.rows = (st.targets || []).map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method, saved: t }));
+		this.st = st && typeof st == 'object' ? st : {};
+		this.max = learn(this.st).max || known.max;
+		this.rows = (Array.isArray(this.st.targets) ? this.st.targets : []).filter((t) => t && typeof t == 'object')
+			.map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method, saved: t }));
 		this.list = E('div', { 'class': 'u-lat-elist' });
 		this.msg = E('div', { 'class': 'u-lat-emsg', 'role': 'status', 'aria-live': 'polite' });
 		this.addBtn = E('button', { 'type': 'button', 'class': 'btn u-lat-add', 'click': () => this.add() }, [ data.icon('plus'), _('Add Target') ]);
@@ -263,7 +317,8 @@ const Editor = baseclass.extend({
 		const byHost = {};
 
 		this.rows.forEach((r) => { if (r.saved) byHost[r.saved.host] = r.saved; });
-		this.rows = (this.st.defaults || []).map((d) => ({ id: d.id, name: d.name, host: d.host, enabled: true, method: d.method, saved: byHost[d.host] }));
+		this.rows = (Array.isArray(this.st.defaults) ? this.st.defaults : []).filter((d) => d && typeof d == 'object')
+			.map((d) => ({ id: d.id, name: d.name, host: d.host, enabled: true, method: d.method, saved: byHost[d.host] }));
 		this.draw('.u-lat-erow input');
 		this.say(_('Defaults restored. Save to keep them.'));
 	},
@@ -335,7 +390,7 @@ const Editor = baseclass.extend({
 			}
 
 			/* new ids and hosts from the router */
-			this.rows = res.targets.map((t, i) => Object.assign({}, t, { saved: Object.assign({}, this.rows[i]?.saved || {}, t) }));
+			this.rows = (Array.isArray(res.targets) ? res.targets : []).map((t, i) => Object.assign({}, t, { saved: Object.assign({}, this.rows[i]?.saved || {}, t) }));
 			this.draw();
 			this.say(res.fetching?.length ? _('Saved. Fetching icons…') : _('Saved.'));
 			this.o.onSaved?.(res);
@@ -402,10 +457,11 @@ const Widget = baseclass.extend({
 	},
 
 	refresh() {
-		return callStatus().then(learn).then((st) => {
-			if (!st || !Array.isArray(st.targets))
+		return callStatus().then(cleanStatus).then((st) => {
+			if (!st)
 				return false;
 
+			learn(st);
 			this.st = st;
 			this.node.hidden = this.bar.hidden = false;
 
@@ -436,16 +492,17 @@ const Widget = baseclass.extend({
 				return null;
 
 			return callHistory(t.id, '24h').then((r) => {
-				this.hist[t.id] = { host: t.host, at: Date.now(), points: r?.points || [] };
+				const pts = Array.isArray(r?.points) ? r.points.filter((p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(+p[0])) : [];
+
+				this.hist[t.id] = { host: t.host, at: Date.now(), points: pts };
 			}).catch(() => {});
 		}));
 	},
 
 	points(t) {
-		if (this.range == '24h')
-			return (this.hist[t.id]?.host == t.host ? this.hist[t.id].points : []).map((p) => [ p[0], p[1] ]);
+		const pts = this.range == '24h' ? (this.hist[t.id]?.host == t.host ? this.hist[t.id].points : []) : t.spark;
 
-		return (t.spark || []).map((p) => [ p[0], p[1] ]);
+		return (Array.isArray(pts) ? pts : []).map((p) => [ p[0], p[1] ]);
 	},
 
 	draw() {
@@ -628,7 +685,7 @@ const Widget = baseclass.extend({
 
 return baseclass.extend({
 	widget: (o) => new Widget(o),
-	status: () => callStatus().then((s) => Array.isArray(s?.targets) ? learn(s) : null).catch(() => null),
+	status: () => callStatus().then(cleanStatus).then((s) => s ? learn(s) : null).catch(() => null),
 	/* a target's history (raw: the caller handles errors) */
 	history: (target, range) => callHistory(target, range),
 	/* level(t) -> good, fair, poor or none; label(level) -> its word */
@@ -641,6 +698,7 @@ return baseclass.extend({
 	 * set: the cortex.set module (info, box helpers).
 	 */
 	settings(set, st) {
+		st = cleanStatus(st) || cleanStatus({ targets: [], enabled: false });
 		const wrap = E('div', {});
 		let timer = null, tries = 0;
 		const ed = new Editor(st, {
@@ -650,19 +708,26 @@ return baseclass.extend({
 		/* follow the icon fetch, then redraw the rows with the new favicons */
 		const watch = () => {
 			window.clearTimeout(timer);
-			callStatus().then(learn).then((s) => syncIcons(s.targets || []).then(() => {
-				ed.st = s;
-				ed.rows.forEach((r) => { r.saved = (s.targets || []).filter((t) => t.id == r.id)[0] || r.saved; });
-				ed.draw();
+			callStatus().then(cleanStatus).then((s) => {
+				if (!s)
+					return;
 
-				if ((s.targets || []).some((t) => iconState(t) == 'pending') && tries++ < ICON_POLL.tries)
-					timer = window.setTimeout(watch, ICON_POLL.ms);
-				else {
-					const bad = (s.targets || []).filter((t) => iconState(t) == 'failed');
+				learn(s);
 
-					ed.say(bad.length ? _('Saved. No icon found for %s: a letter is shown instead.').format(bad.map((t) => t.host).join(', ')) : _('Saved.'), false);
-				}
-			})).catch(() => {});
+				return syncIcons(s.targets).then(() => {
+					ed.st = s;
+					ed.rows.forEach((r) => { r.saved = s.targets.filter((t) => t.id == r.id)[0] || r.saved; });
+					ed.draw();
+
+					if (s.targets.some((t) => iconState(t) == 'pending') && tries++ < ICON_POLL.tries)
+						timer = window.setTimeout(watch, ICON_POLL.ms);
+					else {
+						const bad = s.targets.filter((t) => iconState(t) == 'failed');
+
+						ed.say(bad.length ? _('Saved. No icon found for %s: a letter is shown instead.').format(bad.map((t) => t.host).join(', ')) : _('Saved.'), false);
+					}
+				});
+			}).catch(() => {});
 		};
 		const save = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Save') ]);
 
@@ -671,7 +736,7 @@ return baseclass.extend({
 			ed.save().catch((e) => ed.say(e.message, true)).finally(() => { save.disabled = false; });
 		});
 
-		syncIcons(st.targets || []).then(() => ed.draw());
+		syncIcons(st.targets).then(() => ed.draw());
 
 		dom.content(wrap, [
 			set.info(_('The dashboard shows the latency from this router to these hosts, below the throughput chart. Hosts that do not answer ping (ICMP) are measured by the time a TCP connection to port %d takes. The router fetches a site icon only when you request it. Saving applies these settings immediately.').format((learn(st), known.tcp_port))),

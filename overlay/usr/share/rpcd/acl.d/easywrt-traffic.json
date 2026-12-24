@@ -1,0 +1,27 @@
+{
+	"easywrt-traffic": {
+		"description": "Read nlbwmon traffic accounting data and periods",
+		"read": {
+			"file": {
+				"/usr/sbin/nlbw -c json -g mac": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action periods": [
+					"exec"
+				],
+				"/usr/share/nlbwmon/protocols": [
+					"read"
+				],
+				"/usr/libexec/nlbwmon-action download -g proto,port -o -rx_bytes": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action download -g mac,proto,port -o -rx_bytes": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action download -g mac,proto,port -o -rx_bytes -t [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]": [
+					"exec"
+				]
+			}
+		}
+	}
+}

@@ -3,11 +3,46 @@
 'require dom';
 'require uci';
 'require cortex.set as set';
-'require cortex.chanai as chanai';
 'require cortex.profiles as profiles';
-'require cortex.accesspoints as accesspoints';
 'require cortex.data as data';
 'require cortex.ui as cui';
+'require ui';
+
+let chanaiModule = null;
+let apModule = null;
+let apAvailable = false;
+let wifiAvailable = true;
+let readOnly = false;
+let serviceOwnership = null;
+
+async function optionalModule(name, has) {
+	if (typeof L == 'undefined' || !L.require) return null;
+	const mod = await L.require(name).catch(() => null);
+	return mod && has(mod) ? mod : null;
+}
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
+
+async function routeWritable(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	} catch (e) { return false; }
+}
+
+async function loadSnapshot() {
+	const saved = apAvailable && apModule?.snapshot ? await L.resolveDefault(apModule.snapshot(), null) : null;
+	return { ...(await profiles.steering()), saved };
+}
 
 const note = s => E('p', { class: 'ew-guard-note' }, [s]);
 const button = (label, click, primary) => E('button', { type: 'button', class: primary ? 'btn primary' : 'btn', click }, [label]);
@@ -152,7 +187,7 @@ function deviceTable(devices, clients, names) {
 		devices, null, _('No devices reported on this network.'));
 }
 
-function editor(root, state, select, setup, cancel, snapshot) {
+function editor(root, state, select, setup, cancel, snapshot, onDone) {
 	const groups = profiles.networks(), network = select.cloneNode(true);
 	network.value = select.value;
 	network.disabled = network.hidden = false;
@@ -204,6 +239,7 @@ function editor(root, state, select, setup, cancel, snapshot) {
 		higher.onchange();
 		const problems = profiles.issues(group, peers.checked && peer);
 		if (state.scope.some(name => name !== ssid)) problems.push(_('Existing steering settings cover different networks.'));
+		if (snapshot?.conflict) problems.push(snapshot.conflict === 'dawn' ? _('DAWN is active. Disable DAWN before changing uSteer settings.') : _('Another steering service is active. Disable it before changing uSteer settings.'));
 		submit.disabled = !!problems.length;
 		function check(ok, title, hint) {
 			return E('div', { class: ok ? 'ok' : 'warn' }, [E('span', { 'aria-hidden': 'true' }, [ok ? '✓' : '!']),
@@ -212,10 +248,10 @@ function editor(root, state, select, setup, cancel, snapshot) {
 		checks.replaceChildren(E('strong', {}, [_('Compatibility check')]),
 			check(!!active.length, active.length ? active.map(x => data.bandLabel(x.band)).join(' · ') : _('No active bands'),
 				peer ? _('Another access point reports this network. Check that its security and password match.') : _('No other access point confirmed for this network.')),
-			...problems.map(problem => check(false, problem, E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]))),
+			...problems.map(problem => check(false, problem, wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '')),
 			...(!problems.length ? [check(local, local ? _('Local security and passwords match') : _('Local band switching is unavailable'),
 				local ? _('This router can request band changes.') : E('span', {}, [_('Only multi-AP roaming is available. Higher-band requests will be off. '),
-					E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')])]))] : []),
+					wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '']))] : []),
 			check(true, _('802.11r stays unchanged'), _('Fast roaming keys stay as they are.')));
 	}
 	if (setup) {
@@ -227,9 +263,12 @@ function editor(root, state, select, setup, cancel, snapshot) {
 		higher.onchange();
 	}
 	function review() {
-		const choice = { tuning: {}, current: state.values }, onOff = input => input.checked ? _('On') : _('Off');
+		const choice = { tuning: {}, current: state.values, conflict: snapshot?.conflict }, onOff = input => input.checked ? _('On') : _('Off');
 		const rows = [[_('Multi-AP roaming'), onOff(peers)], [_('Higher-band requests'), onOff(higher)],
 			[_('Roaming preset'), presets.normal.checked ? labels.normal : presets.dense.checked ? labels.dense : labels.custom]];
+		const selectedGroup = groups[select.value] || groups[0];
+		const networkName = setup ? (groups[select.value]?.[0]?.ap.ssid || network.selectedOptions?.[0]?.textContent) : (state.scope[0] || selectedGroup?.[0]?.ap.ssid);
+		if (networkName) choice.network = networkName;
 		if (setup) {
 			Object.assign(choice, { steer: presets.dense.checked ? 'dense' : 'normal', group: select.value, snapshot,
 				higher: higher.checked, neighbors: neighbors.checked, transitions: transitions.checked });
@@ -245,7 +284,7 @@ function editor(root, state, select, setup, cancel, snapshot) {
 			rows.push([label, key === 'min_snr' && input.value === '0' ? _('Disabled') : input.value || _('Default')]);
 			if (setup || input.value !== (initial[key] ?? '')) choice.tuning[key] = input.value;
 		}
-		profiles.review(root, choice, _('Review steering changes'), { rows, scope: (setup ? network.selectedOptions[0].textContent : scope) + ' · ' + _('This router') });
+		profiles.review(root, choice, _('Review steering changes'), { rows, scope: (setup ? network.selectedOptions[0].textContent : scope) + ' · ' + _('This router') }, onDone);
 	}
 	return E('div', { class: 'ew-editor ew-steering-form' + (setup ? ' setup' : '') }, [
 		E('div', { class: 'ew-steer-head' }, [E('strong', {}, [setup ? _('Set up band steering') : _('Edit steering settings')]),
@@ -262,14 +301,28 @@ function editor(root, state, select, setup, cancel, snapshot) {
 }
 
 return view.extend({
-	load() {
-		return Promise.all([set.useStyles(), Promise.all([data.loadCss('optimization'), data.loadCss('steering-form')]), set.loadOpt(['wireless', 'usteer']), chanai.available(),
-			L.resolveDefault(accesspoints.roams(), {}), loadClients(), accesspoints.steering()]);
+	async load() {
+		let ap = await optionalModule('cortex.accesspoints', () => true);
+		if (!ap && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') ap = accesspoints;
+		apModule = ap;
+		apAvailable = !!ap && await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
+		wifiAvailable = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		readOnly = !(await routeWritable([ 'admin', 'settings', 'profiles' ]));
+		if (profiles.setReadOnly) profiles.setReadOnly(readOnly);
+		serviceOwnership = profiles.serviceState ? await L.resolveDefault(profiles.serviceState(), null) : null;
+		chanaiModule = await optionalModule('cortex.chanai', (m) => typeof m.available == 'function' || typeof m.tabs == 'function');
+		if (!chanaiModule && (typeof L == 'undefined' || !L.require) && typeof chanai != 'undefined') chanaiModule = chanai;
+		return Promise.all([set.useStyles(), Promise.all([data.loadCss('optimization'), data.loadCss('steering-form')]), set.loadOpt(['wireless', 'usteer']),
+			chanaiModule?.available ? chanaiModule.available() : false,
+			L.resolveDefault(profiles.roams(), {}), loadClients(), loadSnapshot()]);
 	},
 	render([,,, available, history, network, snapshot]) {
+		history = history && typeof history == 'object' ? history : {};
+		const recorded = Array.isArray(history.moves) ? history.moves : [];
 		const root = E('div', { class: 'u-set ew-opt' });
 		const groups = profiles.networks(), services = uci.sections('usteer','usteer');
-		const service = services.length === 1 ? services[0] : null;
+		let serviceCount = services.length;
+		let service = services.length === 1 ? services[0] : null;
 		const select = E('select', { 'aria-label': _('Wi-Fi network') }, groups.map(([x], i) => E('option', { value: i }, [document.createTextNode(x.ap.ssid)])));
 		const saved = profiles.steeringState(service, snapshot.live);
 		const preferred = groups.findIndex(g => g.some(x => !x.off) && (!saved.scope.length || saved.scope.includes(g[0].ap.ssid)));
@@ -282,16 +335,24 @@ return view.extend({
 		const names = new Map(), options = new Set();
 		let previous = [], moves = [], last = 0;
 		const group = () => groups[select.value];
-		const setup = service?.enabled === '0';
-		const edit = button(setup ? _('Set up') : _('Edit settings'), () => {
+		const usable = () => serviceCount === 0 || (serviceCount === 1 && !!service && String(service.network) === 'lan');
+		const nonLan = () => serviceCount === 1 && !!service && String(service.network) !== 'lan';
+		const isSetup = () => serviceCount === 0 || (serviceCount === 1 && !!service && String(service.network) === 'lan' && service.enabled === '0');
+		const ownershipBox = E('div', { class: 'ew-actions ew-ownership' });
+		function closeEditor() {
+			form.replaceChildren();
+			select.disabled = select.hidden = edit.hidden = overview.hidden = false;
+		}
+		const edit = button(isSetup() ? _('Set up') : _('Edit settings'), () => {
+			if (readOnly || !isManaged()) return;
+			const setup = isSetup();
 			const cancel = () => {
-				form.replaceChildren();
+				closeEditor();
 				panel.querySelector('[role=status]').textContent = '';
-				select.disabled = select.hidden = edit.hidden = overview.hidden = false;
 				draw();
 				edit.focus();
 			};
-			dom.content(form, editor(root, profiles.steeringState(service, snapshot.live), select, setup, cancel, snapshot));
+			dom.content(form, editor(root, profiles.steeringState(service, snapshot.live), select, setup, cancel, snapshot, refreshAll));
 			select.disabled = edit.hidden = overview.hidden = true;
 			select.hidden = setup;
 			drawSummary();
@@ -299,40 +360,145 @@ return view.extend({
 		});
 		const panel = E('section', {}, [E('div', { class: 'u-ap-head' }, [
 			E('div', { class: 'ew-grow' }, [status, summary]), E('div', { class: 'ew-actions' }, [groups.length ? select : '', edit])
-		]), form, E('p', { role: 'status' })]);
+		]), ownershipBox, form, E('p', { role: 'status' })]);
+		function ownershipMode() {
+			const own = serviceOwnership && typeof serviceOwnership == 'object' ? serviceOwnership : null;
+			return { own, mode: own?.ownership?.mode || null, detected: own?.detected || null };
+		}
+		function isManaged() { return ownershipMode().mode === 'managed'; }
+		async function refreshAll() {
+			closeEditor();
+			if (typeof uci.unload === 'function') uci.unload([ 'wireless', 'usteer' ]);
+			try { if (set.loadOpt) await set.loadOpt([ 'wireless', 'usteer' ]); } catch (err) {}
+			const services = uci.sections('usteer', 'usteer');
+			serviceCount = services.length;
+			service = services.length === 1 ? services[0] : null;
+			serviceOwnership = profiles.serviceState ? await L.resolveDefault(profiles.serviceState(), null) : null;
+			[network, snapshot] = await Promise.all([loadClients(), loadSnapshot()]);
+			draw();
+			if (!readOnly) edit.focus?.();
+		}
+		async function removeFlow() {
+			const { own } = ownershipMode();
+			const installed = own?.ownership?.origin === 'install';
+			const purge = E('input', { type: 'checkbox' });
+			const status = panel.querySelector('[role=status]');
+			let pre;
+			try { pre = await profiles.serviceReview('remove', null, { purge: false, confirm_purge: false }); }
+			catch (err) { pre = null; }
+			if (!pre || pre.ok !== true || pre.can_apply !== true) {
+				if (status) status.textContent = pre?.reason || pre?.blockers?.[0] || _('The router did not allow this change.');
+				return;
+			}
+			const confirm = button(_('Remove'), async () => {
+				if (confirm.disabled) return;
+				confirm.disabled = true;
+				const purgeWanted = installed && purge.checked;
+				const options = { purge: purgeWanted, confirm_purge: purgeWanted };
+				let check;
+				try { check = await profiles.serviceReview('remove', null, options); }
+				catch (err) { check = null; }
+				if (!check || check.ok !== true || check.can_apply !== true) {
+					confirm.disabled = false;
+					if (status) status.textContent = check?.reason || check?.blockers?.[0] || _('The router did not allow this change.');
+					return;
+				}
+				ui.hideModal();
+				const result = await profiles.applyService(panel, 'remove', null, options, _('Removing uSteer…'));
+				if (!result.ok) {
+					if (status) status.textContent = result.reason;
+					return;
+				}
+				await refreshAll();
+			}, true);
+			const steps = Array.isArray(pre.steps) ? pre.steps.map(s => typeof s == 'string' ? s : (s?.detail || s?.text || '')).filter(Boolean).join(' ') : '';
+			const warnings = Array.isArray(pre.warnings) ? pre.warnings.join(' ') : '';
+			ui.showModal(_('Remove uSteer from EasyWRT?'), [
+				note(_('Removing restores configuration changes owned by EasyWRT. Settings and history are kept by default. Only a uSteer package installed by EasyWRT is stopped, disabled and removed.')),
+				warnings ? note(warnings) : '',
+				steps ? note(steps) : '',
+				installed ? E('label', {}, [purge, _(' Also permanently delete EasyWRT-owned uSteer settings')]) : '',
+				installed ? note(_('Deleted settings cannot be restored. Configuration changed outside EasyWRT is kept.')) : '',
+				E('div', { class: 'button-row' }, [button(_('Cancel'), () => ui.hideModal()), confirm])
+			], 'ew-guard-modal');
+		}
+		function drawOwnership() {
+			const { own, mode, detected } = ownershipMode();
+			const present = !!(own && (detected?.present || own.config || own.daemon || own.setup === false));
+			const retained = !!(own && detected?.config === true && detected?.service === false);
+			const rows = [];
+			if (readOnly) rows.push(note(_('Read-only access. Changing steering settings requires administrator write access.')));
+			else if (mode === 'connected') {
+				rows.push(note(_('Connected read-only. Import and manage uSteer before changing settings.')),
+					button(_('Disconnect'), () => profiles.consentFlow(panel, 'disconnect', 'disconnect', {}, _('Disconnect uSteer?'), [
+						_('This forgets the EasyWRT connection. The external uSteer service, settings and history stay unchanged.')
+					], _('Disconnect'), refreshAll)));
+			} else if (mode !== 'managed' && retained) {
+				rows.push(note(_('uSteer is not installed, but its settings are kept. Reinstall the package and manage it without discarding those settings.')),
+					button(_('Reinstall and manage'), () => profiles.consentFlow(panel, 'reinstall', 'reinstall', {}, _('Reinstall and manage uSteer?'), [
+						_('EasyWRT installs the fixed uSteer package from configured feeds, keeps the existing uSteer settings and records managed ownership. The service stays off until you set it up.')
+					], _('Reinstall and manage'), refreshAll), true));
+			} else if (mode !== 'managed' && present) {
+				rows.push(note(_('uSteer is running outside EasyWRT. Import and manage it before changing settings, or connect read-only.')),
+					button(_('Import and manage'), () => profiles.consentFlow(panel, 'import', 'import', {}, _('Import and manage uSteer?'), [
+						_('EasyWRT snapshots the existing uSteer configuration and records managed ownership. The service and its settings stay unchanged.')
+					], _('Import and manage'), refreshAll), true),
+					button(_('Connect only'), () => profiles.consentFlow(panel, 'connect', 'connect', {}, _('Connect uSteer read-only?'), [
+						_('EasyWRT records a read-only connection for status and roaming history. It does not change the service or its settings.')
+					], _('Connect only'), refreshAll)));
+			} else if (mode !== 'managed' && own && own.ok !== false && !present) {
+				rows.push(note(_('uSteer is not installed. EasyWRT can install the fixed package and manage it.')),
+					button(_('Install and manage'), () => profiles.consentFlow(panel, 'install', 'managed', {}, _('Install and manage uSteer?'), [
+						_('EasyWRT installs the fixed uSteer package from configured feeds and records managed ownership. The service stays off until you set it up. Settings and history are kept unless you remove them separately.')
+					], _('Install uSteer'), refreshAll), true));
+			} else if (mode === 'managed') {
+				if (own?.transaction?.snapshot) rows.push(button(_('Restore saved settings'), () => profiles.consentFlow(panel, 'restore', null, {}, _('Restore saved settings?'), [
+					_('This restores the configuration snapshot saved by EasyWRT and reloads Wi-Fi and uSteer. Configuration changed outside EasyWRT is not overwritten.')
+				], _('Restore'), refreshAll)));
+				rows.push(button(_('Remove'), removeFlow));
+			}
+			dom.content(ownershipBox, rows);
+		}
 		const access = E('section', { class: 'u-sbox ew-peers' }, [
 			E('div', { class: 'u-sbox-h' }, [E('span', {}, [_('Access points')]),
-				E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage')]),
-				E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')])]),
+				apAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage')]) : '',
+				wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '']),
 			peers, advice
 		]);
 		function drawSummary() {
+			const setup = isSetup(), ok = usable();
 			const state = profiles.steeringState(service, snapshot.live);
 			const interval = state.values.band_steering_interval;
-			const live = !!snapshot.live, usable = service && String(service.network) === 'lan';
+			const live = !!snapshot.live;
 			const selected = group();
 			const problems = selected ? profiles.issues(selected) : [_('Create a Wi-Fi network on the main LAN first.')];
 			const active = selected?.filter(x => !x.off), off = selected?.find(x => x.off);
 			if (active?.length === 1 && off && active[0].band !== off.band)
 				problems[0] = _('Only %s is active. %s is off.').format(data.bandLabel(active[0].band), data.bandLabel(off.band));
 			if (state.scope.length && !state.scope.includes(selected?.[0].ap.ssid)) problems.unshift(_('This network is outside the current steering settings.'));
-			edit.disabled = !usable || (setup && (!groups.length || live)) || root.inert;
+			if (state.scope.length > 1) problems.unshift(_('Existing steering settings cover different networks. Review them first.'));
+			edit.textContent = setup ? _('Set up') : _('Edit settings');
+			edit.disabled = readOnly || !isManaged() || !ok || state.scope.length > 1 || !!snapshot.conflict || (setup && (!groups.length || live)) || root.inert;
+			drawOwnership();
 			const missing = active?.some(({ ap }) => ap.ieee80211k !== '1' || ap.bss_transition !== '1');
-			const enable = () => profiles.review(root, { enableKV: true, group: select.value }, _('Enable 802.11k/v?'), [
+			const enable = () => profiles.review(root, { enableKV: true, neighbors: true, transitions: true, network: state.scope[0] || selected?.[0]?.ap.ssid, group: select.value, conflict: snapshot.conflict }, _('Enable 802.11k/v?'), [
 				_('Enable neighbor reports and transition requests for %s. Wi-Fi may reload.').format(select.selectedOptions[0].textContent)
-			]);
-			dom.content(status, set.status(live, live ? _('Steering is on') : setup ? _('Steering is off') : _('Live status unavailable')));
+			], refreshAll);
+			dom.content(status, live ? _('Steering is on') : setup ? _('Steering is off') : _('Live status unavailable'));
 			const details = [state.preset === 'custom' ? _('Custom settings') : _('%s preset').format(labels[state.preset]),
 				state.peers ? _('Multi-AP roaming') : _('Multi-AP roaming off'), state.scope.join(', '),
 				interval === '0' ? _('Higher-band requests off') : ''].filter(Boolean).join(' · ');
-			summary.textContent = !usable ? _('Set up one steering service on the main LAN to edit these settings.') :
+			const conflictText = snapshot.conflict === 'dawn' ? _('DAWN is active. Disable DAWN before changing uSteer settings.') : _('Another steering service is active. Disable it before changing uSteer settings.');
+			summary.textContent = nonLan() ? _('uSteer is configured for another network. EasyWRT will not change it.') :
+				!ok ? _('Set up one steering service on the main LAN to edit these settings.') :
+				snapshot.conflict ? conflictText :
 				live && setup ? _('Running now, but disabled in the saved settings. Check pending changes.') :
 				live ? details : setup ? (problems.length ? problems.join(' ') : _('Select a network to set up roaming.')) : _('Saved settings: %s').format(details);
 			dom.content(advice, !setup && problems.length ? note(_('On this router: %s').format(problems.join(' '))) :
-				missing && usable && !setup && !select.disabled ? [note(_('Neighbor reports or transition requests are off on this router.')), button(_('Enable 802.11k/v'), enable)] : '');
+				missing && ok && !setup && !select.disabled ? [note(_('Neighbor reports or transition requests are off on this router.')), button(_('Enable 802.11k/v'), enable)] : '');
 		}
 		function drawLog() {
-			const events = [...moves, ...(history.moves || [])].sort((a,b) => b.ts - a.ts);
+			const events = [...moves, ...recorded].sort((a,b) => b.ts - a.ts);
 			for (const { mac } of events) if (!options.has(mac)) {
 				options.add(mac);
 				filter.appendChild(E('option', { value: mac }, [document.createTextNode(names.get(mac) || mac)]));
@@ -362,9 +528,9 @@ return view.extend({
 				(config.scope.length > 0 && !config.scope.includes(group()?.[0].ap.ssid));
 			if (!recommendation.hidden) {
 				const normal = config.preset === 'normal';
-				const recent = history.moves && history.ts && Math.abs(now - history.ts) < 600;
+				const recent = history.ts && recorded.length && Math.abs(now - history.ts) < 600;
 				const evidence = [weakCount === 1 ? _('1 weak device') : _('%d weak devices').format(weakCount), _('Other access points: %d').format(other)];
-				if (recent) evidence.push(_('Recorded switches across all networks in 24 h: %d').format(history.moves.filter(e => e.ts > now - 86400).length));
+				if (recent) evidence.push(_('Recorded switches across all networks in 24 h: %d').format(recorded.filter(e => e.ts > now - 86400).length));
 				recommendation.classList.toggle('ew-keep', normal);
 				dom.content(recommendation, [E('div', { class: 'u-sbox-h' }, [E('span', {}, [_('Recommendation')])]),
 					E('div', { class: 'ew-between' }, [E('div', {}, [E('strong', {}, [normal ? _('Keep Normal') : _('Not enough data to suggest a change')]),
@@ -382,17 +548,19 @@ return view.extend({
 		const list = set.box(_('Devices'), null, [devices]);
 		list.querySelector('.u-sbox-h').append(count, weak, updated);
 		const activity = set.box(_('Steering log'), null, [log, E('small', { class: 'ew-source' }, [history.ts ?
-			_('All networks · Lookout snapshot: %s').format(stamp(history.ts)) : _('Only switches observed while this page is open.')])]);
+			_('All networks · Saved history: %s').format(stamp(history.ts)) : _('Only switches observed while this page is open.')])]);
 		const heading = activity.querySelector('.u-sbox-h');
 		dom.content(heading.querySelector('span'), [E('b', { class: 'ew-compact' }, [_('Activity')]), E('b', { class: 'ew-long' }, [_('Steering log')])]);
 		heading.appendChild(filter);
 		const review = button(_('Review settings'), () => edit.click());
 		const overview = E('div', {}, [E('div', { class: 'ew-activity-grid' }, [list, activity]), recommendation, access]);
-		dom.content(root, [chanai.tabs('steering', available), panel, overview]);
+		const tabs = chanaiModule?.tabs ? chanaiModule.tabs('steering', available) :
+			E('div', { class: 'ew-opt-head' }, [E('h2', {}, [_('Wi-Fi Optimization')])]);
+		dom.content(root, [tabs, panel, overview]);
 		draw();
-		if (setup && !edit.disabled) edit.click();
+		if (isSetup() && !edit.disabled) edit.click();
 		data.poll(async () => {
-			[network, snapshot] = await Promise.all([loadClients(), accesspoints.steering()]);
+			[network, snapshot] = await Promise.all([loadClients(), loadSnapshot()]);
 			draw();
 		}, 10);
 		return root;

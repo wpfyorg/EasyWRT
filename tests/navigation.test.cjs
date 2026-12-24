@@ -27,7 +27,7 @@ function menu(optional) {
   ])]);
 }
 
-async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }) {
+async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }, onboardingState = 'none') {
   function index(node) {
     for (const child of node.children) {
       node.children[child.name] = child;
@@ -58,7 +58,9 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   const L = { env: { dispatchpath: route.split('/'), media: '/luci-static/easywrt' },
     probeSystemFeatures: probe,
     url: (...parts) => prefix + parts.join('/') };
-  const rpc = { declare: ({ method }) => method === 'status' ? async () => updateStatus : null };
+  const onboardingCalls = [];
+  const rpc = { declare: ({ method }) => method === 'status' ? async () => updateStatus
+    : method === 'onboarding' ? async () => { onboardingCalls.push(1); return { state: onboardingState }; } : null };
   const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'rpc', source)(
     { extend: obj => obj }, ui, L, E, s => s, rpc);
   await module.__init__();
@@ -69,7 +71,7 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
     assert.ok(a.pathname.startsWith(prefix), a.href);
     return a.pathname.slice(prefix.length);
   });
-  return { $, routes, window, ui, L, E };
+  return { $, routes, window, ui, L, E, module, onboardingCalls };
 }
 
 test('EasyWRT header notification appears only for a newer signed release and needs Software access', async () => {
@@ -145,8 +147,12 @@ test('Devices filters by OpenWrt availability and submits just the confirmed APs
 });
 
 const side = '#u-snav-list';
+function readDirMenu() {
+  return require('node:fs').readdirSync(`${__dirname}/../overlay/usr/share/luci/menu.d`).filter(f => f.endsWith('.json'));
+}
 test('native settings links follow the dispatcher in the sidebar and overview', async () => {
-  const config = JSON.parse(read('usr/share/luci/menu.d/easywrt.json'));
+  const config = {};
+  for (const file of readDirMenu()) Object.assign(config, JSON.parse(read(`usr/share/luci/menu.d/${file}`)));
   const titles = { accesspoints: 'Access Points', activity: 'DNS Activity', protection: 'AdGuard Home',
     profiles: 'Wi-Fi Optimization', storage: 'Log Storage' };
   for (const allowed of [true, false]) {
@@ -176,6 +182,57 @@ test('native settings links follow the dispatcher in the sidebar and overview', 
     }
   }
 });
+test('dashboard onboarding redirect requires a satisfied writable onboarding route', async () => {
+  const cases = [
+    { node: null, calls: 0 },
+    { node: { name: 'onboarding', title: '', children: [], satisfied: false }, calls: 0 },
+    { node: { name: 'onboarding', title: '', children: [], satisfied: true, readonly: true }, calls: 0 },
+    { node: { name: 'onboarding', title: '', children: [], satisfied: true, readonly: false }, calls: 1 }
+  ];
+  for (const entry of cases) {
+    const tree = menu(true);
+    const children = entry.node ? [ entry.node ] : [];
+    tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children });
+    const { onboardingCalls } = await mount('admin/dashboard', true, tree, undefined,
+      { newer: false }, 'pending');
+    assert.equal(onboardingCalls.length, entry.calls);
+  }
+});
+
+test('overview hides Wi-Fi links without the Wi-Fi route or wireless config and omits chanai children when absent', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+      { name: 'chanai', title: '', satisfied: true, children: [] }
+    ] }
+  ] });
+  const { window, ui, L, E } = await mount('admin/settings/overview', true, tree);
+  const make = (hasWireless, wifiSatisfied) => {
+    const t = tree;
+    const wifiNode = t.children[0].children.find(n => n.name === 'settings').children.find(n => n.name === 'wifi');
+    wifiNode.satisfied = wifiSatisfied;
+    const overview = window.Function('view', 'ui', 'L', 'E', '_', 'uci', 'set', 'data', 'vlanui',
+      read('www/luci-static/resources/view/cortex/set/overview.js'))(
+      { extend: v => v }, ui, L, E, s => s,
+      { get() {}, sections: () => [] },
+      { table: () => E('table'), box: (title, icon, body, actions, cls) => E('section', { class: cls || '' },
+        [ title, body, ...(actions || []).filter(Boolean).map(a => Array.isArray(a) ? E('a', { href: a[1] }, [ a[0] ]) : a) ]), lans: () => [], ifaces: async () => [], leases: async () => ({ dhcp_leases: [] }) },
+      { netLabel: s => s, wireless: async () => ({ wifaces: [] }), BAND: {} },
+      { model() { return { vidOfNet: () => null }; } });
+    return overview.render([null, null, [], { dhcp_leases: [] }, null, hasWireless, t]);
+  };
+  const shown = make(true, true);
+  assert.ok(shown.querySelector('.ov-wifi'));
+  assert.ok(shown.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'));
+  assert.equal(shown.querySelector('.ov-wifi a[href*="chanai"]'), null);
+  const noRoute = make(true, false);
+  assert.equal(noRoute.querySelector('.ov-wifi'), null);
+  assert.equal(noRoute.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+  const wired = make(false, true);
+  assert.equal(wired.querySelector('.ov-wifi'), null);
+  assert.equal(wired.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+});
+
 test('advanced navigation respects dispatcher visibility and retains installed apps', async () => {
   const { routes } = await mount('admin/system/package-manager');
   const pages = routes(side + ' a');
@@ -218,14 +275,124 @@ test('firewall tabs follow dispatch path recursively, excluding hidden and sibli
 
 test('mobile drawer closes via scrim and Escape and can reopen', async () => {
   const { $, window } = await mount('admin/network/network');
+  const document = window.document;
   const open = () => $('body').classList.contains('u-side-open');
   assert.equal(open(), false);
   $('.u-setbar').click();
   assert.ok(open());
+  assert.equal(document.activeElement.id, 'u-snav-q');
+  assert.equal($('.u-setbar').getAttribute('aria-expanded'), 'true');
   $('#u-scrim').click();
   assert.equal(open(), false);
+  assert.equal(document.activeElement, $('.u-setbar'));
   $('.u-setbar').click();
   assert.ok(open());
   $('body').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(open(), false);
+  assert.equal(document.activeElement, $('.u-setbar'));
+});
+
+test('mobile drawer keeps Tab focus inside the open sheet', async () => {
+  const { $, window } = await mount('admin/network/network');
+  const document = window.document;
+  $('.u-setbar').click();
+  const side = document.getElementById('u-side');
+  const items = [...side.querySelectorAll('a[href], button:not([disabled]), input:not([disabled])')];
+  assert.ok(items.length > 1);
+  const first = items[0], last = items[items.length - 1];
+  last.focus();
+  last.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, first);
+  first.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, last);
+});
+
+test('mobile settings pages leave room for the fixed menu button', () => {
+  const css = readFileSync(`${__dirname}/../overlay/www/luci-static/resources/cortex/set.css`, 'utf8');
+  const mobile = css.match(/@media \(max-width: 768px\) \{([\s\S]*?)\n\}/);
+  assert.ok(mobile);
+  const rule = mobile[1].match(/\.u-set \{ padding: ([^;]+); \}/);
+  assert.ok(rule);
+  const top = Number((rule[1].match(/^(\d+)px/) || [])[1]);
+  assert.ok(top >= 48, `expected top padding >= 48px, got ${rule[1]}`);
+});
+
+test('mobile drawer focus trap skips links inside a collapsed settings section', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] },
+    { name: 'policy', title: 'Policy Engine', satisfied: true, children: [
+      { name: 'zones', title: 'Zones', satisfied: true, children: [] },
+      { name: 'objects', title: 'Objects', satisfied: true, children: [] }
+    ] }
+  ] });
+  const { $, window } = await mount('admin/settings/overview', true, tree);
+  const document = window.document;
+  const parent = document.querySelector('button[aria-controls="u-snav-policy"]');
+  assert.ok(parent);
+  parent.click();
+  assert.equal(document.getElementById('u-snav-policy').hidden, true);
+  assert.ok(document.querySelector('#u-snav-policy a'));
+  $('.u-setbar').click();
+  const side = document.getElementById('u-side');
+  const items = [...side.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+  const first = items[0], last = items[items.length - 1];
+  assert.equal(document.activeElement, first);
+  first.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, last);
+  assert.equal(last.closest('[hidden]'), null);
+  last.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, first);
+});
+
+test('mobile drawer retries focus after the sheet becomes visible', async () => {
+  const { $, window } = await mount('admin/network/network');
+  const document = window.document;
+  window.requestAnimationFrame = (fn) => { fn(); return 1; };
+  const q = $('#u-snav-q');
+  const orig = q.focus.bind(q);
+  let attempts = 0;
+  q.focus = () => { attempts++; if (attempts > 1) orig(); };
+  $('.u-setbar').click();
+  assert.equal(attempts, 2);
+  assert.equal(document.activeElement, q);
+});
+
+test('Devices only loads and calls Channel AI when the wifi/chanai routes are permitted', async () => {
+  const make = async (hasChanai) => {
+    const tree = menu(true);
+    const wifi = { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: hasChanai
+      ? [ { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] } ] : [] };
+    tree.children[0].children.push({ name: 'settings', satisfied: true, title: 'Settings', children: [ wifi ] });
+    const { window, ui, L, E } = await mount('admin/devices', true, tree);
+    const dom = { content: (node, children) => node.replaceChildren(...[children].flat()) };
+    const data = { icon: () => E('i'), store() {}, useStyles: async () => {}, poll() {}, BAND: {}, loadOpt: async () => [],
+      load: async () => ({ board: { hostname: 'Gateway' }, clients: [], radios: [] }) };
+    const set = { useStyles: async () => null, radios: async () => ({}) };
+    const uci = { load: async () => null, sections: () => [], get: () => null };
+    const extend = obj => obj.__init__ ? class { constructor(...args) { Object.assign(this, obj); this.__init__(...args); } } : obj;
+    const cui = window.Function('baseclass','dom','data','E','_', read('www/luci-static/resources/cortex/ui.js'))({extend},dom,data,E,s=>s);
+    const chanaiCalls = [];
+    const chanai = { status: async (...args) => { chanaiCalls.push(args); return null; } };
+    const radio = { devices: () => ({}), load: async () => ({}), rows: () => {} };
+    const releases = { openwrt: async () => ({ updates: new Map() }) };
+    const view = window.Function('view','ui','L','dom','data','cui','E','_','accesspoints','releases','chanai','radio','set','uci',
+      read('www/luci-static/resources/view/cortex/devices.js'))(
+      { extend }, ui, L, dom, data, cui, E, s => s, undefined, releases, chanai, radio, set, uci);
+    const root = view.render(await view.load());
+    window.document.body.append(root);
+    await new Promise(resolve => setImmediate(resolve));
+    view.settingsForm = () => E('div');
+    view.settings();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    return { view, chanaiCalls };
+  };
+  const absent = await make(false);
+  assert.equal(absent.view.chanaiRoute, false);
+  assert.equal(absent.chanaiCalls.length, 0);
+  const present = await make(true);
+  assert.equal(present.view.chanaiRoute, true);
+  assert.equal(present.chanaiCalls.length, 1);
 });

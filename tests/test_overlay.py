@@ -27,7 +27,9 @@ class OverlayTest(unittest.TestCase):
                         self.assertIn(Path(entry.name).name, ['cortex-speedtest', 'cortex-chanai', 'cortex-latency', 'easywrt'])
 
     def test_routes(self):
-        menu = json.loads((OVERLAY / 'usr/share/luci/menu.d/easywrt.json').read_text())
+        menu = {}
+        for path in sorted((OVERLAY / 'usr/share/luci/menu.d').glob('*.json')):
+            menu.update(json.loads(path.read_text()))
         acl = set()
         for path in (OVERLAY / 'usr/share/rpcd/acl.d').glob('*.json'):
             acl.update(json.loads(path.read_text()))
@@ -39,6 +41,66 @@ class OverlayTest(unittest.TestCase):
                 self.assertTrue((OVERLAY / 'www/luci-static/resources/view' / (action['path'] + '.js')).is_file(), name)
             for group in route.get('depends', {}).get('acl', []):
                 self.assertIn(group, acl, name)
+
+    def test_module_owned_routes_acls_and_core_services(self):
+        menu_dir = OVERLAY / 'usr/share/luci/menu.d'
+        core = json.loads((menu_dir / 'easywrt.json').read_text())
+        for route in ('admin/settings/storage', 'admin/settings/activity',
+                      'admin/settings/wifi/chanai'):
+            self.assertNotIn(route, core)
+        wifi = json.loads((menu_dir / 'easywrt-wifi.json').read_text())
+        self.assertEqual(list(wifi), ['admin/settings/wifi'])
+
+        activity = json.loads((menu_dir / 'easywrt-dns-activity.json').read_text())
+        self.assertEqual(activity['admin/settings/activity']['depends']['acl'],
+                         ['luci-app-cortex', 'easywrt-activity'])
+        storage = json.loads((menu_dir / 'easywrt-storage.json').read_text())
+        self.assertEqual(storage['admin/settings/storage']['depends']['acl'],
+                         ['luci-app-cortex', 'easywrt-storage'])
+        chanai = json.loads((menu_dir / 'easywrt-chanai.json').read_text())
+        route = chanai['admin/settings/wifi/chanai']
+        self.assertEqual(route['depends']['acl'],
+                         ['luci-app-cortex', 'easywrt-wifi', 'cortex-chanai'])
+        self.assertEqual(route['depends']['fs'],
+                         {'/usr/sbin/cortex-chanai': 'executable'})
+
+        acl_dir = OVERLAY / 'usr/share/rpcd/acl.d'
+        core_acl = json.loads((acl_dir / 'luci-app-cortex.json').read_text())['luci-app-cortex']
+        for path in core_acl['read']['file']:
+            self.assertNotIn('nlbwmon', path)
+            self.assertNotIn('/usr/sbin/nlbw ', path)
+            self.assertNotIn('/usr/share/nlbwmon/', path)
+            self.assertNotIn('/usr/bin/rrdtool', path)
+        self.assertNotIn('sqm', core_acl['read']['uci'])
+        self.assertNotIn('sqm', core_acl['write']['uci'])
+
+        traffic = json.loads((acl_dir / 'easywrt-traffic.json').read_text())['easywrt-traffic']
+        self.assertTrue(any('nlbw ' in p for p in traffic['read']['file']))
+        self.assertTrue(any('nlbwmon-action' in p for p in traffic['read']['file']))
+        self.assertIn('/usr/share/nlbwmon/protocols', traffic['read']['file'])
+        history = json.loads((acl_dir / 'easywrt-history.json').read_text())['easywrt-history']
+        self.assertEqual(len(history['read']['file']), 8)
+        self.assertTrue(all('rrdtool fetch' in p for p in history['read']['file']))
+        sqm = json.loads((acl_dir / 'easywrt-sqm.json').read_text())['easywrt-sqm']
+        self.assertEqual(sqm['read'], {'uci': ['sqm']})
+        self.assertEqual(sqm['write'], {'uci': ['sqm']})
+        storage_acl = json.loads((acl_dir / 'easywrt-storage.json').read_text())['easywrt-storage']
+        cloud = json.loads((acl_dir / 'easywrt-cloud.json').read_text())['easywrt-cloud']
+        storage_methods = storage_acl['write']['ubus']['easywrt.storage']
+        for method in ('cloudStatus', 'cloudScope', 'connect', 'cloudDisconnect', 'history'):
+            self.assertNotIn(method, storage_methods)
+        self.assertIn('status', storage_acl['read']['ubus']['easywrt.storage'])
+        self.assertEqual(cloud['read']['ubus']['easywrt.cloud'], ['status'])
+        self.assertEqual(cloud['write']['ubus']['easywrt.cloud'],
+                         ['connect', 'disconnect', 'scope', 'history'])
+
+        services = (OVERLAY / 'usr/libexec/easywrt-services').read_text()
+        for token in ('easywrt-cloud', 'easywrt-activity', 'easywrt-aps',
+                      'easywrt-nlbwmon-watchdog', 'clientid', 'latency',
+                      'speedtest', 'chanai'):
+            self.assertNotIn(token, services)
+        self.assertIn('easywrt-update', services)
+        self.assertIn('start_one live', services)
 
 
 if __name__ == '__main__':

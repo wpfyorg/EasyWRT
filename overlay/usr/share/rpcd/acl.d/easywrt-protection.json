@@ -1,12 +1,16 @@
 {
   "easywrt-protection": {
     "description": "Inspect and configure local AdGuard Home DNS protection",
-    "read": { "ubus": { "easywrt.protection": ["engine"] } },
+    "read": {
+      "ubus": {
+        "easywrt.protection": ["engine"],
+        "easywrt.addons": ["adguard_service_state", "adguard_service_review", "adguard_job_status"]
+      }
+    },
     "write": {
-      "ubus": { "easywrt.protection": ["snapshot", "configure", "toggle", "pair", "unpair"] },
-      "file": {
-        "/usr/libexec/easywrt-adguard-account create": ["exec"],
-        "/usr/libexec/easywrt-adguard-account remove": ["exec"]
+      "ubus": {
+        "easywrt.protection": ["snapshot", "configure", "toggle", "pair", "unpair"],
+        "easywrt.addons": ["adguard_service_apply"]
       }
     }
   }

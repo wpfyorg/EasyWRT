@@ -1,11 +1,28 @@
 'use strict';
 'require view';
-'require cortex.accesspoints as accesspoints';
+'require ui';
 'require dom';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+
+let apModule = null;
+
+async function optionalModule(name, has) {
+	if (typeof L == 'undefined' || !L.require) return null;
+	const mod = await L.require(name).catch(() => null);
+	return mod && has(mod) ? mod : null;
+}
+
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
 
 /*
  * Cortex port list: the router's Ethernet ports with link state, speed,
@@ -35,19 +52,22 @@ const GROUPS = [
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
 		data.load(refresh, { bandwidth: false }),
-		accesspoints.snapshot().catch(() => ({ aps: [] }))
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [] })) : { aps: [] }
 	]);
-	return { ...snap, aps: inventory.aps };
+	return { ...snap, aps: inventory?.aps || [] };
 }
 
 return view.extend({
-	load() {
+	async load() {
+		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
+		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
+		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
 		return Promise.all([ data.useStyles(), snapshot(false) ]).then((r) => r[1]);
 	},
 
 	render(snap) {
 		const hash = new URLSearchParams(location.hash.slice(1));
-		this.scope = hash.get('ap');
+		this.scope = apModule ? hash.get('ap') : null;
 		this.prev = {};
 		this.rates = {};
 		this.query = '';

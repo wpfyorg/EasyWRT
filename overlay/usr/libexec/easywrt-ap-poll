@@ -65,6 +65,7 @@ pinned() {
     connect -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./known_hosts "root@$address" "$1"
 }
 poll() {
+    [ ! -e "$root/poll-disabled" ] && [ ! -L "$root/poll-disabled" ] || return
     cd "$dir" && ready "$dir" || return
     marker=$(ls -id . enabled) || return
     [ "$marker" = "$(cd "$dir" && ls -id . enabled)" ] || return
@@ -86,6 +87,7 @@ poll() {
     mv -f "$work/result" "$cache/$id.json"
 }
 cycle() {
+    [ ! -e "$root/poll-disabled" ] && [ ! -L "$root/poll-disabled" ] || return 0
     for file in "$cache"/*.json; do
         id=${file##*/}; id=${id%.json}
         valid_id "$id" && ready "$root/$id" || rm -f "$file"
