@@ -38,6 +38,7 @@ class PilotSmokeTest(unittest.TestCase):
         runtime = repo / 'runtime'
         runtime.mkdir(parents=True)
         shutil.copy2(SMOKE, runtime / 'pilot-smoke.sh')
+        shutil.copy2(SMOKE.with_name('build-boot.sh'), runtime)
         os.chmod(runtime / 'pilot-smoke.sh', 0o755)
         (runtime / 'pilot-guest.sh').write_text('#!/bin/sh\nexit 0\n')
         helper = repo / 'packaging/pilot/stage-install.sh'

@@ -177,7 +177,7 @@ class LatencyBoundaryTest(unittest.TestCase):
         self.assertNotIn('easywrt.', js)
         self.assertNotIn('easywrt.cloud', js)
         self.assertNotIn('cortex.cloud', js)
-        self.assertNotRegex(js, r"^'require (cortex\.speedtest|view\.cortex\.set\.internet|view\.cortex\.dashboard)", )
+        self.assertNotRegex(js, r"(?m)^'require (cortex\.speedtest|view\.cortex\.set\.internet|view\.cortex\.dashboard)", )
         # Only core helpers are imported at the top level.
         for name in ('data', 'chart', 'recognition'):
             self.assertIn(f"'require cortex.{name} as {name}'", js)

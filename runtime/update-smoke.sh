@@ -50,11 +50,7 @@ else
     fetch generic-kernel.bin 2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0
     fetch rootfs.cpio.gz 3b2650b0ec84980258a28e45c869d7915d7dc33c2b66d850a01f2b1edc761379
 fi
-if [[ ! -x boot || ../../runtime/boot.swift -nt boot ]]; then
-    echo '<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>' > entitlements.plist
-    swiftc ../../runtime/boot.swift -o boot
-    codesign -s - --entitlements entitlements.plist -f boot
-fi
+bash ../../runtime/build-boot.sh
 stage=$(mktemp -d "$PWD/upd-stage.XXXXXX")
 guest="$root/verification/update-guest.sh"
 if [ "$split" = 1 ]; then

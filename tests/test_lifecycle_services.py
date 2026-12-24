@@ -133,6 +133,7 @@ class LifecycleSmokeIsolationTest(unittest.TestCase):
         runtime = repo / 'runtime'
         runtime.mkdir(parents=True)
         shutil.copy2(SMOKE, runtime / 'lifecycle-smoke.sh')
+        shutil.copy2(SMOKE.with_name('build-boot.sh'), runtime)
         os.chmod(runtime / 'lifecycle-smoke.sh', 0o755)
         (runtime / 'lifecycle-guest.sh').write_text('#!/bin/sh\nexit 0\n')
         (repo / 'overlay').mkdir()

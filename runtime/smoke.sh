@@ -27,11 +27,7 @@ case "$release" in
         fetch rootfs.cpio.gz e646d4c1bc6f290303e7db311187498daf458179ed446e897e6cc4604d2a682c ;;
     *) exit 1 ;;
 esac
-if [[ ! -x boot || ../../runtime/boot.swift -nt boot ]]; then
-    echo '<plist version="1.0"><dict><key>com.apple.security.virtualization</key><true/></dict></plist>' > entitlements.plist
-    swiftc ../../runtime/boot.swift -o boot
-    codesign -s - --entitlements entitlements.plist -f boot
-fi
+bash ../../runtime/build-boot.sh
 stage=$(mktemp -d "$PWD/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 gzip -dc "$base-rootfs.cpio.gz" > ram

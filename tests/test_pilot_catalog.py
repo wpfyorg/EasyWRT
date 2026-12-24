@@ -53,12 +53,16 @@ class PilotCatalogTest(unittest.TestCase):
             raise AssertionError(result.stderr)
         cls.version = subprocess.check_output(
             ['sh', ROOT / 'install.sh', '--version'], text=True).strip()
-        cls.catalog_meta, cls.catalog_data = read_ipk(
-            cls.out / f'easywrt-pilot-catalog_{cls.version}_all.ipk')
+        cls.openssl = shutil.which('openssl')
+        if cls.openssl:
+            cls.catalog_meta, cls.catalog_data = read_ipk(
+                cls.out / f'easywrt-pilot-catalog_{cls.version}_all.ipk')
         cls.core_meta, cls.core_data = read_ipk(
             cls.out / f'luci-theme-easywrt_{cls.version}_all.ipk')
 
     def test_catalog_signature_and_artifact_digests(self):
+        if not self.openssl:
+            self.skipTest('openssl unavailable for Ed25519 verification')
         doc = json.loads(self.catalog_data['etc/easywrt/addons-catalog.json'])
         self.assertEqual(doc['schema'], 1)
         self.assertEqual(doc['core'], self.version)
@@ -107,9 +111,7 @@ class PilotCatalogTest(unittest.TestCase):
         self.assertEqual(pub_blob[2:10], sig_blob[2:10])
         self.assertEqual(len(pub_blob), 42)
         self.assertEqual(len(sig_blob), 74)
-        openssl = shutil.which('openssl')
-        if not openssl:
-            self.skipTest('openssl unavailable for Ed25519 verification')
+        openssl = self.openssl
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             der = tmp / 'pub.der'

@@ -133,8 +133,16 @@ rm -f /etc/init.d/easywrt-nlbwmon-watchdog /usr/libexec/easywrt-nlbwmon-watchdog
 rm -rf /var/run/easywrt-nlbwmon-watchdog
 ```
 
-Then upgrade/install the packaged EasyWRT release. Its activation enables and
-starts the packaged watchdog when both files are executable.
+Install the package that ships both files (`easywrt-addon-traffic` in the
+modular pilot). Core activation alone does not start the watchdog. After a
+successful install, check for an `.apk-new` conflict as described below.
+If there is no conflict, enable the packaged watchdog and verify it is running:
+
+```sh
+/etc/init.d/easywrt-nlbwmon-watchdog enable
+/etc/init.d/easywrt-nlbwmon-watchdog running || /etc/init.d/easywrt-nlbwmon-watchdog start
+/etc/init.d/easywrt-nlbwmon-watchdog status
+```
 
 If an APK upgrade already left the old init script and an `.apk-new` file,
 inspect and back up the old init script, remove it, move the packaged file into

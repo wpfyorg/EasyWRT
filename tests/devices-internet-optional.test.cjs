@@ -294,10 +294,11 @@ async function loadInternet(opts = {}) {
 
 test('Internet settings gate Channel AI and Wi-Fi links when optional Wi-Fi helpers are absent', async () => {
   const wifiwan = { radios: () => [], uplink: () => null, isUplink: () => false, remove() {} };
+  let statusCalls = 0;
   const { view, root, calls, env } = await loadInternet({
     modules: {
       'cortex.wifiwan': wifiwan,
-      'cortex.chanai': { status: async () => { calls.chanai++; return null; } }
+      'cortex.chanai': { status: async () => { statusCalls++; return null; } }
     }
   });
   assert.equal(view.wifi, null);
@@ -306,7 +307,7 @@ test('Internet settings gate Channel AI and Wi-Fi links when optional Wi-Fi help
 
   view.editWifi(null);
   await tick();
-  assert.equal(calls.chanai, 0);
+  assert.equal(statusCalls, 0);
   assert.equal(calls.setRadios, 0);
   assert.equal(calls.uciLoad.includes('wireless'), false);
   assert.equal(calls.uciLoad.includes('chanai'), false);
@@ -315,13 +316,14 @@ test('Internet settings gate Channel AI and Wi-Fi links when optional Wi-Fi help
 
 test('Internet settings do not open the Ethernet editor for a WiFi WAN when Wi-Fi helpers are absent', async () => {
   const wirelessWan = { '.name': 'wwan', proto: 'dhcp' };
+  let statusCalls = 0;
   const { view, calls, env } = await loadInternet({
     wans: [wirelessWan],
-    modules: { 'cortex.chanai': { status: async () => { calls.chanai++; return null; } } }
+    modules: { 'cortex.chanai': { status: async () => { statusCalls++; return null; } } }
   });
   view.edit(wirelessWan);
   assert.equal(calls.wanformBuild.length, 0, 'must not fall through to the Ethernet editor');
-  assert.equal(calls.chanai, 0);
+  assert.equal(statusCalls, 0);
   assert.equal(calls.setRadios, 0);
   assert.equal(calls.drawer.length, 1);
   const body = calls.drawer[0].body(() => {});
@@ -347,16 +349,16 @@ test('Internet settings still use the WiFi editor and Channel AI when Wi-Fi help
   };
   const repeater = { find: () => null, available: () => false };
   const rpui = { box: () => E('div'), pending: () => '', extend() {} };
-  let calls;
+  let statusCalls = 0;
   const ctx = await loadInternet({
     wifiRoute: true,
     modules: {
       'cortex.wifiwan': wifiwan, 'cortex.wifiwanui': wwui,
       'cortex.repeater': repeater, 'cortex.repeaterui': rpui,
-      'cortex.chanai': { status: async () => { ctx.calls.chanai++; return { radios: [] }; } }
+      'cortex.chanai': { status: async () => { statusCalls++; return { radios: [] }; } }
     }
   });
-  calls = ctx.calls;
+  const calls = ctx.calls;
   assert.ok(ctx.view.wifi);
   const wirelessWan = { '.name': 'wwan', proto: 'dhcp' };
   ctx.state.wans = [wirelessWan];
@@ -365,7 +367,7 @@ test('Internet settings still use the WiFi editor and Channel AI when Wi-Fi help
   assert.equal(calls.wanformBuild.length, 0);
   assert.equal(calls.build.length, 1);
   assert.equal(calls.build[0].uplink, u);
-  assert.equal(calls.chanai, 1);
+  assert.equal(statusCalls, 1);
   assert.equal(calls.setRadios, 1);
   assert.equal(calls.drawer.length, 1);
   assert.equal(calls.drawer[0].title, 'wwan');

@@ -193,12 +193,13 @@ case "$*" in
     def test_offline_remove_access_failure_restores_config(self):
         self.invoke('create', True)
         before = self.cfg.read_text()
+        (self.root / 'running').unlink()
         self.executable('rm', '''case " $* " in *" ./private/access.json "*) exit 1;; esac
 exec /bin/rm "$@"''')
         self.invoke('remove')
         self.assertEqual(self.cfg.read_text(), before)
         self.assertTrue(self.access.exists())
-        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse((self.root / 'running').exists())
 
     def test_bootstrap_adds_users_section_when_missing(self):
         no_users = 'http:\n  address: 127.0.0.1:3081\ndns:\n  port: 3053\n'
@@ -345,15 +346,34 @@ exec /bin/rm "$@"''')
         ]
         for name, config in cases:
             with self.subTest(name=name):
-                self.cfg.write_text(config)
-                if self.access.exists():
-                    self.access.unlink()
+                action = 'remove' if name.startswith('users empty') else 'create'
+                if action == 'remove':
+                    self.seed_managed(config, '127.0.0.1')
+                else:
+                    self.cfg.write_text(config)
+                    if self.access.exists():
+                        self.access.unlink()
                 if (self.root / 'running').exists():
                     (self.root / 'running').unlink()
+                if action == 'create':
+                    (self.root / 'running').touch()
                 self.reset_io()
-                action = 'remove' if name.startswith('users empty') else 'create'
                 self.invoke(action, False)
                 self.assertEqual(self.cfg.read_text(), config)
-                self.assertFalse(self.access.exists())
+                self.assertEqual(self.access.exists(), action == 'remove')
                 self.assertFalse((self.root / 'requests').exists())
                 self.assertFalse((self.root / 'events').exists())
+
+        # Valid controls with the same prerequisites succeed.
+        self.seed_managed(self.managed_config(), '127.0.0.1')
+        if (self.root / 'running').exists():
+            (self.root / 'running').unlink()
+        self.reset_io()
+        self.invoke('remove', True)
+        self.assertFalse(self.access.exists())
+
+        self.cfg.write_text(CONFIG)
+        (self.root / 'running').touch()
+        self.reset_io()
+        self.invoke('create', True)
+        self.assertTrue(self.access.exists())

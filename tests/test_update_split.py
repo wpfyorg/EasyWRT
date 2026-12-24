@@ -60,6 +60,20 @@ def entry_for(path, pkg, version, kind):
             'size': len(data), 'arch': 'all'}
 
 
+def dir_permissions_enforced(tmp):
+    probe = tmp / 'perm-probe'
+    probe.mkdir(mode=0o500)
+    try:
+        try:
+            (probe / 'file').write_text('x')
+        except PermissionError:
+            return True
+        return False
+    finally:
+        probe.chmod(0o700)
+        shutil.rmtree(probe, ignore_errors=True)
+
+
 class SplitFixture:
     def __init__(self, tmp, installed=None):
         self.tmp = tmp
@@ -245,12 +259,12 @@ if not sig or not Path(sig).is_file():
 sys.exit(0 if Path(sig).read_text() == os.environ.get('FAKE_SIG', 'good') else 1)
 """)
         script('df', """
-import os, sys
+import json, os, sys
 from pathlib import Path
 if os.environ.get('FAKE_DF_FAIL') == '1':
     sys.exit(1)
 kb = int(os.environ.get('FAKE_DF_KB', '9999999'))
-path = sys.argv[1] if len(sys.argv) > 1 else ''
+path = next((a for a in sys.argv[1:] if not a.startswith('-')), '')
 if os.environ.get('FAKE_DF_STAGE_USED') == '1' and path == os.environ.get('EASYWRT_UPDATE_DIR'):
     used = 0
     for stage in Path(path).glob('stage-*'):
@@ -258,6 +272,10 @@ if os.environ.get('FAKE_DF_STAGE_USED') == '1' and path == os.environ.get('EASYW
             if f.is_file():
                 used += f.stat().st_size
     kb = max(0, kb - (used + 1023) // 1024)
+log = os.environ.get('FAKE_DF_LOG')
+if log:
+    with open(log, 'a') as out:
+        out.write(json.dumps([path, kb]) + '\\n')
 print('Filesystem 1024-blocks Used Available Capacity Mounted on')
 print(f'fake 1000000 0 {kb} 100% /')
 """)
@@ -515,11 +533,21 @@ class SplitUpdateTest(unittest.TestCase):
             for v in (V19, V20):
                 total += doc['sets'][v][key]['ipk']['size']
         need = (total + 1023) // 1024
-        env = dict(self.fx.env, FAKE_DF_KB=str(need + 2), FAKE_DF_STAGE_USED='1')
+        meta = self.fx.base / 'update.json'
+        meta_bytes = len(meta.read_bytes()) + len((self.fx.base / 'update.json.sig').read_bytes())
+        meta_kb = (meta_bytes + 1023) // 1024
+        df_log = self.tmp / 'df.log'
+        env = dict(self.fx.env, FAKE_DF_KB=str(need + meta_kb + 2), FAKE_DF_STAGE_USED='1',
+                   FAKE_DF_LOG=str(df_log))
         job_id = self.fx.write_job()
         finished = self.fx.run('run', job_id, env=env)
         self.assertTrue(finished['job']['ok'], finished)
         self.assertEqual(self.fx.installed()[CORE], V20)
+        reported = [kb for path, kb in (json.loads(line) for line in df_log.read_text().splitlines())
+                    if path == str(self.fx.run_dir)]
+        self.assertGreaterEqual(len(reported), 2)
+        self.assertLess(reported[-1], reported[0])
+        self.assertLess(reported[-1], need)
 
     def test_mismatched_core_and_module_versions_block(self):
         state = self.fx.installed()
@@ -820,6 +848,8 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertEqual(self.fx.installed()[CORE], V19)
 
     def test_recovery_cleanup_failure_is_reported_and_retryable(self):
+        if not dir_permissions_enforced(self.tmp):
+            self.skipTest('runner bypasses directory permissions')
         self.fx.publish(self.fx.metadata())
         self.fx.run('check')
         started = self.fx.run('start')
@@ -844,7 +874,8 @@ class SplitUpdateTest(unittest.TestCase):
             self.assertTrue((self.fx.recovery / 'split.json').exists())
             self.assertEqual(self.fx.installed()[CORE], V19)
         finally:
-            self.fx.recovery.chmod(0o700)
+            if self.fx.recovery.exists():
+                self.fx.recovery.chmod(0o700)
         retry_start = self.fx.run('start')
         self.assertTrue(retry_start['ok'], retry_start)
         self.assertTrue(retry_start['job']['recovery'])
@@ -853,6 +884,8 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertFalse((self.fx.recovery / 'split.json').exists())
 
     def test_successful_set_cleanup_failure_reports_cleanup_pending_and_retries_without_mutation(self):
+        if not dir_permissions_enforced(self.tmp):
+            self.skipTest('runner bypasses directory permissions')
         self.fx.publish(self.fx.metadata())
         self.fx.run('check')
         started = self.fx.run('start')
@@ -888,7 +921,8 @@ class SplitUpdateTest(unittest.TestCase):
             self.assertFalse(view['can_install'])
             self.assertEqual(view['job']['error'], 'cleanup_failed')
         finally:
-            self.fx.recovery.chmod(0o700)
+            if self.fx.recovery.exists():
+                self.fx.recovery.chmod(0o700)
         mutations = self.fx.mutations()
         retry_start = self.fx.run('start')
         self.assertTrue(retry_start['ok'], retry_start)
@@ -1085,20 +1119,39 @@ class SplitUpdateTest(unittest.TestCase):
     def test_stale_worker_does_not_overwrite_replacement_job_or_lock(self):
         self.fx.publish(self.fx.metadata())
         job_id = self.fx.write_job('u-old-worker')
+        job_file = self.fx.run_dir / 'job.json'
+        old_job = job_file.read_text()
+        job_file.unlink()
+        os.mkfifo(job_file)
         self.fx.lock.mkdir(mode=0o700)
         (self.fx.lock / 'owner').write_text('job:u-replacement')
         guard_path = Path(str(self.fx.lock) + '.guard')
         guard = guard_path.open('a')
         fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         proc = self.fx.spawn('run', job_id)
+        writer = None
         try:
-            time.sleep(0.4)
+            deadline = time.time() + 5
+            while True:
+                try:
+                    writer = os.open(job_file, os.O_WRONLY | os.O_NONBLOCK)
+                    break
+                except OSError:
+                    if time.time() > deadline:
+                        raise
+                    time.sleep(0.01)
+            os.write(writer, old_job.encode())
             replacement = {
                 'schema': 1, 'id': 'u-replacement', 'from': V19, 'to': V20,
                 't0': int(time.time()), 'done': False, 'ok': None, 'pid': None, 'steps': [],
             }
-            (self.fx.run_dir / 'job.json').write_text(json.dumps(replacement))
+            job_file.unlink()
+            job_file.write_text(json.dumps(replacement))
+            os.close(writer)
+            writer = None
         finally:
+            if writer is not None:
+                os.close(writer)
             fcntl.flock(guard.fileno(), fcntl.LOCK_UN)
             guard.close()
         out, err = proc.communicate(timeout=10)

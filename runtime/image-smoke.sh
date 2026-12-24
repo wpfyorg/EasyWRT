@@ -10,12 +10,13 @@ base=openwrt-$release-armsr-armv8
 kernel=$root/.work/runtime/$base-generic-kernel.bin
 rootfs=$root/.work/runtime/$base-rootfs.cpio.gz
 boot=$root/.work/runtime/boot
-for file in "$kernel" "$rootfs" "$boot"; do
+for file in "$kernel" "$rootfs"; do
     if [ ! -e "$file" ]; then
         echo "missing cached $file; run OPENWRT_RELEASE=$release runtime/smoke.sh once to prepare it" >&2
         exit 1
     fi
 done
+bash "$root/runtime/build-boot.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/easywrt-image.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 gzip -dc "$rootfs" > "$work/ram"

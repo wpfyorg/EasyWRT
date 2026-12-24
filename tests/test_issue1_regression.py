@@ -16,10 +16,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-try:
-    from tests.test_addons_ops import BINS as ADDON_BINS
-except Exception:
-    ADDON_BINS = []
+from tests.test_addons_ops import BINS as ADDON_BINS
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'overlay'
