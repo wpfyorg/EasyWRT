@@ -1,0 +1,21 @@
+{
+	"easywrt-wifi": {
+		"description": "Manage local Wi-Fi radios and networks",
+		"read": {
+			"ubus": {
+				"network.wireless": [ "status" ],
+				"iwinfo": [ "info", "assoclist", "freqlist", "txpowerlist", "countrylist" ],
+				"luci-rpc": [ "getWirelessDevices" ],
+				"uci": [ "get", "changes" ]
+			},
+			"uci": [ "wireless", "network", "firewall" ]
+		},
+		"write": {
+			"ubus": {
+				"iwinfo": [ "scan" ],
+				"uci": [ "add", "set", "delete", "order", "rename", "revert" ]
+			},
+			"uci": [ "wireless" ]
+		}
+	}
+}

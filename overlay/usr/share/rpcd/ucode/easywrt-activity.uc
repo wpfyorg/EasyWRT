@@ -59,7 +59,9 @@ function rank(state) {
 		unique: length(domains), since: state.since, ts: state.ts, dropped: state.dropped || 0 };
 }
 function snapshot() {
-	let source = trim(fs.readfile(marker, 32) || ''), enabled = !!source;
+	let source = fs.lstat(marker)?.type == 'file' ? trim(fs.readfile(marker, 32) || '') : '';
+	if (source != 'adguard' && source != 'dnsmasq') source = '';
+	let enabled = !!source;
 	let out = { enabled, source, adguard: fs.lstat(agh)?.type == 'file', available: false, sites: [], domains: [], apps: [] };
 	try {
 		catalog();

@@ -45,19 +45,26 @@
  *   c.node, c.legend
  *
  * card() wraps a chart in a widget (title, legend chips, 1h/1D/1W) with a
- * loader and polling, and rrd() reads collectd's RAM-backed RRD files.
+ * loader and polling. rrd() loads the optional cortex.history helper for
+ * collectd's RAM-backed RRD files and resolves null when it is absent.
  */
 
 
-/* time ranges: rrdtool start and resolution (s), x-label step (s), formats */
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+/* time ranges: x-label step (s) and formats; history.js owns fetch timing */
 const RANGES = {
-	'1h': { label: '1h', start: '-1h', res: 60, every: 900, axis: { hour: '2-digit', minute: '2-digit' },
+	'1h': { label: '1h', every: 900, axis: { hour: '2-digit', minute: '2-digit' },
 		tip: data.TIMEOFDAY },
-	'1d': { label: '1D', start: '-1d', res: 300, every: 14400, axis: { hour: 'numeric' },
+	'1d': { label: '1D', every: 14400, axis: { hour: 'numeric' },
 		tip: data.DATETIME },
-	'1w': { label: '1W', start: '-1w', res: 2100, every: 86400, axis: { weekday: 'short' },
+	'1w': { label: '1W', every: 86400, axis: { weekday: 'short' },
 		tip: Object.assign({ weekday: 'short' }, data.DATETIME) },
-	'1m': { label: '1M', start: '-30d', res: 2100, every: 432000, axis: { month: 'short', day: 'numeric' },
+	'1m': { label: '1M', every: 432000, axis: { month: 'short', day: 'numeric' },
 		tip: data.DATETIME }
 };
 
@@ -625,34 +632,17 @@ return baseclass.extend({
 	},
 
 	/*
-	 * rrdtool fetch of a collectd file under /tmp/rrd (RAM): resolves to
-	 * { times: [ms], cols: [[value|null...] per data source] } or null.
+	 * Optional history read: loads cortex.history only when present and
+	 * resolves to { times: [ms], cols: [[value|null...] per data source] }
+	 * or null when the helper or rrdtool data is unavailable.
 	 */
 	rrd(file, range, consolidation = 'AVERAGE') {
-		const R = RANGES[range];
-
-		return L.resolveDefault(data.exec('/usr/bin/rrdtool', [ 'fetch', file, consolidation, '-s', R.start, '-r', String(R.res) ]), null).then((res) => {
-			if (!res || res.code != 0)
-				return null;
-
-			const out = { times: [], cols: [] };
-
-			String(res.stdout || '').split('\n').forEach((l) => {
-				const m = l.match(/^(\d+):((?:\s+\S+)+)/);
-
-				if (!m)
-					return;
-
-				out.times.push(+m[1] * 1000);
-				m[2].trim().split(/\s+/).forEach((x, k) => {
-					const n = parseFloat(x);
-
-					(out.cols[k] ??= []).push(isFinite(n) ? n : null);
-				});
-			});
-
-			return out;
-		});
+		const L = getLoader();
+		if (!L) return Promise.resolve(null);
+		let pending;
+		try { pending = L.require('cortex.history'); } catch (e) { return Promise.resolve(null); }
+		return Promise.resolve(pending).catch(() => null).then((mod) =>
+			mod && typeof mod.rrd == 'function' ? mod.rrd(file, range, consolidation) : null).catch(() => null);
 	},
 
 	/*

@@ -1,0 +1,33 @@
+{
+	"easywrt-history": {
+		"description": "Read historical throughput from collectd RRD files",
+		"read": {
+			"file": {
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1h -r 60": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1d -r 300": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -1w -r 2100": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd AVERAGE -s -30d -r 2100": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1h -r 60": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1d -r 300": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -1w -r 2100": [
+					"exec"
+				],
+				"/usr/bin/rrdtool fetch /tmp/rrd/*/interface-*/if_octets.rrd MAX -s -30d -r 2100": [
+					"exec"
+				]
+			}
+		}
+	}
+}

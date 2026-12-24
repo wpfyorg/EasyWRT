@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/ucode /usr/share/rpcd/ucode/easywrt-addons.uc __run_job "$1" </dev/null >/dev/null 2>&1

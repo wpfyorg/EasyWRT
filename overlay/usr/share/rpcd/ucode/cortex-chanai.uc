@@ -75,6 +75,7 @@ function status_now() {
 	if (type(s) != 'object')
 		return null;
 
+	s.radios = type(s.radios) == 'array' ? filter(s.radios, (r) => type(r) == 'object') : [];
 	s.running = time() - (s.updated ?? 0) < STALE;
 
 	return s;
@@ -115,7 +116,7 @@ function queue(cmd, a) {
 	if (!writefile(`${p}.tmp`, sprintf('%J', r)) || !rename(`${p}.tmp`, p))
 		return { ok: false, error: 'queue_failed' };
 
-	ubus.event('cortex.chanai.wake', { id: id });
+	ubus?.event('cortex.chanai.wake', { id: id });
 
 	return { ok: true, queued: true, id: id };
 }

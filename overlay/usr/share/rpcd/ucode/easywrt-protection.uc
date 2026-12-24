@@ -1,15 +1,32 @@
 'use strict';
 import * as fs from 'fs';
-import * as socket from 'socket';
 import { blocking } from 'cortex.blocking';
+import { service as service_ownership, set_service } from 'cortex.service_ownership';
 
 const configPath = '/etc/adguardhome/adguardhome.yaml';
 const accessDir = '/etc/easywrt-protection';
 const accessFile = accessDir + '/access.json';
+const SOCKET_DEPENDENCY = 'ucode-mod-socket';
+
+let socketCache = null;
+function socket_module() {
+	if (socketCache) return socketCache;
+	try {
+		let load = loadstring("import * as socket from 'socket'; return socket;");
+		let mod = type(load) == 'function' ? load() : null;
+		socketCache = type(mod) == 'object' ? mod : null;
+	} catch (e) { socketCache = null; }
+	return socketCache;
+}
+function dependencyError() {
+	return { error: 'dependency', missing: [SOCKET_DEPENDENCY] };
+}
 
 // Only accept a private IPv4 address if Linux can bind it on this router.
 function localAddress(host) {
 	if (!match(host, /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/)) return false;
+	let socket = socket_module();
+	if (!socket) return false;
 	let s = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
 	if (!s) return false;
 	let ok = s.bind(host, 0);
@@ -18,26 +35,31 @@ function localAddress(host) {
 }
 
 // Only recognize the web listener, never dns.port, pprof or an RPC-supplied address.
+// Legacy bind_port/bind_host and IPv6 listeners are rejected to match the helper.
 function listener(config) {
-	let http = false, legacy;
+	let http = false, host = null, port = 0;
 	for (let line in split(config || '', '\n')) {
+		if (match(line, /^bind_(host|port):/)) return null;
 		if (match(line, /^[^ #\t]/)) http = !!match(line, /^http:\s*(#.*)?$/);
-		let m = http ? match(line, /^  address:\s*['"]?([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|\[::\]|\[::1\])?:([0-9]+)['"]?\s*(#.*)?$/) : null;
-		if (m) {
-			let host = m[1] || '127.0.0.1';
-			if (host == '0.0.0.0' || host == '[::]') host = '127.0.0.1';
-			if (host == '[::1]') host = '::1';
-			if (host != '127.0.0.1' && host != '::1' && !localAddress(host)) return null;
-			return { host, port: int(m[2], 10) };
+		if (http && match(line, /^  address:/)) {
+			if (port) return null;
+			let m = match(line, /^  address:\s*'([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)'\s*(#.*)?$/) ||
+				match(line, /^  address:\s*"([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)"\s*(#.*)?$/) ||
+				match(line, /^  address:\s*([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}):([0-9]+)\s*(#.*)?$/);
+			if (!m) return null;
+			host = m[1] == '0.0.0.0' ? '127.0.0.1' : m[1];
+			if (host != '127.0.0.1' && !localAddress(host)) return null;
+			port = int(m[2], 10);
+			if (port < 1 || port > 65535) return null;
 		}
-		m = match(line, /^bind_port:\s*([0-9]+)\s*(#.*)?$/);
-		if (m) legacy = { host: '127.0.0.1', port: int(m[1], 10) };
 	}
-	return legacy;
+	return port && host ? { host, port } : null;
 }
 
 // HTTP/1.0 for close-delimited Go responses. No redirects, subprocesses or cookies.
 function exchange(s, wire, download) {
+	let socket = socket_module();
+	if (!socket) return null;
 	for (let opt in [socket.SO_RCVTIMEO, socket.SO_SNDTIMEO])
 		if (!s.setopt(socket.SOL_SOCKET, opt, { sec: download ? 8 : 1, usec: 0 })) return null;
 	let deadline = time() + (download ? 9 : 2), raw = '';
@@ -56,6 +78,24 @@ function exchange(s, wire, download) {
 }
 
 function config() { return fs.readfile(configPath, 524288) || ''; }
+function hasUsers(yaml) {
+	let section = '', value = false;
+	for (let line in split(yaml || '', '\n')) {
+		if (match(line, /^[^ #\t]/)) {
+			if (section == 'users' && value) return true;
+			section = match(line, /^([a-zA-Z0-9_]+):/)?.[1] || '';
+			value = false;
+			if (section == 'users') {
+				let rest = replace(line, /^users:[ \t]*/, '');
+				rest = replace(rest, /[ \t]*#.*$/, '');
+				if (rest && rest != '[]') value = true;
+			}
+		} else if (section == 'users' && match(line, /^[ \t]*-([ \t]|$)/)) {
+			value = true;
+		}
+	}
+	return section == 'users' && value;
+}
 function privateDir() {
 	let st = fs.lstat(accessDir);
 	return st?.type == 'directory' && st.uid == 0 && st.mode == 0o700;
@@ -75,10 +115,17 @@ function flag(value) { return type(value) == 'bool' ? value : null; }
 function unpair() {
 	let data = saved();
 	if (!data || data.managed) return { error: 'unsupported' };
-	return fs.unlink(accessFile) ? { ok: true } : { error: 'storage' };
+	if (!fs.unlink(accessFile)) return { error: 'storage' };
+	if (service_ownership('adguard').mode == 'connected') {
+		let cleared = set_service('adguard', { mode: 'unknown', origin: null });
+		if (!cleared || cleared.ok !== true) return { error: 'storage' };
+	}
+	return { ok: true };
 }
 
 function client(args) {
+	let socket = socket_module();
+	if (!socket) die('dependency');
 	let yaml = config(), addr = listener(yaml);
 	if (!addr || addr.port < 1 || addr.port > 65535) die('listener');
 	if (!args.user && !args.password) {
@@ -86,7 +133,7 @@ function client(args) {
 		if (stored) {
 			if (stored.host !== addr.host || stored.port !== addr.port) die('listener');
 			args = stored;
-		} else if (match(yaml, /(^|\n)users:[ \t]*\r?\n[ \t]*-/)) die('auth');
+		} else if (hasUsers(yaml)) die('auth');
 	}
 	let auth = '', host = (addr.host == '::1' ? '[::1]' : addr.host) + ':' + addr.port;
 	if (args.user || args.password) {
@@ -119,6 +166,7 @@ function client(args) {
 }
 
 function pair(args) {
+	if (!socket_module()) return dependencyError();
 	if (!args.user || !args.password) return { error: 'credentials' };
 	if (!privateDir() && (!fs.mkdir(accessDir, 0o700) || !privateDir())) return { error: 'storage' };
 	let lock = fs.open(accessDir, 'r');
@@ -419,6 +467,8 @@ function change(api, action, value) {
 }
 // The setup wizard runs before AdGuard writes its first configuration.
 function setupPending() {
+	let socket = socket_module();
+	if (!socket) return false;
 	let s = socket.connect('127.0.0.1', 3000, { socktype: socket.SOCK_STREAM }, 500);
 	if (!s) return false;
 	let raw = exchange(s, 'GET /control/install/get_addresses HTTP/1.0\r\nHost: 127.0.0.1:3000\r\nConnection: close\r\n\r\n', false);
@@ -429,14 +479,28 @@ function setupPending() {
 }
 
 function run(args, write) {
+	if (!socket_module()) return dependencyError();
 	try {
 		if (!write && !config() && setupPending()) return { error: 'setup' };
 		let api = client(args);
 		return write ? change(api, args.action, args.value || '') : inspect(api);
 	} catch (e) {
+		if (e.message == 'dependency') return dependencyError();
 		let errors = ['listener','credentials','offline','response','auth','limited','rejected','unsupported','domain','upstream','duplicate','missing','invalid'];
 		return { error: index(errors, e.message) >= 0 ? e.message : 'response' };
 	}
+}
+function ownership_info(present) {
+	let path = '/etc/easywrt/service-ownership.json', entry = null;
+	let st = fs.lstat(path);
+	if (st && st.type == 'file' && st.size <= 65536) {
+		try { entry = json(fs.readfile(path, 65536) ?? '')?.services?.adguard; } catch (e) { entry = null; }
+	}
+	let stored = type(entry?.mode) == 'string' ? entry.mode : null;
+	let mode = stored == 'managed' || stored == 'connected' ? stored : (present ? 'external' : 'none');
+	return { mode: mode, origin: type(entry?.origin) == 'string' ? entry.origin : null,
+		account_owned: entry?.account_owned === true, config_owned: entry?.config_owned === true,
+		dns_owned: entry?.dns_owned === true };
 }
 function protection(action, enabled, summary) {
 	let installed = fs.access('/usr/bin/AdGuardHome', 'x') || fs.access('/etc/init.d/adguardhome', 'x');
@@ -449,16 +513,35 @@ function protection(action, enabled, summary) {
 	} catch (e) {}
 	if (!running) {
 		let other = blocking(action, enabled);
-		if (action != 'engine' || (other.profile && other.profile != 'none')) return other;
-		return { profile: installed ? 'adguardhome' : 'none', installed: !!installed, running: false,
-			available: false, saved: !!data, managed: !!data?.managed, enabled: null };
+		if (action != 'engine' || (other.profile && other.profile != 'none')) {
+			if (action == 'toggle' && (!other.profile || other.profile == 'none') && !socket_module())
+				return dependencyError();
+			return other;
+		}
+		let result = { profile: installed ? 'adguardhome' : 'none', installed: !!installed, running: false,
+			available: false, saved: !!data, managed: !!data?.managed, enabled: null,
+			ownership: ownership_info(!!installed),
+			status: { installed: !!installed, running: false, saved: !!data, managed: !!data?.managed, setup: !data && !!installed } };
+		if (!socket_module()) {
+			result.error = 'dependency';
+			result.missing = [SOCKET_DEPENDENCY];
+		}
+		return result;
 	}
 	if (action == 'toggle') {
 		if (type(enabled) != 'bool') return { error: 'invalid' };
 		return run({ action: 'protection', value: enabled ? 'on' : 'off' }, true);
 	}
 	let result = { profile: 'adguardhome', installed: true, running, saved: !!data, managed: !!data?.managed,
-		available: false, enabled: null };
+		available: false, enabled: null, ownership: ownership_info(true),
+		status: { installed: true, running: running, saved: !!data, managed: !!data?.managed, setup: !data } };
+	if (!socket_module()) {
+		result.error = 'dependency';
+		result.missing = [SOCKET_DEPENDENCY];
+		let m = match(config(), /\n  protection_enabled: (true|false)[ \t]*\r?\n/);
+		if (m) result.configured = m[1] == 'true';
+		return result;
+	}
 	try {
 		let api = client({});
 		result.enabled = flag(api('status')?.protection_enabled);
@@ -473,11 +556,35 @@ function protection(action, enabled, summary) {
 	}
 	return result;
 }
+function lifecycle(method, action, choice, options) {
+	try {
+		let load = loadstring("import * as mod from 'cortex.adguard_lifecycle'; return mod;");
+		let mod = type(load) == 'function' ? load() : null;
+		if (type(mod) != 'object') return { error: 'unavailable' };
+		if (type(options) == 'string') {
+			try { options = json(options); } catch (e) { options = {}; }
+		}
+		if (type(options) != 'object' || !options) options = {};
+		if (method == 'detect') return mod.detect() || { error: 'response' };
+		if (method == 'review') return mod.review(action, choice, options) || { error: 'response' };
+		if (method == 'apply') return mod.apply(action, choice, options) || { error: 'response' };
+		return { error: 'invalid' };
+	} catch (e) { return { error: 'unavailable' }; }
+}
+function choiceArg(value) { return value == null || value === '' ? null : value; }
+function lifecycle_review(req) { return lifecycle('review', req.args.action, choiceArg(req.args.choice), req.args.options); }
+function lifecycle_apply(req) { return lifecycle('apply', req.args.action, choiceArg(req.args.choice), req.args.options); }
 return { 'easywrt.protection': {
 	engine: { args: { summary: false }, call: req => protection('engine', null, req.args.summary) },
 	toggle: { args: { enabled: false }, call: req => (type(req.args.enabled) == 'bool' || req.args.enabled === 0 || req.args.enabled === 1) ? protection('toggle', !!req.args.enabled) : { error: 'invalid' } },
 	pair: { args: { user: '', password: '' }, call: req => pair(req.args) },
 	unpair: { call: () => unpair() },
 	snapshot: { args: { user: '', password: '' }, call: req => run(req.args, false) },
-	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => run(req.args, true) }
+	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => run(req.args, true) },
+	detect: { call: () => lifecycle('detect') },
+	review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
+	apply: { args: { action: '', choice: '', options: {} }, call: lifecycle_apply },
+	lifecycle_detect: { call: () => lifecycle('detect') },
+	lifecycle_review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
+	lifecycle_apply: { args: { action: '', choice: '', options: {} }, call: lifecycle_apply }
 } };

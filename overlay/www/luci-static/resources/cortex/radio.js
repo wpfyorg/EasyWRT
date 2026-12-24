@@ -3,22 +3,59 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
-'require cortex.chanai as chanai';
 
 /*
  * The per-radio rows of a device's Settings tab (Devices › router ›
  * Settings › Radios), as UniFi lays them out per band: Channel Width
  * chips, Channel, Transmit Power (Auto / High / Medium / Low / Custom /
  * Disabled) and Minimum RSSI. The same limits as the WiFi radio editor:
- * widths from iwinfo, 160 MHz and DFS channels only when Channel AI's phy
- * readout says the radio can use them (cortex/chanai.js), so no choice
- * here can break the radio rules. Licensed to the public under the
- * Apache License 2.0.
+ * widths from iwinfo, and 160 MHz / DFS channels only when the radio data
+ * proves they are available or does not say they are unsupported. Channel
+ * AI's optional status is passed in as ctx.ai; without it the limits are
+ * unknown, not unsupported. Licensed to the public under the Apache
+ * License 2.0.
  */
 
 /* "VHT80" -> "80" */
 const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
 const on = (v) => v == '1' || v === true;
+const has160 = (modes) => (modes || []).some((m) => /^(VHT|HE|EHT)160$/.test(m));
+
+/* the optional Channel AI status entry for one radio, with its running flag */
+function radioStatus(st, name) {
+	const r = (st?.radios || []).find((x) => x.name == name);
+	return r ? { ...r, running: !!st.enabled && !!st.running } : null;
+}
+
+/* Is this channel a DFS channel? From the daemon's per-channel flag when it
+   has one; otherwise the 5250-5730 MHz range. */
+function isDfs(r, ch, mhz) {
+	const c = (r?.channels || []).filter((x) => x.channel == ch)[0];
+
+	if (typeof c?.dfs == 'boolean' && r?.running !== false) return c.dfs;
+
+	return mhz ? mhz >= 5250 && mhz <= 5730 : ch >= 52 && ch <= 144;
+}
+
+/* true / false only when the radio data proves it; null when unknown */
+function dfsState(r) {
+	if (!r || !r.running || !r.dfs || typeof r.dfs.available != 'boolean') return null;
+	return r.dfs.available;
+}
+
+function w160State(r, modes) {
+	const listed = modes && modes.length ? has160(modes) : null;
+
+	if (listed === false) return false;
+	if (!r || !r.running || !r.width160 || typeof r.width160.available != 'boolean') return null;
+	return !!r.width160.available;
+}
+
+function span(chans) {
+	if (!chans.length) return '';
+
+	return chans.length > 1 ? `${chans[0]}-${chans[chans.length - 1]}` : String(chans[0]);
+}
 
 /* hostapd rejects association below this (rssi_reject_assoc_rssi); the
    UniFi default when the box is ticked */
@@ -39,15 +76,16 @@ function famOf(modes, htmode) {
 
 /*
  * The widths a radio can be set to, as htmode suffixes in order: iwinfo's
- * htmodes of the radio's family, 160 only when w160 (the phy check passed),
- * and the configured width (htmode) always, so saving never changes it
- * silently. -> [ '20', '40', '80' ]
+ * htmodes of the radio's family, 160 when w160 is true or null (unknown;
+ * only false proves it unsupported), and the configured width (htmode)
+ * always, so saving never changes it silently. -> [ '20', '40', '80' ]
  */
 function widths(modes, htmode, w160) {
 	const fam = famOf(modes, htmode);
 	const cur = widthOf(htmode);
+	const allow160 = w160 === true || w160 === null;
 	const out = modes.filter((m) => new RegExp(`^${fam}\\d+$`).test(m)).map((m) => m.slice(fam.length))
-		.filter((w) => +w <= 80 || (w == '160' && w160) || w == cur);
+		.filter((w) => +w <= 80 || (w == '160' && allow160) || w == cur);
 
 	if (cur && out.indexOf(cur) < 0) out.push(cur);
 
@@ -79,6 +117,11 @@ return baseclass.extend({
 	widthOf: widthOf,
 	famOf: famOf,
 	widths: widths,
+	radioStatus: radioStatus,
+	isDfs: isDfs,
+	dfsState: dfsState,
+	w160State: w160State,
+	span: span,
 
 	/* every wifi-device with its band (wireless must be loaded) */
 	devices(rinfo) {
@@ -95,7 +138,7 @@ return baseclass.extend({
 	 * Adds one radio's rows to form f under a band heading; keys are
 	 * prefixed with the radio name. -> a save(values) function that stages
 	 * the changes (set.put leaves unchanged options alone).
-	 * ctx: { rinfo (getWirelessDevices), ai (chanai.status()), lists ({ freqs, powers }) }
+	 * ctx: { rinfo (getWirelessDevices), ai (optional chanai.status()), lists ({ freqs, powers }) }
 	 */
 	rows(f, d, ctx) {
 		const name = d['.name'];
@@ -103,19 +146,18 @@ return baseclass.extend({
 		const iw = ctx.rinfo?.[name]?.iwinfo || {};
 		const modes = iw.htmodes || [];
 		const fam = famOf(modes, d.htmode);
-		const ai = chanai.radio(ctx.ai, name);
-		const caps = chanai.caps(ai, iw, d.band, !!ctx.ai);
-		const dfsOk = chanai.dfsOk(ai);
+		const ai = radioStatus(ctx.ai, name);
+		const dfs = dfsState(ai);
 		const fl = (ctx.lists?.freqs || []).filter((c) => c.channel && !c.restricted && !(c.flags || []).includes('no_ir'));
 		const powers = (ctx.lists?.powers || []).filter((p) => p.dbm != null);
 		const curW = widthOf(d.htmode);
-		const isDfs = (c) => d.band == '5g' && chanai.isDfs(ai, c.channel, c.mhz);
+		const isDfsChan = (c) => d.band == '5g' && isDfs(ai, c.channel, c.mhz);
 
-		/* widths: the radio's own family, 160 only when the phy check allows it */
-		const ws = widths(modes, d.htmode, caps?.w160.available);
+		/* widths: the radio's own family; 160 only when proven unsupported is excluded */
+		const ws = widths(modes, d.htmode, w160State(ai, modes));
 
-		/* channels: DFS ones only with usable radar detection; the saved one stays */
-		const chans = [ [ 'auto', _('Auto') ] ].concat(fl.filter((c) => dfsOk || !isDfs(c)).map((c) => [ String(c.channel), String(c.channel) ]));
+		/* channels: DFS ones excluded only when radar detection is proven unavailable; the saved one stays */
+		const chans = [ [ 'auto', _('Auto') ] ].concat(fl.filter((c) => dfs !== false || !isDfsChan(c)).map((c) => [ String(c.channel), String(c.channel) ]));
 		if (d.channel && d.channel != 'auto' && !chans.some((c) => c[0] == String(d.channel)))
 			chans.push([ String(d.channel), String(d.channel) ]);
 

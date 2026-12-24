@@ -1,7 +1,6 @@
 'use strict';
 'require view';
 'require ui';
-'require cortex.accesspoints as accesspoints';
 'require cortex.releases as releases';
 'require dom';
 'require cortex.data as data';
@@ -9,9 +8,18 @@
 'require cortex.chart as chart';
 'require uci';
 'require cortex.set as set';
-'require cortex.radio as radio';
-'require cortex.chanai as chanai';
 'require cortex.vlanui as vui';
+
+let apModule = null;
+let chanaiModule = null;
+let radioModule = null;
+let historyModule = null;
+
+async function optionalModule(name, has) {
+	if (typeof L == 'undefined' || !L.require) return null;
+	const mod = await L.require(name).catch(() => null);
+	return mod && has(mod) ? mod : null;
+}
 
 /*
  * Gateway and access point inventory. Licensed to the public under the Apache License 2.0.
@@ -95,21 +103,44 @@ function apActionRow(buttons) {
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
 		data.load(refresh, { bandwidth: false }),
-		accesspoints.snapshot().catch(() => ({ aps: [] }))
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [], inventory: false })) : { aps: [], inventory: false }
 	]);
-	return { ...snap, aps: inventory.aps, sshReady: inventory.ready };
+	return { ...snap, aps: inventory?.aps || [], sshReady: !!inventory?.ready, inventory: !!inventory && inventory.inventory !== false };
 }
 
 return view.extend({
-	load() {
-		return Promise.all([ data.useStyles(), snapshot(false), ui.menu.load().catch(() => null) ])
-			.then(([, snap, tree]) => {
-				const admin = tree?.children?.admin?.children;
-				this.flash = admin?.system?.children?.flash;
-				const aps = admin?.settings?.children?.accesspoints;
-				this.manageAPs = aps && !aps.readonly && aps.satisfied !== false;
-				return snap;
-			});
+	async load() {
+		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
+		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
+		chanaiModule = await optionalModule('cortex.chanai', (m) => typeof m.status == 'function');
+		if (!chanaiModule && (typeof L == 'undefined' || !L.require) && typeof chanai != 'undefined') chanaiModule = chanai;
+		const tree = typeof ui != 'undefined' && ui.menu?.load ? await ui.menu.load().catch(() => null) : null;
+		const admin = tree?.children?.admin?.children;
+		this.flash = admin?.system?.children?.flash;
+		const wifi = admin?.settings?.children?.wifi;
+		this.wifiRoute = !!wifi && wifi.satisfied !== false;
+		const chanaiNode = wifi?.children?.chanai;
+		const hasChildren = !!wifi && Object.prototype.hasOwnProperty.call(wifi, 'children');
+		this.chanaiRoute = this.wifiRoute && (hasChildren
+			? !!chanaiNode && chanaiNode.satisfied !== false
+			: true);
+		if (!this.chanaiRoute) chanaiModule = null;
+		radioModule = await optionalModule('cortex.radio', (m) => typeof m.devices == 'function' && typeof m.load == 'function' && typeof m.rows == 'function');
+		if (!radioModule && (typeof L == 'undefined' || !L.require) && typeof radio != 'undefined') radioModule = radio;
+		if (!this.wifiRoute) radioModule = null;
+		const aps = admin?.settings?.children?.accesspoints;
+		const profiles = admin?.settings?.children?.profiles;
+		const activity = admin?.settings?.children?.activity;
+		this.profilesRoute = !!profiles && profiles.satisfied !== false;
+		this.activityRoute = !!activity && activity.satisfied !== false;
+		historyModule = await optionalModule('cortex.history', (m) => m && typeof m.rrd == 'function');
+		if (!historyModule && typeof history !== 'undefined' && history && typeof history.rrd == 'function') historyModule = history;
+		const activityMod = this.activityRoute ? await optionalModule('cortex.activity', (m) => m && typeof m.snapshot == 'function') : null;
+		this.activityAvailable = !!activityMod || (typeof dnsActivity !== 'undefined' && dnsActivity && typeof dnsActivity.snapshot == 'function');
+		this.apRoute = !!apModule && !!aps && aps.satisfied !== false;
+		this.manageAPs = this.apRoute && !aps.readonly;
+		if (!this.apRoute) apModule = null;
+		return Promise.all([ data.useStyles(), snapshot(false) ]).then(([, snap]) => snap);
 	},
 
 	render(snap) {
@@ -181,7 +212,7 @@ return view.extend({
 			this.rangeBox,
 			cui.links([
 				[ _('Clear Filters'), () => { search.querySelector('input').value = ''; this.query = ''; this.filters = {}; ranges(); this.draw(); }, false ],
-				[ _('Manage access points'), () => location.href = L.url('admin/settings/accesspoints') ],
+				this.apRoute ? [ _('Manage access points'), () => location.href = L.url('admin/settings/accesspoints') ] : null,
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
 		]);
@@ -327,7 +358,7 @@ return view.extend({
 				if (!live || !this.selection.has(d.id)) { states[i].textContent = _('Skipped: device changed'); continue; }
 				states[i].textContent = _('Starting…');
 				try {
-					const result = await accesspoints.upgrade(d.ap.mac, d.current, d.latest);
+					const result = await apModule.upgrade(d.ap.mac, d.current, d.latest);
 					if (!result?.ok) throw new Error();
 					// Bridge the gap until the next AP report shows the running update.
 					this.started.set(d.id, Date.now() + 30000);
@@ -374,8 +405,8 @@ return view.extend({
 		const available = _('OpenWrt update available');
 		const groups = [
 			[ 'updates', _('Updates'), (x) => x.latest ? available : null, [ available ] ],
-			[ 'status', _('Status'), status, [ _('Pending Adoption'), _('Online'), _('Offline') ] ],
-			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), _('Access Point') ] ],
+			[ 'status', _('Status'), status, [ ...(apModule ? [ _('Pending Adoption') ] : []), _('Online'), _('Offline') ] ],
+			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), ...(apModule ? [ _('Access Point') ] : []) ] ],
 			[ 'model', _('Models'), (x) => x.model, null ]
 		];
 		const searched = this.inventory().filter((d) => !q || [ d.name, d.model, d.ip, d.app, d.ap?.mac, d.type ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
@@ -581,9 +612,11 @@ return view.extend({
 			cui.section(_('Channels and roaming'), [
 				conflicts.length ? E('ul', { class: 'u-ap-conflicts' }, conflicts.map((t) => E('li', {}, [ t ]))) :
 					(radios.some((r) => !r.disabled && r.channel) ? cui.note(_('No shared channels with other access points.')) : ''),
-				E('p', {}, [ E('a', { href: L.url('admin/settings/profiles') }, [ _('Wi-Fi Optimization') ]), ' · ',
-					E('a', { href: L.url('admin/clients') }, [ _('Client Devices') ]), ' · ',
-					E('a', { href: L.url('admin/settings/activity') }, [ _('DNS Activity') ]) ])
+				E('p', {}, [
+					this.profilesRoute !== false ? E('a', { href: L.url('admin/settings/profiles') }, [ _('Wi-Fi Optimization') ]) : null,
+					E('a', { href: L.url('admin/clients') }, [ _('Client Devices') ]),
+					this.activityRoute && this.activityAvailable ? E('a', { href: L.url('admin/settings/activity') }, [ _('DNS Activity') ]) : null
+				].filter(Boolean).flatMap((x, i) => i ? [ ' · ', x ] : [ x ]))
 			], { id: 'device.ap.roaming' })
 		];
 	},
@@ -594,7 +627,7 @@ return view.extend({
 			E('p', {}, [ d.ip || ap.address || ap.mac ]), out,
 			E('div', { class: 'right' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
 		]);
-		accesspoints.ping(ap.mac).then((r) => {
+		apModule.ping(ap.mac).then((r) => {
 			out.textContent = (r?.output || '') + (r?.ok ? '\n' + _('Reply received.') : '\n' + _('No reply.'));
 		}).catch((e) => { out.textContent = e.message || String(e); });
 	},
@@ -607,7 +640,7 @@ return view.extend({
 			close.disabled = submit.disabled = true;
 			error.style.display = 'none';
 			try {
-				const r = await accesspoints.reboot(ap.mac, true);
+				const r = await apModule.reboot(ap.mac, true);
 				if (r?.error) throw new Error(apError(r.error));
 				ui.hideModal();
 			} catch (e) {
@@ -629,7 +662,7 @@ return view.extend({
 			E('p', {}, [ _('Saves the AP wireless configuration on this router. It contains Wi-Fi passwords.') ]), out,
 			E('div', { class: 'right' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
 		]);
-		accesspoints.backup(ap.mac).then((r) => {
+		apModule.backup(ap.mac).then((r) => {
 			if (r?.error) throw new Error(apError(r.error));
 			out.textContent = _('Backup saved.');
 		}).catch((e) => { out.textContent = e.message || String(e); });
@@ -638,8 +671,8 @@ return view.extend({
 	apWifi(d) {
 		const box = E('div', {}, [ cui.section(null, [ E('span', { class: 'u-muted' }, [ _('Loading…') ]) ]) ]);
 		const load = () => Promise.all([
-			accesspoints.wifiList().catch(() => ({ definitions: [] })),
-			accesspoints.groupsList().catch(() => ({ groups: [] }))
+			apModule.wifiList().catch(() => ({ definitions: [] })),
+			apModule.groupsList().catch(() => ({ groups: [] }))
 		]).then(([ w, g ]) => {
 			this.wifiDefs = w.definitions || [];
 			this.groups = g.groups || [];
@@ -681,13 +714,13 @@ return view.extend({
 			const args = [ [ ...selectedDefs ], [ ...selectedGroups ], [ ...selectedAps ] ];
 			if (!args[0].length || (!args[1].length && !args[2].length))
 				return this.apNotice(_('Choose at least one Wi-Fi definition and one target.'));
-			accesspoints.deployPreview(...args).then((r) => {
+			apModule.deployPreview(...args).then((r) => {
 				if (r?.error) throw new Error(apError(r.error));
 				this.reviewDeploy(d, r, args, reload);
 			}).catch((e) => this.apNotice(e.message || String(e)));
 		};
 		return [
-			!ap.manage ? E('p', {}, [ _('Allow device management for this AP in '), E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Settings › Access Points') ]),
+			!ap.manage && this.apRoute ? E('p', {}, [ _('Allow device management for this AP in '), E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Settings › Access Points') ]),
 				_(' to provision Wi-Fi and keep backups.') ]) : '',
 			cui.section(_('Wi-Fi definitions'), [
 				apTable([ _('Name'), _('SSID'), _('Security'), _('Bands'), _('Network'), '' ], defRows, _('No Wi-Fi definitions yet.')),
@@ -739,7 +772,7 @@ return view.extend({
 			cancel.disabled = save.disabled = true; error.style.display = 'none';
 			try {
 				const chosen = [ '2g', '5g', '6g' ].filter((b, i) => bands[i].querySelector('input').checked);
-				const r = await accesspoints.wifiSave(def?.id || '', name.value.trim(), ssid.value, enc.value, key.value, network.value.trim(), chosen);
+				const r = await apModule.wifiSave(def?.id || '', name.value.trim(), ssid.value, enc.value, key.value, network.value.trim(), chosen);
 				if (r?.error) throw new Error(apError(r.error));
 				ui.hideModal(); reload();
 			} catch (e) {
@@ -762,7 +795,7 @@ return view.extend({
 			E('div', { class: 'button-row' }, [
 				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]),
 				E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
-					const r = await accesspoints.wifiRemove(def.id).catch((e) => ({ error: e.message }));
+					const r = await apModule.wifiRemove(def.id).catch((e) => ({ error: e.message }));
 					if (r?.error) return this.apNotice(apError(r.error));
 					ui.hideModal(); reload();
 				} }, [ _('Remove definition') ])
@@ -773,16 +806,25 @@ return view.extend({
 	groupDialog(group, reload) {
 		const name = E('input', { type: 'text', value: group?.name || '', maxlength: 64 });
 		const aps = (this.snap.aps || []).filter((a) => a.source === 'native' && !a.pending);
+		const norm = (m) => String(m || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+		const missing = (group?.members || []).filter((m) => !aps.some((a) => norm(a.id) === norm(m) || norm(a.mac) === norm(m)));
 		const boxes = aps.map((a) => E('label', { class: 'u-check' }, [
 			E('input', { type: 'checkbox', checked: (group?.members || []).includes(a.id) ? '' : null }), E('span', {}, [ a.name || a.mac ])
+		]));
+		/* Missing members stay checked (kept) unless the user explicitly unchecks them. */
+		const missingBoxes = missing.map((m) => E('label', { class: 'u-check' }, [
+			E('input', { type: 'checkbox', checked: '' }), E('span', {}, [ `${m} · ${_('not in current inventory')}` ])
 		]));
 		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
 		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
 		const save = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
 			cancel.disabled = save.disabled = true; error.style.display = 'none';
 			try {
+				if (!this.snap.inventory) throw new Error(_('Access point inventory is unavailable. Refresh and try again.'));
+				const keptMissing = missing.filter((m, i) => missingBoxes[i].querySelector('input').checked);
+				if (keptMissing.length) throw new Error(_('Some access points in this group are missing from the current inventory. Refresh and try again.'));
 				const members = aps.filter((a, i) => boxes[i].querySelector('input').checked).map((a) => a.mac);
-				const r = await accesspoints.groupSave(group?.id || '', name.value.trim(), members);
+				const r = await apModule.groupSave(group?.id || '', name.value.trim(), members);
 				if (r?.error) throw new Error(apError(r.error));
 				ui.hideModal(); reload();
 			} catch (e) {
@@ -794,7 +836,10 @@ return view.extend({
 			E('div', { class: 'u-ap-body' }, [
 				E('label', { class: 'u-ap-field' }, [ _('Name'), name ]),
 				E('div', { class: 'u-flabel' }, [ _('Access points') ]),
-				E('div', { class: 'u-ap-checks' }, boxes.length ? boxes : [ E('span', { class: 'u-muted' }, [ _('No paired access points.') ]) ])
+				E('div', { class: 'u-ap-checks' }, boxes.length ? boxes : [ E('span', { class: 'u-muted' }, [ _('No paired access points.') ]) ]),
+				missing.length ? E('div', { class: 'u-flabel' }, [ _('Not in current inventory') ]) : '',
+				missing.length ? E('div', { class: 'u-ap-checks' }, missingBoxes) : '',
+				missing.length ? E('p', { class: 'u-muted' }, [ _('Uncheck an access point to remove it from this group.') ]) : ''
 			]), error, E('div', { class: 'button-row' }, [ cancel, save ])
 		]);
 	},
@@ -805,7 +850,7 @@ return view.extend({
 			E('div', { class: 'button-row' }, [
 				E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]),
 				E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
-					const r = await accesspoints.groupRemove(group.id).catch((e) => ({ error: e.message }));
+					const r = await apModule.groupRemove(group.id).catch((e) => ({ error: e.message }));
 					if (r?.error) return this.apNotice(apError(r.error));
 					ui.hideModal(); reload();
 				} }, [ _('Remove group') ])
@@ -833,7 +878,7 @@ return view.extend({
 		const deploy = E('button', { type: 'button', class: 'btn cbi-button-action', disabled: eligible.length ? null : '', click: async () => {
 			cancel.disabled = deploy.disabled = true; error.style.display = 'none';
 			try {
-				const r = await accesspoints.deployApply(args[0], args[1], args[2], true);
+				const r = await apModule.deployApply(args[0], args[1], args[2], true);
 				if (r?.error) throw new Error(apError(r.error));
 				dom.content(results, (r.results || []).map((x) => E('p', { class: x.ok ? '' : 'u-bad' }, [
 					x.name + ': ' + (x.ok ? _('Applied') + (x.backup ? ' · ' + _('backup saved') : '') : apError(x.error))
@@ -859,7 +904,7 @@ return view.extend({
 		const box = E('div', {});
 		const load = () => {
 			dom.content(box, [ cui.section(_('System log'), [ E('span', { class: 'u-muted' }, [ _('Loading…') ]) ]) ]);
-			accesspoints.log(ap.mac).then((r) => {
+			apModule.log(ap.mac).then((r) => {
 				if (r?.error) throw new Error(apError(r.error));
 				dom.content(box, [ cui.section(_('System log'), [
 					E('pre', { class: 'u-ap-log' }, [ r.log || _('No log lines.') ]),
@@ -878,7 +923,7 @@ return view.extend({
 		const ap = d.ap;
 		const box = E('div', {});
 		const load = () => {
-			accesspoints.backups(ap.mac).then((r) => {
+			apModule.backups(ap.mac).then((r) => {
 				if (r?.error) throw new Error(apError(r.error));
 				const rows = (r.backups || []).map((b) => [
 					apTime(b.ts), data.fmtBytes(b.size),
@@ -907,7 +952,7 @@ return view.extend({
 		const submit = E('button', { type: 'button', class: 'btn cbi-button-negative', click: async () => {
 			cancel.disabled = submit.disabled = true; error.style.display = 'none';
 			try {
-				const r = await accesspoints.rollback(ap.mac, backup.ts, true);
+				const r = await apModule.rollback(ap.mac, backup.ts, true);
 				if (r?.error) throw new Error(apError(r.error));
 				ui.hideModal(); reload?.();
 			} catch (e) {
@@ -1009,7 +1054,7 @@ return view.extend({
 				`${_('Channel')} ${r.channel ?? '?'} · ${r.ifaces.reduce((n, w) => n + w.clients.length, 0)} ${_('clients')}`
 		])), { id: 'device.wifi' }) ] : [];
 
-		if (!host || !ifs.length)
+		if (!host || !ifs.length || !historyModule)
 			return list;
 
 		return list.concat(ifs.map(([ r, w ]) => {
@@ -1045,12 +1090,19 @@ return view.extend({
 	 */
 	settings() {
 		const box = E('div', {}, [ cui.section(null, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]) ]);
+		const loadRadio = !!radioModule && this.wifiRoute;
+		const ai = loadRadio && this.chanaiRoute && chanaiModule?.status
+			? Promise.resolve().then(() => chanaiModule.status()).catch(() => null)
+			: null;
 
-		Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'system', 'network' ]), data.loadOpt([ 'wireless' ]) ]), set.radios(), L.resolveDefault(chanai.status(), null) ])
+		Promise.all([ set.useStyles(), Promise.all([ uci.load([ 'system', 'network' ]), loadRadio ? data.loadOpt([ 'wireless' ]) : Promise.resolve([]) ]),
+			loadRadio ? set.radios() : null, ai ])
 			.then(([ , , rinfo, ai ]) => {
-				const devs = radio.devices(rinfo);
+				if (!loadRadio)
+					return dom.content(box, this.settingsForm(null));
+				const devs = radioModule.devices(rinfo);
 
-				return radio.load(devs).then((lists) => dom.content(box, this.settingsForm({ rinfo, ai, devs, lists })));
+				return radioModule.load(devs).then((lists) => dom.content(box, this.settingsForm({ rinfo, ai, devs, lists })));
 			}).catch(
 			(e) => dom.content(box, cui.section(null, [ E('span', { 'class': 'u-bad' }, [ e.message ]) ])));
 
@@ -1072,7 +1124,7 @@ return view.extend({
 		const radSaves = [];
 		if (rad?.devs.length) {
 			f.head(_('Radios'));
-			rad.devs.forEach((d) => radSaves.push(radio.rows(f, d, { rinfo: rad.rinfo, ai: rad.ai, lists: rad.lists[d['.name']] })));
+			rad.devs.forEach((d) => radSaves.push(radioModule.rows(f, d, { rinfo: rad.rinfo, ai: rad.ai, lists: rad.lists[d['.name']] })));
 		}
 		f.head(_('IP Settings'));
 		f.check('override', '', false, _('Network Override'), { help: _('Not available: this router is the gateway of its own network.'), helpPopover: true });

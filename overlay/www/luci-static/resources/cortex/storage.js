@@ -11,12 +11,26 @@ const checkpoint = rpc.declare({ object: 'easywrt.storage', method: 'checkpoint'
 const usbOptions = rpc.declare({ object: 'easywrt.storage', method: 'usbOptions', nobatch: true });
 const usbApply = rpc.declare({ object: 'easywrt.storage', method: 'usbApply', params: ['token', 'id'], nobatch: true });
 const disconnect = rpc.declare({ object: 'easywrt.storage', method: 'disconnect', params: ['token'] });
-const cloudStatus = rpc.declare({ object: 'easywrt.storage', method: 'cloudStatus' });
-const connect = rpc.declare({ object: 'easywrt.storage', method: 'connect', params: ['origin', 'token', 'scope'], nobatch: true });
-const cloudScope = rpc.declare({ object: 'easywrt.storage', method: 'cloudScope', params: ['scope'], nobatch: true });
-const disconnectCloud = rpc.declare({ object: 'easywrt.storage', method: 'cloudDisconnect', nobatch: true });
-const history = rpc.declare({ object: 'easywrt.storage', method: 'history', params: ['days'], nobatch: true });
 const download = rpc.declare({ object: 'easywrt.storage', method: 'download' });
+
+let cloudModule = null;
+let cloudPromise = null;
+function loadCloud() {
+	if (!cloudPromise) {
+		const loader = typeof L != 'undefined' && L && typeof L.require == 'function' ? L :
+			typeof window != 'undefined' && window.L && typeof window.L.require == 'function' ? window.L : null;
+		if (!loader) cloudPromise = Promise.resolve(null);
+		else {
+			let pending;
+			try { pending = loader.require('cortex.cloud'); } catch { pending = Promise.reject(); }
+			cloudPromise = Promise.resolve(pending).catch(() => null).then(mod => {
+				cloudModule = mod && typeof mod.render == 'function' && typeof mod.status == 'function' ? mod : null;
+				return cloudModule;
+			});
+		}
+	}
+	return cloudPromise;
+}
 
 const styles = () => data.loadCss('storage');
 const el = (tag, className, children) => E(tag, { class: className }, children);
@@ -56,6 +70,7 @@ function choice(group, value, title, hint, checked, change, marker) {
 
 function modeOf(state) {
 	if (state.mode === 'online') return 'ram';
+	if (state.mode === 'cloud' && !cloudModule) return 'ram';
 	return ['ram', 'flash', 'cloud'].includes(state.mode) ? state.mode : 'usb';
 }
 
@@ -73,13 +88,9 @@ function editor(state, modal = false) {
 	const panel = E('div', { class: 'ew-detail', 'aria-live': 'polite' });
 	const form = E('fieldset', { class: 'ew-locations' }, [options, panel]);
 	const progress = E('div', { role: 'status' });
-	const destinations = [
-		['ram', _('Temporary memory'), _('Lost on restart')],
-		['flash', _('Internal storage'), _('Saved hourly on the router')],
-		['usb', _('USB drive'), _('Saved hourly while connected')],
-		['cloud', _('Cloudflare'), _('Uploaded every 5 minutes')]
-	];
 	let scan = 0;
+	let touched = false;
+	let rendered = false;
 
 	function closePrompt() {
 		++scan;
@@ -91,7 +102,7 @@ function editor(state, modal = false) {
 	async function refresh(message, rescan = false) {
 		const generation = ++scan;
 		root.replaceChildren(note(_('Checking storage settings…')));
-		const updated = await status().catch(() => null);
+		const [updated] = await Promise.all([status().catch(() => null), loadCloud()]);
 		if (generation !== scan) return;
 		state = updated;
 		if (!state?.mode || state.error) {
@@ -113,6 +124,7 @@ function editor(state, modal = false) {
 
 	async function commit(request, pending, failure, { rescan = false, format = false, preview } = {}) {
 		if (form.disabled) return;
+		touched = true;
 		++scan;
 		busy(pending);
 		let result;
@@ -145,6 +157,13 @@ function editor(state, modal = false) {
 		form.disabled = false;
 		form.removeAttribute('aria-busy');
 		progress.textContent = '';
+		rendered = true;
+		const destinations = [
+			['ram', _('Temporary memory'), _('Lost on restart')],
+			['flash', _('Internal storage'), _('Saved hourly on the router')],
+			['usb', _('USB drive'), _('Saved hourly while connected')],
+			...(cloudModule ? [['cloud', _('Cloudflare'), _('Uploaded every 5 minutes')]] : [])
+		];
 		root.replaceChildren();
 		if (message) root.append(message);
 		if (state.collecting === false) {
@@ -157,7 +176,7 @@ function editor(state, modal = false) {
 		if (state.managed && !activeMount())
 			root.append(el('div', 'ew-between', [note(_('A USB drive is still mounted. Disconnect it before unplugging.')), disconnectButton()]));
 		options.replaceChildren(...destinations.map(([mode, title, hint]) => choice('activity-storage', mode, title, hint,
-			mode === selected, () => select(mode), mode === current ? first ? _('Default') : _('Current') : '')));
+			mode === selected, () => { touched = true; select(mode); }, mode === current ? first ? _('Default') : _('Current') : '')));
 		root.append(progress, form);
 		if (modal) root.append(dismiss());
 		select(selected, rescan);
@@ -196,14 +215,17 @@ function editor(state, modal = false) {
 		const generation = ++scan;
 		panel.replaceChildren();
 		if (mode === 'cloud') {
+			if (!cloudModule) return;
 			panel.append(note(_('Checking Cloudflare settings…')));
-			cloudStatus().catch(() => null).then(info => {
+			cloudModule.status().catch(() => null).then(info => {
 				if (generation !== scan) return;
 				if (!info || info.error) {
 					panel.replaceChildren(warn(_('Could not check Cloudflare settings.'), true), button(_('Try again'), () => select(mode)));
 					return;
 				}
-				panel.replaceChildren(cloud(state, info, commit, () => select(mode)));
+				panel.replaceChildren(cloudModule.render(state, info, commit, () => select(mode), {
+					E, el, button, note, warn, choice, approve, time, ranking, primary, consequence, data
+				}));
 			});
 			return;
 		}
@@ -493,8 +515,17 @@ function editor(state, modal = false) {
 		]));
 	}
 
-	if (state?.mode && !state.error) render();
-	else refresh();
+	if (state?.mode && !state.error && state.mode !== 'cloud') {
+		render();
+		loadCloud().then(() => {
+			if (!touched && rendered && cloudModule && !options.querySelector('[value="cloud"]'))
+				options.append(choice('activity-storage', 'cloud', _('Cloudflare'), _('Uploaded every 5 minutes'), false,
+					() => { touched = true; select('cloud'); }, ''));
+		});
+	} else if (state?.mode && !state.error) {
+		root.replaceChildren(note(_('Checking storage settings…')));
+		loadCloud().then(() => { if (!touched) render(); });
+	} else refresh();
 	return root;
 }
 
@@ -504,122 +535,6 @@ function ranking(rows) {
 		E('thead', {}, [tr('th', _('Domain'), _('Queries'))]),
 		E('tbody', {}, rows.map(([name, count]) => tr('td', name, count)))
 	])]);
-}
-
-function cloudHistory() {
-	const output = E('div', { role: 'status', class: 'ew-stack' });
-	const periods = [1, 7, 30].map(days => button(days === 1 ? _('1 day') : _('%s days').format(days), async ev => {
-		const selected = ev.currentTarget;
-		periods.forEach(b => {
-			b.disabled = true;
-			b.classList.toggle(primary, b === selected);
-			b.setAttribute('aria-pressed', String(b === selected));
-		});
-		output.textContent = _('Loading uploaded history…');
-		try {
-			const result = await history(days);
-			if (!Array.isArray(result?.domains) || !Number.isSafeInteger(result.windows) || !Number.isSafeInteger(result.total)) throw new Error();
-			output.replaceChildren(result.windows ? E('strong', {}, [_('%s queries').format(result.total), ' · ', _('%s reporting periods').format(result.windows)]) : note(_('No uploaded history for this period.')));
-			if (result.dropped) output.append(warn(_('Incomplete history. Dropped: %s').format(result.dropped)));
-			if (result.domains.length) output.append(ranking(result.domains.slice(0, 50).map(row => [String(row.name), row.queries])));
-			else if (result.windows) output.append(note(_('No domain counts are available for this range.')));
-		} catch { output.replaceChildren(warn(_('Could not load Cloudflare history. Choose a range to try again.'), true)); }
-		finally { periods.forEach(b => b.disabled = false); }
-	}));
-	return el('div', 'ew-stack', [E('h4', {}, [_('Uploaded history')]), el('div', 'ew-row', periods), output]);
-}
-
-function cloud(state, info, commit, retry) {
-	const root = el('div', 'ew-stack', []);
-	const connected = state.mode === 'cloud';
-	const previous = connected && info.scope !== 'totals' ? 'domains' : 'totals';
-	let scope = previous;
-	const labels = { totals: _('DNS totals only'), domains: _('Domain names and query counts') };
-	const privacy = E('div', { class: 'ew-scope', role: 'radiogroup', 'aria-label': _('What to upload') }, [E('h4', {}, [_('What to upload')])]);
-	for (const value of Object.keys(labels)) {
-		const totals = value === 'totals';
-		privacy.append(choice('cloud-scope', value, labels[value], totals ? _('No domain names') : _('Includes private domain names'), value === previous, async () => {
-			if (!connected) { scope = value; return; }
-			const effect = totals ? _('The next upload will exclude domain names from the current period and queued data.') : _('This includes private domain names already collected in the current reporting period.');
-			if (!await approve(totals ? _('Upload totals only?') : _('Upload domain names?'), [note(effect), note(_('Older periods and archives stay on Cloudflare.'))], totals ? _('Use totals only') : _('Include domain names'))) {
-				const old = privacy.querySelector('[value="' + previous + '"]');
-				old.checked = true;
-				old.focus();
-				return;
-			}
-			commit(() => cloudScope(value), _('Changing upload settings…'), _('Could not confirm the change. Check what will be uploaded.'));
-		}));
-	}
-	if (connected || info.configured) {
-		const disconnectLabel = connected ? _('Disconnect Cloudflare') : _('Remove token');
-		const stop = button(disconnectLabel, async () => {
-			const message = connected ? _('Stop uploads, remove the Worker token and use temporary memory.') : _('This will not change your current storage location.');
-			if (await approve(connected ? _('Disconnect Cloudflare?') : _('Remove the Worker token?'), [note(message), note(_('Uploaded history stays on Cloudflare.'))], disconnectLabel))
-				commit(() => disconnectCloud(), _('Removing the Worker token…'), _('Could not confirm disconnection. Check Cloudflare settings.'));
-		}, 'ew-link');
-		root.append(el('div', 'ew-between', [E('h3', {}, [_('Cloudflare')]), stop]));
-		if (info.origin) root.append(note(info.origin));
-		if (!connected) {
-			root.append(warn(_('This router still has a Worker token. Remove it before connecting another Worker.')));
-			return root;
-		}
-		if (!info.configured) root.append(warn(_('The Worker configuration is missing or invalid. Disconnect and set up Cloudflare again.'), true));
-		else if (!info.curl) root.append(warn(_('Install curl on the router to resume uploads and view history.')));
-		if (!info.active) root.append(note(_('Uploads are paused.')));
-		if (info.lastError) root.append(warn(_('The last upload failed. Check your Worker address and token. Unsent counts can be lost during an outage.'), true));
-		root.append(note(info.lastUpload ? _('Last upload: %s').format(time(info.lastUpload)) : _('No confirmed uploads yet.')));
-		if (info.active) root.append(note(_('Uploads every 5 minutes. Unsent counts are lost on restart.')));
-		if (info.configured) root.append(privacy);
-		if (info.configured && info.curl) root.append(cloudHistory());
-		return root;
-	}
-	root.append(E('h3', {}, [_('Connect Cloudflare')]));
-	if (!info.curl) {
-		root.append(note(_('Install curl on the router to use Cloudflare.')), button(_('Check again'), retry));
-		return root;
-	}
-	const { protocol, hostname } = window.location;
-	const local = protocol === 'http:' && /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(hostname) && /^\d+\.\d+\.\d+\.\d+$/.test(hostname);
-	const secure = window.isSecureContext && (protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(hostname));
-	if (!secure && !local) {
-		const url = new URL(L.url('admin/settings/storage'), window.location.origin);
-		url.protocol = 'https:';
-		url.port = '';
-		root.append(warn(_('Open settings over HTTPS before entering your Worker token.')), privacy, E('a', { href: url.href }, [_('Open settings over HTTPS')]));
-		return root;
-	}
-	root.append(E('a', {
-		href: data.repoUrl('/blob/main/cloudflare/README.md#operator-setup'),
-		target: '_blank', rel: 'noopener noreferrer'
-	}, [_('How to set up Cloudflare')]));
-	const origin = E('input', { type: 'url', placeholder: 'https://worker.account.workers.dev', spellcheck: 'false' });
-	const token = E('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });
-	const invalidAddress = E('span', { class: 'ew-error', role: 'alert' });
-	const invalidToken = E('span', { class: 'ew-error', role: 'alert' });
-	root.append(el('label', 'ew-field', [_('Worker address'), origin, invalidAddress]),
-		el('label', 'ew-field', [_('Worker token'), token, invalidToken, note(_('Use your EasyWRT Worker token, not your Cloudflare account token.'))]), privacy);
-	root.append(button(_('Connect and enable uploads'), async () => {
-		const url = origin.value.trim().replace(/\/$/, '');
-		const valid = url.length <= 261 && /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}workers\.dev$/.test(url);
-		const validToken = /^[a-f0-9]{64}$/.test(token.value);
-		invalidAddress.textContent = valid ? '' : _('Enter an HTTPS workers.dev address without a path.');
-		invalidToken.textContent = validToken ? '' : _('Enter 64 characters using digits and lowercase a–f.');
-		origin.setAttribute('aria-invalid', String(!valid));
-		token.setAttribute('aria-invalid', String(!validToken));
-		if (!valid || !validToken) return (valid ? token : origin).focus();
-		const consent = [E('strong', {}, [labels[scope]]), note(url),
-			note(state.collecting === false ? _('Uploads start when DNS Activity is on and repeat every 5 minutes.') : _('Send counts now and every 5 minutes while DNS Activity is on.')),
-			note(scope === 'totals' ? _('No domain names are sent.') : _('Includes private domain names.')),
-			note(_('Client addresses are not included. Cloudflare can see the router’s public IP.'))];
-		consent.push(note(_('Unsent counts are lost on restart. No new copies will be saved to internal storage or USB.')));
-		const warning = consequence(state, 'cloud');
-		if (warning) consent.push(warn(warning));
-		const secret = token.value;
-		token.value = '';
-		if (!await approve(_('Enable Cloudflare uploads?'), consent, _('Enable uploads'))) return token.focus();
-		commit(() => connect(url, secret, scope), _('Connecting to Cloudflare…'), _('Could not connect. Check the Worker address, token and current storage location.'), { preview: 'cloud' });
-	}, primary));
-	return root;
 }
 
 function transfer() {
@@ -669,11 +584,11 @@ function transfer() {
 		row(_('View a saved file'), _('Preview a file in this browser. Nothing is uploaded or restored.'), openFile), file, output]);
 }
 
-return baseclass.extend({ status, cloudStatus, styles, editor, transfer,
+return baseclass.extend({ status, styles, editor, transfer,
 	async prompt() {
 		try {
 			if (window.sessionStorage.getItem('easywrt-storage-prompt')) return;
-			const state = await status();
+			const [state] = await Promise.all([status(), loadCloud()]);
 			if (!state?.first) return;
 			await styles();
 			if (window.document.body.classList.contains('modal-overlay-active')) return;

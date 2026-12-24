@@ -3,19 +3,105 @@
 'require poll';
 'require rpc';
 'require dom';
+'require ui';
 'require uci';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
-'require cortex.speedtest as speedtest';
-'require cortex.latency as latency';
 'require cortex.dashw as dashw';
-'require cortex.activity as dnsActivity';
-'require cortex.storage as storage';
-'require cortex.accesspoints as accesspoints';
-'require cortex.chanai as chanai';
-'require cortex.radio as radio';
-'require cortex.nlbw as nlbw';
+
+let apModule = null;
+let chanaiModule = null;
+let nlbwModule = null;
+let latencyModule = null;
+let dnsActivityModule = null;
+let storageModule = null;
+let historyModule = null;
+let sqmModule = null;
+
+function injectedOptional(name) {
+	if (name === 'nlbw') return typeof nlbw !== 'undefined' && nlbw ? nlbw : null;
+	if (name === 'latency') return typeof latency !== 'undefined' && latency ? latency : null;
+	if (name === 'activity') return typeof dnsActivity !== 'undefined' && dnsActivity ? dnsActivity : null;
+	if (name === 'storage') return typeof storage !== 'undefined' && storage ? storage : null;
+	if (name === 'history') return typeof history !== 'undefined' && history && typeof history.rrd === 'function' ? history : null;
+	if (name === 'sqm') return typeof sqm !== 'undefined' && sqm && typeof sqm.widget === 'function' ? sqm : null;
+	return null;
+}
+
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+function optionalModule(name, has) {
+	const L = getLoader();
+	if (!L) return Promise.resolve(null);
+	let pending;
+	try { pending = L.require(name); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod && has(mod) ? mod : null);
+}
+
+const widthOf = (htmode) => (/(\d+)$/.exec(htmode || '') || [])[1];
+function radioStatus(st, name) {
+	const r = (st?.radios || []).find((x) => x.name == name);
+	return r ? { ...r, running: !!st.enabled && !!st.running } : null;
+}
+function dfsState(r) {
+	if (!r || !r.running || !r.dfs || typeof r.dfs.available != 'boolean') return null;
+	return r.dfs.available;
+}
+function w160State(r, modes) {
+	const listed = modes && modes.length ? modes.some((m) => /^(VHT|HE|EHT)160$/.test(m)) : null;
+	if (listed === false) return false;
+	if (!r || !r.running || !r.width160 || typeof r.width160.available != 'boolean') return null;
+	return !!r.width160.available;
+}
+async function routeAllowed(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false;
+	} catch (e) { return false; }
+}
+async function routeWritable(path) {
+	if (typeof ui == 'undefined' || !ui.menu?.load) return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	} catch (e) { return false; }
+}
+
+function missingActivity(deps) {
+	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
+		return [];
+	return deps.missing.activity.filter((p) => p === 'nlbwmon' || p === 'luci-app-nlbwmon');
+}
+
+function reviewPackages(review, fallback) {
+	const out = [];
+
+	[ review?.packages, review?.missing ].forEach((list) => {
+		if (!Array.isArray(list)) return;
+		list.forEach((p) => {
+			const name = typeof p === 'string' ? p : (p?.name || p?.id || '');
+			if (name && out.indexOf(name) < 0) out.push(name);
+		});
+	});
+
+	return out.length ? out : fallback;
+}
+
+function loadSpeedtest() {
+	const L = getLoader();
+	if (!L) return Promise.resolve(null);
+	let pending;
+	try { pending = L.require('cortex.speedtest'); } catch (e) { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod && typeof mod.widget == 'function' ? mod : null);
+}
 
 /*
  * Cortex dashboard (UniFi Network 11.1 layout): the console column (this
@@ -99,37 +185,88 @@ function uplinkDev(s) {
 }
 
 return view.extend({
-	load() {
-		const cfgs = data.loadOpt([ 'nlbwmon', 'sqm' ]);
-
+	async load() {
+		this.wifiRoute = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		this.apRoute = await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
+		this.protectionRoute = await routeAllowed([ 'admin', 'settings', 'protection' ]);
+		this.protectionWritable = this.protectionRoute && await routeWritable([ 'admin', 'settings', 'protection' ]);
+		this.managementWritable = await routeWritable([ 'admin', 'settings', 'management' ]);
+		this.chanaiRoute = await routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]);
+		this.activityRoute = await routeAllowed([ 'admin', 'settings', 'activity' ]);
+		this.storageRoute = await routeAllowed([ 'admin', 'settings', 'storage' ]);
+		[ apModule, chanaiModule, nlbwModule, latencyModule, dnsActivityModule, storageModule, historyModule, sqmModule ] = await Promise.all([
+			this.apRoute ? optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function') : null,
+			this.chanaiRoute ? optionalModule('cortex.chanai', (m) => typeof m.status == 'function') : null,
+			optionalModule('cortex.nlbw', (m) => m && typeof m.periods == 'function' && typeof m.names == 'function' && typeof m.run == 'function'),
+			optionalModule('cortex.latency', (m) => m && typeof m.status == 'function' && typeof m.widget == 'function'),
+			optionalModule('cortex.activity', (m) => m && typeof m.snapshot == 'function'),
+			optionalModule('cortex.storage', (m) => m && typeof m.prompt == 'function'),
+			optionalModule('cortex.history', (m) => m && typeof m.rrd == 'function'),
+			optionalModule('cortex.sqm', (m) => m && typeof m.load == 'function' && typeof m.widget == 'function')
+		]);
+		apModule ||= this.apRoute ? injectedOptional('accesspoints') : null;
+		if (!apModule && this.apRoute && !getLoader() && typeof accesspoints != 'undefined' && typeof accesspoints?.snapshot == 'function') apModule = accesspoints;
+		if (!chanaiModule && this.chanaiRoute && !getLoader() && typeof chanai != 'undefined' && typeof chanai?.status == 'function') chanaiModule = chanai;
+		nlbwModule ||= injectedOptional('nlbw');
+		latencyModule ||= injectedOptional('latency');
+		dnsActivityModule ||= injectedOptional('activity');
+		storageModule ||= injectedOptional('storage');
+		historyModule ||= injectedOptional('history');
+		sqmModule ||= injectedOptional('sqm');
+		this._mods = { nlbw: nlbwModule, latency: latencyModule, activity: dnsActivityModule,
+			storage: storageModule, history: historyModule, sqm: sqmModule };
+		const cfgs = nlbwModule ? data.loadOpt([ 'nlbwmon' ]) : Promise.resolve([]);
+		const sqmP = sqmModule ? Promise.resolve().then(() => sqmModule.load()).catch(() => false) : Promise.resolve(false);
 		return Promise.all([ data.useStyles(), data.load(),
-			nlbw.periods(),
+			nlbwModule ? nlbwModule.periods().catch(() => null) : null,
 			/* one load of the optional configs (one uci changes request, not three) */
-			cfgs.then((h) => h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
-			chanai.status(), latency.status(),
-			nlbw.names(),
-			cfgs.then((h) => h.indexOf('sqm') >= 0 || null),
+			cfgs.then((h) => nlbwModule && h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
+			this.chanaiRoute && chanaiModule?.status ? chanaiModule.status() : null,
+			latencyModule?.status ? latencyModule.status() : null,
+			nlbwModule?.names ? nlbwModule.names() : null,
+			sqmP,
 			data.isp(null),
-			data.loadCss('dash') ]);
+			data.loadCss('dash'),
+			nlbwModule && typeof nlbwModule.dependencies == 'function' ? nlbwModule.dependencies() : Promise.resolve({ ok: true, missing: {} }),
+			/* optional add-on: absent or malformed helper must not break the dashboard */
+			loadSpeedtest() ]);
 	},
 
 	addr(text, fam, long) {
 		return text && long ? E('span', { 'class': 'u-ip6', 'data-tip': text }, [ text ]) : text || '-';
 	},
 
-	render([ , snap, periods, interval, channelStatus, lat, protos, sqm, isp ]) {
+	render([ , snap, periods, interval, channelStatus, lat, protos, sqmHave, isp, , deps, speedtest ]) {
+		const mods = this._mods || {};
+		this.nlbwMod = mods.nlbw || null;
+		this.latencyMod = mods.latency || null;
+		this.dnsActivityMod = mods.activity || null;
+		this.storageMod = mods.storage || null;
+		this.historyMod = mods.history || null;
+		this.sqmMod = mods.sqm || null;
+		this.dnsActivity = this.dnsActivityMod;
+		this.activityAvailable = !!this.dnsActivityMod && this.activityRoute !== false;
+		this.trafficAvailable = !!this.nlbwMod;
+		this.historyAvailable = !!this.historyMod;
 		this.snap = snap;
 		this.isp = isp;
-		this.haveSqm = sqm != null;
+		this.haveSqm = !!this.sqmMod && (sqmHave === true || this.sqmMod.have === true);
 		this.snapAt = Date.now();
 		this.chanai = channelStatus;
 		this.latSt = lat;
+		this.interval = interval;
+		this.deps = deps || { ok: true, missing: {} };
+		this.nlbwMissing = missingActivity(this.deps);
+		this.nlbwRun = null;
+		this.install = null;
+		this.installBlocked = false;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
 		this.dev = uplinkDev(snap);
 		this.names = protos;
+		this.protocolNamesState = protos?.state || 'ok';
 		const savedRange = cui.store('cortex.dash.range');
-		this.range = Object.hasOwn(chart.RANGES, savedRange) ? savedRange : 'live';
+		this.range = this.historyMod && Object.hasOwn(chart.RANGES, savedRange) ? savedRange : 'live';
 		this.liveClock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 		this.recent = [];
 		this.chartView = cui.store('cortex.dash.source-view') == 'wifi' ? 'wifi' : 'internet';
@@ -146,8 +283,14 @@ return view.extend({
 		this.console = E('div', { 'class': 'u-dcol' });
 
 		/* a speed test borrows the throughput row and its sparkline */
-		this.speed = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
-		this.speed.load();
+		this.speed = null;
+		if (speedtest && typeof speedtest.widget == 'function') {
+			try {
+				const w = speedtest.widget({ onMode: (on) => this.testMode(on), onLive: (st) => { this.testSt = st; } });
+				if (w && typeof w.load == 'function') this.speed = w;
+			} catch (e) { this.speed = null; }
+		}
+		this.speed?.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
@@ -159,12 +302,12 @@ return view.extend({
 			E('option', { 'value': 'peak' }, [ _('Peak throughput') ])
 		]);
 		this.updateSources();
-		this.latency = latency.widget({ open: () => {
+		this.latency = this.latencyMod ? this.latencyMod.widget({ open: () => {
 			this.wpanel?.close();
 			this.lpanel ??= new cui.Panel({});
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
-		} });
-		this.latency.load();
+		} }) : null;
+		this.latency?.load?.();
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
 		this.chart = chart.create({
@@ -180,10 +323,10 @@ return view.extend({
 			   row is not a gap there */
 			curve: 'linear',
 			values: true,
-			strip: 72,
+			strip: this.latencyMod ? 72 : undefined,
 			min: 1000,
 			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' },
-				{ label: _('Latency'), cls: 'lat', axis: 'y2', bridge: 2 } ],
+				...(this.latencyMod ? [ { label: _('Latency'), cls: 'lat', axis: 'y2', bridge: 2 } ] : []) ],
 			fmt: (v) => data.fmtRate(v),
 			y2fmt: (v) => data.fmtMs(v),
 			tooltip: (d, i, hidden) => dashw.tooltip(this.historyTime, d, i, hidden),
@@ -205,7 +348,7 @@ return view.extend({
 						}, 'u-cap-sm'),
 						this.sourceMenu,
 						this.metricMenu,
-						cui.cap([ { id: 'live', label: _('Live · 5 min') }, ...Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })) ], this.range, (r) => {
+						cui.cap([ { id: 'live', label: _('Live · 5 min') }, ...(this.historyMod ? Object.entries(chart.RANGES).map(([ id, range ]) => ({ id, label: range.label })) : []) ], this.range, (r) => {
 							this.range = r;
 							cui.store('cortex.dash.range', r);
 							this.history();
@@ -230,7 +373,7 @@ return view.extend({
 		this.loadApps().then(() => dashw.draw(this));
 		this.startLive();
 
-		data.poll(() => Promise.all([ data.load(true), this.chanai && dashw.layout().includes('channels') ? chanai.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
+		data.poll(() => Promise.all([ data.load(true), this.chanaiRoute && this.chanai && chanaiModule?.status && dashw.layout().includes('channels') ? chanaiModule.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
 			this.snap = s;
 			this.snapAt = Date.now();
 			this.chanai = c;
@@ -248,18 +391,26 @@ return view.extend({
 		}), 30);
 		/* data.poll: these were all fetched just now (load(), above) */
 		data.poll(() => this.history(), 60);
-		data.poll(() => this.loadProtocols().then(() => dashw.draw(this)), 120);
-		data.poll(() => Promise.all([ dnsActivity.snapshot(), accesspoints.snapshot() ]).then(([ activity, ap ]) => {
-			this.activity = activity; this.aps = ap.aps; dashw.draw(this);
-		}), 20);
-		data.poll(() => Promise.all([ latency.status(), data.isp(this.isp) ]).then(([ l, isp ]) => {
-			this.isp = isp;
-			this.latSt = l || this.latSt;
-			this.uptime();
-			this.draw();
-		}), 300);
+		if (this.trafficAvailable)
+			data.poll(() => this.loadProtocols().then(() => dashw.draw(this)), 120);
+		if (this.dnsActivityMod || (this.apRoute && apModule?.snapshot))
+			data.poll(() => Promise.all([
+				this.activityAvailable && this.dnsActivityMod?.snapshot ? this.dnsActivityMod.snapshot().catch(() => null) : null,
+				this.apRoute && apModule?.snapshot ? apModule.snapshot().catch(() => null) : null
+			]).then(([ activity, ap ]) => {
+				if (this.activityAvailable) this.activity = activity;
+				this.aps = ap?.aps || []; dashw.draw(this);
+			}), 20);
+		if (this.latencyMod)
+			data.poll(() => Promise.all([ this.latencyMod.status(), data.isp(this.isp) ]).then(([ l, isp ]) => {
+				this.isp = isp;
+				this.latSt = l || this.latSt;
+				this.uptime();
+				this.draw();
+			}), 300);
 		this.ispWait();
-		window.setTimeout(() => { if (root.isConnected) storage.prompt(); }, 0);
+		if (this.storageMod && this.storageRoute !== false)
+			window.setTimeout(() => { if (root.isConnected) this.storageMod.prompt(); }, 0);
 
 		return root;
 	},
@@ -637,7 +788,7 @@ return view.extend({
 		}
 		const rates = this.metricMenu.value === 'peak' ? peak : avg;
 		if (this.chartBody.firstChild !== this.chart.node) dom.content(this.chartBody, this.chart.node);
-		this.chart.update({ times, values: [...rates, empty()], detail: { avg, peak, lat: [] },
+		this.chart.update({ times, values: this.latencyMod ? [...rates, empty()] : rates, detail: { avg, peak, lat: [] },
 			labels: chart.labels(times, 60, this.liveClock) });
 		this.showLegend(this.recent.at(-1).latest);
 	},
@@ -740,9 +891,10 @@ return view.extend({
 
 	/* latency history of the enabled targets (cortex-latency keeps 24 h) */
 	latHist(range) {
+		if (!this.latencyMod) return Promise.resolve([]);
 		const ts = (this.latSt?.targets || []).filter((t) => t.enabled).slice(0, 3);
 
-		return Promise.all(ts.map((t) => L.resolveDefault(latency.history(t.id, range), null)));
+		return Promise.all(ts.map((t) => L.resolveDefault(this.latencyMod.history(t.id, range), null)));
 	},
 
 	/* Latency points in the archived buckets: [avg, min, max, loss%] or null. */
@@ -812,15 +964,30 @@ return view.extend({
 	/* Top Apps and the Application card: the bandwidth monitor's totals per
 	   protocol and port, download (rx of the local hosts) and upload */
 	loadApps() {
-		return Promise.all([ this.loadProtocols(),
-			L.resolveDefault(dnsActivity.snapshot(), null).then(s => { this.activity = s; }),
-			L.resolveDefault(accesspoints.snapshot(), null).then(s => { this.aps = s?.aps || []; }) ]);
+		const activity = this.activityAvailable && this.dnsActivityMod?.snapshot
+			? L.resolveDefault(this.dnsActivityMod.snapshot(), null).then(s => { this.activity = s; })
+			: Promise.resolve();
+		return Promise.all([ this.loadProtocols(), activity,
+			(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(), null) : Promise.resolve(null)).then(s => { this.aps = s?.aps || []; }) ]);
 	},
 
 	loadProtocols() {
-		return nlbw.run([ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ]).then((j) => {
+		const mod = this.nlbwMod;
+		if (!mod) {
+			this.apps = null;
+			this.updateUsage();
+			return Promise.resolve();
+		}
+		const args = [ 'download', '-g', 'proto,port', '-o', '-rx_bytes' ];
+		const state = typeof mod.runState == 'function' ? mod.runState(args) :
+			mod.run(args).then((j) => ({ ok: j != null, data: j }));
+
+		return state.then((res) => {
+			this.nlbwRun = res || { ok: false, denied: false };
+			const j = res && res.ok ? res.data : null;
 			if (!j || !Array.isArray(j.columns)) {
 				this.apps = null;
+				this.updateUsage();
 				return;
 			}
 
@@ -829,7 +996,8 @@ return view.extend({
 			j.columns.forEach((c, i) => col[c] = i);
 			(j.data || []).forEach((r) => {
 				const proto = r[col.proto], port = r[col.port];
-				const name = this.names[nlbw.key(proto, port)] || [ proto, port || null ].filter(Boolean).join('/');
+				const key = typeof mod.key == 'function' ? mod.key(proto, port) : `${proto} ${port || 0}`;
+				const name = this.names?.[key] || [ proto, port || null ].filter(Boolean).join('/');
 
 				const a = by[name] ||= { name, rx: 0, tx: 0 };
 
@@ -837,13 +1005,191 @@ return view.extend({
 				a.tx += r[col.tx_bytes] || 0;
 			});
 			this.apps = Object.values(by).map((a) => Object.assign(a, { bytes: a.rx + a.tx })).filter((a) => a.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+			this.updateUsage();
 		});
+	},
+
+	usageNode() {
+		if (!this.trafficAvailable || !this.nlbwMod) return '';
+		const s = this.snap;
+		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
+		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
+		const missing = this.nlbwMissing || [];
+
+		if (haveNlbw)
+			return E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]);
+
+		if (missing.length) {
+			const list = missing.join(', ');
+			const tip = _('The bandwidth monitor packages (%s) are not installed. Open Settings > Management > Feature dependencies to install them.').format(list);
+			const attrs = { 'class': 'u-link', 'href': L.url('admin/settings/management'), 'data-tip': tip, 'aria-label': tip };
+
+			if (this.managementWritable !== false && !this.installBlocked && !this.install?.busy)
+				attrs.click = (ev) => { ev.preventDefault(); this.reviewFeatureInstall(); };
+
+			return E('a', attrs, [ _('Not installed') ]);
+		}
+
+		if (this.nlbwRun && this.nlbwRun.absent) {
+			const tip = _('The bandwidth monitor helper is missing from this router. Reinstall the bandwidth monitor packages or open Settings > Management > Feature dependencies.');
+			const attrs = { 'class': 'u-link', 'href': L.url('admin/settings/management'), 'data-tip': tip, 'aria-label': tip };
+
+			if (this.managementWritable !== false && !this.installBlocked && !this.install?.busy)
+				attrs.click = (ev) => { ev.preventDefault(); this.reviewFeatureInstall(); };
+
+			return E('a', attrs, [ _('Not installed') ]);
+		}
+
+		if (this.nlbwRun && this.nlbwRun.ok === false) {
+			if (this.nlbwRun.denied)
+				return E('span', { 'data-tip': _('Traffic accounting data is not available for this account. Check LuCI permissions.') }, [ '-' ]);
+			if (this.nlbwRun.error && this.nlbwRun.error !== 'empty')
+				return E('span', { 'data-tip': _('Traffic accounting is unavailable. Check that nlbwmon is running and the router connection.') }, [ '-' ]);
+		}
+
+		if (this.deps && this.deps.ok === false)
+			return E('span', { 'data-tip': _('Could not check whether nlbwmon is installed. Open Settings > Management > Feature dependencies.') }, [ '-' ]);
+
+		if (!this.nlbwRun)
+			return E('span', { 'data-tip': _('Traffic accounting data is not available yet.') }, [ '-' ]);
+
+		return E('span', { 'data-tip': _('nlbwmon is installed but has not recorded traffic data yet. Check that the service is running under Startup.') }, [ '-' ]);
+	},
+
+	updateUsage() {
+		if (!this.usageEl || !this.usageEl.parentNode) return;
+		const next = this.usageNode();
+		if (!next) return;
+		this.usageEl.replaceWith(next);
+		this.usageEl = next;
+	},
+
+	async reviewFeatureInstall() {
+		const mod = this.nlbwMod;
+		if (!mod || this.managementWritable === false || this.installBlocked || this.install?.busy) return;
+		this.install = { busy: true, status: _('Checking what will be installed…') };
+		this.updateUsage();
+		const res = typeof mod.reviewFeature == 'function' ? await mod.reviewFeature('activity') :
+			{ ok: false, denied: false, review: null, reason: _('Installing packages is not available on this router.') };
+		const r = res.review;
+		const blockers = Array.isArray(r?.blockers) ? r.blockers.filter(Boolean) : [];
+
+		if (res.denied || !res.ok || !r || r.can_apply !== true) {
+			this.installBlocked = true;
+			this.install = { blocked: true, denied: !!res.denied,
+				reason: res.reason || r?.reason || blockers[0] || _('This install is not available on this router right now.'),
+				blockers };
+			this.updateUsage();
+			this.showInstallBlocked(this.install);
+			return;
+		}
+
+		this.install = { review: r };
+		this.updateUsage();
+		this.confirmFeatureInstall(r);
+	},
+
+	showInstallBlocked(info) {
+		const lines = [ info.reason, ...(info.blockers || []) ].filter((x, i, a) => x && a.indexOf(x) === i);
+		const close = E('button', { 'type': 'button', 'class': 'btn', 'click': () => ui.hideModal() }, [ _('Close') ]);
+		ui.showModal(_('Install is not available'), [
+			E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [
+				data.icon('triangle-alert'),
+				E('div', {}, [ E('strong', {}, [ _('Install is not available') ]), E('ul', {}, lines.map((line) => E('li', {}, [ line ]))) ])
+			]),
+			E('p', { 'class': 'u-muted' }, [
+				_('Install %s with the package manager, or open Settings > Management > Feature dependencies.').format((this.nlbwMissing || []).join(', '))
+			]),
+			E('p', {}, [ E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Settings > Management feature dependencies') ]) ]),
+			E('div', { 'class': 'button-row' }, [ close ])
+		]);
+	},
+
+	confirmFeatureInstall(review) {
+		const mod = this.nlbwMod;
+		if (!mod) return;
+		const packages = reviewPackages(review, this.nlbwMissing);
+		const warnings = Array.isArray(review.warnings) ? review.warnings.filter(Boolean) : [];
+		const status = E('p', { 'class': 'u-muted', 'role': 'status' }, [ _('Ready to install.') ]);
+		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			ui.hideModal();
+			if (!this.install?.busy) {
+				if (!this.install?.blocked) this.install = null;
+				this.updateUsage();
+			}
+		} }, [ _('Cancel') ]);
+		const confirm = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive', 'click': async () => {
+			if (confirm.disabled) return;
+			confirm.disabled = cancel.disabled = true;
+			confirm.textContent = _('Installing…');
+			status.textContent = _('Installing packages…');
+			status.className = 'u-muted';
+			this.install = { busy: true, status: status.textContent };
+			this.updateUsage();
+			const res = typeof mod.applyFeature == 'function' ? await mod.applyFeature('activity', {
+				pollMs: this.jobPollMs, timeout: this.jobTimeoutMs,
+				onProgress: (job) => {
+					const text = typeof mod.jobProgress == 'function' ? mod.jobProgress(job) : _('Installing packages…');
+					status.textContent = text;
+					this.install = { busy: true, status: text };
+				}
+			}) : { ok: false, reason: _('Installing packages is not available on this router.') };
+
+			if (res.ok) {
+				status.textContent = _('Packages installed. Refreshing data…');
+				this.install = { busy: true, status: status.textContent };
+				ui.hideModal();
+				await this.refreshNlbwAfterInstall();
+				return;
+			}
+
+			const blockers = Array.isArray(res.blockers) ? res.blockers.filter(Boolean) : [];
+			const reason = res.reason || blockers[0] || _('The install did not finish.');
+			if (res.denied) this.installBlocked = true;
+			this.install = { blocked: !!res.denied, denied: !!res.denied, reason, blockers };
+			status.className = 'u-bad';
+			status.setAttribute('role', 'alert');
+			status.textContent = [ reason, ...blockers ].filter((x, i, a) => x && a.indexOf(x) === i).join(' ');
+			confirm.hidden = true;
+			cancel.disabled = false;
+			cancel.textContent = _('Close');
+			this.updateUsage();
+		} }, [ _('Install') ]);
+
+		ui.showModal(_('Install bandwidth monitor packages?'), [
+			E('p', {}, [ _('Install %s to show data usage and application totals?').format(packages.join(', ')) ]),
+			...warnings.map((w) => E('p', { 'class': 'u-warn' }, [ w ])),
+			status,
+			E('p', { 'class': 'u-muted' }, [
+				E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Settings > Management feature dependencies') ])
+			]),
+			E('div', { 'class': 'button-row' }, [ cancel, confirm ])
+		]);
+	},
+
+	async refreshNlbwAfterInstall() {
+		const mod = this.nlbwMod;
+		if (!mod) return;
+		const [ deps, snap, periods ] = await Promise.all([
+			typeof mod.dependencies == 'function' ? mod.dependencies() : Promise.resolve(this.deps),
+			data.load(true),
+			mod.periods()
+		]);
+		if (deps) this.deps = deps;
+		this.nlbwMissing = missingActivity(this.deps);
+		if (snap) this.snap = snap;
+		if (periods) this.periodStart = dashw.period(periods, this.interval);
+		this.install = null;
+		this.installBlocked = false;
+		this.updateUsage();
+		await this.loadProtocols();
+		this.draw();
 	},
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
-		const range = this.range, R = chart.RANGES[range] ?? {};
+		const range = this.historyMod ? this.range : 'live', R = chart.RANGES[range] ?? {};
 		const source = this.chartDev();
 		if (this.selectedKey !== sourceKey(source)) {
 			this.selectedKey = sourceKey(source);
@@ -878,6 +1224,7 @@ return view.extend({
 			return Promise.resolve();
 		}
 
+		if (!this.historyMod) return Promise.resolve();
 		const file = data.rrdPath(host, source.name);
 		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]).then(([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)
@@ -912,7 +1259,7 @@ return view.extend({
 				return;
 			}
 
-			this.hist = { times, values: values.concat([ latv.map((l) => l?.[0] ?? null) ]), detail: { avg, peak, lat: latv },
+			this.hist = { times, values: this.latencyMod ? values.concat([ latv.map((l) => l?.[0] ?? null) ]) : values, detail: { avg, peak, lat: latv },
 				labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) };
 			/* fade in only a different chart (range, source, metric), not the minute refresh */
 			const key = `${range}/${source.name}/${metric}`;
@@ -959,8 +1306,9 @@ return view.extend({
 		const target = h?.target;
 		const cur = this.snap?.uplink?.iface?.interface?.replace(/_?6$/, '');
 		const isp = this.isp?.enabled && this.isp.name ? this.isp.name : null;
+		const good = this.latencyMod?.GOOD ?? 50;
 		const KIND = {
-			'': _('Under %d ms').format(latency.GOOD), warn: _('Slower'), bad: _('Down'),
+			'': _('Under %d ms').format(good), warn: _('Slower'), bad: _('Down'),
 			none: _('No check (router off)'), wait: _('Not checked yet')
 		};
 		const seen = new Set();
@@ -973,7 +1321,7 @@ return view.extend({
 				E('span', { 'class': 'u-dhlbl', 'data-tip': name }, [ data.netLabel(wan) ]),
 				E('div', { 'class': `u-dhealth${hours.length > 96 ? ' dense' : ''}` }, hours.map(([ t, span ]) => {
 					const has = t in by, ms = by[t];
-					const cls = !has ? (t + 3600 > now ? 'wait' : 'none') : ms == null ? 'bad' : ms > latency.GOOD ? 'warn' : '';
+					const cls = !has ? (t + 3600 > now ? 'wait' : 'none') : ms == null ? 'bad' : ms > good ? 'warn' : '';
 					const what = !has ? KIND[cls] : ms == null ? _('Down or no Internet') : target ? _('%d ms to %s').format(Math.round(ms), target) : _('%d ms').format(Math.round(ms));
 
 					seen.add(cls);
@@ -994,8 +1342,6 @@ return view.extend({
 		const b = s.board || {};
 		const online = s.clients.filter((c) => c.online);
 		const aps = s.radios.filter((r) => !r.disabled).length;
-		const usage = s.clients.reduce((n, c) => n + (c.rx_bytes || 0) + (c.tx_bytes || 0), 0);
-		const haveNlbw = s.clients.some((c) => c.rx_bytes != null);
 		const ui = s.uplink?.iface;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
 		const ip6 = this.uplinkIp6(s, ui);
@@ -1004,16 +1350,18 @@ return view.extend({
 		const owRev = (/^r\d+(?:\+\d+)?/.exec(rel.revision || '') || [])[0];
 		const isp = this.isp?.enabled && this.isp.name ? this.isp : null;
 		const widths = (r) => {
-			const cur = String(radio.widthOf(r.htmode) || '');
+			const cur = String(widthOf(r.htmode) || '');
 			const five = !/^2/.test(r.band);
-			const w160 = chanai.w160Ok(chanai.radio(this.chanai, r.name));
-			const dfs = chanai.dfsOk(chanai.radio(this.chanai, r.name));
+			const ai = radioStatus(this.chanai, r.name);
+			const w160 = w160State(ai, null);
+			const dfs = dfsState(ai);
+			const w160Bad = w160 === false, dfsBad = dfs === false;
 
 			return E('div', { 'class': 'u-wspeed' }, [ E('span', { 'class': 'u-wspeed-b' }, [ r.band.replace(/\s*GHz/, ' GHz') ]),
 				...(five ? [ '20', '40', '80', '160' ] : [ '20', '40' ]).map((w) => E('span', {
-					'class': `u-wspeed-w${w == cur ? ' on' : ''}${r.disabled ? ' off' : ''}${w == '160' && !w160 ? ' na' : ''}`,
-					'data-tip': w == '160' && !w160 ? _('160 MHz is not available on this radio') : null }, [ w ])),
-				five ? E('span', { 'class': `u-wspeed-w dfs${dfs ? '' : ' na'}`, 'data-tip': dfs ? _('DFS channels in use') : _('DFS channels are not available on this radio') }, [ 'DFS' ]) : '' ]);
+					'class': `u-wspeed-w${w == cur ? ' on' : ''}${r.disabled ? ' off' : ''}${w == '160' && w160Bad ? ' na' : ''}`,
+					'data-tip': w == '160' && w160Bad ? _('160 MHz is not available on this radio') : null }, [ w ])),
+				five ? E('span', { 'class': `u-wspeed-w dfs${dfsBad ? ' na' : ''}`, 'data-tip': dfs === true ? _('DFS channels in use') : dfsBad ? _('DFS channels are not available on this radio') : null }, [ 'DFS' ]) : '' ]);
 		};
 
 		dom.content(this.console, [
@@ -1044,18 +1392,17 @@ return view.extend({
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
-					[ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'),
-						haveNlbw ? E('span', { 'data-tip': _('Traffic to and from outside the local networks in the current bandwidth monitor period (nlbwmon).') }, [ data.fmtBytes(usage) ]) : '-' ],
-					this.testing ? [ _('Speed Test'), this.speed.values ] :
+					...(this.trafficAvailable ? [ [ this.monthly ? _('Monthly Data Usage') : since ? _('Data Usage since %s').format(since) : _('Data Usage'), this.usageEl = this.usageNode() ] ] : []),
+					this.testing && this.speed ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Current traffic on %s (%s), not your connection speed.').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),
 				this.dev || this.testing ? this.sparkEl : '',
-				this.testing ? this.speed.info : '',
-				this.latency.bar,
-				this.speed.node
+				this.testing && this.speed ? this.speed.info : '',
+				this.latency ? this.latency.bar : '',
+				this.speed ? this.speed.node : ''
 			]),
 			this.healthCard,
-			s.radios.length ? E('section', { 'class': 'u-box u-console' }, [
+			s.radios.length && this.wifiRoute ? E('section', { 'class': 'u-box u-console' }, [
 				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
 				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
@@ -1131,8 +1478,8 @@ return view.extend({
 			const up24 = avail.filter((v) => v != null);
 			const uptime24 = up24.length ? Math.max(...up24) : null;
 			/* the targets' best latency and loss, graded as on the latency card */
-			const level = lat == null ? null : latency.fmt.level({ current: lat, loss: lossNow ?? 0 });
-			const q = (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0];
+			const level = lat == null || !this.latencyMod ? null : this.latencyMod.fmt.level({ current: lat, loss: lossNow ?? 0 });
+			const q = this.sqmMod ? (uci.sections('sqm', 'queue') || []).filter((x) => x.enabled == '1' && (x.interface == ui.l3_device || x.interface == ui.device || x.interface == ui.interface))[0] : null;
 			const passing = up24.length && up24.every((v) => v >= HEALTHY_PCT);
 
 			dom.content(body, [
@@ -1147,11 +1494,10 @@ return view.extend({
 				])),
 				cui.section(_('Connection'), cui.kv([
 					[ _('Throughput'), this.panelRate = E('span', {}, this.live ? this.rate2(this.live) : [ '—' ]) ],
-					[ _('Latency'), ms(lat) ],
-					[ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ],
+					...(this.latencyMod ? [ [ _('Latency'), ms(lat) ], [ _('Packet Loss'), lossNow == null ? '-' : `${+lossNow.toFixed(1)}%` ] ] : []),
 					[ win.full ? _('Internet Uptime (24h)') : _('Internet Uptime (%s)').format(win.range || '-'), uptime24 == null ? '-' : `${+uptime24.toFixed(2)}%` ],
 					[ _('Connected For'), ui.uptime ? data.fmtDuration(ui.uptime) : '-' ]
-				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ latency.fmt.label(level) ]) : null }),
+				]), { extra: level ? E('span', { 'class': level == 'good' ? 'u-dok' : 'u-dwarn' }, [ this.latencyMod.fmt.label(level) ]) : null }),
 				sta ? cui.section(_('Physical & Link Details'), cui.kv([
 					[ _('Signal'), sta.signal != null ? `${sta.signal} dBm${data.signalLevel(sta.signal) ? ` · ${data.signalLevel(sta.signal).word}` : ''}` : '-' ],
 					[ _('Channel'), sta.channel ?? '-' ],
@@ -1160,12 +1506,12 @@ return view.extend({
 					[ _('Speed'), lower.speed ? ok(lower.speed) : '-' ],
 					[ _('Duplex'), lower.duplex || '-' ]
 				])),
-				targets.length ? cui.section(_('SLA Monitor'), targets.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
+				this.latencyMod && targets.length ? cui.section(_('SLA Monitor'), targets.map((t, i) => E('div', { 'class': 'u-sla' }, cui.kv([
 					[ _('Verification Server %d').format(i + 1), E('span', {}, [ E('i', { 'class': `u-sla-dot${t.current == null ? ' off' : ''}` }), ' ', `${t.method == 'tcp' || t.probe == 'tcp' ? 'TCP' : 'Ping'} (${t.host})` ]) ],
 					[ _('Latency'), ms(t.current) ],
 					[ win.full ? _('Availability') : _('Availability (%s)').format(win.range || '-'), avail[i] == null ? '-' : `${+avail[i].toFixed(2)}%` ]
 				]))), { extra: up24.length ? (passing ? ok(_('Passing')) : warn(_('Degraded'))) : null }) : '',
-				q ? cui.section(_('Capacity'), cui.kv([
+				this.sqmMod && q ? cui.section(_('Capacity'), cui.kv([
 					[ _('ISP Download Capacity'), data.fmtKbit(q.download) ],
 					[ _('ISP Upload Capacity'), data.fmtKbit(q.upload) ]
 				])) : ''
@@ -1177,23 +1523,10 @@ return view.extend({
 	   flows (calls, games, DNS) ahead of bulk transfers, so the card shows
 	   those kinds of traffic. Hidden when sqm-scripts is not installed. */
 	qosCard() {
-		const qs = uci.sections('sqm', 'queue');
-
-		if (!this.haveSqm)
-			return '';
-
-		const q = qs.filter((x) => x.enabled == '1')[0];
-		const mbit = (k) => (+k > 0 ? String(Math.round(+k / 100) / 10) : '-');
-		const kinds = [ [ 'phone-call', _('Voice calls') ], [ 'video', _('Video calls') ], [ 'gamepad-2', _('Gaming') ], [ 'globe', _('DNS and browsing') ] ];
-
-		return E('section', { 'class': 'u-box u-console' }, [
-			E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/internet') }, [ E('span', {}, [ _('Traffic Prioritization') ]),
-				E('span', {}, [ q ? _('Active') : _('Off'), cui.icon('chevron-right') ]) ]),
-			E('div', { 'class': 'u-dqos' }, kinds.map(([ i, t ]) => E('span', { 'class': `u-dqos-i${q ? '' : ' off'}`, 'data-tip': t, 'aria-label': t }, [ cui.icon(i) ]))),
-			E('div', { 'class': 'u-wspeed-l' }, [ q
-				? _('Smart Queues on %s: ↓ %s, ↑ %s Mbit/s. Calls and games go first when the line is busy.').format(q.interface || '?', mbit(q.download), mbit(q.upload))
-				: _('Turn on Smart Queues so calls and games stay smooth when the line is busy.') ])
-		]);
+		if (!this.sqmMod || !this.haveSqm) return '';
+		if (typeof this.sqmMod.widget === 'function') return this.sqmMod.widget(this);
+		if (typeof this.sqmMod.dashboardWidget === 'function') return this.sqmMod.dashboardWidget(this);
+		return '';
 	},
 
 	handleSave: null,

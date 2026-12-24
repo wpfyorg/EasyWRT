@@ -1,0 +1,18 @@
+{
+	"admin/settings/wifi/chanai": {
+		"action": {
+			"type": "view",
+			"path": "cortex/set/chanai"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-cortex",
+				"easywrt-wifi",
+				"cortex-chanai"
+			],
+			"fs": {
+				"/usr/sbin/cortex-chanai": "executable"
+			}
+		}
+	}
+}

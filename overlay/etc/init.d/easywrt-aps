@@ -2,7 +2,39 @@
 START=96
 USE_PROCD=1
 
+ROOT=${EASYWRT_ROOT:-}
+base="$ROOT/etc/easywrt-aps"
+
+enrolled() {
+	for dir in "$base"/*; do
+		[ -d "$dir" ] && [ ! -L "$dir" ] || continue
+		id=${dir##*/}
+		[ "${#id}" = 12 ] || continue
+		case $id in *[!0-9a-f]*) continue ;; esac
+		[ ! -L "$dir/enabled" ] && [ -f "$dir/enabled" ] && return 0
+	done
+	return 1
+}
+
+# /etc/easywrt-aps/poll-disabled is written only by an explicit admin disable.
+# Automated stop/disable paths (EASYWRT_APS_AUTO=1) never create or remove it.
+enable() {
+    [ -n "${EASYWRT_APS_AUTO:-}" ] || rm -f "$base/poll-disabled" 2>/dev/null || :
+    mkdir -p "$ROOT/etc/rc.d" 2>/dev/null || :
+    ln -sf ../init.d/easywrt-aps "$ROOT/etc/rc.d/S96easywrt-aps" 2>/dev/null || :
+}
+
+disable() {
+    if [ -z "${EASYWRT_APS_AUTO:-}" ]; then
+        mkdir -p "$base" 2>/dev/null || :
+        : > "$base/poll-disabled" 2>/dev/null || :
+    fi
+    rm -f "$ROOT"/etc/rc.d/S??easywrt-aps "$ROOT"/etc/rc.d/K??easywrt-aps 2>/dev/null || :
+}
+
 start_service() {
+	[ ! -e "$base/poll-disabled" ] && [ ! -L "$base/poll-disabled" ] || return 0
+	enrolled || return 0
 	procd_open_instance
 	procd_set_param command /usr/libexec/easywrt-ap-poll
 	procd_set_param respawn 3600 5 5
@@ -11,5 +43,5 @@ start_service() {
 }
 
 service_stopped() {
-	rm -f /tmp/easywrt-aps/*.json
+	rm -f "$ROOT/tmp/easywrt-aps"/*.json
 }

@@ -4,12 +4,15 @@
 
 const call = (object, method, params = []) => rpc.declare({ object, method, params, reject: true });
 const inventory = call('easywrt.aps', 'list');
-const remotes = call('usteer', 'remote_info');
-const local = call('usteer', 'local_info');
-const config = call('usteer', 'get_config');
-const stations = call('usteer', 'get_clients');
 const hints = call('luci-rpc', 'getHostHints');
 const valid = m => /^[\da-f][02468ace](:[\da-f]{2}){5}$/i.test(m);
+
+async function steeringData() {
+	if (typeof L == 'undefined' || !L.require) return {};
+	let mod = await L.require('cortex.profiles').catch(() => null);
+	if (!mod && typeof profiles != 'undefined') mod = profiles;
+	return mod && typeof mod.apData == 'function' ? L.resolveDefault(mod.apData(), {}) : {};
+}
 
 function merge(saved, radios, clients, hosts) {
 	const byIP = new Map(), aps = new Map(), seen = new Map(), candidates = [];
@@ -55,10 +58,6 @@ function merge(saved, radios, clients, hosts) {
 return baseclass.extend({
 	merge,
 	roams: call('easywrt.aps', 'roams'),
-	async steering() {
-		const [here, peers, clients, hosts, saved, live] = await Promise.all([local, remotes, stations, hints, inventory, config].map(fn => L.resolveDefault(fn(), null)));
-		return { here, peers, clients, hosts, saved, live };
-	},
 	prepare: call('easywrt.aps', 'prepare', ['mac', 'name', 'address', 'port', 'updates', 'chanai', 'manage']),
 	upgrade: call('easywrt.aps', 'upgrade', ['mac', 'current', 'target']),
 	confirm: call('easywrt.aps', 'confirm', ['mac']),
@@ -80,8 +79,8 @@ return baseclass.extend({
 	deployApply: call('easywrt.aps', 'deploy_apply', ['defs', 'groups', 'aps', 'confirm']),
 	async snapshot() {
 		const optional = fn => L.resolveDefault(fn(), null);
-		const [saved, radios, hosts] = await Promise.all([inventory, remotes, hints].map(optional));
-		const clients = radios && Object.keys(radios).length ? await optional(stations) : null;
-		return merge(saved, radios, clients, hosts);
+		const [saved, hosts] = await Promise.all([inventory, hints].map(optional));
+		const steering = await L.resolveDefault(steeringData(), {});
+		return merge(saved, steering.radios, steering.clients, hosts);
 	}
 });

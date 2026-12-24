@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install-time helper. Existing vendor daemons are never replaced or managed.
+# Optional add-on packages own their own activation, stopping and cleanup.
 set -eu
 available() {
     for mod in "$@"; do [ -s "/usr/lib/ucode/$mod.so" ] || return 1; done
@@ -21,53 +22,17 @@ case "${1:-}" in
             /etc/init.d/easywrt-update enable
             /etc/init.d/easywrt-update restart 2>/dev/null || echo "EasyWRT: update checks not started" >&2
         fi
-        if [ -x /etc/init.d/easywrt-cloud ]; then
-            /etc/init.d/easywrt-cloud enable
-            if [ -s /etc/easywrt-cloud/config.json ]; then
-                /etc/init.d/easywrt-cloud restart 2>/dev/null || echo "EasyWRT: cloud sync not started" >&2
-            fi
-        fi
-        if [ -x /etc/init.d/easywrt-activity ]; then
-            /etc/init.d/easywrt-activity enable
-            /etc/init.d/easywrt-activity restart || echo 'EasyWRT: DNS activity not started' >&2
-        fi
-        if [ -x /etc/init.d/easywrt-aps ]; then
-            /etc/init.d/easywrt-aps enable
-            /etc/init.d/easywrt-aps restart || echo 'EasyWRT: AP polling not started' >&2
-        fi
         start_one live uloop
-        start_one clientid socket uloop rtnl digest
-        if command -v curl >/dev/null; then
-            start_one latency socket
-            start_one speedtest socket
-        fi
-        start_one chanai uloop nl80211
         ;;
     stop)
         if [ -x /etc/init.d/easywrt-update ]; then
             /etc/init.d/easywrt-update stop || :
             /etc/init.d/easywrt-update disable || :
         fi
-        if [ -x /etc/init.d/easywrt-cloud ]; then
-            /etc/init.d/easywrt-cloud stop || :
-            /etc/init.d/easywrt-cloud disable || :
-        fi
-        if [ -x /etc/init.d/easywrt-activity ]; then
-            /etc/init.d/easywrt-activity stop || :
-            /etc/init.d/easywrt-activity disable || :
-        fi
-        if [ -x /etc/init.d/easywrt-aps ]; then
-            /etc/init.d/easywrt-aps stop || :
-            /etc/init.d/easywrt-aps disable || :
-        fi
-        for name in live clientid latency speedtest chanai; do
-            script=/etc/init.d/cortex-$name
-            [ -x "$script" ] || continue
+        script=/etc/init.d/cortex-live
+        if [ -x "$script" ]; then
             "$script" stop || :
             "$script" disable || :
-        done
-        if [ -f /etc/crontabs/root ] && grep -q '# cortex-speedtest$' /etc/crontabs/root; then
-            ucode -e 'import { crontab_update } from "cortex.common"; crontab_update(null, "# cortex-speedtest");' || :
         fi
         ;;
     *) exit 2 ;;

@@ -14,6 +14,7 @@
    Insights, Admins, then Settings and Logs below the divider. AirView and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
+const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
 
 const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
@@ -65,7 +66,7 @@ const SEP_AFTER = { overview: 1, traffic: 1 };
 const NATIVE_SECTION = { overview: 0, storage: 3, policy: 2, management: 3 };
 const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
-	management: 'server-cog' };
+	management: 'server-cog', addons: 'puzzle' };
 
 function media() {
 	return L.env.media || document.body.getAttribute('data-media');
@@ -145,13 +146,54 @@ return baseclass.extend({
 		});
 
 		document.addEventListener('click', closeMenu);
-		scrim?.addEventListener('click', () => body.classList.remove('u-side-open'));
+		scrim?.addEventListener('click', () => this.setSideOpen(false));
 		document.addEventListener('keydown', (ev) => {
 			if (ev.key == 'Escape') {
 				closeMenu();
-				body.classList.remove('u-side-open');
+				this.setSideOpen(false);
+				return;
+			}
+			if (ev.key != 'Tab' || !body.classList.contains('u-side-open'))
+				return;
+			const side = byId('u-side');
+			if (!side)
+				return;
+			const items = Array.from(side.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+				.filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+			if (!items.length) {
+				ev.preventDefault();
+				return;
+			}
+			const first = items[0], last = items[items.length - 1];
+			if (ev.shiftKey && (document.activeElement == first || !side.contains(document.activeElement))) {
+				ev.preventDefault();
+				last.focus();
+			}
+			else if (!ev.shiftKey && (document.activeElement == last || !side.contains(document.activeElement))) {
+				ev.preventDefault();
+				first.focus();
 			}
 		});
+	},
+
+	setSideOpen(open, restoreFocus = true) {
+		const body = document.body;
+		const was = body.classList.contains('u-side-open');
+		body.classList.toggle('u-side-open', open);
+		const btn = document.querySelector('.u-setbar');
+		if (btn)
+			btn.setAttribute('aria-expanded', String(open));
+		if (open) {
+			const side = byId('u-side');
+			const target = byId('u-snav-q') ||
+				side?.querySelector('a[href], button:not([disabled]), input:not([disabled])');
+			void side?.offsetWidth;
+			target?.focus();
+			if (typeof requestAnimationFrame == 'function' && target && document.activeElement !== target)
+				requestAnimationFrame(() => { if (target.isConnected) target.focus(); });
+		}
+		else if (was && restoreFocus && btn)
+			btn.focus();
 	},
 
 	render(tree) {
@@ -185,6 +227,25 @@ return baseclass.extend({
 			this.renderSettingsNav(groups, path, native);
 
 		this.renderTabs(tree, path);
+		this.checkOnboarding(path, admin.children?.settings?.children?.onboarding);
+	},
+
+	/* Only a stored fresh-install marker opens setup, and only on the
+	   dashboard with a satisfied writable setup route; manual LuCI,
+	   recovery, read-only sessions and upgrade landings stay put. */
+	checkOnboarding(path, node) {
+		if (typeof callOnboarding != 'function' || path[1] != 'dashboard')
+			return;
+		if (!node || node.satisfied === false || node.readonly === true)
+			return;
+
+		Promise.resolve().then(() => callOnboarding()).then((st) => {
+			if (st?.state != 'pending')
+				return;
+			const target = L.url('admin/settings/onboarding');
+			if (location.pathname != target)
+				location.href = target;
+		}).catch(() => {});
 	},
 
 	/* Every LuCI page that belongs under Settings, as { key, url, title }. */
@@ -359,13 +420,15 @@ return baseclass.extend({
 				'type': 'button',
 				'class': 'u-setbar',
 				'aria-label': crumbs.length ? `${_('Settings')} › ${crumbs.join(' › ')}` : _('Settings'),
-				'click': () => document.body.classList.add('u-side-open')
+				'aria-controls': 'u-side',
+				'aria-expanded': 'false',
+				'click': () => this.setSideOpen(true)
 			}, [ icon('menu') ]), main.firstChild);
 		}
 
 		list.addEventListener('click', (ev) => {
 			if (ev.target.closest('a'))
-				document.body.classList.remove('u-side-open');
+				this.setSideOpen(false, false);
 		});
 	},
 
@@ -404,7 +467,7 @@ return baseclass.extend({
 
 				if (!p.kids)
 					return (hit(p.title) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
-						(p.name == 'profiles' && (hit(_('Steering & Roaming')) || hit(_('Band Steering')) || hit(_('Channel AI'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
+						(p.name == 'profiles' && (hit(_('Steering & Roaming')) || hit(_('Band Steering'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
 					return;

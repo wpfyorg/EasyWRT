@@ -371,9 +371,17 @@ export function fmt_line(r) {
 
 export function parse_line(l) {
 	const f = split(trim(l ?? ''), ' ');
+	const dec = /^-?[0-9]+(\.[0-9]+)?$/;
 
-	if (length(f) != 8 || !match(f[0], /^[0-9]+$/))
+	if (length(f) != 8 || !match(f[0], /^[0-9]+$/) || !match(f[5], /^[0-9]+$/) || !match(f[6], /^[0-9]+$/))
 		return null;
+
+	if (!(f[7] in MNAME) && f[7] != '-')
+		return null;
+
+	for (let i = 1; i <= 4; i++)
+		if (f[i] != '-' && !match(f[i], dec))
+			return null;
 
 	const v = (x) => x == '-' ? null : +x;
 

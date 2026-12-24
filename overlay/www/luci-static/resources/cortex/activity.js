@@ -25,7 +25,7 @@ return baseclass.extend({
 		if (adguard) totals.push(metric('threats', _('Blocked threats')), metric('adult', _('Blocked adult websites')));
 		return E('div', { class: 'ew-totals' }, totals);
 	},
-	snapshot() { return L.resolveDefault(read(), null); },
+	snapshot() { return Promise.resolve().then(read).catch(() => null); },
 	configure: write,
 	message(s, key) {
 		if (!s) return _('DNS activity unavailable');
