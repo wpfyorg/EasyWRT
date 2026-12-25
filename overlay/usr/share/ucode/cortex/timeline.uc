@@ -160,7 +160,7 @@ function parse(line) {
 		else if (match(msg, /(^|[^A-Za-z0-9_])(up|ok|healthy|connected|online|restored|reachable|handshake)([^A-Za-z0-9_]|$)/i)) action = 'VPN up';
 		if (action) return ev(t, 'vpn', device, action, '', null, 'wg-check');
 	}
-	if (tag == 'openvpn') {
+	if (tag == 'openvpn' || match(tag, /^openvpn\([A-Za-z0-9_.-]{1,32}\)$/)) {
 		if (match(msg, /Initialization Sequence Completed/i))
 			return ev(t, 'vpn', 'openvpn', 'VPN up', '', null, 'openvpn');
 		if (match(msg, /process exiting|SIGTERM|connection reset|TLS Error/i))

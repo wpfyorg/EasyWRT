@@ -24,6 +24,13 @@ class HardwareReportTest(unittest.TestCase):
             ])
             return json.loads(out)
 
+    def test_legacy_mesh_signal_requires_a_single_peer(self):
+        report = 'EMPTY\nNET\nM mesh0 02:00:00:00:00:05\nHMS mesh0 -65\n'
+        self.assertEqual(self.parse(report)['hardware']['mesh'], [
+            {'device': 'mesh0', 'peer': '02:00:00:00:00:05', 'signal': -65}])
+        multi = self.parse(report + 'M mesh0 02:00:00:00:00:06\n')
+        self.assertNotIn('mesh', multi.get('hardware', {}))
+
     def test_hardware_fields_optional_and_validated(self):
         base = ('S 3600 1000 400 0.10 0.20 0.30 2048 8192 512 4096\n'
                 '{"ssid":"Office","channel":6}\n'
@@ -37,7 +44,10 @@ class HardwareReportTest(unittest.TestCase):
                 'HR phy0-ap0 2g 6 20 -95 25 2\n'
                 'HR phy1-ap0 5g 36 80 -92 12 0\n'
                 'HR bad 9g 999 -1 1 200 -1\n'
-                'HMS mesh0 -67\n'
+                'HMS mesh0 02:00:00:00:00:05 -70\n'
+                'HMS mesh0 02:00:00:00:00:06 -67\n'
+                'HMS mesh0 02:00:00:00:00:05 -60\n'
+                'HMS mesh0 bad -55\n'
                 'HMS bad 5\n'
                 'HCRC lan1 7\n'
                 'HCRC lan1 nope\n')
@@ -56,7 +66,10 @@ class HardwareReportTest(unittest.TestCase):
                 {'device': 'phy1-ap0', 'band': '5 GHz', 'channel': 36, 'width': 80,
                  'noise': -92, 'busy': 12, 'clients': 0}
             ],
-            'mesh': [{'device': 'mesh0', 'signal': -67}],
+            'mesh': [
+                {'device': 'mesh0', 'peer': '02:00:00:00:00:05', 'signal': -70},
+                {'device': 'mesh0', 'peer': '02:00:00:00:00:06', 'signal': -67}
+            ],
             'crc': {'lan1': 7},
             'memoryUsed': 600 * 1024,
             'memoryTotal': 1000 * 1024
@@ -195,7 +208,9 @@ class EnrollReportParsingTest(unittest.TestCase):
             self.assertIn('M mesh0 02:00:00:00:00:05', lines)
             self.assertIn('M mesh0 02:00:00:00:00:06', lines)
             self.assertNotIn('M mesh0 02:00:00:00:00:07', lines)
-            self.assertIn('HMS mesh0 -55', lines)
+            self.assertIn('HMS mesh0 02:00:00:00:00:05 -60', lines)
+            self.assertIn('HMS mesh0 02:00:00:00:00:06 -55', lines)
+            self.assertNotIn('HMS mesh0 02:00:00:00:00:07', lines)
 
     def test_temperature_loop_skips_invalid_and_out_of_range_sensors(self):
         with tempfile.TemporaryDirectory() as folder:

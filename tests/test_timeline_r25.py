@@ -170,6 +170,27 @@ class TimelineTest(unittest.TestCase):
                 ])
                 self.assertEqual(got, want)
 
+    def test_openvpn_bare_and_instance_tags(self):
+        for binary in BINS:
+            with self.subTest(binary=binary):
+                cases = [
+                    ('openvpn', 'Initialization Sequence Completed', 'VPN up'),
+                    ('openvpn(client)[123]', 'Initialization Sequence Completed', 'VPN up'),
+                    ('openvpn', 'process exiting', 'VPN down'),
+                    ('openvpn(client)[123]', 'process exiting', 'VPN down'),
+                    ('openvpn', 'Restarting openvpn', 'VPN restarted'),
+                    ('openvpn(client)', 'reconnecting', 'VPN restarted'),
+                ]
+                lines = [
+                    f'Mon Jan  1 10:00:{i:02d} 2026 daemon.notice {tag}: {msg}'
+                    for i, (tag, msg, _) in enumerate(cases)
+                ]
+                doc, _ = self.run_case(binary, lines)
+                vpn = [e for e in doc['events'] if e['category'] == 'vpn' and e['source'] == 'openvpn']
+                got = sorted((e['action'], e['time']) for e in vpn)
+                want = sorted((action, ts(2026, 1, 1, 10, 0, i)) for i, (_, _, action) in enumerate(cases))
+                self.assertEqual(got, want)
+
     def test_ppp_double_space_and_remote_peer(self):
         for binary in BINS:
             with self.subTest(binary=binary):

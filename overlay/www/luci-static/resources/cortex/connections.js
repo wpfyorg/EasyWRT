@@ -195,10 +195,27 @@ return baseclass.extend({
 			E('h2', { class: 'ew-conn-title' }, [ _('Live connections') ]),
 			E('label', { class: 'ew-conn-search' }, [ icon('search'), searchInput ])
 		]);
+		const sortSelect = E('select', {
+			class: 'ew-conn-sort-select',
+			'data-conn-focus': 'sort-select',
+			'aria-label': _('Sort by'),
+			'change': (ev) => {
+				const col = COLS.filter((c) => c.key === ev.target.value)[0];
+				if (col && state.sort.key !== col.key) sortBy(col);
+			}
+		}, COLS.map((col) => E('option', { value: col.key }, [ col.title ])));
+		const sortDirBtn = E('button', {
+			type: 'button', class: 'ew-conn-sort-dir', 'data-conn-focus': 'sort-dir',
+			'click': () => {
+				const col = COLS.filter((c) => c.key === state.sort.key)[0] || COLS[5];
+				sortBy(col);
+			}
+		}, []);
+		const sortBar = E('div', { class: 'ew-conn-sortbar', hidden: true }, [ sortSelect, sortDirBtn ]);
 		const listHost = E('div', { class: 'ew-conn-list-host' });
 		const footHost = E('div', { class: 'ew-conn-foot-host' });
 		const main = E('section', { class: 'ew-conn-main' }, [
-			head, listHost, footHost,
+			head, sortBar, listHost, footHost,
 			E('p', { class: 'ew-conn-note' }, [ _('Refreshes every 10 seconds.') ])
 		]);
 		const root = E('div', { class: 'ew-conn' }, [ side, main ]);
@@ -330,6 +347,7 @@ return baseclass.extend({
 		}
 
 		function renderList(list) {
+			if (state.status !== 'ok' || !list.length) sortBar.hidden = true;
 			if (state.status !== 'ok') {
 				const title = state.status === 'loading'
 					? _('Loading connections…') : _('Connection tracking unavailable');
@@ -353,6 +371,11 @@ return baseclass.extend({
 				]));
 				return;
 			}
+
+			sortBar.hidden = false;
+			sortSelect.value = state.sort.key;
+			sortDirBtn.setAttribute('aria-label', state.sort.dir > 0 ? _('Sort descending') : _('Sort ascending'));
+			dom.content(sortDirBtn, [ icon(state.sort.dir > 0 ? 'arrow-up' : 'arrow-down') ]);
 
 			const start = state.page * PAGE_SIZE;
 			const end = Math.min(start + PAGE_SIZE, list.length);

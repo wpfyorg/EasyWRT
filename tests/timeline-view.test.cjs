@@ -365,3 +365,66 @@ test('timeline css keeps the desktop rail and mobile vertical list', () => {
 	assert.match(css, /\.ew-tl-ev > \*\s*\{[^}]*min-width:\s*0/);
 	assert.doesNotMatch(css, /gradient|animation|@keyframes/i);
 });
+
+
+test('keyboard focus stays on the equivalent control after redraws', async () => {
+	const ctx = await setup();
+	const { root, view, window } = ctx;
+	const doc = root.ownerDocument;
+
+	const filter = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('Wi-Fi & mesh'));
+	filter.focus();
+	filter.click();
+	const activeFilter = doc.activeElement;
+	assert.ok(activeFilter && activeFilter.classList.contains('ew-tl-filter'));
+	assert.equal(activeFilter.textContent.includes('Wi-Fi & mesh'), true);
+	assert.equal(activeFilter.getAttribute('aria-pressed'), 'true');
+
+	const device = Array.from(root.querySelectorAll('.ew-tl-device')).find((b) => b.textContent.trim() === 'Solar inverter');
+	device.focus();
+	device.click();
+	const activeDevice = doc.activeElement;
+	assert.equal(activeDevice.classList.contains('ew-tl-device'), true);
+	assert.equal(activeDevice.textContent.trim(), 'Solar inverter');
+	assert.equal(activeDevice.getAttribute('aria-pressed'), 'true');
+
+	const link = root.querySelector('.ew-tl-ev .ew-tl-dev a');
+	const href = link.getAttribute('href');
+	link.focus();
+	assert.equal(doc.activeElement, link);
+	view.drawEvents(view.events.filter((e) => view.eventKey(e) === view.deviceKey), view.events);
+	assert.equal(doc.activeElement.getAttribute('href'), href);
+	assert.notEqual(doc.activeElement, link);
+
+	const stateLink = root.querySelector('.ew-tl-state a');
+	stateLink.focus();
+	view.drawState();
+	assert.equal(doc.activeElement.getAttribute('href'), stateLink.getAttribute('href'));
+	assert.notEqual(doc.activeElement, stateLink);
+
+	const foot = root.querySelector('.ew-tl-more');
+	foot.focus();
+	view.drawFoot();
+	assert.equal(doc.activeElement.classList.contains('ew-tl-more'), true);
+	assert.notEqual(doc.activeElement, foot);
+
+	// The 15 second refresh keeps focus on an event link and a filter button.
+	const refreshedLink = root.querySelector('.ew-tl-ev .ew-tl-dev a');
+	refreshedLink.focus();
+	await ctx.polls[0].fn();
+	assert.ok(doc.activeElement.closest('.ew-tl-ev'));
+	assert.equal(doc.activeElement.getAttribute('href'), refreshedLink.getAttribute('href'));
+
+	const refreshedFilter = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.getAttribute('aria-pressed') === 'true');
+	refreshedFilter.focus();
+	await ctx.polls[0].fn();
+	assert.equal(doc.activeElement.classList.contains('ew-tl-filter'), true);
+	assert.equal(doc.activeElement.getAttribute('aria-pressed'), 'true');
+
+	// Focus on a device button survives a direct drawDevices replacement.
+	const refreshedDevice = root.querySelector('.ew-tl-device[aria-pressed="true"]');
+	refreshedDevice.focus();
+	view.drawDevices();
+	assert.equal(doc.activeElement.classList.contains('ew-tl-device'), true);
+	assert.equal(doc.activeElement.getAttribute('aria-pressed'), 'true');
+});

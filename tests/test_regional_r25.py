@@ -16,6 +16,7 @@ UCODE = ROOT / '.work/ctest25/ucode'
 REGIONAL = ROOT / 'overlay/usr/share/ucode/cortex/regional.uc'
 
 
+@unittest.skipUnless(UCODE.is_file() and (UCODE.parent / 'fs.so').is_file(), 'requires local .work/ctest25/ucode with fs.so')
 class RegionalTest(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()

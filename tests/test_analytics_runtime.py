@@ -255,7 +255,7 @@ print(sprintf('%J', {
         self.assertEqual(flash.stat().st_mode & 0o777, 0o600)
         self.assertEqual(ram.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.fx.ram_dir.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(sorted(p.name for p in self.fx.etc_dir.iterdir()), ['events.json'])
+        self.assertEqual(sorted(p.name for p in self.fx.etc_dir.iterdir()), ['.sampler.lock', 'events.json'])
 
         # timeline.snapshot exposes persisted history only with the marker.
         self.fx.log_fixture.write_text('')

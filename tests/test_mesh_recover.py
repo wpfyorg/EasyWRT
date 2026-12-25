@@ -33,13 +33,14 @@ uci() {
         *) return 1;;
     esac
 }
-logger() { :; }
+logger() { echo "$*" >> log; }
 sleep() { echo "$1" >> wait; }
 iw() {
     [ -z "$fail_iw" ] || return 1
     [ -z "$peer" ] || echo "Station x mesh plink: $peer"
 }
 ubus() {
+    [ -z "$no_control" ] || return 1
     [ "$4 $5" = 'wpa_supplicant.mesh1 control' ] || exit 1
     case "$6" in
         '{"command":"STATUS"}') echo "mode=mesh"; echo "wpa_state=${state:-COMPLETED}";;
@@ -53,7 +54,8 @@ jsonfilter() { [ "$2" = '@.result' ] && cat; }
         calls.write_text('')
         result = subprocess.run(['sh', '-c', mock + script], cwd=self.root, timeout=5,
                                 env=dict(os.environ, **env), capture_output=True, text=True)
-        self.assertEqual(result.returncode, int(env.get('reply') == 'FAIL'), result.stderr)
+        expected = 1 if env.get('reply') == 'FAIL' or env.get('no_control') else 0
+        self.assertEqual(result.returncode, expected, result.stderr)
         return calls.read_text().splitlines()
 
     def test_idle_mesh_after_backoff(self):
@@ -68,6 +70,10 @@ jsonfilter() { [ "$2" = '@.result' ] && cat; }
                 self.assertEqual(self.recover(**options), [])
         self.marker.unlink()
         self.assertEqual(self.recover(), [])
+
+    def test_missing_supplicant_control_warns_and_fails(self):
+        self.assertEqual(self.recover(no_control='1'), [])
+        self.assertIn('wpa_supplicant control unavailable on mesh1', (self.root / 'log').read_text())
 
     def test_boot_only(self):
         helper = self.root / HELPER.relative_to(OVERLAY)

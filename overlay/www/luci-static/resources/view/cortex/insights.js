@@ -341,9 +341,14 @@ return view.extend({
 				}
 				const list = Array.isArray(reply?.result) ? reply.result : null;
 				const clients = new Map();
-				for (const c of snap?.clients || [])
-					for (const ip of [ c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ])
-						if (ip) clients.set(ipKey(ip), c);
+				for (const c of snap?.clients || []) {
+					const offline = c.online === false || c.stale;
+					for (const ip of [ c.ip, ...(c.ipaddrs || []), ...(c.ip6addrs || []) ]) {
+						if (!ip) continue;
+						const key = ipKey(ip);
+						if (!offline || !clients.has(key)) clients.set(key, c);
+					}
+				}
 				const routes = new Map();
 				let countries = {};
 				if (list?.length && this.analytics) {

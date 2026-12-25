@@ -136,6 +136,8 @@ function stable(identity) {
 	return join(':', [serial, p[4], p[5], p[6]]);
 };
 
+let pinned = null, pinnedDrive = null;
+
 function approved(id, identity) {
 	try {
 		if (!private(fs.lstat(STORAGE_DIR))) return false;
@@ -144,7 +146,7 @@ function approved(id, identity) {
 		let a = json(fs.readfile(APPROVAL, 513));
 		if (type(a) != 'object' || a.id != id || type(a.identity) != 'string' ||
 		    length(a.identity) > 128) return false;
-		return stable(identity) == a.identity;
+		return stable(identity) == a.identity && (pinned != 'usb' || pinnedDrive == a.identity);
 	} catch (e) { return false; }
 }
 
@@ -189,8 +191,6 @@ export function usbReady() {
 	return t.mode == 'usb';
 };
 
-let pinned = null;
-
 // Sampler processes pin their storage mode at startup so a marker change
 // during an asynchronous stop cannot redirect an in-flight checkpoint.
 export function pin() {
@@ -198,6 +198,9 @@ export function pin() {
 	let st = fs.lstat(USB_MARKER);
 	if (st && !privateFile(st, 128)) pinned = 'marker';
 	else pinned = st ? 'usb' : 'flash';
+	if (pinned == 'usb' && privateFile(fs.lstat(APPROVAL), 512)) {
+		try { pinnedDrive = json(fs.readfile(APPROVAL, 513))?.identity; } catch (e) {}
+	}
 	return pinned;
 };
 

@@ -236,7 +236,7 @@ function localHardware(overrides = {}) {
       { device: 'phy0-ap0', band: '2.4 GHz', channel: 11, width: 20, noise: -92, busy: 27, clients: 4 },
       { device: 'phy1-ap0', band: '5 GHz', channel: 149, width: 80, noise: -96, busy: 18, clients: 8 }
     ],
-    mesh: [{ device: 'mesh0', signal: -62 }],
+    mesh: [{ device: 'mesh0', peer: '02:AA:BB:CC:DD:EE', signal: -62 }],
     crc: { lan1: 3 },
     ...overrides
   };
@@ -309,6 +309,24 @@ test('Hardware overview renders sockets, specs, trend, radios, connections and U
   assert.equal(view.hwBox.hidden, false);
 });
 
+test('Hash navigation to a port tab keeps the requested tab after the old panel closes', async () => {
+  const { view, window } = await mount({ snap: localSnap(), hardware: localHardware() });
+  assert.equal(view.mode, 'overview');
+  view.open('lan1');
+  assert.equal(view.panel.active, 'settings');
+
+  window.history.replaceState(null, '', '#ports&port=lan1&tab=overview');
+  view.onHashChange();
+  assert.equal(view.mode, 'ports');
+  assert.equal(view.panel.isOpen, true);
+  assert.equal(view.panel.active, 'overview');
+
+  window.history.replaceState(null, '', '#ports&port=lan1');
+  view.onHashChange();
+  assert.equal(view.panel.isOpen, true);
+  assert.equal(view.panel.active, 'settings');
+});
+
 test('port details keep settings, overview chart and VLAN form, and hashes still open them', async () => {
   const ctx = await mount({ url: 'https://router.test/admin/ports#port=lan1', snap: localSnap(), apSnapshot: { aps: localSnap().aps }, hardware: localHardware() });
   const { view, document } = ctx;
@@ -339,7 +357,7 @@ test('AP hardware comes from report.hardware, and an older AP without it still r
     memoryUsed: 132 * 1048576, memoryTotal: 256 * 1048576, overlayFree: 76 * 1048576,
     release: '25.12.6', kernel: '6.12.122',
     radios: [{ device: 'phy0-ap0', band: '2.4 GHz', channel: 6, width: 20, noise: -90, busy: 12, clients: 3 }],
-    mesh: [{ device: 'mesh0', signal: -55 }], crc: { lan1: 0 }
+    mesh: [{ device: 'mesh0', peer: '02:AA:BB:CC:DD:EE', signal: -55 }], crc: { lan1: 0 }
   };
   const ap = {
     id: 'ap1', name: 'Garage', address: '192.168.1.5', board: 'AX3000', version: '25.12.6',
@@ -349,7 +367,7 @@ test('AP hardware comes from report.hardware, and an older AP without it still r
   };
   const meshAp = {
     id: 'ap2', name: 'Garage-2', online: true, pending: false, clients: [],
-    hardware: { mesh: [{ device: 'mesh0', signal: -55 }] },
+    hardware: { mesh: [{ device: 'mesh0', peer: '02:AA:BB:CC:DD:EE', signal: -55 }] },
     uplink: { confirmed: true, kind: 'mesh', peer: '02:AA:BB:CC:DD:EE' }
   };
   const ctx = await mount({
@@ -520,6 +538,58 @@ test('Main router connection prefers the active uplink over the WAN port fallbac
   assert.equal(rows({ ports, uplink: { kind: 'wan', device: 'lan1', port: 'lan1' } })[0].detail, 'LAN 1 · 1 GbE');
   assert.equal(rows({ ports, uplink: { kind: 'wan', device: 'wan', port: 'wan' } })[0].detail, 'WAN');
   assert.equal(rows({ ports, uplink: null })[0].detail, 'WAN');
+});
+
+test('AP connections match Ethernet ports by AP MAC and mesh signals by uplink peer', () => {
+  const dom = makeDom();
+  const { window, document, E, svgEl } = dom;
+  const hw = loadHardwareModule({ window, document, E, svgEl, _: (s) => s, data: dataMock(svgEl) },
+    async () => null, async () => null);
+  const port = (device, label, speed, macs) => ({
+    device, label, up: true, speed, clients: macs.map((mac) => ({ mac }))
+  });
+  const ap = (id, extra) => ({ id, name: id, online: true, pending: false, ...extra });
+  const rows = (aps, ports) => hw.connectionRows({ snap: { ports, aps } });
+  const detail = (list, id) => list.find((r) => r.name === id).detail;
+
+  // The controller port is keyed by the AP MAC, not the gateway MAC.
+  const ethernet = ap('eth', {
+    mac: '02:AA:BB:CC:DD:EE',
+    uplink: { confirmed: true, kind: 'ethernet', device: 'lan1', peer: '02:AA:BB:CC:DD:EF' }
+  });
+  const ports = [
+    port('lan1', 'LAN 1', 1000, ['02:AA:BB:CC:DD:EE']),
+    port('lan2', 'LAN 2', 2500, ['02:AA:BB:CC:DD:EF'])
+  ];
+  assert.equal(detail(rows([ ethernet ], ports), 'eth'), 'LAN 1 · 1 GbE');
+  assert.doesNotMatch(detail(rows([ ethernet ], ports), 'eth'), /:/);
+  assert.equal(detail(rows([ { ...ethernet, mac: undefined } ], ports), 'eth'), 'lan1 · Ethernet');
+
+  // Duplicate port claims are ambiguous: keep the AP-side name instead of guessing.
+  const duplicate = [
+    port('lan1', 'LAN 1', 1000, ['02:AA:BB:CC:DD:EE']),
+    port('lan2', 'LAN 2', 2500, ['02:AA:BB:CC:DD:EE'])
+  ];
+  assert.equal(detail(rows([ ethernet ], duplicate), 'eth'), 'lan1 · Ethernet');
+
+  // With several mesh peers, show the confirmed uplink peer's signal, not the strongest.
+  const mesh = (id, meshList, peer = '02:00:00:00:00:05') => ap(id, {
+    hardware: { mesh: meshList },
+    uplink: { confirmed: true, kind: 'mesh', device: 'mesh0', peer }
+  });
+  const peers = [
+    { device: 'mesh0', peer: '02:00:00:00:00:05', signal: -60 },
+    { device: 'mesh0', peer: '02:00:00:00:00:06', signal: -55 }
+  ];
+  assert.equal(detail(rows([ mesh('weak', peers) ], []), 'weak'), 'Mesh · −60 dBm');
+  assert.equal(detail(rows([ mesh('strong', peers, '02:00:00:00:00:06') ], []), 'strong'), 'Mesh · −55 dBm');
+  assert.doesNotMatch(detail(rows([ mesh('weak', peers) ], []), 'weak'), /:/);
+
+  // Missing, duplicate or conflicting entries fail closed without a signal.
+  assert.equal(detail(rows([ mesh('none', [ peers[0] ], '02:00:00:00:00:06') ], []), 'none'), 'Mesh');
+  assert.equal(detail(rows([ mesh('conflict', [ peers[0], { ...peers[0], signal: -61 } ]) ], []), 'conflict'), 'Mesh');
+  assert.equal(detail(rows([ mesh('legacy', [{ device: 'mesh0', signal: -55 }]) ], []), 'legacy'), 'Mesh');
+  assert.equal(detail(rows([ mesh('no-peer', [ peers[0] ], null) ], []), 'no-peer'), 'Mesh');
 });
 
 test('Radio rows show Off for explicit disabled, keep missing distinct, and reject 80+80 htmode widths', async () => {

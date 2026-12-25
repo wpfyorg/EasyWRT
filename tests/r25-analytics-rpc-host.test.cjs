@@ -37,7 +37,7 @@ function geoIndex(dir) {
   fs.writeFileSync(path.join(dir, 'geoip6.bin'), v6, { mode: 0o600 });
 }
 
-function setup({ delay = 0 } = {}) {
+function setup({ delay = 0, stopWait = null } = {}) {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ew-analytics-host-')));
   const etc = path.join(tmp, 'etc');
   const dir = path.join(etc, 'easywrt-analytics');
@@ -139,6 +139,7 @@ function setup({ delay = 0 } = {}) {
     '/etc/init.d/easywrt-analytics': init
   });
   source = source.replace('const owner = 0;', 'const owner = ' + process.getuid() + ';');
+  if (stopWait != null) source = source.replace('const stopWait = 5000;', `const stopWait = ${stopWait};`);
   source = source.replace("return { 'easywrt.analytics':", "const obj = { 'easywrt.analytics':");
   source += `\nlet request = json(ARGV[1]); print(sprintf('%J', obj['easywrt.analytics'][ARGV[0]].call({ args: request })));\n`;
   const script = path.join(tmp, 'analytics.uc');
@@ -316,5 +317,78 @@ test('analytics RPC flushes old storage before marker change and refuses conflic
     assert.equal(ok.usb, true);
     assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), true);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.dir, 'regions.json'), 'utf8')), [ { t: 30 } ]);
+  } finally { fx.cleanup(); }
+});
+
+
+function installAsyncStop(fx, ms) {
+  const helper = path.join(fx.tmp, 'old-sampler.uc');
+  const started = path.join(fx.tmp, 'helper.started');
+  const done = path.join(fx.tmp, 'helper.done');
+  fs.writeFileSync(helper,
+    `import * as fs from 'fs';\n` +
+    `import * as store from 'cortex.analyticsstore';\n` +
+    `let lock = fs.open('${fx.dir}/.sampler.lock', 'a', 0o600);\n` +
+    `if (!lock || !lock.lock('xn')) exit(2);\n` +
+    `fs.writefile('${started}', '1');\n` +
+    `sleep(${ms});\n` +
+    `store.write('events', [ { time: 99 } ]);\n` +
+    `fs.writefile('${done}', '1');\n` +
+    `lock.close();\n`);
+  fs.writeFileSync(fx.init,
+    `#!/bin/sh\n` +
+    `echo "$1" >> '${fx.log}'\n` +
+    `if [ "$1" = stop ]; then\n` +
+    `  "${exe}" -L "${path.dirname(fsSo)}/*.so" -L "${fx.mod}/*.so" -L "${fx.mod}/*.uc" "${helper}" >/dev/null 2>&1 </dev/null &\n` +
+    `  while [ ! -f '${started}' ]; do sleep 0.01; done\n` +
+    `fi\n` +
+    `exit 0\n`);
+  fs.chmodSync(fx.init, 0o755);
+  return { helper, started, done };
+}
+
+function waitForFile(file, ms = 3000) {
+  const end = Date.now() + ms;
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (fs.existsSync(file)) return resolve();
+      if (Date.now() > end) return reject(new Error('timeout waiting for ' + file));
+      setTimeout(check, 25);
+    };
+    check();
+  });
+}
+
+test('analytics RPC waits for an async sampler stop before validating the destination', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    fs.writeFileSync(path.join(fx.dir, 'events.enabled'), '');
+    fs.writeFileSync(path.join(fx.point, 'events.json'), JSON.stringify([ { time: 10 } ]), { mode: 0o600 });
+    installAsyncStop(fx, 400);
+    const result = fx.call('configure', { usb: true });
+    assert.deepEqual(result, { error: 'conflict' });
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'events.enabled')), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8')), [ { time: 10 } ]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.ram, 'events.json'), 'utf8')), [ { time: 99 } ]);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC fails closed when the old sampler does not exit in time', async (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup({ stopWait: 200 });
+  try {
+    fs.writeFileSync(path.join(fx.dir, 'events.enabled'), '');
+    const h = installAsyncStop(fx, 600);
+    const result = fx.call('configure', { usb: true });
+    assert.deepEqual(result, { error: 'service' });
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'events.enabled')), true);
+    const actions = fx.actions();
+    assert.ok(actions.includes('stop'));
+    assert.ok(actions.includes('enable') && actions.includes('restart'));
+    assert.equal(fs.existsSync(h.done), false);
+    await waitForFile(h.done);
   } finally { fx.cleanup(); }
 });

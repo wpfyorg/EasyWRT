@@ -227,7 +227,7 @@ return view.extend({
 		}
 		const port = params.get('port');
 		if (port)
-			this.open(port);
+			this.open(port, false, params.get('tab'));
 		else if (!changed && this.panel.isOpen)
 			this.panel.close();
 	},
@@ -509,7 +509,7 @@ return view.extend({
 		this.applyMode();
 	},
 
-	open(dev, refresh) {
+	open(dev, refresh, requestedTab) {
 		const p = this.ports.filter((x) => x.device == dev)[0];
 
 		if (!p)
@@ -536,7 +536,7 @@ return view.extend({
 
 		/* PT05: a row opens Settings (the Port Manager), as in 10.6;
 		   #port=lan1&tab=overview opens the statistics instead */
-		const tab = /[#&]tab=overview/.test(location.hash) ? 'overview' : 'settings';
+		const tab = (requestedTab ?? new URLSearchParams(location.hash.slice(1)).get('tab')) === 'overview' ? 'overview' : 'settings';
 
 		if (!refresh) {
 			const target = this.mode === 'ports'

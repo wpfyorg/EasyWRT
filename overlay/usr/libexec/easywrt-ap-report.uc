@@ -78,13 +78,14 @@ function hardwareLine(line, report) {
 		return;
 	}
 	if (tag == 'HMS') {
-		if (length(a) != 3 || !match(a[1], /^[a-zA-Z0-9_.-]{1,15}$/) ||
-		    !match(a[2], /^-[0-9]{1,3}$/) || +a[2] < -128 || +a[2] > 0) return;
+		if (length(a) != 4 || !match(a[1], /^[a-zA-Z0-9_.-]{1,15}$/)) return;
+		let peer = macaddr(a[2]);
+		if (!peer || !match(a[3], /^-[0-9]{1,3}$/) || +a[3] < -128 || +a[3] > 0) return;
 		let hw = ensureHardware(report);
 		if (type(hw.mesh) != 'array') hw.mesh = [];
 		if (length(hw.mesh) >= 16) return;
-		for (let x in hw.mesh) if (x.device == a[1]) return;
-		push(hw.mesh, { device: a[1], signal: +a[2] });
+		for (let x in hw.mesh) if (x.device == a[1] && x.peer == peer) return;
+		push(hw.mesh, { device: a[1], peer, signal: +a[3] });
 		return;
 	}
 	if (tag == 'HCRC') {
@@ -103,10 +104,11 @@ function hardwareLine(line, report) {
 // F is a dynamic FDB hit for that exact MAC on that bridge, not a
 // guess based on carrier, traffic or the number of associated peers.
 function network(lines, report) {
-	let gateway, bridge, learned, ambiguous = false, links = {};
+	let gateway, bridge, learned, ambiguous = false, links = {}, legacy = {};
 	for (let line in lines) {
 		if (line == 'AI') { report.chanai = true; continue; }
 		let a = split(line, ' '), tag = a[0], device = a[1];
+		if (tag == 'HMS' && length(a) == 3) { legacy[device] = a[2]; continue; }
 		if (match(line, /^H[A-Z]+ /)) { hardwareLine(line, report); continue; }
 		if (tag == 'V' && length(a) == 5 && match(device, /^[0-9]{2}\.[0-9]{2}\.[0-9]{1,3}$/) &&
 		    match(a[2], /^(readonly|ready|running|failed)$/) && match(a[3], /^[a-z0-9_-]+\/[a-z0-9_-]+$/) &&
@@ -136,6 +138,12 @@ function network(lines, report) {
 			if (!links[device]) links[device] = { kind: tag == 'W' ? 'wifi' : 'mesh', peers: [] };
 			if (links[device].peers) push(links[device].peers, macaddr(a[2]));
 		}
+	}
+	// Older reports gave only the strongest signal, safe with exactly one peer.
+	for (let dev, signal in legacy) {
+		let mesh = links[dev];
+		if (mesh?.kind == 'mesh' && length(mesh.peers) == 1)
+			hardwareLine('HMS ' + dev + ' ' + mesh.peers[0] + ' ' + signal, report);
 	}
 	let device = learned || bridge, link = device && links[device];
 	if (ambiguous || !gateway || !link || (learned && links[bridge])) return;

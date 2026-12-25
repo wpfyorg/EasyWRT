@@ -305,3 +305,31 @@ export function checkpoint() { return { ok: true }; };
 		fs.rmSync(env.dir, { recursive: true, force: true });
 	}
 });
+
+
+test('service holds its sampler lock until final checkpoint and exit', async () => {
+	const env = setup();
+	try {
+		fs.writeFileSync(path.join(env.dir, 'events.enabled'), '');
+		fs.writeFileSync(env.recent, JSON.stringify([ event(10) ]));
+		const child = runService(env);
+		await waitFor(() => fs.readFileSync(env.calls, 'utf8').includes('write:events'));
+		const probe = (mode) => spawnSync(UCODE, [ '-L', SO, '-L', path.join(env.dir, '*.uc'), '-e',
+			`import * as fs from 'fs'; let f = fs.open('${env.dir}/.sampler.lock', '${mode}', 0o600); ` +
+			`if (!f) exit(3); let ok = false; try { ok = f.lock('xn') === true; } catch (e) {} f.close(); ` +
+			`print(ok ? 'free' : 'busy');` ], { encoding: 'utf8', timeout: 3000 });
+		assert.equal(probe('r').stdout.trim(), 'busy');
+
+		const duplicate = spawnSync(UCODE, [ '-L', SO, '-L', path.join(env.dir, '*.uc'), serviceCopy(env) ], { timeout: 3000 });
+		assert.notEqual(duplicate.status, 0);
+		assert.equal(fs.readFileSync(env.calls, 'utf8').match(/write:events/g).length, 1);
+
+		child.kill('SIGTERM');
+		await new Promise(resolve => child.once('exit', resolve));
+		assert.match(fs.readFileSync(env.calls, 'utf8'), /checkpoint:force/);
+		assert.equal(fs.existsSync(path.join(env.dir, '.sampler.lock')), true);
+		assert.equal(probe('r').stdout.trim(), 'free');
+	} finally {
+		fs.rmSync(env.dir, { recursive: true, force: true });
+	}
+});

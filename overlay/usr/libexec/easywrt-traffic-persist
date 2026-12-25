@@ -59,16 +59,25 @@ rollback() {
     trap - EXIT HUP INT TERM
     rm -rf "$stage"
     [ "$stopped" = 1 ] || return 0
+    commit_failed=0
     if [ "$changed" = 1 ]; then
         "$init" stop || :
         if [ -n "$old" ]; then
-            uci set "$section.database_directory=$old"
+            uci set "$section.database_directory=$old" || commit_failed=1
         else
-            uci -q delete "$section.database_directory" || :
+            uci -q delete "$section.database_directory" || commit_failed=1
         fi
-        uci commit nlbwmon || fail 'Check nlbwmon configuration; both copies retained'
+        if [ "$commit_failed" = 0 ]; then
+            uci commit nlbwmon || commit_failed=1
+        fi
     fi
-    "$init" start && healthy || fail 'Check nlbwmon; automatic recovery failed'
+    if ! "$init" start || ! healthy; then
+        [ "$commit_failed" = 0 ] || echo 'Traffic history: rollback configuration was not saved; both copies retained' >&2
+        fail 'Check nlbwmon; automatic recovery failed'
+    fi
+    if [ "$commit_failed" = 1 ]; then
+        fail 'Check nlbwmon configuration; both copies retained'
+    fi
     echo 'Original RAM service restored; check retained history before retrying' >&2
 }
 trap rollback EXIT

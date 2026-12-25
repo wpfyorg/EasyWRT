@@ -351,6 +351,7 @@ export function change"""
                           .replace('st.uid != 0', f'st.uid != {os.getuid()}')
                           .replace('file.uid != 0', f'file.uid != {os.getuid()}')
                           .replace('/sys/class/block/', str(nodes) + '/')
+                          .replace('/etc/easywrt-analytics', str(base / 'analytics'))
                           .replace('sleep(1000)', 'sleep(1)'))
                 (base / 'store.uc').write_text(module)
 
@@ -385,6 +386,18 @@ export function change"""
                 approval = json.loads(marker.read_text())
                 self.assertEqual(approval['id'], identifier)
                 self.assertEqual(approval['identity'], f'drive-1:200000:ext4:{identifier}')
+
+                # Reapproval is safe; redirecting an active sampler to another drive is not.
+                analytics = base / 'analytics'
+                analytics.mkdir()
+                flag = analytics / 'usb.enabled'
+                flag.touch()
+                self.assertTrue(run('approveReattach')['ok'])
+                serial.write_text('drive-2')
+                self.assertEqual(run('approveReattach')['error'], 'disable_analytics_usb_first')
+                self.assertEqual(json.loads(marker.read_text()), approval)
+                serial.write_text('drive-1')
+                flag.unlink()
 
                 # A matching drive is mounted through the validated attach flow
                 # and its saved counts are restored without touching preference or history.

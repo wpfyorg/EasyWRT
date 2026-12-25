@@ -192,6 +192,19 @@ class AnalyticsStoreTest(unittest.TestCase):
                 self.assertEqual(run('s.restore()'), {'error': 'usb'})
                 self.assertFalse(run('s.usbReady()'))
 
+                # A running sampler must not follow a changed approval, even on forced stop.
+                replacement = json.dumps({'id': other, 'identity': 'drive-1:200000:ext4:' + other})
+                (usb / 'events.json').write_text('[{"saved":true}]')
+                code = (f'import * as s from "analyticsstore"; import * as fs from "fs"; '
+                        f's.pin(); fs.writefile("{approval}", {json.dumps(replacement)}); '
+                        'print(sprintf("%J", s.checkpoint(true)));')
+                out = subprocess.check_output([str(binary), '-L', str(binary.parent / '*.so'),
+                                               '-L', str(base / '*.uc'), '-e', code], timeout=5)
+                self.assertEqual(json.loads(out), {'error': 'usb'})
+                self.assertTrue(run('s.usbReady()'))  # A new process sees a valid, approved replacement.
+                self.assertEqual(json.loads((usb / 'events.json').read_text()), [{'saved': True}])
+                approval.write_text(json.dumps({'id': identifier, 'identity': 'drive-1:200000:ext4:' + identifier}))
+
                 # Device-number mismatch and a non-managed mount path fail closed.
                 state.write_text(json.dumps({'managed': '7:999:999', 'media': {
                     identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}}}))

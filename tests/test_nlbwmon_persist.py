@@ -34,13 +34,13 @@ class TrafficPersistTest(unittest.TestCase):
     'nlbwmon.@nlbwmon[0].commit_interval') echo 24h;;
     *) exit 1;; esac;;
  'set '*) printf %s "${2#*=}" > db;;
- 'commit nlbwmon') :;;
+ 'commit nlbwmon') if [ -n "$rollback_commit_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then exit 1; fi;;
  *) exit 1;; esac''',
             'service': '''case "$1" in
  enabled) test -z "$disabled";;
  running) test -f running;;
- stop) rm -f running;;
- start) touch running;; esac''',
+ stop) rm -f running; echo stop >> service.log;;
+ start) touch running; echo start >> service.log;; esac''',
             'nlbw': '''case "$2" in
  commit) test -z "$commit_fail" || exit 1; echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
  list) test -z "$bad_start" || ! grep -q easywrt db;; esac''',
@@ -95,3 +95,12 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertEqual((self.root / 'db').read_text(), '/var/lib/nlbwmon')
         self.assertTrue((self.root / 'running').exists())
         self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+
+    def test_rollback_commit_failure_still_restarts_and_reports(self):
+        result = self.enable(bad_start='1', rollback_commit_fail='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Check nlbwmon configuration', result.stderr)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+        self.assertEqual((self.root / 'service.log').read_text().splitlines(),
+                         ['stop', 'start', 'stop', 'start'])

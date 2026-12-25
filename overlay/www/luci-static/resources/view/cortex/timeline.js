@@ -472,6 +472,17 @@ return view.extend({
 		this.root = E('div', { class: 'ew-timeline' }, [ phonebar, mobile, main ]);
 	},
 
+	replaceContent(container, nodes) {
+		const active = this.root.ownerDocument.activeElement;
+		const target = active && container.contains(active) ? active.closest('[data-focus-id]') : null;
+		const id = target ? target.getAttribute('data-focus-id') : null;
+		dom.content(container, nodes);
+		if (!id) return;
+		const next = Array.from(container.querySelectorAll('[data-focus-id]'))
+			.find((el) => el.getAttribute('data-focus-id') === id);
+		if (next) next.focus();
+	},
+
 	draw() {
 		const today = dateKey(new Date());
 		const dateEvents = this.events.filter((e) => eventDay(e.time) === this.date);
@@ -513,10 +524,11 @@ return view.extend({
 			type: 'button',
 			class: 'ew-tl-filter',
 			'aria-pressed': String((this.category || null) === id),
+			'data-focus-id': 'filter:' + (id || ''),
 			click: () => this.setCategory(id)
 		}, [ E('span', {}, [ label ]), E('span', { class: 'ew-tl-fcount' }, [ String(count) ]) ]);
 
-		dom.content(this.sideFilters, [
+		this.replaceContent(this.sideFilters, [
 			item(null, _('All events'), counts.all),
 			...CATS.map(([ id, label ]) => item(id, label, counts[id] || 0))
 		]);
@@ -546,10 +558,11 @@ return view.extend({
 			type: 'button',
 			class: 'ew-tl-device',
 			'aria-pressed': String((this.deviceKey || null) === key),
+			'data-focus-id': 'device:' + (key || ''),
 			click: () => this.setDevice(key, raw)
 		}, [ data.icon(icon), E('span', {}, [ label ]) ]);
 
-		dom.content(this.sideDevices, [
+		this.replaceContent(this.sideDevices, [
 			button(null, _('All devices'), 'monitor-smartphone', ''),
 			...visible.map((item) => button(item.key, item.label, item.icon, item.raw))
 		]);
@@ -587,7 +600,7 @@ return view.extend({
 			const text = this.error && !this.events.length ? _('Could not load events. Try again.') :
 				this.category || this.deviceKey ? _('Try another event type or device.') :
 				this.date !== dateKey(new Date()) ? _('No events recorded for this day.') : _('Events appear here as devices and services change state.');
-			dom.content(this.eventsBox, [ E('div', { class: 'ew-tl-empty' }, [ E('strong', {}, [ title ]), E('span', {}, [ text ]) ]) ]);
+			this.replaceContent(this.eventsBox, [ E('div', { class: 'ew-tl-empty' }, [ E('strong', {}, [ title ]), E('span', {}, [ text ]) ]) ]);
 			return;
 		}
 
@@ -595,7 +608,8 @@ return view.extend({
 			const info = this.infoForEvent(event);
 			const tone = toneOf(event);
 			const signal = fmtSignal(event.signal) || event.source || this.hostname || '';
-			const label = info.href ? E('a', { href: info.href }, [ info.label ]) : info.label;
+			const focusId = 'event:' + [ event.time, event.category, info.key, event.action, event.detail ].join('|');
+			const label = info.href ? E('a', { href: info.href, 'data-focus-id': focusId }, [ info.label ]) : info.label;
 			return E('div', { class: 'ew-tl-ev', role: 'listitem', 'data-category': event.category }, [
 				E('span', { class: 'ew-tl-time' }, [ timeOf(event.time) ]),
 				E('span', { class: 'ew-tl-icon', 'aria-hidden': 'true' }, [ data.icon(info.icon) ]),
@@ -605,7 +619,7 @@ return view.extend({
 				E('span', { class: 'ew-tl-signal' }, [ signal ])
 			]);
 		});
-		dom.content(this.eventsBox, rows);
+		this.replaceContent(this.eventsBox, rows);
 	},
 
 	drawState() {
@@ -629,7 +643,7 @@ return view.extend({
 				nodes = [
 					E('strong', {}, [ title ]),
 					E('span', { class: 'ew-tl-state-detail' }, [ detail ]),
-					E('a', { href }, [ _('Device details') ])
+					E('a', { href, 'data-focus-id': 'state:' + href }, [ _('Device details') ])
 				];
 			}
 		} else if (key && key.startsWith('port:')) {
@@ -642,11 +656,11 @@ return view.extend({
 				nodes = [
 					E('strong', {}, [ title ]),
 					E('span', { class: 'ew-tl-state-detail' }, [ detail ]),
-					E('a', { href }, [ _('Manage ports') ])
+					E('a', { href, 'data-focus-id': 'state:' + href }, [ _('Manage ports') ])
 				];
 			}
 		}
-		dom.content(this.stateBox, nodes);
+		this.replaceContent(this.stateBox, nodes);
 		this.stateBox.hidden = !nodes.length;
 	},
 
@@ -656,9 +670,10 @@ return view.extend({
 		nodes.push(E('button', {
 			type: 'button',
 			class: 'ew-tl-more',
+			'data-focus-id': 'foot:previous',
 			click: () => this.setDate(shiftDate(this.date, -1))
 		}, [ _('Previous day') ]));
-		dom.content(this.foot, nodes);
+		this.replaceContent(this.foot, nodes);
 	},
 
 	handleSave: null,

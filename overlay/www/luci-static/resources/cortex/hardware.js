@@ -185,13 +185,27 @@ function releaseOf(opts) {
 	return String(raw).replace(/^OpenWrt\s+/i, '');
 }
 
+function localPortFor(mac, opts) {
+	if (!mac) return null;
+	const ports = (opts.snap?.ports || []).length ? opts.snap.ports : (opts.ports || []).filter((p) => !p.remote);
+	const matches = ports.filter((p) => (p.clients || []).some((c) => String(c.mac || '').toUpperCase() == mac));
+	return matches.length == 1 ? matches[0] : null;
+}
+
+function meshSignal(ap, up) {
+	const peer = String(up.peer || '').toUpperCase();
+	if (!peer) return null;
+	const entries = [ ...(ap.hardware?.mesh || []), ...(ap.mesh || []) ]
+		.filter((m) => m && finite(m.signal) && String(m.peer || '').toUpperCase() == peer);
+	const values = new Set(entries.map((m) => +m.signal));
+	return values.size == 1 ? [ ...values ][0] : null;
+}
+
 function apDetail(ap, opts) {
 	const up = ap.uplink?.confirmed ? ap.uplink : null;
 	if (!up) return ap.online ? _('Connected') : _('Offline');
 	if (up.kind == 'ethernet') {
-		const mac = String(up.peer || ap.mac || '').toUpperCase();
-		const local = (opts.snap?.ports || []).find((p) => (p.clients || []).some((c) => String(c.mac || '').toUpperCase() == mac))
-			|| (opts.ports || []).find((p) => !p.remote && (p.clients || []).some((c) => String(c.mac || '').toUpperCase() == mac));
+		const local = localPortFor(String(ap.mac || '').toUpperCase(), opts);
 		if (local) {
 			const speed = local.up && local.speed ? (data.linkSpeed ? data.linkSpeed(local.speed) : `${local.speed} Mbps`) : null;
 			return [ local.label || local.device, speed ].filter(Boolean).join(' · ');
@@ -199,8 +213,8 @@ function apDetail(ap, opts) {
 		return [ up.device, _('Ethernet') ].filter(Boolean).join(' · ');
 	}
 	if (up.kind == 'mesh') {
-		const signals = [ ...(ap.hardware?.mesh || []), ...(ap.mesh || []) ].map((m) => m?.signal).filter(finite);
-		return [ _('Mesh'), signals.length ? fmtDb(Math.max(...signals.map(Number))) : null ].filter(Boolean).join(' · ');
+		const signal = meshSignal(ap, up);
+		return [ _('Mesh'), signal != null ? fmtDb(signal) : null ].filter(Boolean).join(' · ');
 	}
 	if (up.kind == 'wifi') return _('Wi-Fi');
 	return up.kind || _('Connected');

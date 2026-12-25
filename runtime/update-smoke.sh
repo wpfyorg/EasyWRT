@@ -122,7 +122,7 @@ install_set 19
 verify_set 19
 [ ! -e /etc/easywrt-analytics/events.enabled ]
 [ ! -e /etc/easywrt-analytics/regions.enabled ]
-! ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1
+if ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1; then echo "unexpected analytics startup link"; exit 1; fi
 [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ]
 uci set easywrt.onboarding.state='complete'
 uci set easywrt.update.auto='0'
@@ -295,7 +295,7 @@ status=$(poll_job)
 [ "$(echo "$status" | jsonfilter -e '@.job.ok')" = "true" ]
 [ "$(echo "$status" | jsonfilter -e '@.current')" = "1.1.0-r20" ]
 verify_set 20
-! ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1
+if ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1; then echo "unexpected analytics startup link"; exit 1; fi
 [ "$(uci -q get easywrt.onboarding.state)" = complete ]
 echo 'matching split set upgraded r19 to r20'
 

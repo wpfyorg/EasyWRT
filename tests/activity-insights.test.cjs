@@ -426,6 +426,19 @@ test('Live connections refresh stale clients without bandwidth and drop stale DH
 	assert.equal(ctx.view.live[0].mac, undefined);
 });
 
+test('Live connections prefer an active client over a saved offline client sharing its IP', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		snap: { clients: [
+			{ mac: 'BB:BB:CC:DD:EE:FF', ip: '192.168.1.5', display: 'Phone', online: true },
+			{ mac: 'AA:BB:CC:DD:EE:FF', ip: '192.168.1.5', display: 'Old Laptop', online: false, stale: true }
+		] },
+		getConntrackList: async () => ({ result: [ { src: '192.168.1.5', dst: '5.6.7.8', sport: null, dport: 443, layer4: 'tcp' } ] })
+	});
+	assert.equal(ctx.view.live[0].source, 'Phone');
+	assert.equal(ctx.view.live[0].mac, 'BB:BB:CC:DD:EE:FF');
+});
+
 test('Live connections match compressed and expanded IPv6 route and client keys', async () => {
 	const ctx = await setupInsights({
 		store: key => key === 'cortex.ins.view' ? 'flows' : null,

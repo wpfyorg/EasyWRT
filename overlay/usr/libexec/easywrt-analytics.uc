@@ -12,6 +12,7 @@ const EVENTS = '/etc/easywrt-analytics/events.enabled';
 const REGIONS = '/etc/easywrt-analytics/regions.enabled';
 const USB = '/etc/easywrt-analytics/usb.enabled';
 const INTERVAL = 30;
+const LOCK = '/etc/easywrt-analytics/.sampler.lock';
 
 let stopping = false;
 const failed = {};
@@ -37,6 +38,9 @@ function enabled() { return events_on() || regions_on(); }
 function mode() { return on(USB) ? 'usb' : 'flash'; }
 
 if (!enabled()) exit(0);
+// Hold through the final checkpoint; the settings RPC waits for process exit.
+const samplerLock = fs.open(LOCK, 'a', 0o600);
+if (!samplerLock || !samplerLock.lock('xn')) exit(1);
 
 // Pin the storage mode this process started with. If a switch changes the
 // marker before an asynchronous stop completes, never checkpoint to the new one.

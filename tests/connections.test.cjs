@@ -115,7 +115,7 @@ test('renders route counts, protocol split, sorted rows and no disconnect action
 	assert.equal(text(rows[0].querySelector('.ew-conn-c-dest')), 'cdn.example.org:443');
 	assert.equal(text(rows[0].querySelector('.ew-conn-c-route')), 'VPN');
 	assert.equal(text(rows[0].querySelector('.ew-conn-c-bytes')), '42.8 MB');
-	assert.equal(text(rows[0].querySelector('.ew-conn-c-packets')), '32,416');
+	assert.equal(text(rows[0].querySelector('.ew-conn-c-packets')), (32416).toLocaleString());
 	const unknown = rows.find((r) => text(r.querySelector('.ew-conn-c-device')) == 'Desktop');
 	assert.equal(text(unknown.querySelector('.ew-conn-c-country')), 'Unknown');
 	assert.equal(text(unknown.querySelector('.ew-conn-c-route')), 'Unknown');
@@ -178,6 +178,49 @@ test('sorting toggles columns and nulls stay last', () => {
 	sortButton('country').click();
 	rows = rowsOf(view.node);
 	assert.equal(text(rows[rows.length - 1].querySelector('.ew-conn-c-device')), 'Desktop');
+});
+
+test('narrow layout sort control covers every column and stays in sync with the header', () => {
+	const { mod, window, document } = load();
+	const view = mod.create();
+	document.body.appendChild(view.node);
+	view.update(sample());
+
+	const sortBar = view.node.querySelector('.ew-conn-sortbar');
+	const select = view.node.querySelector('.ew-conn-sort-select');
+	const dir = view.node.querySelector('.ew-conn-sort-dir');
+	assert.equal(sortBar.hidden, false);
+	assert.deepEqual([...select.options].map((o) => o.value), [
+		'source', 'destination', 'country', 'protocol', 'route', 'bytes', 'packets'
+	]);
+	assert.equal(select.value, 'bytes');
+	assert.equal(dir.getAttribute('aria-label'), 'Sort ascending');
+
+	select.focus();
+	select.value = 'destination';
+	select.dispatchEvent(new window.Event('change', { bubbles: true }));
+	assert.equal(document.activeElement, select);
+	assert.equal(select.value, 'destination');
+	assert.equal(dir.getAttribute('aria-label'), 'Sort descending');
+	assert.equal(view.node.querySelector('th[aria-sort="ascending"] .ew-conn-sort').getAttribute('data-sort'), 'destination');
+	assert.equal(text(rowsOf(view.node)[0].querySelector('.ew-conn-c-dest')), '192.0.2.46:5228');
+
+	dir.focus();
+	dir.click();
+	assert.equal(document.activeElement, dir);
+	assert.equal(dir.getAttribute('aria-label'), 'Sort ascending');
+	assert.equal(view.node.querySelector('th[aria-sort="descending"] .ew-conn-sort').getAttribute('data-sort'), 'destination');
+	assert.equal(text(rowsOf(view.node)[0].querySelector('.ew-conn-c-dest')), 'video.example.net:443');
+
+	for (const key of [ 'source', 'country', 'protocol', 'route', 'packets' ]) {
+		select.value = key;
+		select.dispatchEvent(new window.Event('change', { bubbles: true }));
+		assert.equal(view.node.querySelector('th.sorted .ew-conn-sort').getAttribute('data-sort'), key);
+		assert.equal(select.value, key);
+	}
+
+	view.update(null);
+	assert.equal(sortBar.hidden, true);
 });
 
 test('pagination is bounded and moves between pages', () => {
@@ -297,7 +340,9 @@ test('route buttons keep an accessible name and wrap counts on narrow screens', 
 test('stylesheet provides responsive layout without decorative gradients', () => {
 	assert.match(css, /\.ew-conn\s*\{[^}]*container-type:\s*inline-size/);
 	assert.match(css, /@container\s*\(max-width:\s*\d+px\)/);
+	assert.match(css, /@container\s*\(max-width:\s*1140px\)[\s\S]*\.ew-conn-sortbar\s*\{[^}]*display:\s*flex/);
 	assert.match(css, /@media\s*\(max-width:\s*900px\)/);
+	assert.match(css, /@media\s*\(max-width:\s*900px\)[\s\S]*\.ew-conn-sortbar\s*\{[^}]*display:\s*flex/);
 	assert.match(css, /\.ew-conn-table tr:not\(\.ew-conn-row\)/);
 	assert.doesNotMatch(css, /\.ew-conn-table\s+\.ew-conn-c-[a-z]+\s*\{[^}]*width:\s*\d+%/);
 	assert.match(css, /\.ew-conn-table th\.ew-conn-c-(?:country|proto|route|bytes|packets|chev)\s*\{[^}]*width:\s*\d+px/);

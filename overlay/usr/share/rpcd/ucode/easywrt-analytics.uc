@@ -10,6 +10,7 @@ const service = '/etc/init.d/easywrt-analytics';
 const flags = [ 'events', 'regions', 'usb' ];
 const allowedDays = [ 1, 7, 30, 90 ];
 const maxLookup = 256;
+const stopWait = 5000;
 let seq = 0;
 
 function optional(name) {
@@ -89,6 +90,18 @@ function runService(state) {
 	return system([service, 'disable']) == 0;
 }
 
+// procd stop can return while a capture is still writing RAM.
+function acquireSamplerLock() {
+	let f = fs.open(dir + '/.sampler.lock', 'a', 0o600);
+	if (!f) return null;
+	for (let ms = 0; ms < stopWait; ms += 100) {
+		if (f.lock('xn')) return f;
+		sleep(100);
+	}
+	f.close();
+	return null;
+}
+
 function serviceRunning() {
 	try {
 		let bus = require('ubus').connect();
@@ -143,19 +156,26 @@ function configureLocked(args) {
 	// Turning USB storage on needs a mounted, helper-managed and approved volume.
 	// Switching back checks the destination history, not the removed drive.
 	if (next.usb && !old.usb && !usbReady()) return { error: 'usb' };
-	let switching = next.usb !== old.usb, stopped = false;
+	let switching = next.usb !== old.usb, stopped = false, sampler = null;
+	function rollback(code, restart) {
+		// Restore the markers before allowing any sampler to start.
+		let restored = restore(old);
+		if (sampler) { sampler.close(); sampler = null; }
+		if (!restored || (restart && !runService(old))) return { error: 'rollback' };
+		return { error: code };
+	}
 	try {
-		if (switching && (active(old) || serviceRunning())) {
-			// Stop the old sampler while its marker still points at the old target.
-			if (system([service, 'stop']) != 0) return { error: 'service' };
-			stopped = true;
+		if (switching) {
+			if (active(old) || serviceRunning()) {
+				if (system([service, 'stop']) != 0) return { error: 'service' };
+				stopped = true;
+			}
+			sampler = acquireSamplerLock();
+			if (!sampler) return rollback('service', stopped);
 		}
 		for (let name in flags) {
-			if (next[name] === old[name]) continue;
-			if (!setFlag(name, next[name])) {
-				if (stopped) return restore(old) && runService(old) ? { error: 'write' } : { error: 'rollback' };
-				return restore(old) ? { error: 'write' } : { error: 'rollback' };
-			}
+			if (next[name] !== old[name] && !setFlag(name, next[name]))
+				return rollback('write', stopped);
 		}
 		if (switching) {
 			let mod = optional('cortex.analyticsstore'), chk = null;
@@ -163,14 +183,14 @@ function configureLocked(args) {
 			catch (e) { chk = null; }
 			if (!chk || chk.ok !== true) {
 				let code = chk && (chk.error == 'conflict' || chk.error == 'usb') ? chk.error : 'storage';
-				if (restore(old) && runService(old)) return { error: code };
-				return { error: 'rollback' };
+				return rollback(code, stopped);
 			}
+			sampler.close();
+			sampler = null;
 		}
-		if (!runService(next))
-			return restore(old) && runService(old) ? { error: 'service' } : { error: 'rollback' };
+		if (!runService(next)) return rollback('service', true);
 	} catch (e) {
-		return restore(old) && runService(old) ? { error: 'write' } : { error: 'rollback' };
+		return rollback('write', true);
 	}
 	return status();
 }

@@ -21,7 +21,8 @@ configured() {
 }
 
 control() {
-    ubus -t 5 call "wpa_supplicant.$iface" control "{\"command\":\"$1\"}" | jsonfilter -e '@.result'
+    out=$(ubus -t 5 call "wpa_supplicant.$iface" control "{\"command\":\"$1\"}") || return 1
+    printf '%s\n' "$out" | jsonfilter -e '@.result'
 }
 
 configured || exit 0
@@ -31,7 +32,10 @@ for _ in $(seq 1 22); do
     sleep 15 || exit 0
 done
 configured || exit 0
-status=$(control STATUS) || exit 0
+if ! status=$(control STATUS); then
+    logger -t easywrt-mesh-recover "wpa_supplicant control unavailable on $iface; recovery not attempted"
+    exit 1
+fi
 printf '%s\n' "$status" | grep -qx 'mode=mesh' || exit 0
 printf '%s\n' "$status" | grep -Eq '^wpa_state=(COMPLETED|INACTIVE|DISCONNECTED)$' || exit 0
 stations=$(iw dev "$iface" station dump) || exit 0

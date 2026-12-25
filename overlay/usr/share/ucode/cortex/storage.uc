@@ -120,6 +120,9 @@ function locked(action, mode) {
 		let inventory = scan();
 		let identity = binding(inventory, cfg.mode);
 		if (!identity) return { error: 'disk' };
+		// New analytics destinations must pass configure's stopped-sampler conflict check.
+		if (fs.lstat('/etc/easywrt-analytics/usb.enabled') && approved(cfg.mode) != identity)
+			return { error: 'disable_analytics_usb_first' };
 		return atomic(approval, { id: cfg.mode, identity }) ? { ok: true } : { error: 'save' };
 	}
 	if (action == 'attach') return change(action, mode);

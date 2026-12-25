@@ -6,7 +6,7 @@ The r24 Traffic package leaves nlbwmon settings alone at install time. On a rout
 /usr/libexec/easywrt-traffic-persist enable
 ```
 
-This commits the live counters, briefly stops accounting, verifies the database copy under `/etc/easywrt/nlbwmon` on internal storage, changes the native `database_directory`, then starts nlbwmon and checks its client. Routing is not stopped. The RAM files are retained until reboot. Do not run concurrently with other configuration or package changes.
+This commits the live counters, briefly stops accounting, verifies the database copy under `/etc/easywrt/nlbwmon` on internal storage, changes the native `database_directory`, then starts nlbwmon and checks its client. Routing is not stopped. The RAM files are retained until reboot. Do not run concurrently with other configuration or package changes. If migration or the first start fails, the helper stops nlbwmon, restores the original `database_directory` setting, restarts nlbwmon and checks its client, keeping both copies. If saving that rollback setting fails, it still restarts and checks nlbwmon using the directory currently in the saved configuration, then reports the configuration failure.
 
 The helper requires one enabled, running nlbwmon instance, no pending UCI changes, standard RAM paths and a 6h, 12h, 24h or 1d commit interval (or the default). It refuses an existing destination, unsafe entries, more than 8 MiB of current history or less than 4 MiB remaining free. These are migration checks, not future storage quotas. Monitor flash usage as monthly databases accumulate. Saved totals include device identifiers and are root-only.
 
