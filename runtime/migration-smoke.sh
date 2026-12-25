@@ -134,22 +134,23 @@ else
 fi
 
 # Build r20 from a temporary copy of the current working tree (including
-# uncommitted pilot files), changing only install.sh's version line.
+# uncommitted pilot files), changing only the copy's install.sh version line.
+# The repo's install.sh keeps whatever public version it has (not necessarily
+# r19); the staged target below stays the historical r20 fixture.
 mkdir -p "$work/src"
 rsync -a \
     --exclude .git --exclude .work --exclude dist --exclude packages \
     --exclude screenshots --exclude '*.bin' \
     "$root/" "$work/src/"
-python3 - "$work/src/install.sh" <<'PY'
-import pathlib
+python3 - "$work/src/install.sh" 1.1.0-r20 <<'PY'
+import re
 import sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-old = 'version=1.1.0-r19\n'
-new = 'version=1.1.0-r20\n'
-if old not in text:
-    raise SystemExit('install.sh version line changed')
-path.write_text(text.replace(old, new, 1))
+from pathlib import Path
+path = Path(sys.argv[1])
+text, count = re.subn(r'^version=.*$', 'version=' + sys.argv[2], path.read_text(), count=1, flags=re.M)
+if count != 1:
+    raise SystemExit('install.sh version line not found in temporary copy')
+path.write_text(text)
 PY
 grep -qx 'version=1.1.0-r20' "$work/src/install.sh"
 if [ "$pm" = apk ]; then

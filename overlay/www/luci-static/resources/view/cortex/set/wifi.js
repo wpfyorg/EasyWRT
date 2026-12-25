@@ -6,7 +6,6 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.ui as cui';
-'require cortex.chanai as chanai';
 'require cortex.radio as radio';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
@@ -86,10 +85,23 @@ function blocksOf(fl, band, w, blocks) {
 		.filter((b) => b.every(Boolean));
 }
 
+// Without Channel AI, keep the plan editable but do not offer unverified DFS or 160 MHz.
+let chanai;
+const basicPlan = {
+	radio: () => null,
+	caps: () => null,
+	dfsOk: () => false,
+	isDfs: radio.isDfs,
+	edge: (r, country) => country === 'IN' ? 5875 : null,
+	blocks: () => null,
+	default2g: () => [ 1, 6, 11 ]
+};
+
 return view.extend({
-	load() {
+	async load() {
+		chanai = await L.require('cortex.chanai').catch(() => null) || basicPlan;
 		return Promise.all([ set.useStyles(), Promise.all([ 'wireless', 'network', 'firewall' ].map((c) => uci.load(c).catch(() => null))), set.radios(), data.load(),
-			chanai.status(), chanai.available() ]).then((r) =>
+			chanai.status?.() ?? null, chanai.available?.() ?? false ]).then((r) =>
 			Promise.all(uci.sections('wireless', 'wifi-device').map((d) => set.freqs(d['.name']))).then((f) => r.concat([ f ])));
 	},
 

@@ -4,7 +4,7 @@ EasyWRT is a web interface for OpenWrt. It runs inside LuCI, so you keep your lo
 
 If your connection slows down, check the live graph on the dashboard. Open **Client Devices** and sort by **Download** to see which device is using the bandwidth. **Topology** shows whether it’s on Wi-Fi or plugged into a LAN port.
 
-[Install or upgrade](#install-or-upgrade) · [Download APK or IPK](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r19) · [Changelog](CHANGELOG.md) · [Recovery](#help-and-recovery)
+[Install or upgrade](#install-or-upgrade) · [Download APK or IPK](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r26) · [Changelog](CHANGELOG.md) · [Recovery](#help-and-recovery)
 
 ![EasyWRT dashboard with live download and upload rates, router health, access points, apps and blocked DNS queries](docs/screens/dashboard.png)
 
@@ -40,7 +40,7 @@ DNS collection is off by default. If you turn it on, EasyWRT reads an existing A
 
 ## Will it work on my router?
 
-**1.1.0-r19 is a testing release.** Your router needs to be running OpenWrt already. The installer adds a LuCI package. It won’t flash firmware. After r19 is installed, EasyWRT can update its own web interface from **Settings → Management → Updates**; see [EasyWRT updates](docs/updates.md).
+**1.1.0-r26 is a testing release.** Your router needs to be running OpenWrt already. The installer adds all 17 EasyWRT packages. It won’t flash firmware. Use this installer to move to r26; the signed in-app update feed is unchanged and does not offer r26 — see [EasyWRT updates](docs/updates.md).
 
 The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It supports APK and OPKG. Wi-Fi and switch features depend on your hardware.
 
@@ -48,15 +48,17 @@ The installer checks for writable storage and [the LuCI packages it needs](docs/
 
 Back up your settings, set a root password and keep a wired SSH connection open. If the web interface stops loading, you’ll need SSH to [switch back to Bootstrap](#help-and-recovery).
 
-Check free space with `df -h /overlay /tmp`. The core package takes about 2.7 MB unpacked. Apply or revert pending LuCI changes before you start.
+Check free space with `df -h /overlay /tmp` — the full 17-package set needs more room than the old single package. Apply or revert pending LuCI changes before you start.
 
-The packages are unsigned. The [installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r19/install.sh) checks the download against the SHA-256 it ships with, so make sure you trust the script before running it as root.
+The packages are unsigned. The [installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r26/install.sh) downloads the matching `easywrt-1.1.0-r26-apk.tar.gz` or `easywrt-1.1.0-r26-ipk.tar.gz` archive and checks its SHA-256 against the value pinned in the installer, so make sure you trust the script before running it as root.
 
-Run this over SSH for a fresh install or an upgrade:
+Run this over SSH for a fresh install or a supported upgrade:
 
 ```sh
-wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r19/install.sh && sh /tmp/easywrt-install.sh
+wget -O /tmp/easywrt-install.sh https://raw.githubusercontent.com/wpfyorg/EasyWRT/v1.1.0-r26/install.sh && sh /tmp/easywrt-install.sh
 ```
+
+Use this on a fresh router, bundled r19 or a complete modular r23–r25 installation. For r19, the installer prints a rollback command. Test before rebooting: the rollback files in `/tmp` disappear on reboot. For earlier bundled releases, [upgrade to r19 first](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r19/README.md#install-or-upgrade).
 
 Sign out, hard-refresh the router page and sign back in. You should see the EasyWRT dashboard. Your other apps are under **Settings → Advanced (LuCI)**.
 
@@ -66,7 +68,7 @@ If you get `Persistent storage required. Do not install in recovery mode.`, boot
 
 Live traffic and historical graphs use different data. For history, check **Settings → Management → EasyWRT feature dependencies**. You’ll need collectd recording the right interface and a few samples before the graph fills in.
 
-On a router with limited flash or RAM, install only [the packages you need](docs/features.md#missing-readings-or-controls). To install all the optional monitoring packages instead, run this before the next reboot clears `/tmp`:
+Optional system packages are separate from the 17 EasyWRT packages. To also install the optional monitoring packages, run this before the next reboot clears `/tmp` (`EASYWRT_FULL=1` is unchanged):
 
 ```sh
 EASYWRT_FULL=1 sh /tmp/easywrt-install.sh

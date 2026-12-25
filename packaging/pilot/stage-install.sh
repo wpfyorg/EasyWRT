@@ -550,6 +550,21 @@ restore_services() {
             fi
             continue
         fi
+        # Bundled r19 polled even with no APs. Split polling requires enrollment.
+        if [ "$_svc" = easywrt-aps ] && installed easywrt-multiap; then
+            _paired=0
+            for _ap in "$ROOT"/etc/easywrt-aps/????????????; do
+                case ${_ap##*/} in *[!0-9a-f]*) continue ;; esac
+                if [ ! -L "$_ap" ] && [ ! -L "$_ap/enabled" ] && [ -f "$_ap/enabled" ]; then
+                    _paired=1
+                    break
+                fi
+            done
+            if [ "$_paired" = 0 ] || [ -e "$ROOT/etc/easywrt-aps/poll-disabled" ]; then
+                _en=0
+                _run=0
+            fi
+        fi
         _cur_en=0
         service_enabled "$_svc" && _cur_en=1
         _cur_run=0

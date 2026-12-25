@@ -2,7 +2,7 @@
 # Run over SSH on persistent OpenWrt. No firmware or board changes.
 set -eu
 
-version=1.1.0-r19
+version=1.1.0-r26
 if [ "${1:-}" = --version ]; then
     echo "$version"
     exit 0
@@ -179,6 +179,24 @@ extras() {
     feature_summary
 }
 
+installed_at() {
+    if [ "$pm" = apk ]; then
+        installed "$1=$2"
+    else
+        installed "$1" && opkg status "$1" | grep -Fxq "Version: $2"
+    fi
+}
+
+download() {
+    if ! wget -T 40 -O "$dir/$1" "https://raw.githubusercontent.com/wpfyorg/EasyWRT/v$2/packages/$1"; then
+        rm -f "$dir/$1"
+        wget -T 40 -O "$dir/$1" "https://github.com/wpfyorg/EasyWRT/releases/download/v$2/$1" ||
+            fail 'Both downloads failed. Use the manual installation instructions.'
+    fi
+    sum=$(sha256sum "$dir/$1")
+    [ "${sum%% *}" = "$3" ] || fail 'Checksum mismatch. Installation stopped.'
+}
+
 install_easywrt() {
     [ "$(id -u)" = 0 ] || fail 'Run as root over SSH.'
     [ -r /etc/openwrt_release ] || fail 'OpenWrt is required.'
@@ -212,57 +230,70 @@ install_easywrt() {
     for conflict in luci-app-cortex luci-theme-cortex cortex-common cortex-clientid cortex-speedtest cortex-latency cortex-chanai; do
         if installed "$conflict"; then fail "Existing $conflict installation; refusing to replace its files."; fi
     done
-    ensure_bootstrap
-    if installed luci-theme-easywrt; then
-        if [ "$pm" = apk ]; then
-            old=false
-            for release in 1.0.0-r1 1.0.0-r2 1.0.0-r3 1.1.0-r1 1.1.0-r2 1.1.0-r3 1.1.0-r4 1.1.0-r5 \
-                1.1.0-r6 1.1.0-r7 1.1.0-r8 1.1.0-r9 1.1.0-r10 1.1.0-r11 1.1.0-r12 1.1.0-r13 1.1.0-r14 1.1.0-r15 1.1.0-r16 1.1.0-r17 1.1.0-r18; do
-                if installed "luci-theme-easywrt=$release"; then old=true; fi
-            done
-        else
-            old=false
-            if opkg status luci-theme-easywrt | grep -Eq '^Version: (1\.0\.0-r[123]|1\.1\.0-r([1-9]|1[0-8]))$'; then old=true; fi
-        fi
-        if [ "$old" = false ]; then
-            if [ "${EASYWRT_FULL:-0}" = 1 ] && [ -x /usr/libexec/easywrt-services ]; then
-                extras
-                return 0
-            fi
-            echo 'EasyWRT is already installed. No changes made.'
-            return 0
+    bundled=false
+    if installed_at luci-theme-easywrt "$version"; then
+        echo 'EasyWRT is already installed. Manage individual modules in Add-ons.'
+        extras
+        return 0
+    fi
+    if installed_at luci-theme-easywrt 1.1.0-r19 && ! installed easywrt-pilot-catalog; then
+        bundled=true
+    elif installed luci-theme-easywrt; then
+        old=
+        for release in 1.1.0-r23 1.1.0-r24 1.1.0-r25; do
+            if installed_at luci-theme-easywrt "$release"; then old=$release; fi
+        done
+        [ -n "$old" ] || fail 'Unsupported version. See the migration instructions.'
+        for pkg in easywrt-wifi easywrt-multiap easywrt-pilot-catalog \
+            easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic \
+            easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity \
+            easywrt-addon-history easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm; do
+            installed_at "$pkg" "$old" || fail "Restore the matching $pkg before upgrading."
+        done
+        if [ "$old" = 1.1.0-r25 ] || installed easywrt-addon-analytics; then
+            installed_at easywrt-addon-analytics "$old" || fail 'Restore the matching analytics module first.'
         fi
     fi
     if [ "$pm" = apk ]; then
-        file=luci-theme-easywrt-$version.apk
-        digest=51f5fd593049ec4c809e165504304ea38616fa220d449ab13aae772c32ac0f4f
-        remove='apk del'
+        file=easywrt-$version-apk.tar.gz
+        digest=dd6629410e2ef721c84022eeef020ddaa6a5301f4b5ff475c465969cccce1f74
+        rollback=luci-theme-easywrt-1.1.0-r19.apk
+        rollback_digest=51f5fd593049ec4c809e165504304ea38616fa220d449ab13aae772c32ac0f4f
     else
-        file=luci-theme-easywrt_${version}_all.ipk
-        digest=63f0a3d992ffffd144ff2de934b25cd4a3a31eca719328bcd6537f33c0e36a9d
-        remove='opkg remove'
+        file=easywrt-$version-ipk.tar.gz
+        digest=e7653ad8b391430ba0e0d591992513465cc007d544f1cb9a96f6d0a18293ea53
+        rollback=luci-theme-easywrt_1.1.0-r19_all.ipk
+        rollback_digest=63f0a3d992ffffd144ff2de934b25cd4a3a31eca719328bcd6537f33c0e36a9d
     fi
     dir=$(mktemp -d /tmp/easywrt.XXXXXX) || fail 'Cannot create temporary directory.'
     trap 'rm -rf "$dir"' EXIT
-    if ! wget -T 25 -O "$dir/$file" "https://raw.githubusercontent.com/wpfyorg/EasyWRT/v$version/packages/$file"; then
-        echo 'EasyWRT: Mirror unavailable, trying GitHub Releases...'
-        rm -f "$dir/$file"
-        wget -T 25 -O "$dir/$file" "https://github.com/wpfyorg/EasyWRT/releases/download/v$version/$file" || fail 'Both downloads failed. Use the manual installation instructions.'
+    download "$file" "$version" "$digest"
+    tar -xzf "$dir/$file" -C "$dir"
+    (cd "$dir" && sha256sum -c SHA256SUMS) || fail 'Package checksum mismatch.'
+    rm "$dir/$file"
+    set --
+    if [ "$bundled" = true ]; then
+        mkdir "$dir/old"
+        download "$rollback" 1.1.0-r19 "$rollback_digest"
+        mv "$dir/$rollback" "$dir/old/"
+        set -- --bundled "$dir/old/$rollback"
     fi
-    sum=$(sha256sum "$dir/$file")
-    [ "${sum%% *}" = "$digest" ] || fail 'Checksum mismatch. Installation stopped.'
+    ensure_bootstrap
     ensure_core_deps
-    if [ "$pm" = apk ]; then
-        apk --no-network add --allow-untrusted "$dir/$file"
-    else
-        opkg install "$dir/$file"
-    fi || fail "Installation failed. Check $pm output before retrying."
-    [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ] || fail "Theme not activated. Restore with: $remove luci-theme-easywrt"
+    helper=$dir/stage-install.sh
+    sh "$helper" stage --artifacts "$dir" --stage "$dir/stage" --mode full --pm "$pm" "$@"
+    if [ "$bundled" = true ]; then
+        trap - EXIT
+        echo "Before reboot, roll back to r19 with: sh $helper rollback-bundled --stage $dir/stage --pm $pm --confirm"
+    fi
+    sh "$helper" apply --stage "$dir/stage" --pm "$pm" --confirm
+    installed_at luci-theme-easywrt "$version" || fail 'Core upgrade incomplete.'
+    [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ] || fail 'Theme not activated. See recovery instructions.'
     extras
     if [ "${EASYWRT_FULL:-0}" != 1 ]; then feature_summary; fi
     echo 'EasyWRT installed. Sign out and reload the router web interface.'
     echo 'See Settings > Management for optional feature dependencies.'
-    echo "Rollback: $remove luci-theme-easywrt"
+    echo 'Manage individual modules in Settings > Add-ons.'
 }
 
 install_easywrt

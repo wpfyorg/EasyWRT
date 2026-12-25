@@ -307,6 +307,19 @@ class DnsActivityHookTest(ModuleHookBase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('reload', self.read_log(log, 'rpcd.log'))
 
+    def test_reinstall_resumes_only_the_previously_active_source(self):
+        root, log, env, _ = self.make_root('dns-activity', init_names=('easywrt-activity',))
+        marker = root / 'etc/easywrt-activity/enabled'
+        marker.parent.mkdir(parents=True)
+        marker.write_text('adguard\n')
+        for source, resume in [('adguard', True), ('dnsmasq', False)]:
+            self.assertEqual(self.run_hook('dns-activity', 'remove', env).returncode, 0)
+            marker.write_text(source + '\n')
+            (log / 'init.log').unlink()
+            self.assertEqual(self.run_hook('dns-activity', 'install', env).returncode, 0)
+            self.assertEqual('easywrt-activity start' in self.read_log(log, 'init.log'), resume)
+            self.assertFalse((marker.parent / 'resume').exists())
+
     def test_install_never_creates_collection_marker(self):
         root, log, env, _ = self.make_root('dns-activity', init_names=('easywrt-activity',))
         result = self.run_hook('dns-activity', 'install', env)

@@ -64,7 +64,7 @@ class MigrationOlderArtifactsTest(unittest.TestCase):
         for line in (PACKAGES / "SHA256SUMS").read_text().splitlines():
             digest, name = line.split()
             sums[name] = digest
-        self.assertEqual(sums, {"luci-theme-easywrt-1.1.0-r19.apk": EXPECTED_SHA256["luci-theme-easywrt-1.1.0-r19.apk"],
+        self.assertEqual({k: v for k, v in sums.items() if 'r19' in k}, {"luci-theme-easywrt-1.1.0-r19.apk": EXPECTED_SHA256["luci-theme-easywrt-1.1.0-r19.apk"],
                                 "luci-theme-easywrt_1.1.0-r19_all.ipk": EXPECTED_SHA256["luci-theme-easywrt_1.1.0-r19_all.ipk"]})
 
         update = json.loads((PACKAGES / "update.json").read_text())

@@ -81,6 +81,22 @@ test('Dashboard, Internet and Devices have no hard transitive Channel AI or opti
   }
 });
 
+test('Wi-Fi still loads without the Channel AI package', async () => {
+  const source = fs.readFileSync(path.join(resources, 'view/cortex/set/wifi.js'), 'utf8');
+  assert.doesNotMatch(source, /'require cortex\.chanai/);
+  const env = {
+    view: { extend: o => o }, radio: loadRadio(), _: s => s,
+    L: { require: async () => { throw new Error('missing module'); } },
+    uci: { load: async () => {}, sections: () => [] },
+    set: { useStyles() {}, radios: () => ({}) }, data: { load: () => ({}) }
+  };
+  const wifi = Function(...Object.keys(env), source)(...Object.values(env));
+  const result = await wifi.load();
+  assert.deepEqual(result.slice(4), [null, false, []]);
+  wifi.rinfo = {};
+  assert.equal(wifi.caps({ band: '5g' }), null);
+});
+
 test('radio limits distinguish proven unsupported from unknown data', () => {
   const radio = loadRadio();
   const unknown = radio.radioStatus(null, 'radio0');

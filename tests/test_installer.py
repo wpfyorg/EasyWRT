@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import unittest
+import hashlib
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / 'install.sh').read_text().removesuffix('install_easywrt\n')
@@ -37,7 +38,9 @@ class Release(unittest.TestCase):
     def test_version_matches_package_pins(self):
         version = subprocess.check_output(['sh', ROOT / 'install.sh', '--version'], text=True).strip()
         pins = {name: digest for digest, name in (line.split() for line in (ROOT / 'packages/SHA256SUMS').read_text().splitlines())}
-        for name in (f'luci-theme-easywrt-{version}.apk', f'luci-theme-easywrt_{version}_all.ipk'):
+        for name in (f'easywrt-{version}-apk.tar.gz', f'easywrt-{version}-ipk.tar.gz',
+                     'luci-theme-easywrt-1.1.0-r19.apk', 'luci-theme-easywrt_1.1.0-r19_all.ipk'):
+            self.assertEqual(hashlib.sha256((ROOT / 'packages' / name).read_bytes()).hexdigest(), pins[name])
             self.assertIn('digest=' + pins[name], SOURCE)
 
 

@@ -6,6 +6,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "runtime" / "migration-smoke.sh"
 GUEST = ROOT / "runtime" / "migration-guest.sh"
+UPDATE_SMOKE = ROOT / "runtime" / "update-smoke.sh"
 
 
 class MigrationScriptsTest(unittest.TestCase):
@@ -13,6 +14,7 @@ class MigrationScriptsTest(unittest.TestCase):
     def setUpClass(cls):
         cls.smoke = SMOKE.read_text()
         cls.guest = GUEST.read_text()
+        cls.update_smoke = UPDATE_SMOKE.read_text()
 
     def test_shell_syntax(self):
         subprocess.run(["bash", "-n", str(SMOKE)], check=True)
@@ -25,6 +27,21 @@ class MigrationScriptsTest(unittest.TestCase):
         self.assertIn('codesign -s - --entitlements "$work/entitlements.plist" -f "$work/boot"', self.smoke)
         self.assertNotIn('.work/runtime/ram', self.smoke)
         self.assertNotIn('.work/runtime/console.log', self.smoke)
+
+    def test_smoke_rewrites_version_line_in_temp_copy_regardless_of_public_version(self):
+        # The staged target stays the historical r20 fixture, but the source
+        # version in the temporary copy is matched by pattern, not pinned to
+        # r19, so bumping the public install.sh version cannot break this.
+        self.assertIn('python3 - "$work/src/install.sh" 1.1.0-r20', self.smoke)
+        self.assertIn("re.subn(r'^version=.*$', 'version=' + sys.argv[2]", self.smoke)
+        self.assertNotIn("version=1.1.0-r19", self.smoke)
+        self.assertIn("grep -qx 'version=1.1.0-r20' \"$work/src/install.sh\"", self.smoke)
+
+    def test_update_smoke_takes_historical_r19_from_packages_not_dist(self):
+        self.assertIn('cp "$root/packages/luci-theme-easywrt-1.1.0-r19.apk" r19.apk', self.update_smoke)
+        self.assertIn('cp "$root/packages/luci-theme-easywrt_1.1.0-r19_all.ipk" r19.ipk', self.update_smoke)
+        self.assertNotIn("$root/dist/luci-theme-easywrt-1.1.0-r19", self.update_smoke)
+        self.assertNotIn("$root/dist/luci-theme-easywrt_1.1.0-r19", self.update_smoke)
 
     def test_smoke_stages_all_local_older_release_artifacts(self):
         self.assertIn('for old_rel in 1 6 15 16 17 18; do', self.smoke)

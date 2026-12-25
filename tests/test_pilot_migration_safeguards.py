@@ -342,6 +342,15 @@ class PilotMigrationSafeguardsTest(unittest.TestCase):
         self.assertIn(str(root / 'etc/init.d/easywrt-aps') + ' stop', init_log)
         self.assertIn(str(root / 'etc/init.d/easywrt-aps') + ' disable', init_log)
 
+    def test_migration_does_not_restart_unenrolled_bundled_polling(self):
+        root, log, env = self.make_root()
+        self.enable_service(root, 'easywrt-aps')
+        stage = self.stage_migration(root, env)
+        result = self.run_helper('apply', '--stage', str(stage), '--confirm', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((root / '.running-easywrt-aps').exists())
+        self.assertFalse(list((root / 'etc/rc.d').glob('S*easywrt-aps')))
+
     def test_apply_restores_enabled_running_service_and_recovers_opkg_sidecar(self):
         root, log, env = self.make_root()
         config = "config schedule 'schedule'\n\toption enabled '0'\n# keep-me\n"

@@ -345,19 +345,21 @@ gzip -dc "$base-rootfs.cpio.gz" > upd-ram
             done
         done
     elif [ "$pm" = apk ]; then
+        # r19 is a retained historical artifact in packages/, unlike dist/
+        # which tracks the current public install.sh version.
         cp "$root/packages/luci-theme-easywrt-1.1.0-r18.apk" r18.apk
-        cp "$root/dist/luci-theme-easywrt-1.1.0-r19.apk" r19.apk
+        cp "$root/packages/luci-theme-easywrt-1.1.0-r19.apk" r19.apk
         cp "$root/.work/update-fixture/luci-theme-easywrt-1.1.0-r20.apk" r20.apk
         cp "$root/.work/update-fixture/luci-theme-easywrt-1.1.0-r21.apk" r21.apk
     else
         cp "$root/packages/luci-theme-easywrt_1.1.0-r18_all.ipk" r18.ipk
-        cp "$root/dist/luci-theme-easywrt_1.1.0-r19_all.ipk" r19.ipk
+        cp "$root/packages/luci-theme-easywrt_1.1.0-r19_all.ipk" r19.ipk
         cp "$root/.work/update-fixture/luci-theme-easywrt_1.1.0-r20_all.ipk" r20.ipk
         cp "$root/.work/update-fixture/luci-theme-easywrt_1.1.0-r21_all.ipk" r21.ipk
     fi
     # The fixture metadata carries both package formats for every release.
-    cp "$root/dist/luci-theme-easywrt-1.1.0-r19.apk" r19.apk 2>/dev/null || true
-    cp "$root/dist/luci-theme-easywrt_1.1.0-r19_all.ipk" r19.ipk 2>/dev/null || true
+    cp "$root/packages/luci-theme-easywrt-1.1.0-r19.apk" r19.apk 2>/dev/null || true
+    cp "$root/packages/luci-theme-easywrt_1.1.0-r19_all.ipk" r19.ipk 2>/dev/null || true
     cp "$root/.work/update-fixture/luci-theme-easywrt-1.1.0-r20.apk" r20.apk 2>/dev/null || true
     cp "$root/.work/update-fixture/luci-theme-easywrt_1.1.0-r20_all.ipk" r20.ipk 2>/dev/null || true
     cp "$root/.work/update-fixture/luci-theme-easywrt-1.1.0-r21.apk" r21.apk 2>/dev/null || true
