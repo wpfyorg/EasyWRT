@@ -129,6 +129,19 @@ HISTORY = frozenset({
     'www/luci-static/resources/cortex/history.js',
     'usr/share/rpcd/acl.d/easywrt-history.json',
 })
+ANALYTICS = frozenset({
+    'etc/init.d/easywrt-analytics',
+    'usr/libexec/easywrt-analytics.uc',
+    'usr/share/rpcd/acl.d/easywrt-analytics.json',
+    'usr/share/rpcd/ucode/easywrt-analytics.uc',
+    'usr/share/ucode/cortex/analyticsstore.uc',
+    'usr/share/ucode/cortex/eventhistory.uc',
+    'usr/share/ucode/cortex/geoip.uc',
+    'usr/share/ucode/cortex/regional.uc',
+    'www/luci-static/resources/cortex/regions.css',
+    'www/luci-static/resources/cortex/regions.js',
+    'www/luci-static/resources/cortex/regionmap.js',
+})
 CLOUD = frozenset({
     'etc/init.d/easywrt-cloud',
     'usr/libexec/easywrt-cloud.uc',
@@ -167,6 +180,7 @@ CLIENTID_NAME = 'easywrt-addon-clientid'
 CHANAI_NAME = 'easywrt-addon-chanai'
 DNS_ACTIVITY_NAME = 'easywrt-addon-dns-activity'
 HISTORY_NAME = 'easywrt-addon-history'
+ANALYTICS_NAME = 'easywrt-addon-analytics'
 CLOUD_NAME = 'easywrt-addon-cloud'
 STORAGE_NAME = 'easywrt-addon-storage'
 SQM_NAME = 'easywrt-addon-sqm'
@@ -184,6 +198,7 @@ CLIENTID_DESCRIPTION = 'EasyWRT Client Identification add-on'
 CHANAI_DESCRIPTION = 'EasyWRT Channel AI add-on'
 DNS_ACTIVITY_DESCRIPTION = 'EasyWRT DNS Activity add-on'
 HISTORY_DESCRIPTION = 'EasyWRT Traffic History add-on'
+ANALYTICS_DESCRIPTION = 'EasyWRT Network Analytics add-on'
 CLOUD_DESCRIPTION = 'EasyWRT Cloudflare History add-on'
 STORAGE_DESCRIPTION = 'EasyWRT Log Storage add-on'
 SQM_DESCRIPTION = 'EasyWRT Smart Queue add-on'
@@ -203,6 +218,7 @@ CLIENTID_HOOK = ROOT / 'packaging/pilot/clientid-hook.sh'
 CHANAI_HOOK = ROOT / 'packaging/pilot/chanai-hook.sh'
 DNS_ACTIVITY_HOOK = ROOT / 'packaging/pilot/dns-activity-hook.sh'
 HISTORY_HOOK = ROOT / 'packaging/pilot/history-hook.sh'
+ANALYTICS_HOOK = ROOT / 'packaging/pilot/analytics-hook.sh'
 CLOUD_HOOK = ROOT / 'packaging/pilot/cloud-hook.sh'
 STORAGE_HOOK = ROOT / 'packaging/pilot/storage-hook.sh'
 SQM_HOOK = ROOT / 'packaging/pilot/sqm-hook.sh'
@@ -523,8 +539,8 @@ def main():
     clientid_glob = sorted(name for name in files
                            if name.startswith(CLIENTID_DIR + '/') and name.endswith('.uc'))
     fixed_optional = (PILOT | MULTIAP | WIFI | ADGUARD | USTEER | TRAFFIC | LATENCY |
-                      CLIENTID_FIXED | CHANAI | DNS_ACTIVITY | HISTORY | CLOUD |
-                      STORAGE | SQM)
+                      CLIENTID_FIXED | CHANAI | DNS_ACTIVITY | HISTORY | ANALYTICS |
+                      CLOUD | STORAGE | SQM)
     missing = sorted(fixed_optional - files.keys())
     if not clientid_glob:
         missing.append(CLIENTID_DIR + '/*.uc')
@@ -551,6 +567,8 @@ def main():
          (CORE_NAME,), DNS_ACTIVITY_DESCRIPTION, DNS_ACTIVITY_HOOK),
         ('history', HISTORY_NAME, {name: files[name] for name in HISTORY},
          (CORE_NAME,), HISTORY_DESCRIPTION, HISTORY_HOOK),
+        ('analytics', ANALYTICS_NAME, {name: files[name] for name in ANALYTICS},
+         (CORE_NAME,), ANALYTICS_DESCRIPTION, ANALYTICS_HOOK),
         ('cloud', CLOUD_NAME, {name: files[name] for name in CLOUD},
          (CORE_NAME, STORAGE_NAME), CLOUD_DESCRIPTION, CLOUD_HOOK),
         ('storage', STORAGE_NAME, {name: files[name] for name in STORAGE},

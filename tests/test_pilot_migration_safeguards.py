@@ -533,6 +533,31 @@ class PilotMigrationSafeguardsTest(unittest.TestCase):
                          'different user data\n')
         self.assertTrue((stage / 'transaction' / 'active').exists())
 
+    def test_analytics_markers_and_state_survive_apply_and_rollback(self):
+        root, log, env = self.make_root()
+        state_dir = root / 'etc/easywrt-analytics'
+        state_dir.mkdir(parents=True)
+        files = {
+            'events.enabled': b'1\n',
+            'regions.enabled': b'1\n',
+            'usb.enabled': b'1\n',
+            'state.json': b'{"keep":true}\n',
+        }
+        for name, data in files.items():
+            (state_dir / name).write_bytes(data)
+        stage = self.stage_migration(root, env)
+        result = self.run_helper('apply', '--stage', str(stage), '--confirm', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, data in files.items():
+            self.assertEqual((state_dir / name).read_bytes(), data, name)
+        self.assertFalse(list((root / 'etc/rc.d').glob('S*easywrt-analytics')))
+        result = self.run_helper(
+            'rollback-bundled', '--stage', str(stage), '--confirm', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name, data in files.items():
+            self.assertEqual((state_dir / name).read_bytes(), data, name)
+        self.assertFalse(list((root / 'etc/rc.d').glob('S*easywrt-analytics')))
+
     def test_service_restoration_failure_is_reported_and_recoverable(self):
         root, log, env = self.make_root()
         stage = self.stage_migration(root, env)

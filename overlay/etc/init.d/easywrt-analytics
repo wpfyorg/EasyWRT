@@ -1,0 +1,24 @@
+#!/bin/sh /etc/rc.common
+# Optional local analytics sampler. It stays off until an administrator
+# creates /etc/easywrt-analytics/events.enabled or regions.enabled.
+
+START=95
+USE_PROCD=1
+
+collection_enabled() {
+	for marker in /etc/easywrt-analytics/events.enabled /etc/easywrt-analytics/regions.enabled; do
+		[ -f "$marker" ] && [ ! -L "$marker" ] && return 0
+	done
+	return 1
+}
+
+start_service() {
+	collection_enabled || return 0
+
+	procd_open_instance
+	procd_set_param command /usr/bin/ucode /usr/libexec/easywrt-analytics.uc
+	procd_set_param nice 10
+	procd_set_param respawn 3600 5 5
+	procd_set_param term_timeout 10
+	procd_close_instance
+}

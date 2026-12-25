@@ -1,0 +1,338 @@
+'use strict';
+import * as fs from 'fs';
+
+// cortex.usb and cortex.storage belong to the optional storage package. Keep
+// this module loadable when that package is not installed.
+function optional(name) {
+	try {
+		let load = loadstring("import * as mod from '" + name + "'; return mod;");
+		if (type(load) != 'function') return null;
+		let mod = load();
+		return type(mod) == 'object' ? mod : null;
+	} catch (e) { return null; }
+}
+
+// Analytics state is small, bounded JSON. Caps apply to each key's serialized
+// file; a checkpoint writes at most two files and leaves 64 KiB free space.
+const RAM_DIR = '/tmp/easywrt-analytics';
+const FLASH_DIR = '/etc/easywrt-analytics';
+const USB_MARKER = FLASH_DIR + '/usb.enabled';
+const STORAGE_DIR = '/etc/easywrt-activity';
+const APPROVAL = STORAGE_DIR + '/reattach.json';
+const USB_POINT = '/tmp/easywrt-log-drive/volume';
+const MAX_BYTES = 524288;
+const RESERVE_BYTES = 65536;
+const KEYS = ['regions', 'events'];
+
+function validKey(key) {
+	return key == 'regions' || key == 'events';
+}
+
+function private(st) {
+	return !!st && st.type == 'directory' && st.uid == 0 &&
+		!st.perm.group_write && !st.perm.other_write;
+}
+
+function privateFile(st, max) {
+	return !!st && st.type == 'file' && st.nlink == 1 && st.uid == 0 &&
+		!st.perm.group_write && !st.perm.other_write && st.size <= max;
+}
+
+function hasSpace(path, need) {
+	// shortcut: older local ucode builds lack statvfs; target 25.12 provides it.
+	if (type(fs.statvfs) != 'function') return true;
+	let sv = fs.statvfs(path);
+	return !!sv && sv.freesize >= need + RESERVE_BYTES;
+}
+
+function encode(obj) {
+	if (type(obj) != 'object' && type(obj) != 'array') return null;
+	let data;
+	try { data = sprintf('%J', obj); } catch (e) { return null; }
+	if (type(data) != 'string' || !length(data) || length(data) > MAX_BYTES) return null;
+	return data;
+}
+
+function atomicWrite(base, name, data) {
+	let target = base + '/' + name;
+	let st = fs.lstat(target);
+	if (st && !privateFile(st, MAX_BYTES)) return false;
+	for (let attempt = 0; attempt < 16; attempt++) {
+		let tmp = base + '/' + name + '.tmp.' + time() + '.' + clock(true)[1] + '.' + attempt;
+		let f = fs.open(tmp, 'wx', 0o600);
+		if (!f) continue;
+		let ok = f.write(data) == length(data);
+		if (ok) f.flush();
+		f.close();
+		if (ok) fs.chmod(tmp, 0o600);
+		let tst = fs.lstat(tmp);
+		if (!ok || !privateFile(tst, MAX_BYTES) || tst.size != length(data)) {
+			fs.unlink(tmp);
+			return false;
+		}
+		let cur = fs.lstat(target);
+		if (cur && !privateFile(cur, MAX_BYTES)) {
+			fs.unlink(tmp);
+			return false;
+		}
+		if (fs.rename(tmp, target)) return true;
+		fs.unlink(tmp);
+		return false;
+	}
+	return false;
+}
+
+export function read(key) {
+	if (!validKey(key)) return null;
+	if (!private(fs.lstat(RAM_DIR))) return null;
+	let path = RAM_DIR + '/' + key + '.json';
+	if (!privateFile(fs.lstat(path), MAX_BYTES)) return null;
+	try {
+		let raw = fs.readfile(path, MAX_BYTES + 1);
+		if (type(raw) != 'string' || length(raw) > MAX_BYTES) return null;
+		let val = json(raw);
+		return type(val) == 'object' || type(val) == 'array' ? val : null;
+	} catch (e) { return null; }
+};
+
+export function write(key, obj) {
+	if (!validKey(key)) return false;
+	let data = encode(obj);
+	if (data == null) return false;
+	let st = fs.lstat(RAM_DIR);
+	if (!st) {
+		fs.mkdir(RAM_DIR, 0o700);
+		st = fs.lstat(RAM_DIR);
+	}
+	if (!private(st)) return false;
+	let lock = fs.open(RAM_DIR, 'r');
+	if (!lock) return false;
+	if (!lock.lock('x')) { lock.close(); return false; }
+	let ok = false;
+	try {
+		let cur = fs.lstat(RAM_DIR);
+		if (private(cur) && cur.inode == st.inode &&
+		    cur.dev.major + ':' + cur.dev.minor == st.dev.major + ':' + st.dev.minor &&
+		    hasSpace(RAM_DIR, length(data)))
+			ok = atomicWrite(RAM_DIR, key + '.json', data);
+	} catch (e) { ok = false; }
+	lock.close();
+	return ok;
+};
+
+// Keep the parts of a scan identity that survive a reboot or re-enumeration.
+// This matches the persisted approval written by storage.uc.
+function stable(identity) {
+	let p = split(identity || '', ':');
+	if (length(p) != 7 || !match(p[0], /^sd[a-z]+\d*$/) || !match(p[1], /^\d+$/) ||
+	    !match(p[2], /^\d+$/) || !match(p[3], /^\d+$/) || !match(p[4], /^\d+$/) ||
+	    !match(p[5], /^(ext[234]|f2fs)$/) || !match(p[6], /^[a-fA-F0-9-]{36}$/)) return null;
+	let disk = match(p[0], /^sd[a-z]+/)[0];
+	let serial = '';
+	try {
+		serial = trim(fs.readfile('/sys/class/block/' + disk + '/device/../../../../serial', 128) || '');
+	} catch (e) { return null; }
+	if (!match(serial, /^[ -~]{1,64}$/)) return null;
+	return join(':', [serial, p[4], p[5], p[6]]);
+};
+
+function approved(id, identity) {
+	try {
+		if (!private(fs.lstat(STORAGE_DIR))) return false;
+		let st = fs.lstat(APPROVAL);
+		if (!privateFile(st, 512)) return false;
+		let a = json(fs.readfile(APPROVAL, 513));
+		if (type(a) != 'object' || a.id != id || type(a.identity) != 'string' ||
+		    length(a.identity) > 128) return false;
+		return stable(identity) == a.identity;
+	} catch (e) { return false; }
+}
+
+function usbTarget(ready) {
+	let usb = optional('cortex.usb');
+	if (!usb || type(usb.scan) != 'function') return { error: 'usb' };
+	let inv;
+	try { inv = usb.scan(); } catch (e) { return { error: 'usb' }; }
+	if (!inv || type(inv.managed) != 'string' ||
+	    !match(inv.managed, /^[0-9]+:[0-9]+:[0-9]+$/)) return { error: 'usb' };
+	let m = split(inv.managed, ':'), dev = m[1] + ':' + m[2];
+	let disk = null, id = null;
+	for (let key, d in inv.media || {}) {
+		if (type(d) == 'object' && d.path == USB_POINT && d.dev == dev &&
+		    type(d.identity) == 'string') {
+			disk = d; id = key; break;
+		}
+	}
+	if (!disk || !approved(id, disk.identity)) return { error: 'usb' };
+	let fd = fs.open(disk.path, 'r');
+	if (!fd) return { error: 'usb' };
+	if (!ready && !fd.lock('x')) { fd.close(); return { error: 'lock' }; }
+	let root = '/proc/self/fd/' + fd.fileno();
+	let pin = root;
+	if (!fs.access(root)) {
+		// Keep the descriptor as the guard on Linux. Hosts without procfs
+		// (test fixtures) fall back to the checked mount path.
+		if (fs.access('/proc/self/fd')) { fd.close(); return { error: 'usb' }; }
+		pin = disk.path;
+	}
+	let st = fs.stat(pin);
+	if (!private(st) || st.dev.major + ':' + st.dev.minor != dev) {
+		fd.close();
+		return { error: 'usb' };
+	}
+	return { mode: 'usb', path: pin, fd, interval: 3600 };
+}
+
+export function usbReady() {
+	let t = usbTarget(true);
+	if (t.fd) t.fd.close();
+	return t.mode == 'usb';
+};
+
+let pinned = null;
+
+// Sampler processes pin their storage mode at startup so a marker change
+// during an asynchronous stop cannot redirect an in-flight checkpoint.
+export function pin() {
+	if (pinned) return pinned;
+	let st = fs.lstat(USB_MARKER);
+	if (st && !privateFile(st, 128)) pinned = 'marker';
+	else pinned = st ? 'usb' : 'flash';
+	return pinned;
+};
+
+function changed() {
+	if (!pinned || pinned == 'marker') return false;
+	let st = fs.lstat(USB_MARKER);
+	return (st ? 'usb' : 'flash') != pinned;
+}
+
+function target() {
+	if (pinned == 'marker') return { error: 'marker' };
+	let st = null;
+	if (pinned == 'usb') {
+		if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
+		return usbTarget();
+	}
+	if (!pinned) {
+		st = fs.lstat(USB_MARKER);
+		if (st) {
+			if (!privateFile(st, 128)) return { error: 'marker' };
+			if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
+			return usbTarget();
+		}
+	}
+	st = fs.lstat(FLASH_DIR);
+	if (!st) return { skipped: 'disabled' };
+	if (!private(st)) return { error: 'directory' };
+	let fd = fs.open(FLASH_DIR, 'r');
+	if (!fd) return { error: 'directory' };
+	if (!fd.lock('x')) { fd.close(); return { error: 'lock' }; }
+	let after = fs.lstat(FLASH_DIR);
+	if (!private(after) || after.inode != st.inode ||
+	    after.dev.major + ':' + after.dev.minor != st.dev.major + ':' + st.dev.minor) {
+		fd.close();
+		return { error: 'directory' };
+	}
+	return { mode: 'flash', path: FLASH_DIR, fd, interval: 86400 };
+}
+
+export function checkpoint(force) {
+	if (changed()) return { error: 'changed' };
+	let t = target();
+	if (t.skipped) return { ok: true, skipped: t.skipped };
+	if (t.error) return { error: t.error };
+	let result = { ok: true };
+	try {
+		if (changed()) result = { error: 'changed' };
+		else {
+			let now = time(), items = [], total = 0, due = false;
+			for (let key in KEYS) {
+				let st = fs.lstat(t.path + '/' + key + '.json');
+				if (st && !privateFile(st, MAX_BYTES)) { result = { error: 'target' }; break; }
+				if (st && !force && st.mtime <= now && now - st.mtime < t.interval) continue;
+				due = true;
+				let val = read(key);
+				if (val == null) continue;
+				let data = encode(val);
+				if (data == null) { result = { error: 'data' }; break; }
+				push(items, { key, data });
+				total += length(data);
+			}
+			if (!result.error && !due) result = { ok: true, skipped: 'interval' };
+			if (!result.error && !result.skipped && length(items)) {
+				if (changed()) result = { error: 'changed' };
+				else if (!hasSpace(t.path, total)) result = { error: 'space' };
+				else for (let item in items)
+					if (!atomicWrite(t.path, item.key + '.json', item.data)) {
+						result = { error: 'write' };
+						break;
+					}
+			}
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	if (t.fd) t.fd.close();
+	return result;
+};
+
+// Before switching storage, refuse when the new target already holds history
+// that differs from live RAM. Missing keys can be restored without overwriting.
+export function switchCheck() {
+	let t = target();
+	if (t.skipped) return { ok: true };
+	if (t.error) return { error: t.error };
+	let result = { ok: true };
+	try {
+		for (let key in KEYS) {
+			let path = t.path + '/' + key + '.json';
+			let st = fs.lstat(path);
+			if (!st) continue;
+			if (!privateFile(st, MAX_BYTES)) { result = { error: 'target' }; break; }
+			let raw = fs.readfile(path, MAX_BYTES + 1);
+			if (type(raw) != 'string' || length(raw) > MAX_BYTES) { result = { error: 'data' }; break; }
+			let val;
+			try { val = json(raw); } catch (e) { val = null; }
+			if (type(val) != 'object' && type(val) != 'array') { result = { error: 'data' }; break; }
+			let saved = encode(val);
+			if (saved == null) { result = { error: 'data' }; break; }
+			let ram = read(key);
+			if (ram != null && saved != encode(ram)) { result = { error: 'conflict' }; break; }
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	if (t.fd) t.fd.close();
+	return result;
+};
+
+export function restore() {
+	if (changed()) return { error: 'changed' };
+	let t = target();
+	if (t.skipped) return { ok: true, skipped: t.skipped };
+	if (t.error) return { error: t.error };
+	let result = { ok: true };
+	try {
+		if (changed()) result = { error: 'changed' };
+		else {
+			let items = [];
+			for (let key in KEYS) {
+				if (read(key) != null) continue;
+				let path = t.path + '/' + key + '.json';
+				let st = fs.lstat(path);
+				if (!st) continue;
+				if (!privateFile(st, MAX_BYTES)) { result = { error: 'data' }; break; }
+				let raw = fs.readfile(path, MAX_BYTES + 1);
+				if (type(raw) != 'string' || length(raw) > MAX_BYTES) { result = { error: 'data' }; break; }
+				let val;
+				try { val = json(raw); } catch (e) { val = null; }
+				if (type(val) != 'object' && type(val) != 'array') { result = { error: 'data' }; break; }
+				if (encode(val) == null) { result = { error: 'data' }; break; }
+				push(items, { key, val });
+			}
+			if (!result.error && changed()) result = { error: 'changed' };
+			if (!result.error)
+				for (let item in items)
+					if (!write(item.key, item.val)) { result = { error: 'write' }; break; }
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	if (t.fd) t.fd.close();
+	return result;
+};

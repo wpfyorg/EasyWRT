@@ -129,6 +129,7 @@ async function insights(modules = {}, store = () => null) {
     view: { extend: o => o }, rpc, dom: { content }, ui, data, cui, chart, E,
     _: s => s, L, location: { href: '' }, window, document
   };
+  env.liveView = Function('baseclass', 'dom', 'data', 'E', '_', 'L', 'document', source('cortex/connections.js'))(env.view, env.dom, data, E, env._, L, document);
   const view = Function(...Object.keys(env), source('view/cortex/insights.js'))(...Object.values(env));
   const loaded = await view.load();
   const root = view.render(loaded);
@@ -179,6 +180,7 @@ test('Insights traffic present and history absent/present follow module presence
   const build = async (modules) => {
     calls.nlbw = []; calls.rrd = 0; calls.toggle = 0;
     const env = { view: { extend: o => o }, rpc: { declare: () => async () => ({ result: [] }) }, dom: { content }, ui, data, cui, chart, E, _: s => s, L: loader(modules), location: { href: '' }, window, document };
+    env.liveView = Function('baseclass', 'dom', 'data', 'E', '_', 'L', 'document', source('cortex/connections.js'))(env.view, env.dom, data, E, env._, env.L, document);
     const view = Function(...Object.keys(env), source('view/cortex/insights.js'))(...Object.values(env));
     const root = view.render(await view.load());
     await tick();

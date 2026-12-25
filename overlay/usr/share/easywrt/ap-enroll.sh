@@ -20,7 +20,7 @@ if [ -r /proc/uptime ] && [ -r /proc/meminfo ]; then
  up=$(cut -d. -f1 /proc/uptime);
  mem=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{print t+0, (a==""?f:a)+0}' /proc/meminfo);
  load=$(awk '{print $1, $2, $3}' /proc/loadavg 2>/dev/null || echo '0 0 0');
- df=$(df -k / /tmp 2>/dev/null | awk 'NR>1{n++; if(n==1){a=$3;b=$2} else if(n==2){c=$3;d=$2}} END{print a+0, b+0, c+0, d+0}');
+ df=$(df -Pk / /tmp 2>/dev/null | awk 'NR>1{n++; if(n==1){a=$3;b=$2} else if(n==2){c=$3;d=$2}} END{print a+0, b+0, c+0, d+0}');
  echo "S $up $mem $load $df";
 fi;
 if command -v uci >/dev/null 2>&1; then
@@ -43,16 +43,26 @@ done; [ x$seen = xy ] || echo EMPTY;
 set +e; exec 2>/dev/null; echo NET; [ "$ai" != 1 ] || echo AI;
 if [ -r /etc/openwrt_release ]; then . /etc/openwrt_release;
  [ x$DISTRIB_ID != xOpenWrt ] || echo V $DISTRIB_RELEASE $mode $DISTRIB_TARGET $(cat /tmp/sysinfo/board_name); fi;
+m=; [ ! -r /tmp/sysinfo/model ] || read -r m < /tmp/sysinfo/model || :; [ -z "$m" ] || echo "HM $m";
+c=$(awk -F: '{k=$1; gsub(/^[ \t]+|[ \t]+$/,"",k); v=$2; gsub(/^[ \t]+|[ \t]+$/,"",v); if(v=="")next; if(k=="model name"&&!a)a=v; else if(k=="cpu model"&&!b)b=v; else if(k=="Processor"&&!c)c=v; else if(k=="system type"&&!d)d=v; else if(k=="Hardware"&&!e)e=v} END{if(a)print a; else if(b)print b; else if(c)print c; else if(d)print d; else if(e)print e}' /proc/cpuinfo 2>/dev/null); [ -z "$c" ] || echo "HC $c";
+t=; set +f; for tf in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp1_input; do [ -r "$tf" ] || continue; t=; read -r t < "$tf" || :; case $t in ''|*[!0-9-]*) t=; continue;; esac; printf '%s\n' "$t" | grep -Eq '^-?[0-9]+$' || { t=; continue; }; t=$(awk -v v="$t" 'BEGIN{if(v>200||v<-200)v/=1000; if(v>=-40&&v<=150)printf "%.1f", v}'); [ -n "$t" ] || continue; break; done; set -f; [ -z "$t" ] || echo "HT $t";
+o=$(df -Pk /overlay 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4*1024; exit}'); [ -z "$o" ] || echo "HO $o";
+rel=${DISTRIB_RELEASE-}; ker=; [ ! -r /proc/sys/kernel/osrelease ] || read -r ker < /proc/sys/kernel/osrelease || :; [ -n "$rel" ] || rel=-; [ -n "$ker" ] || ker=-; { [ "$rel" = - ] && [ "$ker" = - ]; } || echo "HK $rel $ker";
 set +f; set -- /sys/class/net/*; set -f;
 for d do n=${d##*/}; case $n in *[!a-zA-Z0-9_.-]*) continue;; esac;
  if [ -d $d/phy80211 ]; then
-  iw dev $n link | awk -v t=W -v n=$n '/^Connected to /{print t,n,$3}';
-  iw dev $n station dump | awk -v t=M -v n=$n '/^Station /{p=$2} /mesh plink:.*ESTAB/{print t,n,p}';
+  { echo '@@LINK@@'; iw dev $n link 2>/dev/null; echo '@@INFO@@'; iw dev $n info 2>/dev/null; echo '@@SURVEY@@'; iw dev $n survey dump 2>/dev/null; echo '@@STATIONS@@'; rc=0; iw dev $n station dump 2>/dev/null || rc=$?; echo "@@STARC@@ $rc"; } | awk -v n=$n 'function finish_survey(   pct){ if(!s_have)return; if(s_total>0&&s_busy_have){pct=int(s_busy*100/s_total+0.5); if(pct>100)pct=100}else pct="-"; if(s_inuse&&!c_inuse){c_inuse=1;c_noise=s_noise;c_busy=pct}else if(!c_inuse&&!c_freq&&freq!=""&&s_cur==freq){c_freq=1;c_noise=s_noise;c_busy=pct} if(s_blocks==1){f_noise=s_noise;f_busy=pct} s_have=0 } function finish_sta(   sig){ if(!st_have)return; if(st_mesh){ if(st_mac!="")print "M",n,st_mac; sig=st_sig; if(sig!=""&&(mesh_sig==""||sig+0>mesh_sig+0))mesh_sig=sig } else if(iftype=="AP"){ clients++ } st_have=0; st_mesh=0; st_sig=""; st_mac="" } /^@@LINK@@$/{ section="link"; next } /^@@INFO@@$/{ section="info"; next } /^@@SURVEY@@$/{ section="survey"; next } /^@@STATIONS@@$/{ section="stations"; next } /^@@STARC@@ /{ sta_ok=($2==0); next } section=="link"&&/^Connected to /{ print "W",n,$3; next } section=="info"{ if($1=="wiphy"&&$2~/^[0-9]+$/)phy="phy" $2; if(/^[ \t]*type /)iftype=$2; if(/^[ \t]*channel /){ ch=$2; for(i=1;i<=NF;i++){ if($i~/^\(/){freq=$i; gsub(/[^0-9]/,"",freq)} if($i=="width:"){w=$(i+1); if(w~/^[0-9]+$/)width=w; else width=""} } gsub(/[^0-9]/,"",ch); has_info=1 } if(/^[ \t]*width:/){ for(i=1;i<=NF;i++) if($i=="width:"){w=$(i+1); if(w~/^[0-9]+$/)width=w; else width=""} } next } section=="survey"{ if(/^Survey data from/){ if(s_have)finish_survey(); s_have=1; s_blocks++; s_cur=""; s_inuse=0; s_noise=""; s_busy=0; s_busy_have=0; s_total=0; next } if(s_have&&/^[ \t]*frequency:/){ for(i=1;i<=NF;i++)if($i=="frequency:"){s_cur=$(i+1); gsub(/[^0-9]/,"",s_cur)} if($0~/\[in use\]/)s_inuse=1; next } if(s_have&&/^[ \t]*noise:/){ s_noise=$2; gsub(/[^0-9-]/,"",s_noise); next } if(s_have&&/^[ \t]*channel active time:/){ s_total=$4; gsub(/[^0-9]/,"",s_total); next } if(s_have&&/^[ \t]*channel busy time:/){ s_busy=$4; gsub(/[^0-9]/,"",s_busy); if(s_busy!="")s_busy_have=1; next } next } section=="stations"{ if(/^Station /){ if(st_have)finish_sta(); st_have=1; st_mac=$2; st_mesh=0; st_sig=""; next } if(st_have&&/^[ \t]*signal:/){ st_sig=$2; gsub(/[^0-9-]/,"",st_sig) } if(st_have&&/mesh plink:/&&/ESTAB/)st_mesh=1; next } END{ if(s_have)finish_survey(); if(st_have)finish_sta(); if(!has_info)exit; band="-"; if(freq>=2400&&freq<3000)band="2g"; else if(freq>=3000&&freq<5925)band="5g"; else if(freq>=5925)band="6g"; if(c_inuse||c_freq){noise=c_noise;busy=c_busy} else if(s_blocks==1){noise=f_noise;busy=f_busy} else {noise="-";busy="-"} if(noise=="")noise="-"; if(busy=="")busy="-"; if(ch=="")ch="-"; if(width=="")width="-"; if(band=="-"&&ch=="-")exit; if(iftype!="AP"||sta_ok!=1)clients="-"; else if(clients=="")clients=0; print "HR",(phy?phy:n),band,ch,width,noise,busy,clients,(iftype=="AP"); if(mesh_sig!="")print "HMS",n,mesh_sig }';
  elif [ -d $d/device ] && [ ! -d $d/dsa ] && [ x$(cat $d/type) = x1 ]; then
   printf 'P %s' $n; for f in carrier speed duplex statistics/rx_bytes statistics/tx_bytes address; do
    printf ' %s' $(cat $d/$f || echo -); done; echo;
+  crc=; if [ -r "$d/statistics/rx_crc_errors" ]; then read -r crc < "$d/statistics/rx_crc_errors" || :; fi;
+  case $crc in ''|*[!0-9]*) ;; *) echo "HCRC $n $crc";; esac;
  fi;
-done;
+done | awk '$1!="HR" {print; next} {
+ k=$2; if(!(k in row)) order[++count]=k;
+ if(!(k in row)||($9&&!ap[k])) row[k]=k " " $3 " " $4 " " $5 " " $6 " " $7;
+ if($9){ap[k]=1; if($8=="-")missing[k]=1; else clients[k]+=$8}
+} END{for(i=1;i<=count;i++){k=order[i]; print "HR",row[k],(ap[k]&&!missing[k]?clients[k]+0:"-")}}';
 set -- $(ip -4 route show default | awk '/^default /{c++; if($2~/^via$/ && $4~/^dev$/ && !/nexthop/){g=$3;d=$5}} END{if(c==1)print g,d}');
 [ $# = 2 ] || exit 0;
 b=$2; set -- $(awk -v g=$1 -v b=$2 '$1==g && $3~/^0x2$/ && $6==b{print $4}' /proc/net/arp);

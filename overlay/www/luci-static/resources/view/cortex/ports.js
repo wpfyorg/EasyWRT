@@ -8,6 +8,7 @@
 'require cortex.vlanui as vui';
 
 let apModule = null;
+let hwModule = null;
 
 async function optionalModule(name, has) {
 	if (typeof L == 'undefined' || !L.require) return null;
@@ -25,10 +26,11 @@ async function routeAllowed(path) {
 }
 
 /*
- * Cortex port list: the router's Ethernet ports with link state, speed,
- * live rates from the interface counters, errors and the clients seen
- * behind each port (bridge forwarding table).
- * Licensed to the public under the Apache License 2.0.
+ * Cortex Hardware: the local router and its access points. The overview
+ * shows Ethernet sockets, hardware readings, Wi-Fi radios, connections
+ * and USB storage; All ports keeps the port table, filters, charts and
+ * VLAN settings, and a row opens the port details panel. Remote AP ports
+ * stay read only. Licensed to the public under the Apache License 2.0.
  */
 
 function speedName(p) {
@@ -49,12 +51,17 @@ const GROUPS = [
 	[ 'role', _('Operation'), (p) => p.remote ? null : p.role == 'wan' ? 'WAN' : 'LAN' ]
 ];
 
-async function snapshot(refresh) {
-	const [snap, inventory] = await Promise.all([
+async function snapshot(refresh, withHardware = true, prev = null) {
+	const jobs = [
 		data.load(refresh, { bandwidth: false }),
 		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [] })) : { aps: [] }
-	]);
-	return { ...snap, aps: inventory?.aps || [] };
+	];
+	if (withHardware && hwModule?.loadLocal) jobs.push(Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null));
+	else jobs.push(prev?.hardware ?? null);
+	if (withHardware && hwModule?.loadStorage) jobs.push(Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null));
+	else jobs.push(prev?.storage ?? null);
+	const [ snap, inventory, hardware, storage ] = await Promise.all(jobs);
+	return { ...snap, aps: inventory?.aps || [], hardware, storage };
 }
 
 return view.extend({
@@ -62,17 +69,30 @@ return view.extend({
 		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
 		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
 		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
-		return Promise.all([ data.useStyles(), snapshot(false) ]).then((r) => r[1]);
+		hwModule = await optionalModule('cortex.hardware', (m) => m && typeof m.render == 'function');
+		if (hwModule && typeof hwModule.styles == 'function')
+			await Promise.resolve().then(() => hwModule.styles()).catch(() => {});
+		this.routes = {
+			chanai: await routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]),
+			topology: await routeAllowed([ 'admin', 'topology' ]),
+			storage: await routeAllowed([ 'admin', 'settings', 'storage' ])
+		};
+		return Promise.all([ data.useStyles(), snapshot(false, true) ]).then((r) => r[1]);
 	},
 
 	render(snap) {
-		const hash = new URLSearchParams(location.hash.slice(1));
+		const rawHash = location.hash.slice(1);
+		const hash = new URLSearchParams(rawHash);
+		this.mode = rawHash === 'ports' || hash.has('ports') || !hwModule ? 'ports' : 'overview';
 		this.scope = apModule ? hash.get('ap') : null;
 		this.prev = {};
 		this.rates = {};
 		this.query = '';
 		this.filters = {};
 		this.selection = new Set();
+		this.samples = new Map();
+		this.selectedPort = hash.get('port') || null;
+		this.updated = Date.now();
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
 
@@ -111,7 +131,7 @@ return view.extend({
 			{ key: 'native', title: _('Native VLAN'), value: (p) => p.vlan?.native },
 			{ key: 'tagged', title: _('Tagged VLANs'), value: (p) => p.vlan?.tagged },
 			{ key: 'down', title: _('Download'), phone: true, value: (p) => p.remote ? null : this.rates[p.device]?.[0], render: (p) => this.rate(p, 0, 'u-down', '↓') },
-			{ key: 'up', title: _('Upload'), value: (p) => p.remote ? null : this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
+			{ key: 'up', title: _('Upload'), phone: true, value: (p) => p.remote ? null : this.rates[p.device]?.[1], render: (p) => this.rate(p, 1, 'u-up', '↑') },
 			{ key: 'tx', title: _('Total ↓'), hidden: true, value: (p) => p.stats.tx_bytes, render: (p) => p.stats.tx_bytes == null ? null : data.fmtBytes(p.stats.tx_bytes) },
 			{ key: 'rx', title: _('Total ↑'), hidden: true, value: (p) => p.stats.rx_bytes, render: (p) => p.stats.rx_bytes == null ? null : data.fmtBytes(p.stats.rx_bytes) },
 			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => p.remote ? null : (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
@@ -120,27 +140,32 @@ return view.extend({
 		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device),
 			noData: [ _('No ports available'), _('The router did not report any network ports.') ] });
 
-		this.panel = new cui.Panel({ onclose: () => { this.table.select(null); history.replaceState(null, '', this.fragment()); } });
+		this.panel = new cui.Panel({ onclose: () => {
+			this.table.select(null);
+			this.selectedPort = null;
+			history.replaceState(null, '', this.fragment());
+			this.applyMode?.();
+			this.drawHardware?.();
+		} });
 		this.groupsBox = E('div');
 		this.stats = !!cui.store('cortex.ports.stats');
 		this.applyStats();
 
 		this.notice = E('div');
-		this.selector = E('select', { 'aria-label': _('Devices'), 'change': (ev) => {
-			this.panel.close();
-			this.scope = ev.target.value || null;
-			this.filters = {};
-			this.selection.clear();
-			this.updateSelection();
-			this.table.select(null);
-			history.replaceState(null, '', this.fragment());
-			this.draw();
-			if (this.scope === null) this.timeline.load();
+		this.selector = E('select', { 'aria-label': _('Devices'), 'aria-hidden': 'true', 'tabindex': '-1', 'class': 'u-hw-sel', 'change': (ev) => {
+			this.setScope(ev.target.value || null);
 		} });
+		this.scopeTabs = E('div', { 'class': 'u-hw-tabs', 'role': 'tablist', 'aria-label': _('Device') });
+		this.updatedEl = E('span', { 'class': 'u-hw-updated' });
+		this.timelineLink = E('a', { 'class': 'u-hw-link', 'href': '#' }, [ _('Port events') ]);
+		this.header = E('div', { 'class': 'u-hw-head' }, [
+			E('h1', { 'class': 'u-hw-title' }, [ _('Hardware') ]),
+			this.scopeTabs,
+			E('div', { 'class': 'u-hw-head-r' }, [ this.updatedEl, this.timelineLink ])
+		]);
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
 		const phonebar = cui.side([
-			E('label', { 'class': 'u-fscope' }, [ data.icon('ethernet-port'), this.selector ]),
 			search,
 			cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ports.stats', on); this.applyStats(); this.draw(); }),
 			this.groupsBox,
@@ -155,38 +180,187 @@ return view.extend({
 			])
 		]);
 
-		/* PT01: the Last 24h / LIVE events timeline between the filter
-		   column and the table, from the link events still in the log. */
-		this.timeline = new cui.Timeline({
-			label: _('Port events, last 24 hours'),
-			devices: () => this.localPorts.map((p) => p.device),
-			name: (dev) => this.localPorts.filter((p) => p.device == dev)[0]?.label,
-			uptime: () => this.snap?.info?.uptime,
-			open: (dev) => this.scope === null && this.open(dev)
-		});
-		const timeline = this.timeline.node;
+		this.hwBox = E('div', { 'class': 'u-hw-cards-host' });
+		this.allPortsHead = E('div', { 'class': 'u-hw-all-h' });
+		this.allPortsBox = E('div', { 'class': 'u-list u-hw-all' }, [
+			this.allPortsHead, phonebar, this.table.node,
+			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.selectionStatus ])
+		]);
+		const root = E('div', { 'class': 'u-hw' }, [ this.header, this.selector, this.notice, this.hwBox, this.allPortsBox ]);
 
-		const root = E('div', { 'class': 'u-list u-ports' }, [ phonebar, timeline, E('div', { 'class': 'u-ports-main' }, [ this.notice, this.table.node,
-			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.selectionStatus ]) ]) ]);
-
-		if (this.scope === null) this.timeline.load();
 		this.draw();
+		if (this.mode === 'overview')
+			this.updatedEl.textContent = _('Updated just now');
 
 		const port = hash.get('port');
 		if (port)
 			this.open(port);
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => snapshot(true).then((s) => {
+		data.poll(() => snapshot(true, this.scope === null, this.snap).then((s) => {
 			this.take(s);
+			this.updated = Date.now();
 			this.draw();
-			if (this.scope === null) this.timeline.load();
-
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
 		}), 5);
 
+		window.addEventListener('hashchange', () => this.onHashChange());
 		return root;
+	},
+
+	onHashChange() {
+		const raw = location.hash.slice(1);
+		const params = new URLSearchParams(raw);
+		const mode = raw === 'ports' || params.has('ports') || !hwModule ? 'ports' : 'overview';
+		const scope = apModule ? params.get('ap') : null;
+		const changed = mode !== this.mode || scope !== this.scope;
+		if (changed) {
+			this.mode = mode;
+			this.scope = scope;
+			this.selectedPort = null;
+			this.filters = {};
+			this.table.select(null);
+			if (this.panel.isOpen)
+				this.panel.close();
+			this.draw();
+		}
+		const port = params.get('port');
+		if (port)
+			this.open(port);
+		else if (!changed && this.panel.isOpen)
+			this.panel.close();
+	},
+
+	setScope(value) {
+		const next = value || null;
+		if (next === this.scope)
+			return;
+		this.panel.close();
+		this.scope = next;
+		this.selectedPort = null;
+		this.filters = {};
+		this.selection.clear();
+		this.updateSelection();
+		this.table.select(null);
+		history.replaceState(null, '', this.fragment());
+		this.draw();
+		if (this.scope === null)
+			this.refreshHardware();
+	},
+
+	refreshHardware() {
+		if (!hwModule?.loadLocal)
+			return;
+		Promise.all([
+			Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null),
+			hwModule.loadStorage ? Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null) : null
+		]).then(([ hardware, storage ]) => {
+			if (!this.snap)
+				return;
+			this.snap.hardware = hardware;
+			this.snap.storage = storage;
+			if (this.scope === null)
+				this.drawHardware();
+		});
+	},
+
+	showPorts() {
+		this.mode = 'ports';
+		history.replaceState(null, '', this.scope !== null ? '#ports&ap=' + encodeURIComponent(this.scope) : '#ports');
+		this.applyMode();
+	},
+
+	showOverview() {
+		if (!hwModule)
+			return;
+		this.mode = 'overview';
+		history.replaceState(null, '', this.fragment());
+		this.applyMode();
+	},
+
+	applyMode() {
+		const overview = this.mode !== 'ports';
+		if (typeof document !== 'undefined' && document.body) {
+			document.body.classList.toggle('u-hw-overview', overview);
+			document.body.classList.toggle('u-hw-allports', !overview);
+		}
+		if (this.hwBox)
+			this.hwBox.hidden = !overview;
+		if (this.allPortsBox)
+			this.allPortsBox.hidden = overview;
+		if (this.timelineLink) {
+			const dev = this.scope === null && overview ? this.selectedPort : null;
+			this.timelineLink.href = L.url('admin/timeline') + (dev ? '#port=' + encodeURIComponent(dev) : '#ports');
+		}
+	},
+
+	drawHardware() {
+		if (!this.hwBox)
+			return;
+		if (!hwModule || typeof hwModule.render != 'function') {
+			dom.content(this.hwBox, '');
+			return;
+		}
+		const selected = this.scope !== null
+			? (this.snap.aps || []).find((ap) => !ap.pending && ap.id === this.scope)
+			: null;
+		const hw = this.scope === null
+			? (this.snap.hardware || null)
+			: (selected?.hardware || selected?.report?.hardware || null);
+		if (!this.ports.some((p) => p.device === this.selectedPort))
+			this.selectedPort = this.ports[0]?.device || null;
+
+		const key = this.scope === null ? '' : String(this.scope);
+		const samples = this.samples.get(key) || [];
+		const temp = hw && hw.temperature != null && Number.isFinite(+hw.temperature) ? +hw.temperature : null;
+		if (temp != null && (!samples.length || Date.now() - samples[samples.length - 1].t >= 1000 || samples[samples.length - 1].v !== temp)) {
+			samples.push({ t: Date.now(), v: temp });
+			const cutoff = Date.now() - 3600000;
+			while (samples.length && (samples.length > 720 || samples[0].t < cutoff))
+				samples.shift();
+			this.samples.set(key, samples);
+		}
+
+		const nodes = hwModule.render({
+			hardware: hw,
+			ap: selected,
+			remote: this.scope !== null,
+			snap: this.snap,
+			ports: this.ports,
+			rates: this.rates,
+			selected: this.selectedPort,
+			samples,
+			storage: this.scope === null ? (this.snap.storage || null) : null,
+			onSelect: (dev) => this.selectPort(dev),
+			onOpenPort: (dev) => this.open(dev),
+			onAllPorts: () => this.showPorts(),
+			chanaiHref: this.routes?.chanai ? L.url('admin/settings/wifi/chanai') : null,
+			topologyHref: this.routes?.topology ? L.url('admin/topology') : null,
+			storageHref: this.routes?.storage ? L.url('admin/settings/storage') : null
+		});
+		dom.content(this.hwBox, nodes);
+		if (this.updatedEl) {
+			const s = Math.max(0, Math.round((Date.now() - this.updated) / 1000));
+			this.updatedEl.textContent = s < 60 ? _('Updated %d s ago').format(s) : _('Updated %s').format(data.ago(this.updated / 1000, ''));
+		}
+	},
+
+	selectPort(dev) {
+		this.selectedPort = dev;
+		this.drawHardware();
+		this.applyMode();
+	},
+
+	updateAllPortsHead() {
+		if (!this.allPortsHead)
+			return;
+		const connected = this.ports.filter((p) => p.up).length;
+		dom.content(this.allPortsHead, [
+			hwModule ? E('button', { 'type': 'button', 'class': 'u-hw-link', 'click': () => this.showOverview() }, [ _('Hardware overview') ]) : '',
+			E('h2', {}, [ _('All ports') ]),
+			E('span', { 'class': 'u-hw-all-count' }, [ _('%d of %d connected').format(connected, this.ports.length) ])
+		]);
 	},
 
 	updateSelection() {
@@ -244,7 +418,12 @@ return view.extend({
 	},
 
 	fragment() {
-		return this.scope === null ? location.pathname : '#ap=' + encodeURIComponent(this.scope);
+		const parts = [];
+		if (this.mode === 'ports')
+			parts.push('ports');
+		if (this.scope !== null)
+			parts.push('ap=' + encodeURIComponent(this.scope));
+		return parts.length ? '#' + parts.join('&') : location.pathname;
 	},
 
 	scopePorts() {
@@ -261,7 +440,22 @@ return view.extend({
 			options.push(option(this.scope, _('Unavailable AP'), 0));
 		dom.content(this.selector, options);
 		this.selector.value = this.scope ?? '';
-		this.timeline.node.style.display = remote ? 'none' : '';
+
+		if (this.scopeTabs) {
+			const tabs = [
+				E('button', { 'type': 'button', 'class': `u-hw-tab${!remote ? ' active' : ''}`, 'aria-pressed': String(!remote),
+					'title': this.snap.board?.hostname || _('Main'), 'click': () => this.setScope(null) }, [ _('Main') ])
+			];
+			aps.forEach((ap) => tabs.push(E('button', {
+				'type': 'button', 'class': `u-hw-tab${this.scope === ap.id ? ' active' : ''}`,
+				'aria-pressed': String(this.scope === ap.id),
+				'click': () => this.setScope(ap.id)
+			}, [ ap.name || ap.address || ap.id ])));
+			if (remote && !selected)
+				tabs.push(E('button', { 'type': 'button', 'class': 'u-hw-tab active', 'aria-pressed': 'true' }, [ _('Unavailable AP') ]));
+			dom.content(this.scopeTabs, tabs);
+		}
+
 		this.ports = !remote ? this.localPorts : !selected ? [] : reported(selected).map((p, i) => ({
 			...p, remote: true, idx: i + 1, label: p.label || p.device, stats: p,
 			conn: selected.uplink?.confirmed && selected.uplink.device === p.device ? selected.uplink.peer : null
@@ -310,6 +504,9 @@ return view.extend({
 		}));
 
 		this.table.update(rows, q || Object.keys(this.filters).length);
+		this.updateAllPortsHead();
+		this.drawHardware();
+		this.applyMode();
 	},
 
 	open(dev, refresh) {
@@ -318,11 +515,12 @@ return view.extend({
 		if (!p)
 			return this.panel.close();
 
+		this.selectedPort = dev;
 		this.table.select(dev);
 		if (this.scope !== null) {
 			if (!refresh)
 				history.replaceState(null, '', this.fragment() + '&port=' + encodeURIComponent(dev));
-			return this.panel.open(p.label, [
+			this.panel.open(p.label, [
 				{ id: 'overview', label: _('Overview'), render: () => cui.section(_('AP port · Read only'), cui.kv([
 					[ _('Interface'), p.device ], [ _('MAC Address'), p.mac ],
 					[ _('Status'), p.up ? _('Up') : _('Down') ], [ _('Speed'), speedName(p) ],
@@ -331,20 +529,29 @@ return view.extend({
 					[ _('Sent'), p.tx_bytes == null ? null : data.fmtBytes(p.tx_bytes) ]
 				])) }
 			], 'overview');
+			if (this.hwBox) this.drawHardware();
+			this.applyMode();
+			return;
 		}
 
 		/* PT05: a row opens Settings (the Port Manager), as in 10.6;
 		   #port=lan1&tab=overview opens the statistics instead */
 		const tab = /[#&]tab=overview/.test(location.hash) ? 'overview' : 'settings';
 
-		if (!refresh)
-			history.replaceState(null, '', `#port=${dev}`);
+		if (!refresh) {
+			const target = this.mode === 'ports'
+				? (this.fragment() + '&port=' + encodeURIComponent(dev))
+				: '#port=' + encodeURIComponent(dev);
+			history.replaceState(null, '', target);
+		}
 
 		/* 10.6: Settings (gear) and the port's statistics (chart) */
 		this.panel.open(p.label, [
 			{ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(p) },
 			{ id: 'overview', icon: 'chart-column', label: _('Overview'), render: () => this.overview(p) }
 		], refresh ? this.panel.active : tab);
+		if (this.hwBox) this.drawHardware();
+		this.applyMode();
 	},
 
 	settings(p) {

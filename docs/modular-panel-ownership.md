@@ -13,6 +13,7 @@ are unchanged. Every overlay file has one package owner.
 | `clientid` | `easywrt-addon-clientid` | core | Device identification/fingerprinting, aliases, overrides, client history |
 | `chanai` | `easywrt-addon-chanai` | core, `easywrt-wifi` | Channel AI scanning, plans and remote radio channel operations |
 | `dns-activity` | `easywrt-addon-dns-activity` | core | Opt-in DNS query collectors (dnsmasq and AdGuard log source) |
+| `analytics` | `easywrt-addon-analytics` | core | Opt-in Timeline history, local country lookup, regional sampler, Regions UI and storage; approved USB needs Storage |
 | `history` | `easywrt-addon-history` | core | Historical throughput reads from external collectd/RRD files |
 | `cloud` | `easywrt-addon-cloud` | core, `easywrt-addon-storage` | Optional Cloudflare history upload and credentials |
 | `storage` | `easywrt-addon-storage` | core | Log storage destination, USB preparation and mount guards |

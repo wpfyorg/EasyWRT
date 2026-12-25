@@ -114,6 +114,19 @@ HISTORY = {
     'www/luci-static/resources/cortex/history.js',
     'usr/share/rpcd/acl.d/easywrt-history.json',
 }
+ANALYTICS = {
+    'etc/init.d/easywrt-analytics',
+    'usr/libexec/easywrt-analytics.uc',
+    'usr/share/rpcd/acl.d/easywrt-analytics.json',
+    'usr/share/rpcd/ucode/easywrt-analytics.uc',
+    'usr/share/ucode/cortex/analyticsstore.uc',
+    'usr/share/ucode/cortex/eventhistory.uc',
+    'usr/share/ucode/cortex/geoip.uc',
+    'usr/share/ucode/cortex/regional.uc',
+    'www/luci-static/resources/cortex/regions.css',
+    'www/luci-static/resources/cortex/regions.js',
+    'www/luci-static/resources/cortex/regionmap.js',
+}
 CLOUD = {
     'etc/init.d/easywrt-cloud',
     'usr/libexec/easywrt-cloud.uc',
@@ -167,6 +180,7 @@ class PilotSplitTest(unittest.TestCase):
             chanai = self.read(out / 'easywrt-addon-chanai-files.tar.gz')
             dns_activity = self.read(out / 'easywrt-addon-dns-activity-files.tar.gz')
             history = self.read(out / 'easywrt-addon-history-files.tar.gz')
+            analytics = self.read(out / 'easywrt-addon-analytics-files.tar.gz')
             cloud = self.read(out / 'easywrt-addon-cloud-files.tar.gz')
             storage = self.read(out / 'easywrt-addon-storage-files.tar.gz')
             sqm = self.read(out / 'easywrt-addon-sqm-files.tar.gz')
@@ -185,11 +199,12 @@ class PilotSplitTest(unittest.TestCase):
             self.assertEqual(set(chanai), CHANAI)
             self.assertEqual(set(dns_activity), DNS_ACTIVITY)
             self.assertEqual(set(history), HISTORY)
+            self.assertEqual(set(analytics), ANALYTICS)
             self.assertEqual(set(cloud), CLOUD)
             self.assertEqual(set(storage), STORAGE)
             self.assertEqual(set(sqm), SQM)
             all_modules = (addon, multiap, wifi, adguard, usteer, traffic, latency,
-                           clientid, chanai, dns_activity, history, cloud, storage, sqm)
+                           clientid, chanai, dns_activity, history, analytics, cloud, storage, sqm)
             owned = set().union(*map(set, all_modules))
             self.assertEqual(set(core), expected - owned)
             groups = (core,) + all_modules
@@ -245,6 +260,7 @@ class PilotSplitTest(unittest.TestCase):
                 'easywrt-addon-traffic-files.tar.gz', 'easywrt-addon-latency-files.tar.gz',
                 'easywrt-addon-clientid-files.tar.gz', 'easywrt-addon-chanai-files.tar.gz',
                 'easywrt-addon-dns-activity-files.tar.gz', 'easywrt-addon-history-files.tar.gz',
+                'easywrt-addon-analytics-files.tar.gz',
                 'easywrt-addon-cloud-files.tar.gz', 'easywrt-addon-storage-files.tar.gz',
                 'easywrt-addon-sqm-files.tar.gz')}
             self.build(out)

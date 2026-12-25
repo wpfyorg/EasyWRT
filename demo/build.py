@@ -9,8 +9,8 @@ assets = here.parent / 'overlay/www/luci-static'
 out = here.parent / 'dist/demo'
 out.mkdir(parents=True, exist_ok=True)
 shutil.copytree(assets / 'easywrt', out / 'easywrt', dirs_exist_ok=True)
-for name in ('app.css', 'dash.css', 'set.css'):
-    shutil.copy(assets / 'resources/cortex' / name, out)
+for css in (assets / 'resources/cortex').glob('*.css'):
+    shutil.copy(css, out)
 shutil.copy(here / 'index.html', out)
 
 # Resolve LuCI's require directives at build time. No runtime loader or eval.
@@ -29,7 +29,7 @@ def bundle(name):
 
 
 # Optional modules replaced by the demo stubs; views load them through L.require.
-for name in ('cortex.activity', 'cortex.accesspoints', 'cortex.nlbw'):
+for name in ('cortex.activity', 'cortex.accesspoints', 'cortex.nlbw', 'cortex.history', 'cortex.hardware', 'cortex.regions'):
     bundle(name)
 
 menu = json.loads((here.parent / 'overlay/usr/share/luci/menu.d/easywrt.json').read_text())

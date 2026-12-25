@@ -106,6 +106,9 @@ async function setupInsights(opts = {}) {
 		})),
 		feature_apply: opts.feature_apply || (async () => ({ ok: false, error: 'not_mocked', reason: 'Not mocked.' })),
 		job_status: opts.job_status || (async () => ({ ok: false, error: 'not_mocked' })),
+		status: opts.analyticsStatus,
+		routes: opts.routes,
+		lookup: opts.lookup,
 		getConntrackList: opts.getConntrackList || (async () => ({ result: [] }))
 	};
 	const rpc = {
@@ -159,13 +162,22 @@ async function setupInsights(opts = {}) {
 	};
 	const data = {
 		useStyles: async () => {},
-		load: async () => snap,
+		load: opts.load || (async () => snap),
 		poll: (fn, interval) => polls.push(interval),
 		fmtBytes: n => `${n} B`,
 		fmtRate: n => `${n} bit/s`,
 		icon: () => E('span'),
 		rrdPath: (host, dev) => `/rrd/${host}/${dev}`,
-		vendorHint: () => ''
+		vendorHint: () => '',
+		isIp6: a => /^[0-9a-f:.]+$/i.test(a || '') && (a || '').includes(':'),
+		v6expand: a => {
+			const h = String(a || '').split('::');
+			if (h.length > 2) return '';
+			const l = h[0] ? h[0].split(':') : [], r = h.length == 2 && h[1] ? h[1].split(':') : [];
+			const fill = h.length == 2 ? 8 - l.length - r.length : 0;
+			if (fill < 0 || l.length + fill + r.length != 8) return '';
+			return l.concat(Array(fill).fill('0'), r).join(':');
+		}
 	};
 	const Table = makeTable(E, content);
 	const cui = {
@@ -186,6 +198,7 @@ async function setupInsights(opts = {}) {
 		view: { extend: obj => obj }, rpc, dom: { content }, ui, data, cui, chart, nlbw, E,
 		_: s => s, L, location: { href: '' }, window, document
 	};
+	env.liveView = Function('baseclass', 'dom', 'data', 'E', '_', 'L', 'document', source('cortex/connections.js'))(env.view, env.dom, data, E, env._, L, document);
 	const view = Function(...Object.keys(env), source('view/cortex/insights.js'))(...Object.values(env));
 	const loaded = await view.load();
 	const root = view.render(loaded);
@@ -328,6 +341,27 @@ test('Insights distinguishes permission denial from missing packages', async () 
 	assert.ok(button(ctx.root, 'Refresh'));
 });
 
+test('Regions refreshes settings on return and keeps the last status on RPC failure', async () => {
+	let current;
+	const { view, document } = await setupInsights({ analyticsStatus: async () => {
+		if (current === null) throw new Error('offline');
+		return { events: current };
+	} });
+	view.regionModule = { collectionSettings: status => document.createTextNode(String(status.events)) };
+	view.regional = { node: document.createElement('div'), refresh() {} };
+	view.rankings = { node: document.createElement('div'), refresh() {} };
+	for (current of [true, false, null]) {
+		view.view = 'regions';
+		view.drawSide();
+		await view.fetch(true);
+		assert.equal(view.sideBox.textContent, '');
+		assert.equal(view.regionBox.textContent, String(current ?? false));
+		view.view = 'activity';
+		view.drawSide();
+		assert.match(view.sideBox.textContent, /Customize Columns/);
+	}
+});
+
 test('Insights renders valid zero totals as data, not unavailable', async () => {
 	const ctx = await setupInsights({
 		missing: {},
@@ -350,7 +384,70 @@ test('Insights keeps Flows working when accounting packages are missing', async 
 	assert.equal(ctx.view.view, 'flows');
 	assert.match(ctx.root.textContent, /1\.2\.3\.4/);
 	assert.match(ctx.root.textContent, /TCP/);
-	assert.equal(ctx.view.flowTable.rows.length, 1);
+	assert.equal(ctx.view.live.length, 1);
+});
+
+test('Live connections distinguish missing counters from zero', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		getConntrackList: async () => ({ result: [ {}, { bytes: 0, packets: 0 } ] })
+	});
+	assert.deepEqual(ctx.view.live.map(c => [c.bytes, c.packets]), [[null, null], [0, 0]]);
+});
+
+test('Live connections refresh stale clients without bandwidth and drop stale DHCP names when refresh fails', async () => {
+	let loads = 0, fail = false;
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		load: async (polling, opts) => {
+			loads++;
+			if (loads === 1) return { clients: [ { mac: 'AA:BB:CC:DD:EE:FF', ip: '192.168.1.5', display: 'Laptop' } ] };
+			assert.equal(polling, true);
+			assert.deepEqual(opts, { bandwidth: false });
+			if (fail) throw new Error('offline');
+			return { clients: [ { mac: 'BB:BB:CC:DD:EE:FF', ip: '192.168.1.5', display: 'Phone' } ] };
+		},
+		getConntrackList: async () => ({ result: [ { src: '192.168.1.5', dst: '5.6.7.8', sport: null, dport: 443, layer4: 'tcp' } ] })
+	});
+	assert.equal(ctx.view.live[0].source, 'Laptop');
+	assert.equal(loads, 1);
+
+	ctx.view.snapAt = Date.now() - 61000;
+	await ctx.view.fetch();
+	assert.equal(loads, 2);
+	assert.equal(ctx.view.live[0].source, 'Phone');
+	assert.equal(ctx.view.live[0].mac, 'BB:BB:CC:DD:EE:FF');
+
+	ctx.view.snapAt = Date.now() - 61000;
+	fail = true;
+	await ctx.view.fetch();
+	assert.equal(loads, 3);
+	assert.equal(ctx.view.live[0].source, '192.168.1.5');
+	assert.equal(ctx.view.live[0].mac, undefined);
+});
+
+test('Live connections match compressed and expanded IPv6 route and client keys', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		snap: {
+			clients: [ { mac: 'AA:BB:CC:DD:EE:FF', ip6addrs: [ '2001:0db8:0:0:0:0:0:1' ], display: 'Laptop' } ]
+		},
+		analyticsStatus: async () => ({ geoip: false }),
+		routes: async () => ({ routes: [ {
+			src: '2001:0db8:0:0:0:0:0:1', sport: 1234,
+			dst: '2001:db8::2', dport: 443, protocol: 'tcp', route: 'VPN', exit: 'wg0'
+		} ] }),
+		getConntrackList: async () => ({ result: [ {
+			src: '2001:db8::1', sport: 1234,
+			dst: '2001:0db8:0:0:0:0:0:2', dport: 443, layer4: 'TCP'
+		} ] })
+	});
+	ctx.view.analytics = { geoip: false };
+	await ctx.view.fetch();
+	assert.equal(ctx.view.live[0].source, 'Laptop');
+	assert.equal(ctx.view.live[0].mac, 'AA:BB:CC:DD:EE:FF');
+	assert.equal(ctx.view.live[0].route, 'VPN');
+	assert.equal(ctx.view.live[0].exit, 'wg0');
 });
 
 test('Insights does not poll dependencies or feature status beyond existing data polls', async () => {

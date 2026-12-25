@@ -232,6 +232,7 @@ for item in \
     "chanai:easywrt-addon-chanai" \
     "dns-activity:easywrt-addon-dns-activity" \
     "history:easywrt-addon-history" \
+    "analytics:easywrt-addon-analytics" \
     "cloud:easywrt-addon-cloud" \
     "storage:easywrt-addon-storage" \
     "sqm:easywrt-addon-sqm" \

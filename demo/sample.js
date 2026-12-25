@@ -94,6 +94,59 @@ const events = snap.clients.map((c, i) => {
   return `${day} ${month} ${date} ${time} ${year} ${message}`;
 }).join('\n');
 const ap = { name: 'Upstairs', mac: '02:00:00:00:01:01', id: 'upstairs', address: '192.168.1.2',
-  source: 'native', online: true, model: 'OpenWrt One', ports: [], radios: [], clients: [
+  source: 'native', online: true, model: 'OpenWrt One',
+  ports: [ { device: 'lan1', label: 'LAN 1', up: true, speed: 1000, duplex: 'full',
+    mac: '02:00:00:00:01:03', rx_bytes: 123456789, tx_bytes: 98765432 } ],
+  uplink: { device: 'lan1', kind: 'ethernet', peer: '02:00:00:00:00:01', confirmed: true },
+  radios: [], clients: [
     { name: 'Office laptop', mac: '02:00:00:00:01:02', ssid: 'Home', signal: -52, channel: 44 }
   ] };
+
+const hardware = {
+  model: snap.board.model, cpu: 19, temperature: 52,
+  memoryTotal: snap.info.memory.total, memoryUsed: snap.info.memory.total - snap.info.memory.available,
+  overlayFree: snap.info.root.free * 1024, release: 'OpenWrt ' + snap.board.release.version, kernel: '6.12.122',
+  radios: snap.radios.map((r, i) => ({ device: r.name, band: r.band, channel: r.channel,
+    width: i ? 20 : 80, noise: i ? -92 : -94, busy: i ? 27 : 18, clients: r.ifaces[0].clients.length })),
+  crc: Object.fromEntries(snap.ports.map(p => [p.device, 0]))
+};
+ap.hardware = { ...hardware, model: ap.model, cpu: 'ARMv8 Processor rev 4', temperature: 48,
+  memoryTotal: 1073741824, memoryUsed: 420000000, overlayFree: 78000000, release: '25.12.6', kernel: '6.12.122', crc: { lan1: 0 } };
+ap.stats = { uptime: 7200, memory: { total: 1073741824, available: 780000000 }, load: [0.08, 0.11, 0.15],
+  root: { used: 20000, total: 98304 }, tmp: { used: 512, total: 65536 } };
+const timelineEvents = (() => {
+  const at = s => Math.floor(now - s);
+  const tv = snap.clients[2], speaker = snap.clients[3], phone = snap.clients[4];
+  return [
+    { time: at(10), category: 'system', device: 'adguardhome', action: 'Service started', detail: '', signal: null, source: 'service' },
+    { time: at(15), category: 'wifi', device: phone.mac, action: 'Connected', detail: 'Home · 5 GHz', signal: -54, source: 'hostapd' },
+    { time: at(30), category: 'wifi', device: tv.mac, action: 'Disconnected', detail: 'Home · 5 GHz', signal: -78, source: 'hostapd' },
+    { time: at(45), category: 'wifi', device: speaker.mac, action: 'Roamed', detail: 'Home · 2.4 GHz', signal: -61, source: 'hostapd' },
+    { time: at(70), category: 'device', device: speaker.mac, action: 'Address assigned', detail: speaker.ip + ' on br-lan', signal: null, source: 'dhcp' },
+    { time: at(90), category: 'wifi', device: tv.mac, action: 'Connected', detail: 'Home · 5 GHz', signal: -57, source: 'hostapd' },
+    { time: at(120), category: 'vpn', device: 'WireGuard', action: 'VPN up', detail: 'Tunnel restarted', signal: null, source: 'wg-check' },
+    { time: at(160), category: 'internet', device: 'wan', action: 'WAN up', detail: 'IPv4 and IPv6', signal: null, source: 'netifd' },
+    { time: at(180), category: 'port', device: 'lan1', action: 'Link up', detail: '1000Mb/s/full', signal: null, source: 'netifd' },
+    { time: at(240), category: 'system', device: 'router', action: 'System ready', detail: 'OpenWrt ' + snap.board.release.version, signal: null, source: 'procd' }
+  ].sort((a, b) => b.time - a.time);
+})();
+const analytics = {
+  status: { events: true, regions: true, usb: false, geoip: true, running: true },
+  summary: { days: 1, available: true, since: now - 86400, truncated: false,
+    regions: [
+      { code: 'IN', direct: 36000000000, vpn: 4000000000, unknown: 0, connections: 326, devices: [
+        { device: 'Living Room TV', direct: 18000000000, vpn: 0, unknown: 0, connections: 120 },
+        { device: 'Kitchen speaker', direct: 6000000000, vpn: 0, unknown: 0, connections: 80 } ] },
+      { code: 'US', direct: 6000000000, vpn: 20000000000, unknown: 0, connections: 214, devices: [
+        { device: 'Studio Mac', direct: 2000000000, vpn: 12000000000, unknown: 0, connections: 89 },
+        { device: 'Media server', direct: 0, vpn: 6000000000, unknown: 0, connections: 53 },
+        { device: 'Pixel 9', direct: 2000000000, vpn: 2000000000, unknown: 0, connections: 44 },
+        { device: 'Office printer', direct: 2000000000, vpn: 0, unknown: 0, connections: 28 } ] },
+      { code: 'SG', direct: 4000000000, vpn: 10000000000, unknown: 0, connections: 97, devices: [] },
+      { code: 'DE', direct: 2000000000, vpn: 6000000000, unknown: 0, connections: 65, devices: [] },
+      { code: 'JP', direct: 1000000000, vpn: 4000000000, unknown: 0, connections: 48, devices: [] },
+      { code: 'GB', direct: 0, vpn: 3000000000, unknown: 0, connections: 29, devices: [] },
+      { code: 'AU', direct: 2000000000, vpn: 0, unknown: 0, connections: 18, devices: [] },
+      { code: 'ZZ', direct: 0, vpn: 0, unknown: 2000000000, connections: 11, devices: [] }
+    ] }
+};

@@ -77,7 +77,7 @@ install_set() {
     install_one "/r$v-core.$ext"
     set --
     for short in wifi multiap speedtest adguard usteer traffic latency \
-        clientid chanai dns-activity history storage cloud sqm catalog; do
+        clientid chanai dns-activity history analytics storage cloud sqm catalog; do
         set -- "$@" "/r$v-$short.$ext"
     done
     if [ "$pm" = apk ]; then
@@ -100,7 +100,7 @@ verify_set() {
         easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer \
         easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid \
         easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history \
-        easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm \
+        easywrt-addon-analytics easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm \
         easywrt-pilot-catalog; do
         installed "$pkg" "1.1.0-r$v" || { echo "not installed: $pkg r$v"; exit 1; }
     done
@@ -120,6 +120,9 @@ poll_job() {
 
 install_set 19
 verify_set 19
+[ ! -e /etc/easywrt-analytics/events.enabled ]
+[ ! -e /etc/easywrt-analytics/regions.enabled ]
+! ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1
 [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ]
 uci set easywrt.onboarding.state='complete'
 uci set easywrt.update.auto='0'
@@ -139,8 +142,8 @@ for v in 19 20 21; do
             usteer:easywrt-addon-usteer traffic:easywrt-addon-traffic \
             latency:easywrt-addon-latency clientid:easywrt-addon-clientid \
             chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity \
-            history:easywrt-addon-history cloud:easywrt-addon-cloud \
-            storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
+            history:easywrt-addon-history analytics:easywrt-addon-analytics \
+            cloud:easywrt-addon-cloud storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
             catalog:easywrt-pilot-catalog; do
             id=${pair%%:*}; pkg=${pair#*:}
             cp "/r$v-$id.apk" "$d/$pkg-1.1.0-r$v.apk"
@@ -152,8 +155,8 @@ for v in 19 20 21; do
             usteer:easywrt-addon-usteer traffic:easywrt-addon-traffic \
             latency:easywrt-addon-latency clientid:easywrt-addon-clientid \
             chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity \
-            history:easywrt-addon-history cloud:easywrt-addon-cloud \
-            storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
+            history:easywrt-addon-history analytics:easywrt-addon-analytics \
+            cloud:easywrt-addon-cloud storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
             catalog:easywrt-pilot-catalog; do
             id=${pair%%:*}; pkg=${pair#*:}
             cp "/r$v-$id.ipk" "$d/${pkg}_1.1.0-r${v}_all.ipk"
@@ -189,7 +192,7 @@ module_entry() {
 }
 set_json() {
     v=$1
-    printf '{%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s}' \
+    printf '{%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s}' \
         "$(module_entry wifi easywrt-wifi '["luci-theme-easywrt"]' "$v")" \
         "$(module_entry multiap easywrt-multiap '["luci-theme-easywrt","easywrt-wifi"]' "$v")" \
         "$(module_entry speedtest easywrt-addon-speedtest '["luci-theme-easywrt"]' "$v")" \
@@ -202,6 +205,7 @@ set_json() {
         "$(module_entry chanai easywrt-addon-chanai '["luci-theme-easywrt","easywrt-wifi"]' "$v")" \
         "$(module_entry dns-activity easywrt-addon-dns-activity '["luci-theme-easywrt"]' "$v")" \
         "$(module_entry history easywrt-addon-history '["luci-theme-easywrt"]' "$v")" \
+        "$(module_entry analytics easywrt-addon-analytics '["luci-theme-easywrt"]' "$v")" \
         "$(module_entry cloud easywrt-addon-cloud '["luci-theme-easywrt","easywrt-addon-storage"]' "$v")" \
         "$(module_entry storage easywrt-addon-storage '["luci-theme-easywrt"]' "$v")" \
         "$(module_entry sqm easywrt-addon-sqm '["luci-theme-easywrt"]' "$v")"
@@ -291,6 +295,7 @@ status=$(poll_job)
 [ "$(echo "$status" | jsonfilter -e '@.job.ok')" = "true" ]
 [ "$(echo "$status" | jsonfilter -e '@.current')" = "1.1.0-r20" ]
 verify_set 20
+! ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1
 [ "$(uci -q get easywrt.onboarding.state)" = complete ]
 echo 'matching split set upgraded r19 to r20'
 
@@ -327,8 +332,8 @@ gzip -dc "$base-rootfs.cpio.gz" > upd-ram
                 usteer:easywrt-addon-usteer traffic:easywrt-addon-traffic \
                 latency:easywrt-addon-latency clientid:easywrt-addon-clientid \
                 chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity \
-                history:easywrt-addon-history cloud:easywrt-addon-cloud \
-                storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
+                history:easywrt-addon-history analytics:easywrt-addon-analytics \
+                cloud:easywrt-addon-cloud storage:easywrt-addon-storage sqm:easywrt-addon-sqm \
                 catalog:easywrt-pilot-catalog; do
                 short=${spec%%:*}
                 pkg=${spec#*:}

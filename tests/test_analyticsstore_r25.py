@@ -1,0 +1,493 @@
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / 'overlay/usr/share/ucode/cortex/analyticsstore.uc'
+USB_SOURCE = ROOT / 'overlay/usr/share/ucode/cortex/usb.uc'
+BINS = [p / 'ucode' for p in [ROOT / '.work/ctest25']
+        if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
+
+
+def rewrite(module, base, ram, flash, activity, point):
+    return (module.replace('/tmp/easywrt-analytics', str(ram))
+            .replace('/etc/easywrt-analytics', str(flash))
+            .replace('/etc/easywrt-activity', str(activity))
+            .replace('/tmp/easywrt-log-drive/volume', str(point))
+            .replace('/sys/class/block/', str(base / 'sys/class/block') + '/')
+            .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+            .replace('st.uid != 0', f'st.uid != {os.getuid()}'))
+
+
+def runner(binary, base):
+    def run(expr):
+        code = f'import * as s from "analyticsstore"; print(sprintf("%J", {expr}));'
+        out = subprocess.check_output(
+            [str(binary), '-L', str(binary.parent / '*.so'), '-L', str(base / '*.uc'),
+             '-e', code], timeout=5)
+        return json.loads(out)
+    return run
+
+
+def simple_sysfs(base, serial='drive-1'):
+    (base / 'sys/class/block/sda/device').mkdir(parents=True, exist_ok=True)
+    (base / 'sys/serial').write_text(serial)
+
+
+@unittest.skipUnless(BINS, 'requires local ucode with fs.so')
+class AnalyticsStoreTest(unittest.TestCase):
+    def test_contract_and_persistence(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                usb = base / 'usb'
+                usb.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                state = base / 'usbstate.json'
+                (base / 'cortex').mkdir()
+                (base / 'cortex/usb.uc').write_text(
+                    "import * as fs from 'fs';\n"
+                    f"export function scan() {{ let raw = fs.readfile('{state}', 4096); return raw ? json(raw) : null; }};\n")
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, usb)
+                (base / 'analyticsstore.uc').write_text(module)
+                simple_sysfs(base)
+                run = runner(binary, base)
+
+                self.assertEqual(run('s.read("regions")'), None)
+                self.assertEqual(run('s.read("../x")'), None)
+                self.assertFalse(run('s.write("../x", {})'))
+                self.assertFalse(run('s.write("regions", "text")'))
+                self.assertFalse(run('s.write("regions", 3)'))
+                self.assertTrue(run('s.write("regions", {a: 1})'))
+                self.assertEqual(run('s.read("regions")'), {'a': 1})
+                self.assertEqual((ram / 'regions.json').stat().st_mode & 0o777, 0o600)
+                self.assertEqual(ram.stat().st_mode & 0o777, 0o700)
+                self.assertFalse(run('s.write("events", {x: sprintf("%0600000d", 1)})'))
+
+                # No persistence opt-in means no flash directory is created.
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True, 'skipped': 'disabled'})
+                self.assertFalse(flash.exists())
+
+                # Symlinks in RAM are rejected and their targets preserved.
+                outside = base / 'outside'
+                outside.write_text('keep')
+                (ram / 'regions.json').unlink()
+                (ram / 'regions.json').symlink_to(outside)
+                self.assertEqual(run('s.read("regions")'), None)
+                self.assertFalse(run('s.write("regions", {a: 2})'))
+                self.assertEqual(outside.read_text(), 'keep')
+                (ram / 'regions.json').unlink()
+
+                # Explicit flash opt-in: write, checkpoint, restore.
+                flash.mkdir(mode=0o700)
+                self.assertTrue(run('s.write("regions", {a: 1})'))
+                self.assertTrue(run('s.write("events", [{t: 5}])'))
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True})
+                self.assertTrue((flash / 'regions.json').exists())
+                self.assertEqual((flash / 'regions.json').stat().st_mode & 0o777, 0o600)
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True, 'skipped': 'interval'})
+                (ram / 'regions.json').unlink()
+                (ram / 'events.json').unlink()
+                self.assertEqual(run('s.restore()'), {'ok': True})
+                self.assertEqual(run('s.read("regions")'), {'a': 1})
+                self.assertEqual(run('s.read("events")'), [{'t': 5}])
+
+                # Live RAM is not overwritten by restore.
+                self.assertTrue(run('s.write("regions", {live: true})'))
+                self.assertEqual(run('s.restore()'), {'ok': True})
+                self.assertEqual(run('s.read("regions")'), {'live': True})
+
+                # Force ignores interval; old mtime becomes due again.
+                self.assertTrue(run('s.write("regions", {a: 3})'))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'regions.json').read_text()), {'a': 3})
+                old = time.time() - 90000
+                os.utime(flash / 'regions.json', (old, old))
+                os.utime(flash / 'events.json', (old, old))
+                self.assertTrue(run('s.write("regions", {a: 4})'))
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'regions.json').read_text()), {'a': 4})
+
+                # Untrusted target files are never loaded or overwritten.
+                outside.write_text('not json')
+                (flash / 'events.json').unlink()
+                (flash / 'events.json').symlink_to(outside)
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'target'})
+                self.assertEqual(outside.read_text(), 'not json')
+                (ram / 'events.json').unlink()
+                self.assertEqual(run('s.restore()'), {'error': 'data'})
+                self.assertIsNone(run('s.read("events")'))
+                (flash / 'events.json').unlink()
+                (flash / 'events.json').write_text('"bad"')
+                self.assertEqual(run('s.restore()'), {'error': 'data'})
+                (flash / 'events.json').write_text('{"ok": 1}')
+
+                # USB marker requires a live managed mount and an explicit
+                # storage approval; there is no flash fallback.
+                (flash / 'regions.json').unlink()
+                (flash / 'events.json').unlink()
+                marker = flash / 'usb.enabled'
+                marker.write_text('')
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertFalse((usb / 'regions.json').exists())
+
+                dev = usb.stat().st_dev
+                devstr = f'{os.major(dev)}:{os.minor(dev)}'
+                identifier = '11111111-2222-3333-4444-555555555555'
+                identity = f'sda1:{devstr}:42:200000:ext4:{identifier}'
+
+                # Mounted drive without persisted approval is rejected.
+                state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+                    identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}},
+                    'volumes': [{'name': 'sda1', 'id': identifier, 'kind': 'ext4',
+                                 'bytes': 102400000, 'mounted': True}]}))
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertFalse((usb / 'regions.json').exists())
+                self.assertFalse(run('s.usbReady()'))
+
+                # Approval with a different device identity is rejected.
+                approval = activity / 'reattach.json'
+                approval.write_text(json.dumps({'id': identifier, 'identity': 'other:200000:ext4:' + identifier}))
+                os.chmod(approval, 0o600)
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertFalse(run('s.usbReady()'))
+
+                # Matching persisted approval and real-shaped scan contract.
+                approval.write_text(json.dumps({'id': identifier, 'identity': 'drive-1:200000:ext4:' + identifier}))
+                os.chmod(approval, 0o600)
+                lockfd = os.open(usb, os.O_RDONLY)
+                try:
+                    fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertTrue(run('s.usbReady()'))
+                finally:
+                    os.close(lockfd)
+                self.assertTrue(run('s.write("events", {ok: 1})'))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertTrue((usb / 'regions.json').exists())
+                self.assertFalse((flash / 'regions.json').exists())
+                (ram / 'regions.json').unlink()
+                (ram / 'events.json').unlink()
+                self.assertEqual(run('s.restore()'), {'ok': True})
+                self.assertEqual(run('s.read("regions")'), {'a': 4})
+                self.assertEqual(run('s.read("events")'), {'ok': 1})
+
+                # Replaced USB volume (different UUID) is never accepted just
+                # because it is mounted as the managed volume.
+                other = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+                state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+                    other: {'path': str(usb), 'dev': devstr,
+                            'identity': f'sda1:{devstr}:43:200000:ext4:{other}'}},
+                    'volumes': [{'name': 'sda1', 'id': other, 'kind': 'ext4',
+                                 'bytes': 102400000, 'mounted': True}]}))
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertFalse(run('s.usbReady()'))
+
+                # Device-number mismatch and a non-managed mount path fail closed.
+                state.write_text(json.dumps({'managed': '7:999:999', 'media': {
+                    identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}}}))
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+                    identifier: {'path': str(base), 'dev': devstr, 'identity': identity}}}))
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                state.write_text(json.dumps({'managed': '8:1', 'media': {
+                    identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}}}))
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+
+                # Symlinked marker or directory is rejected.
+                marker.unlink()
+                marker.symlink_to(outside)
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'marker'})
+                marker.unlink()
+
+    def test_checkpoint_interval_is_per_key(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                (base / 'cortex').mkdir()
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, base / 'usb')
+                (base / 'analyticsstore.uc').write_text(module)
+                run = runner(binary, base)
+
+                self.assertTrue(run('s.write("regions", {a: 1})'))
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True})
+                self.assertTrue((flash / 'regions.json').exists())
+                self.assertFalse((flash / 'events.json').exists())
+
+                # A new key is written immediately while existing keys stay throttled.
+                self.assertTrue(run('s.write("regions", {a: 2})'))
+                self.assertTrue(run('s.write("events", [{t: 1}])'))
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'regions.json').read_text()), {'a': 1})
+                self.assertEqual(json.loads((flash / 'events.json').read_text()), [{'t': 1}])
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True, 'skipped': 'interval'})
+
+                old = time.time() - 90000
+                os.utime(flash / 'regions.json', (old, old))
+                self.assertEqual(run('s.checkpoint(false)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'regions.json').read_text()), {'a': 2})
+                self.assertEqual(json.loads((flash / 'events.json').read_text()), [{'t': 1}])
+
+    def test_switch_check_refuses_distinct_saved_history(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                (base / 'cortex').mkdir()
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, base / 'usb')
+                (base / 'analyticsstore.uc').write_text(module)
+                run = runner(binary, base)
+
+                self.assertTrue(run('s.write("regions", [{t: 30}])'))
+                (flash / 'regions.json').write_text('[{ "t": 10 }, { "t": 20 }]')
+                os.chmod(flash / 'regions.json', 0o600)
+                self.assertEqual(run('s.switchCheck()'), {'error': 'conflict'})
+                self.assertEqual(json.loads((flash / 'regions.json').read_text()),
+                                 [{'t': 10}, {'t': 20}])
+                self.assertEqual(run('s.read("regions")'), [{'t': 30}])
+
+                # Same data or a target missing a key is safe: restore merges
+                # only missing keys and never replaces distinct history.
+                (flash / 'regions.json').write_text('[{"t":30}]')
+                self.assertEqual(run('s.switchCheck()'), {'ok': True})
+                (flash / 'regions.json').unlink()
+                (flash / 'events.json').write_text('{"saved": 1}')
+                os.chmod(flash / 'events.json', 0o600)
+                self.assertEqual(run('s.switchCheck()'), {'ok': True})
+
+                # Untrusted or malformed target files fail closed.
+                (flash / 'events.json').unlink()
+                outside = base / 'outside'
+                outside.write_text('keep')
+                (flash / 'events.json').symlink_to(outside)
+                self.assertEqual(run('s.switchCheck()'), {'error': 'target'})
+                self.assertEqual(outside.read_text(), 'keep')
+                (flash / 'events.json').unlink()
+                (flash / 'events.json').write_text('"bad"')
+                self.assertEqual(run('s.switchCheck()'), {'error': 'data'})
+
+    def test_pinned_mode_ignores_marker_changes(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                (base / 'cortex').mkdir()
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, base / 'usb')
+                (base / 'analyticsstore.uc').write_text(module)
+                marker = flash / 'usb.enabled'
+
+                def run_script(body):
+                    code = ('import * as fs from "fs"; import * as s from "analyticsstore";\n'
+                            + body)
+                    out = subprocess.check_output(
+                        [str(binary), '-L', str(binary.parent / '*.so'),
+                         '-L', str(base / '*.uc'), '-e', code], timeout=5)
+                    return json.loads(out)
+
+                # Pinned to flash: a later USB marker must not redirect or write.
+                result = run_script(
+                    's.write("regions", [{t: 30}]);\n'
+                    'let p = s.pin();\n'
+                    f'fs.writefile("{marker}", "1\\n");\n'
+                    'let r = s.checkpoint(true);\n'
+                    'print(sprintf("%J", {p: p, r: r}));')
+                self.assertEqual(result, {'p': 'flash', 'r': {'error': 'changed'}})
+                self.assertFalse((flash / 'regions.json').exists())
+
+                # Pinned to USB: removing the marker must not fall back to flash.
+                marker.write_text('')
+                result = run_script(
+                    's.write("regions", [{t: 30}]);\n'
+                    'let p = s.pin();\n'
+                    f'fs.unlink("{marker}");\n'
+                    'let r = s.checkpoint(true);\n'
+                    'print(sprintf("%J", {p: p, r: r}));')
+                self.assertEqual(result, {'p': 'usb', 'r': {'error': 'changed'}})
+                self.assertFalse((flash / 'regions.json').exists())
+
+    def test_real_usb_scan_contract_and_replacement(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                private = base / 'private'
+                private.mkdir(mode=0o700)
+                point = private / 'volume'
+                point.mkdir(mode=0o700)
+                (base / 'cortex').mkdir()
+
+                identifier = '11111111-2222-3333-4444-555555555555'
+                dev = point.stat().st_dev
+                devstr = f'{os.major(dev)}:{os.minor(dev)}'
+
+                mounts = base / 'mounts'
+                mounts.write_text(f'7 2 {devstr} / {point} rw,nodev,nosuid,noexec - ext4 /dev/sda1 rw\n')
+                (private / 'owner').write_text('7:' + devstr)
+
+                nodes = base / 'sys/class/block'
+                nodes.mkdir(parents=True)
+                real = base / 'usb1/sda/sda1'
+                real.mkdir(parents=True)
+                (nodes / 'sda1').symlink_to(real)
+                (nodes / 'sda').symlink_to(real.parent)
+                bydev = base / 'sys/dev/block'
+                bydev.mkdir(parents=True)
+                (bydev / devstr).symlink_to(real)
+                (real / 'dev').write_text(devstr)
+                (real / 'size').write_text('200000')
+                (real / 'ro').write_text('0')
+                (real / 'holders').mkdir()
+                (real.parent / 'diskseq').write_text('42')
+                scsi = real.parent / 'port:1.0/host0/target0/0:0:0:0'
+                scsi.mkdir(parents=True)
+                (real.parent / 'device').symlink_to(scsi)
+                serial = real.parent / 'serial'
+                serial.write_text('drive-1')
+
+                usb = USB_SOURCE.read_text()
+                usb = (usb.replace('/proc/self/mountinfo', str(mounts))
+                       .replace('/sys/', str(base / 'sys') + '/')
+                       .replace('/tmp/easywrt-log-drive', str(private))
+                       .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+                       .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
+                usb = (usb.replace(r'\/tmp\/easywrt-log-drive\/volume',
+                                   str(point).replace('/', r'\/'))
+                       .replace("fs.lstat('/dev/' + name)?.type", "'block'")
+                       .replace("'/sbin/block info /dev/' + name + ' 2>/dev/null'",
+                                f"`echo '/dev/sda1: UUID=\"{identifier}\" TYPE=\"ext4\"'`")
+                       .replace('fs.realpath(m[3]) != m[3]', 'false')
+                       .replace("fs.access(m[3], 'w')", 'true'))
+                (base / 'cortex/usb.uc').write_text(usb)
+
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, point)
+                (base / 'analyticsstore.uc').write_text(module)
+                run = runner(binary, base)
+
+                # Confirm the real scan shape that analyticsstore consumes.
+                inventory = json.loads(subprocess.check_output(
+                    [str(binary), '-L', str(binary.parent / '*.so'), '-L', str(base / '*.uc'),
+                     '-e', 'import { scan } from "cortex.usb"; print(sprintf("%J", scan()));'], timeout=5))
+                self.assertEqual(inventory['managed'], '7:' + devstr)
+                self.assertEqual(inventory['media'][identifier]['path'], str(point))
+                self.assertEqual(inventory['media'][identifier]['dev'], devstr)
+                self.assertEqual(inventory['volumes'][0]['id'], identifier)
+                self.assertEqual(inventory['volumes'][0]['name'], 'sda1')
+                self.assertEqual(inventory['volumes'][0]['kind'], 'ext4')
+                self.assertTrue(inventory['volumes'][0]['mounted'])
+
+                marker = flash / 'usb.enabled'
+                marker.write_text('')
+                approval = activity / 'reattach.json'
+                approval.write_text(json.dumps({
+                    'id': identifier,
+                    'identity': f'drive-1:200000:ext4:{identifier}'}))
+                os.chmod(approval, 0o600)
+
+                self.assertTrue(run('s.usbReady()'))
+                self.assertTrue(run('s.write("regions", {a: 1})'))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertTrue((point / 'regions.json').exists())
+                self.assertEqual((point / 'regions.json').stat().st_mode & 0o777, 0o600)
+
+                # A replaced drive with the same UUID but different serial or
+                # geometry is not the approved drive.
+                serial.write_text('other')
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertFalse(run('s.usbReady()'))
+                serial.write_text('drive-1')
+                (real / 'size').write_text('200001')
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                (real / 'size').write_text('200000')
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+
+                # Unmounted or differently mounted volumes fail closed, even
+                # with stale analytics files on the old mount path.
+                (point / 'events.json').write_text('{"stale":1}')
+                (ram / 'regions.json').unlink()
+                mounts.write_text('')
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertIsNone(run('s.read("regions")'))
+                self.assertFalse((flash / 'regions.json').exists())
+                mounts.write_text(
+                    f'8 2 {devstr} / {base / "other"} rw - ext4 /dev/sda1 rw\n')
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+
+    def test_works_without_storage_package(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                activity = base / 'activity'
+                # Deliberately omit cortex/usb.uc and cortex/storage.uc.
+                (base / 'cortex').mkdir()
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, base / 'usb')
+                (base / 'analyticsstore.uc').write_text(module)
+                run = runner(binary, base)
+
+                self.assertTrue(run('s.write("regions", {a: 1})'))
+                self.assertEqual(run('s.read("regions")'), {'a': 1})
+                flash.mkdir(mode=0o700)
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertTrue((flash / 'regions.json').exists())
+                (flash / 'regions.json').unlink()
+                (flash / 'usb.enabled').write_text('')
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'usb'})
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertFalse((flash / 'regions.json').exists())
+
+    def test_free_space_is_required(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                (base / 'cortex').mkdir()
+                (base / 'cortex/usb.uc').write_text(
+                    "export function scan() { return null; };\n")
+                module = rewrite(SOURCE.read_text(), base, ram, flash, base / 'activity', base / 'usb')
+                module = (module
+                          .replace("if (type(fs.statvfs) != 'function') return true;", '')
+                          .replace('let sv = fs.statvfs(path);', 'let sv = { freesize: 0 };'))
+                (base / 'analyticsstore.uc').write_text(module)
+                run = runner(binary, base)
+
+                self.assertFalse(run('s.write("regions", {a: 1})'))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                # Seed RAM directly since writes also require free space.
+                (ram / 'regions.json').write_text('{"a":1}')
+                os.chmod(ram / 'regions.json', 0o600)
+                self.assertEqual(run('s.checkpoint(true)'), {'error': 'space'})
+                self.assertFalse((flash / 'regions.json').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

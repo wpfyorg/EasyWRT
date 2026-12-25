@@ -4,7 +4,7 @@
 
 ### Wave 3 P0–P2 expansion (implemented, opt-in pilot only)
 
-The opt-in pilot now emits 16 native packages: core, `easywrt-wifi`, `easywrt-multiap`, the five earlier add-ons/catalog, and the new optional modules below. Exact file ownership and payload boundaries are in [modular-panel-ownership.md](modular-panel-ownership.md). Public `dist/`, installer defaults, release numbers/checksums/channel and publishing are unchanged. All new modules are opt-in; core/installer/first boot do not auto-activate them.
+The opt-in pilot now emits 17 native packages including optional [local analytics](analytics.md): core, `easywrt-wifi`, `easywrt-multiap`, the five earlier add-ons/catalog, and the new optional modules below. Exact file ownership and payload boundaries are in [modular-panel-ownership.md](modular-panel-ownership.md). Public `dist/`, installer defaults, release numbers/checksums/channel and publishing are unchanged. All new modules are opt-in; core/installer/first boot do not auto-activate them.
 
 | Key | Package | Depends | Status / boundary |
 |---|---|---|---|

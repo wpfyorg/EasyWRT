@@ -7,6 +7,97 @@ function macaddr(s) {
 function counter(s) {
 	return match(s, /^[0-9]{1,20}$/) ? +s : null;
 }
+function ensureHardware(report) {
+	if (type(report.hardware) != 'object') report.hardware = {};
+	return report.hardware;
+}
+function hardwareLine(line, report) {
+	let a = split(line, ' '), tag = a[0];
+	if (tag == 'HM' || tag == 'HC') {
+		let v = substr(line, 3);
+		if (!match(v, /^[ -~]{1,64}$/)) return;
+		let hw = ensureHardware(report);
+		if (tag == 'HM') hw.model = v; else hw.cpu = v;
+		return;
+	}
+	if (tag == 'HT') {
+		if (length(a) != 2 || !match(a[1], /^-?[0-9]{1,3}(\.[0-9])?$/)) return;
+		let t = +a[1];
+		if (t < -40 || t > 150) return;
+		ensureHardware(report).temperature = t;
+		return;
+	}
+	if (tag == 'HO') {
+		if (length(a) != 2) return;
+		let free = counter(a[1]);
+		if (free === null) return;
+		ensureHardware(report).overlayFree = free;
+		return;
+	}
+	if (tag == 'HK') {
+		if (length(a) != 3) return;
+		if (a[1] != '-' && match(a[1], /^[0-9]{2}\.[0-9]{2}\.[0-9]{1,3}$/))
+			ensureHardware(report).release = a[1];
+		if (a[2] != '-' && match(a[2], /^[0-9A-Za-z._+-]{1,32}$/))
+			ensureHardware(report).kernel = a[2];
+		return;
+	}
+	if (tag == 'HR') {
+		if (length(a) != 8 || !match(a[1], /^[a-zA-Z0-9_.-]{1,15}$/)) return;
+		let bands = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
+		let r = { device: a[1] };
+		if (a[2] in bands) r.band = bands[a[2]];
+		else if (a[2] != '-') return;
+		if (a[3] != '-') {
+			if (!match(a[3], /^[0-9]{1,3}$/) || +a[3] < 1 || +a[3] > 255) return;
+			r.channel = +a[3];
+		}
+		if (a[4] != '-') {
+			if (!match(a[4], /^[0-9]{1,3}$/) || +a[4] < 1 || +a[4] > 320) return;
+			r.width = +a[4];
+		}
+		if (a[5] != '-') {
+			if (!match(a[5], /^-[0-9]{1,3}$/) || +a[5] < -120 || +a[5] > -1) return;
+			r.noise = +a[5];
+		}
+		if (a[6] != '-') {
+			if (!match(a[6], /^[0-9]{1,3}$/) || +a[6] > 100) return;
+			r.busy = +a[6];
+		}
+		if (a[7] != '-') {
+			let clients = counter(a[7]);
+			if (clients === null || clients > 10000) return;
+			r.clients = clients;
+		}
+		if (!('band' in r) && !('channel' in r)) return;
+		let hw = ensureHardware(report);
+		if (type(hw.radios) != 'array') hw.radios = [];
+		if (length(hw.radios) >= 16) return;
+		for (let x in hw.radios) if (x.device == r.device) return;
+		push(hw.radios, r);
+		return;
+	}
+	if (tag == 'HMS') {
+		if (length(a) != 3 || !match(a[1], /^[a-zA-Z0-9_.-]{1,15}$/) ||
+		    !match(a[2], /^-[0-9]{1,3}$/) || +a[2] < -128 || +a[2] > 0) return;
+		let hw = ensureHardware(report);
+		if (type(hw.mesh) != 'array') hw.mesh = [];
+		if (length(hw.mesh) >= 16) return;
+		for (let x in hw.mesh) if (x.device == a[1]) return;
+		push(hw.mesh, { device: a[1], signal: +a[2] });
+		return;
+	}
+	if (tag == 'HCRC') {
+		if (length(a) != 3 || !match(a[1], /^[a-zA-Z0-9_.-]{1,15}$/) ||
+		    !match(a[2], /^[0-9]{1,20}$/)) return;
+		let hw = ensureHardware(report);
+		if (type(hw.crc) != 'object') hw.crc = {};
+		let count = 0;
+		for (let k in hw.crc) count++;
+		if (!(a[1] in hw.crc) && count >= 32) return;
+		hw.crc[a[1]] = +a[2];
+	}
+}
 
 // G names the unique default route interface and its resolved gateway.
 // F is a dynamic FDB hit for that exact MAC on that bridge, not a
@@ -16,6 +107,7 @@ function network(lines, report) {
 	for (let line in lines) {
 		if (line == 'AI') { report.chanai = true; continue; }
 		let a = split(line, ' '), tag = a[0], device = a[1];
+		if (match(line, /^H[A-Z]+ /)) { hardwareLine(line, report); continue; }
 		if (tag == 'V' && length(a) == 5 && match(device, /^[0-9]{2}\.[0-9]{2}\.[0-9]{1,3}$/) &&
 		    match(a[2], /^(readonly|ready|running|failed)$/) && match(a[3], /^[a-z0-9_-]+\/[a-z0-9_-]+$/) &&
 		    match(a[4], /^[a-zA-Z0-9,._+-]{1,128}$/)) {
@@ -158,6 +250,15 @@ let report;
 try {
 	report = { ts: time(), online: true, ports: [], channels: [] };
 	report.clients = parse(readfile(ARGV[0], 262145), report);
+	if (type(report.stats) == 'object' && type(report.stats.memory) == 'object') {
+		let m = report.stats.memory;
+		if (type(m.total) == 'int' && type(m.available) == 'int' && m.total > 0 &&
+		    m.available >= 0 && m.available <= m.total) {
+			let hw = ensureHardware(report);
+			hw.memoryUsed = m.total - m.available;
+			hw.memoryTotal = m.total;
+		}
+	}
 } catch (e) {
 	report = { ts: time(), online: false, error: 'malformed', clients: [] };
 }

@@ -1,0 +1,284 @@
+'use strict';
+// Host test for cortex/regions.js (r25): loading, table, drill-down, date
+// filter, partial/unavailable states and the optional region map.
+// NODE_PATH=.work/tests/node_modules node --test tests/regions-r25.test.cjs
+const test = require('node:test');
+const assert = require('assert');
+const fs = require('fs');
+const { JSDOM } = require('jsdom');
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>');
+const document = dom.window.document;
+String.prototype.format = function (...args) { let i = 0; return this.replace(/%[sd]/g, () => String(args[i++])); };
+
+function E(tag, attrs, children) {
+	if (Array.isArray(attrs)) { children = attrs; attrs = {}; }
+	attrs = attrs || {};
+	const el = document.createElement(tag);
+	for (const [ k, v ] of Object.entries(attrs)) {
+		if (v == null || v === false) continue;
+		if (k === 'click') el.addEventListener('click', v);
+		else el.setAttribute(k, v === true ? '' : String(v));
+	}
+	const add = (c) => {
+		if (c == null || c === false) return;
+		if (Array.isArray(c)) c.forEach(add);
+		else if (c instanceof dom.window.Node) el.appendChild(c);
+		else el.appendChild(document.createTextNode(String(c)));
+	};
+	add(children);
+	return el;
+}
+
+const data = {
+	fmtBytes(n) { n = +n || 0; const u = [ 'B', 'KB', 'MB', 'GB', 'TB' ]; let i = 0; while (n >= 1000 && i < 3) { n /= 1000; i++; } return `${n >= 100 || i === 0 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`; },
+	fmtDateTime(sec) { return `date(${sec})`; },
+	icon(name) { return E('svg', { 'class': 'cx-icon', 'data-icon': name }); },
+	loadCss() { return Promise.resolve(); }
+};
+
+let mapMode = 'node';
+let mapCalls = [];
+const regionmap = {
+	render(regions, onSelect) {
+		mapCalls.push(regions.map((r) => r.code));
+		if (mapMode === 'null') return null;
+		if (mapMode === 'throw') throw new Error('map failed');
+		const el = E('div', { 'class': 'fake-map' });
+		regions.forEach((r) => {
+			el.appendChild(E('button', { type: 'button', 'data-map': r.code, click: () => onSelect(r.code) }, [ r.code ]));
+		});
+		return el;
+	}
+};
+
+let calls = [];
+let responder = () => Promise.resolve({ available: true, regions: [], since: null, truncated: false });
+const rpc = {
+	declare(opts) {
+		return (...args) => { calls.push({ opts, days: args[0], args }); return responder(...args); };
+	}
+};
+const _ = (s) => s;
+
+const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
+const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', src)({ extend: x => x }, rpc, data, regionmap, E, _);
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+
+const SAMPLE = {
+	available: true,
+	since: 1766700000,
+	truncated: false,
+	regions: [
+		{ code: 'IN', direct: 36e9, vpn: 4e9, unknown: 0, connections: 326, devices: [
+			{ device: '192.168.1.20', direct: 2e9, vpn: 12e9, unknown: 0, connections: 89 },
+			{ device: '192.168.1.30', direct: 0, vpn: 6e9, unknown: 0, connections: 53 }
+		] },
+		{ code: 'US', direct: 6e9, vpn: 20e9, unknown: 0, connections: 214, devices: [] },
+		{ code: 'ZZ', direct: 0, vpn: 0, unknown: 2e9, connections: 11, devices: [] }
+	]
+};
+
+test('regions r25: loading, table, drill-down, filters, states and map', { timeout: 5000 }, async () => {
+	// Initial load: the RPC is called with days 1, table and map use real values.
+	let r = mod.create();
+	assert.match(text(r.node), /Loading regional traffic/);
+	await tick();
+	assert.strictEqual(calls[0].days, 1);
+	responder = () => Promise.resolve(SAMPLE);
+	await r.refresh();
+	assert.strictEqual(calls.at(-1).days, 1);
+	assert.strictEqual(mapCalls.at(-1).join(','), 'IN,US,ZZ');
+	assert.match(text(r.node), /Traffic by region/);
+	assert.match(text(r.node), /68\.0 GB/);
+	assert.match(text(r.node), /India/);
+	assert.match(text(r.node), /United States/);
+	assert.match(text(r.node), /Unknown/);
+	assert.match(text(r.node), /59%/);
+	assert.match(text(r.node), /326/);
+	assert.match(text(r.node), /sampled traffic/);
+	assert.match(text(r.node), /Locations are estimated/);
+	assert.match(text(r.node), /Unknown includes 2\.0 GB without a verified route or location/);
+	assert.strictEqual(r.node.querySelectorAll('.u-reg-tbl tbody tr').length, 3);
+	assert.strictEqual(r.node.querySelector('.u-reg-flag'), null);
+	assert.ok(!/[\u{1F1E6}-\u{1F1FF}]/u.test(text(r.node)));
+	assert.strictEqual(r.node.querySelector('.u-reg-tbl .u-reg-code').textContent, 'IN');
+
+	// Region drill-down shows the LAN IP devices, totals and connections, then back.
+	r.node.querySelector('button.u-reg-link[aria-label="View traffic for India"]').click();
+	assert.match(text(r.node), /All regions/);
+	assert.match(text(r.node), /India/);
+	assert.match(text(r.node), /Last 24 hours/);
+	assert.match(text(r.node), /192\.168\.1\.20/);
+	assert.match(text(r.node), /192\.168\.1\.30/);
+	assert.match(text(r.node), /89 connections/);
+	assert.match(text(r.node), /Devices/);
+	assert.strictEqual(r.node.querySelectorAll('.u-reg-routebar .u-reg-seg').length, 2);
+	r.node.querySelector('button.u-reg-back').click();
+	assert.match(text(r.node), /Traffic by region/);
+
+	// Background refresh keeps the current data visible while waiting.
+	let resolveOld;
+	responder = () => new Promise((resolve) => { resolveOld = resolve; });
+	const oldPromise = r.refresh();
+	await tick();
+	assert.match(text(r.node), /India/);
+	assert.doesNotMatch(text(r.node), /Loading regional traffic/);
+	resolveOld(SAMPLE);
+	await oldPromise;
+
+	// Date filter asks for 7 days, clears stale data immediately and ignores old replies.
+	responder = () => new Promise((resolve) => { resolveOld = resolve; });
+	const oldPromise2 = r.refresh();
+	await tick();
+	const btn7 = [...r.node.querySelectorAll('.u-reg-range button')].find((b) => b.textContent === '7 days');
+	btn7.click();
+	assert.match(text(r.node), /Loading regional traffic/);
+	assert.doesNotMatch(text(r.node), /India/);
+	assert.doesNotMatch(text(r.node), /United States/);
+	responder = () => Promise.resolve({ ...SAMPLE, regions: [ SAMPLE.regions[0] ] });
+	await tick();
+	assert.strictEqual(calls.at(-1).days, 7);
+	resolveOld({ ...SAMPLE, regions: [ SAMPLE.regions[1] ] });
+	await oldPromise2;
+	await tick();
+	assert.match(text(r.node), /India/);
+	assert.doesNotMatch(text(r.node), /United States/);
+	assert.strictEqual(r.node.querySelector('.u-reg-range button.active').textContent, '7 days');
+
+	// Partial history label includes the since date.
+	responder = () => Promise.resolve({ ...SAMPLE, truncated: true });
+	await r.refresh();
+	assert.match(text(r.node), /Partial history: totals include only data since date\(1766700000\)/);
+
+	// Map missing/throwing degrades to the table without an empty map box.
+	mapMode = 'null';
+	responder = () => Promise.resolve(SAMPLE);
+	await r.refresh();
+	assert.strictEqual(r.node.querySelector('.u-reg-map'), null);
+	assert.ok(r.node.querySelector('.u-reg-body.no-map'));
+	mapMode = 'throw';
+	await r.refresh();
+	assert.strictEqual(r.node.querySelector('.u-reg-map'), null);
+	mapMode = 'node';
+
+	// Map selection drills into the region too.
+	await r.refresh();
+	r.node.querySelector('[data-map="US"]').click();
+	assert.match(text(r.node), /United States/);
+	assert.match(text(r.node), /All regions/);
+	r.node.querySelector('button.u-reg-back').click();
+
+	// Empty, unavailable and RPC failure states never invent rows or totals.
+	responder = () => Promise.resolve({ available: true, regions: [], since: null, truncated: false });
+	await r.refresh();
+	assert.match(text(r.node), /No regional traffic recorded/);
+	assert.strictEqual(r.node.querySelector('table'), null);
+
+	responder = () => Promise.resolve({ available: false });
+	await r.refresh();
+	assert.match(text(r.node), /Regional traffic unavailable/);
+	assert.match(text(r.node), /Country index missing/);
+	assert.match(text(r.node), /geoip4\.bin/);
+	assert.match(text(r.node), /\/etc\/easywrt-analytics/);
+	assert.strictEqual(r.node.querySelector('table'), null);
+	assert.match(text(r.node), /Try again/);
+
+	responder = () => Promise.resolve({ error: 'unavailable' });
+	await r.refresh();
+	assert.match(text(r.node), /Regional traffic unavailable/);
+	assert.match(text(r.node), /Regional traffic collection is not available/);
+	assert.doesNotMatch(text(r.node), /unavailable on this router\s*$/);
+	assert.strictEqual(r.node.querySelector('table'), null);
+
+	responder = () => Promise.resolve({ error: 'invalid' });
+	await r.refresh();
+	assert.match(text(r.node), /This date range is not supported/);
+
+	responder = () => Promise.reject(new Error('Access denied'));
+	await r.refresh();
+	assert.match(text(r.node), /Regional traffic unavailable/);
+	assert.match(text(r.node), /This account cannot read regional traffic/);
+	assert.strictEqual(r.node.querySelector('table'), null);
+
+	// Keyboard focus survives date-range redraws, region drill-down and back.
+	document.body.appendChild(r.node);
+	responder = () => Promise.resolve(SAMPLE);
+	await r.refresh();
+	const btn30 = [...r.node.querySelectorAll('.u-reg-range button')].find((b) => b.textContent === '30 days');
+	btn30.focus();
+	btn30.click();
+	assert.match(text(r.node), /Loading regional traffic/);
+	assert.strictEqual(document.activeElement, [...r.node.querySelectorAll('.u-reg-range button')].find((b) => b.textContent === '30 days'));
+	await tick();
+	assert.strictEqual(document.activeElement.textContent, '30 days');
+	assert.ok(document.activeElement.classList.contains('active'));
+	const inBtn = r.node.querySelector('button.u-reg-link[aria-label="View traffic for India"]');
+	inBtn.focus();
+	inBtn.click();
+	assert.ok(document.activeElement.classList.contains('u-reg-back'));
+	document.activeElement.click();
+	assert.strictEqual(document.activeElement, r.node.querySelector('button.u-reg-link[aria-label="View traffic for India"]'));
+	const usBtn = r.node.querySelector('button.u-reg-link[aria-label="View traffic for United States"]');
+	usBtn.focus();
+	await r.refresh();
+	assert.strictEqual(document.activeElement, r.node.querySelector('button.u-reg-link[aria-label="View traffic for United States"]'));
+
+	const css = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.css', 'utf8');
+	assert.match(css, /\.u-reg-tbl-wrap\s*\{[^}]*overflow-x:\s*auto/);
+	assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.u-reg-tbl\s*\{[^}]*width:\s*max-content/);
+	assert.ok(!/\.u-reg-flag\b/.test(css));
+
+	console.log('cortex-regions-r25: ok');
+	const off = { events: false, regions: false, usb: false, geoip: false, running: false };
+	responder = async () => ({ access: false });
+	const denied = mod.collectionSettings(off);
+	await tick();
+	assert.equal(denied.querySelector('button'), null);
+	assert.match(text(denied), /Country index missing/);
+	assert.match(text(denied), /\/etc\/easywrt-analytics/);
+	responder = async () => ({ access: true });
+	let refreshed = null;
+	const settings = mod.collectionSettings(off, (result) => { refreshed = result; });
+	await tick();
+	assert.equal(settings.querySelectorAll('input:checked').length, 0);
+	assert.match(text(settings), /Country index missing/);
+	settings.querySelector('input').checked = true;
+	const saved = { ...off, events: true, running: true };
+	responder = async () => saved;
+	settings.querySelector('button').click();
+	await tick();
+	assert.deepEqual(calls.at(-1).args, [ true, false, false ]);
+	assert.equal(calls.at(-1).opts.method, 'configure');
+	assert.deepEqual(refreshed, saved);
+	assert.match(text(settings), /Collection is running/);
+
+	// Failed save re-enables the form and reverts checkboxes to the saved state.
+	let release;
+	responder = async () => ({ access: true });
+	const settings2 = mod.collectionSettings(saved, () => {});
+	await tick();
+	responder = () => new Promise((resolve) => { release = resolve; });
+	const boxes = [...settings2.querySelectorAll('input')];
+	boxes[0].checked = false;
+	boxes[1].checked = true;
+	const saveBtn = settings2.querySelector('button');
+	saveBtn.click();
+	assert.equal(saveBtn.disabled, true);
+	assert.ok(boxes.every((b) => b.disabled));
+	release({ error: 'usb' });
+	await tick();
+	assert.equal(saveBtn.disabled, false);
+	assert.ok(boxes.every((b) => !b.disabled));
+	assert.equal(boxes[0].checked, true);
+	assert.equal(boxes[1].checked, false);
+	assert.match(text(settings2), /Connect and approve a drive/);
+	boxes[2].checked = true;
+	saveBtn.click();
+	release({ error: 'conflict' });
+	await tick();
+	assert.equal(boxes[2].checked, false);
+	assert.match(text(settings2), /different history/);
+});

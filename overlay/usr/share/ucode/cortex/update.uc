@@ -47,6 +47,7 @@ const SPLIT_MODULES = [
 	{ id: 'chanai', pkg: 'easywrt-addon-chanai', depends: [ 'wifi' ] },
 	{ id: 'dns-activity', pkg: 'easywrt-addon-dns-activity', depends: [] },
 	{ id: 'history', pkg: 'easywrt-addon-history', depends: [] },
+	{ id: 'analytics', pkg: 'easywrt-addon-analytics', depends: [] },
 	{ id: 'cloud', pkg: 'easywrt-addon-cloud', depends: [ 'storage' ] },
 	{ id: 'storage', pkg: 'easywrt-addon-storage', depends: [] },
 	{ id: 'sqm', pkg: 'easywrt-addon-sqm', depends: [] }

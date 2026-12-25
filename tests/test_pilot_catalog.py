@@ -78,6 +78,7 @@ class PilotCatalogTest(unittest.TestCase):
             'chanai': ('easywrt-addon-chanai', ['luci-theme-easywrt', 'easywrt-wifi']),
             'dns-activity': ('easywrt-addon-dns-activity', ['luci-theme-easywrt']),
             'history': ('easywrt-addon-history', ['luci-theme-easywrt']),
+            'analytics': ('easywrt-addon-analytics', ['luci-theme-easywrt']),
             'cloud': ('easywrt-addon-cloud', ['luci-theme-easywrt', 'easywrt-addon-storage']),
             'storage': ('easywrt-addon-storage', ['luci-theme-easywrt']),
             'sqm': ('easywrt-addon-sqm', ['luci-theme-easywrt']),
@@ -133,7 +134,7 @@ class PilotCatalogTest(unittest.TestCase):
             self.assertIsNotNone(match, name)
             return set(re.findall(r"'([^']+)'", match.group(1)))
         new_ids = {'traffic', 'latency', 'clientid', 'chanai', 'dns-activity',
-                   'history', 'cloud', 'storage', 'sqm'}
+                   'history', 'analytics', 'cloud', 'storage', 'sqm'}
         existing_optional = {'speedtest', 'adguard', 'usteer'}
         onboarding = {'wifi', 'multiap'}
         catalog_ids = values('CATALOG_IDS')

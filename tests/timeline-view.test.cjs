@@ -1,0 +1,367 @@
+// NODE_PATH=.work/tests/node_modules node --test tests/timeline-view.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const source = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/view/cortex/timeline.js'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/timeline.css'), 'utf8');
+
+function makeDom(url = 'https://router.test/cgi-bin/luci/admin/timeline') {
+	const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url });
+	window.String.prototype.format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
+	String.prototype.format ||= window.String.prototype.format;
+
+	function E(tag, attrs = {}, children = []) {
+		const el = window.document.createElement(tag);
+		for (const [key, value] of Object.entries(attrs || {})) {
+			if (value == null || value === false) continue;
+			if (typeof value === 'function') el.addEventListener(key, value);
+			else el.setAttribute(key, value);
+		}
+		const add = (item) => {
+			if (item == null || item === false) return;
+			if (Array.isArray(item)) return item.forEach(add);
+			if (item instanceof window.Node) return el.appendChild(item);
+			el.appendChild(window.document.createTextNode(String(item)));
+		};
+		add(children);
+		return el;
+	}
+
+	const content = (el, children) => {
+		const list = [];
+		const add = (item) => {
+			if (item == null || item === false) return;
+			if (Array.isArray(item)) return item.forEach(add);
+			list.push(item instanceof window.Node ? item : window.document.createTextNode(String(item)));
+		};
+		add(children);
+		el.replaceChildren(...list);
+	};
+	return { window, document: window.document, E, content };
+}
+
+function at(hour, minute, dayOffset = 0) {
+	const d = new Date();
+	d.setDate(d.getDate() + dayOffset);
+	d.setHours(hour, minute, 0, 0);
+	return Math.floor(d.getTime() / 1000);
+}
+
+function sampleEvents() {
+	return [
+		{ time: at(18, 42), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Connected', detail: 'Garage-2 · 2.4 GHz', signal: '-57', source: 'Main' },
+		{ time: at(18, 41), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Disconnected', detail: 'Garage-2 · 2.4 GHz', signal: '-78', source: 'Main' },
+		{ time: at(19, 16), category: 'wifi', device: 'AA:BB:CC:DD:EE:02', action: 'Roamed', detail: 'Garage → Main', signal: '-54', source: 'Main' },
+		{ time: at(15, 37), category: 'port', device: 'lan1', action: 'Link up', detail: 'Garage · 1 Gbps', signal: 'Main', source: 'Main' },
+		{ time: at(16, 11), category: 'system', device: 'DNS filter', action: 'Restarted', detail: 'AdGuard Home', signal: '', source: 'Main' },
+		{ time: at(14, 7), category: 'internet', device: 'Internet', action: 'Restored', detail: 'WAN · IPv4 and IPv6', signal: '', source: 'Main' },
+		{ time: at(12, 0, -1), category: 'wifi', device: 'AA:BB:CC:DD:EE:02', action: 'Connected', detail: 'Main · 5 GHz', signal: '-60', source: 'Main' }
+	];
+}
+
+function sampleSnap() {
+	return {
+		board: { hostname: 'Main' },
+		clients: [
+			{ mac: 'AA:BB:CC:DD:EE:01', display: 'Solar inverter', name: 'Solar inverter', online: true, kind: 'iot',
+				ipaddrs: [ '192.168.1.50' ], ip: '192.168.1.50', signal: -57, via: 'Garage-2 · 2.4 GHz', tech: '2.4 GHz',
+				wireless: { iface: { ssid: 'Garage-2', radio: { band: '2.4 GHz' } } } },
+			{ mac: 'AA:BB:CC:DD:EE:02', display: 'Phone', name: 'Phone', online: true, kind: 'phone',
+				ipaddrs: [ '192.168.1.51' ], ip: '192.168.1.51', signal: -54, via: 'Main · 5 GHz', tech: '5 GHz',
+				wireless: { iface: { ssid: 'Main', radio: { band: '5 GHz' } } } }
+		],
+		ports: [ { device: 'lan1', label: 'LAN 1', up: true, speed: 1000, role: 'lan' } ]
+	};
+}
+
+async function setup(opts = {}) {
+	const { window, E, content } = makeDom(opts.url);
+	const polls = [];
+	const calls = [];
+	let eventsReply = opts.events || { events: sampleEvents(), persistent: true, truncated: !!opts.truncated };
+	let fail = opts.fail === true;
+	let snap = opts.snap || sampleSnap();
+
+	const rpc = {
+		declare: (spec) => {
+			assert.equal(spec.object, 'easywrt.timeline');
+			assert.equal(spec.method, 'events');
+			return async (...args) => {
+				calls.push(args);
+				if (fail) throw new Error('raw log line secret');
+				return typeof eventsReply === 'function' ? eventsReply() : eventsReply;
+			};
+		}
+	};
+	const data = {
+		useStyles: async () => {},
+		loadCss: async () => {},
+		isIp6: s => s.startsWith('2001:'),
+		v6expand: s => s.replace('::', ':0:0:0:0:0:'),
+		load: async () => snap,
+		poll: (fn, interval) => polls.push({ fn, interval }),
+		icon: (name) => E('i', { class: `icon ${name}` }),
+		portLabel: (dev) => /^lan(\d+)$/.test(String(dev)) ? 'LAN ' + String(dev).slice(3) : String(dev),
+		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`
+	};
+	const L = { url: (p) => '/cgi-bin/luci/' + p };
+	const view = window.Function('view', 'rpc', 'dom', 'ui', 'data', 'cui', 'E', 'L', '_', 'window', source)(
+		{ extend: (x) => x }, rpc, { content }, {}, data,
+		{ side: (nodes) => E('div', { class: 'side-host' }, nodes) },
+		E, L, (s) => s, window);
+	const loaded = await view.load();
+	const root = view.render(loaded);
+	window.document.body.appendChild(root);
+	return {
+		window, root, view, polls, calls,
+		setEvents: (v) => { eventsReply = v; },
+		setFail: (v) => { fail = v; },
+		setSnap: (v) => { snap = v; }
+	};
+}
+
+const texts = (nodes) => Array.from(nodes, (n) => n.textContent.trim());
+const rows = (root) => Array.from(root.querySelectorAll('.ew-tl-ev'));
+
+test('timeline renders filters with counts, resolved device names, hour rail and links', async () => {
+	const ctx = await setup();
+	const { root, view, polls } = ctx;
+
+	assert.equal(polls.length, 1);
+	assert.equal(polls[0].interval, 15);
+	assert.equal(view.date, new Date().toLocaleDateString('en-CA'));
+	assert.equal(rows(root).length, 6);
+
+	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
+	assert.deepEqual(filters, [ 'All events6', 'Devices0', 'Wi-Fi & mesh3', 'Internet1', 'VPN & routing0', 'System & services1', 'Ethernet ports1' ]);
+	assert.equal(root.querySelector('.ew-tl-title h1').textContent, 'Today’s events');
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 events');
+
+	const devices = texts(root.querySelectorAll('.ew-tl-device'));
+	assert.deepEqual(devices, [ 'All devices', 'DNS filter', 'Internet', 'LAN 1', 'Phone', 'Solar inverter' ]);
+	assert.equal(rows(root).some((r) => r.textContent.includes('AA:BB:CC')), false);
+	assert.equal(rows(root)[0].querySelector('.ew-tl-dev').textContent, 'Phone');
+	assert.equal(rows(root)[0].querySelector('.ew-tl-act').textContent, 'Roamed');
+	assert.equal(rows(root)[0].querySelector('.ew-tl-act').className, 'ew-tl-act info');
+	assert.equal(rows(root)[0].querySelector('.ew-tl-signal').textContent, '−54 dBm');
+	assert.equal(root.querySelector('.ew-tl-rail .ew-tl-rail-row').textContent.includes('23:00'), true);
+
+	const solar = rows(root).find((r) => r.textContent.includes('Solar inverter'));
+	assert.equal(solar.querySelector('.ew-tl-act').textContent, 'Connected');
+	assert.equal(solar.querySelector('.ew-tl-act').className, 'ew-tl-act ok');
+	assert.equal(solar.querySelector('.ew-tl-dev a').getAttribute('href'), '/cgi-bin/luci/admin/clients#client=AA%3ABB%3ACC%3ADD%3AEE%3A01');
+	const port = rows(root).find((r) => r.textContent.includes('LAN 1'));
+	assert.equal(port.querySelector('.ew-tl-dev a').getAttribute('href'), '/cgi-bin/luci/admin/ports#port=lan1');
+	assert.equal(root.querySelector('.ew-tl-side-links a').getAttribute('href'), '/cgi-bin/luci/admin/ports#ports');
+	assert.equal(root.querySelector('.ew-tl-allports').getAttribute('href'), '/cgi-bin/luci/admin/ports#ports');
+	assert.ok(root.querySelector('.ew-tl-mobile'));
+	assert.equal(root.querySelector('.ew-tl-state').hidden, true);
+});
+
+test('event type and device filters combine, update hash and show device state', async () => {
+	const ctx = await setup();
+	const { root, view, window } = ctx;
+
+	const wifi = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('Wi-Fi & mesh'));
+	wifi.click();
+	assert.equal(view.category, 'wifi');
+	assert.equal(rows(root).length, 3);
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '3 events');
+
+	const solar = Array.from(root.querySelectorAll('.ew-tl-device')).find((b) => b.textContent.trim() === 'Solar inverter');
+	solar.click();
+	assert.equal(view.deviceKey, 'mac:AA:BB:CC:DD:EE:01');
+	assert.equal(rows(root).length, 2);
+	assert.equal(window.location.hash, '#device=AA%3ABB%3ACC%3ADD%3AEE%3A01');
+
+	const state = root.querySelector('.ew-tl-state');
+	assert.equal(state.hidden, false);
+	assert.equal(state.querySelector('strong').textContent, 'Connected to Garage-2');
+	assert.equal(state.querySelector('.ew-tl-state-detail').textContent, '2.4 GHz · −57 dBm');
+	assert.equal(state.querySelector('a').getAttribute('href'), '/cgi-bin/luci/admin/clients#client=AA%3ABB%3ACC%3ADD%3AEE%3A01');
+
+	// Mobile selects drive the same filters.
+	view.mCat.value = '';
+	view.mCat.dispatchEvent(new window.Event('change'));
+	assert.equal(view.category, null);
+	view.mDev.value = '';
+	view.mDev.dispatchEvent(new window.Event('change'));
+	assert.equal(view.deviceKey, null);
+	assert.equal(rows(root).length, 6);
+	assert.equal(root.querySelector('.ew-tl-state').hidden, true);
+
+	view.mCat.value = 'port';
+	view.mCat.dispatchEvent(new window.Event('change'));
+	assert.equal(rows(root).length, 1);
+	assert.equal(window.location.hash, '#ports');
+});
+
+test('deep links #ports, #port and #device select filters and port state', async () => {
+	let ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#ports' });
+	assert.equal(ctx.view.category, 'port');
+	assert.equal(rows(ctx.root).length, 1);
+
+	ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#port=lan1' });
+	assert.equal(ctx.view.category, 'port');
+	assert.equal(ctx.view.deviceKey, 'port:lan1');
+	assert.equal(rows(ctx.root).length, 1);
+	let state = ctx.root.querySelector('.ew-tl-state');
+	assert.equal(state.hidden, false);
+	assert.equal(state.querySelector('strong').textContent, 'Link up');
+	assert.equal(state.querySelector('.ew-tl-state-detail').textContent, 'LAN 1 · 1 Gbps');
+	assert.equal(state.querySelector('a').getAttribute('href'), '/cgi-bin/luci/admin/ports#port=lan1');
+
+	ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#device=192.168.1.50' });
+	assert.equal(ctx.view.deviceKey, 'mac:AA:BB:CC:DD:EE:01');
+	assert.equal(rows(ctx.root).length, 2);
+	assert.equal(ctx.root.querySelector('.ew-tl-state strong').textContent, 'Connected to Garage-2');
+
+	ctx.window.location.hash = '#port=lan1';
+	ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
+	assert.equal(ctx.view.deviceKey, 'port:lan1');
+	assert.equal(rows(ctx.root).length, 1);
+});
+
+test('ports unavailable still matches #port to a port event', async () => {
+	const snap = sampleSnap();
+	snap.ports = [];
+	const ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#port=lan1', snap });
+	assert.equal(ctx.view.category, 'port');
+	assert.equal(ctx.view.deviceKey, 'port:lan1');
+	assert.equal(rows(ctx.root).length, 1);
+	assert.equal(ctx.view.infoForRaw('lan1', 'port').key, 'port:lan1');
+	assert.equal(rows(ctx.root)[0].querySelector('.ew-tl-dev').textContent, 'lan1');
+	assert.equal(rows(ctx.root)[0].querySelector('.ew-tl-dev a').getAttribute('href'), '/cgi-bin/luci/admin/ports#port=lan1');
+});
+
+test('empty fragment navigation resets URL-controlled filters', async () => {
+	const ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#port=lan1' });
+	assert.equal(ctx.view.category, 'port');
+	assert.equal(ctx.view.deviceKey, 'port:lan1');
+	ctx.window.location.hash = '';
+	ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
+	assert.equal(ctx.view.category, null);
+	assert.equal(ctx.view.deviceKey, null);
+	assert.equal(ctx.view.deviceValue, '');
+	assert.equal(rows(ctx.root).length, 6);
+});
+
+test('date selector and previous day filter by local day', async () => {
+	const ctx = await setup();
+	const { root, view } = ctx;
+	root.querySelector('.ew-tl-date-btn').click();
+	assert.equal(rows(root).length, 1);
+	assert.equal(rows(root)[0].textContent.includes('Connected'), true);
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '1 event');
+	assert.match(root.querySelector('.ew-tl-head .ew-tl-date-label').textContent, /^Yesterday,/);
+
+	view.dateInput.value = new Date().toLocaleDateString('en-CA');
+	view.dateInput.dispatchEvent(new ctx.window.Event('change'));
+	assert.equal(rows(root).length, 6);
+
+	root.querySelector('.ew-tl-more').click();
+	assert.equal(rows(root).length, 1);
+});
+
+test('device search works on the selected day without undefined events', async () => {
+	const ctx = await setup();
+	const { root, view, window } = ctx;
+	const search = root.querySelector('.ew-tl-search input');
+
+	root.querySelector('.ew-tl-date-btn').click();
+	search.value = 'solar';
+	search.dispatchEvent(new window.Event('input'));
+	assert.deepEqual(texts(root.querySelectorAll('.ew-tl-device')), [ 'All devices' ]);
+
+	search.value = 'phone';
+	search.dispatchEvent(new window.Event('input'));
+	assert.deepEqual(texts(root.querySelectorAll('.ew-tl-device')), [ 'All devices', 'Phone' ]);
+
+	view.dateInput.value = new Date().toLocaleDateString('en-CA');
+	view.dateInput.dispatchEvent(new window.Event('change'));
+	search.value = 'solar';
+	search.dispatchEvent(new window.Event('input'));
+	assert.deepEqual(texts(root.querySelectorAll('.ew-tl-device')), [ 'All devices', 'Solar inverter' ]);
+});
+
+test('failed loads show a safe error and truncated results say so', async () => {
+	let ctx = await setup({ fail: true });
+	assert.equal(ctx.root.querySelectorAll('.ew-tl-ev').length, 0);
+	assert.match(ctx.root.querySelector('.ew-tl-empty').textContent, /Timeline unavailable/);
+	assert.doesNotMatch(ctx.root.textContent, /secret|raw log/);
+
+	ctx = await setup({ truncated: true, events: { events: sampleEvents(), persistent: true, truncated: true } });
+	assert.match(ctx.root.querySelector('.ew-tl-note').textContent, /most recent events/);
+
+	// Malformed events are dropped, and a failed refresh keeps the last good list.
+	ctx = await setup({ events: { events: [ null, { time: 'bad', action: 'x' }, sampleEvents()[0] ], persistent: false, truncated: false } });
+	assert.equal(rows(ctx.root).length, 1);
+	ctx.setFail(true);
+	await ctx.polls[0].fn();
+	assert.equal(rows(ctx.root).length, 1);
+});
+
+test('ip device selection follows the client once a refreshed snapshot resolves it', async () => {
+	const snap = sampleSnap();
+	const ip = '192.0.2.10';
+	const events = sampleEvents();
+	events.unshift({ time: at(20, 5), category: 'device', device: ip, action: 'Joined', detail: '', signal: '', source: 'Main' });
+	const ctx = await setup({ snap, events: { events, persistent: true, truncated: false } });
+	const { root, view, window } = ctx;
+
+	const ipButton = Array.from(root.querySelectorAll('.ew-tl-device')).find((b) => b.textContent.trim() === ip);
+	assert.ok(ipButton);
+	ipButton.click();
+	assert.equal(view.deviceKey, 'ip:' + ip);
+	assert.equal(rows(root).length, 1);
+	assert.equal(view.mDev.value, 'ip:' + ip);
+
+	const nextSnap = sampleSnap();
+	nextSnap.clients.push({ mac: 'AA:BB:CC:DD:EE:99', display: 'New laptop', online: true, kind: 'laptop',
+		ipaddrs: [ ip ], ip, via: 'Main · 5 GHz' });
+	ctx.setSnap(nextSnap);
+	view.snapAt = 0;
+	await ctx.polls[0].fn();
+
+	assert.equal(view.deviceKey, 'mac:AA:BB:CC:DD:EE:99');
+	assert.equal(rows(root).length, 1);
+	assert.equal(rows(root)[0].querySelector('.ew-tl-dev').textContent, 'New laptop');
+	assert.equal(view.mDev.value, 'mac:AA:BB:CC:DD:EE:99');
+	assert.equal(window.location.hash, '#device=' + encodeURIComponent('AA:BB:CC:DD:EE:99'));
+	const selected = root.querySelectorAll('.ew-tl-device[aria-pressed="true"]');
+	assert.equal(selected.length, 1);
+	assert.equal(selected[0].textContent.trim(), 'New laptop');
+
+	ctx.setSnap(snap);
+	ctx.setEvents({ events: [ { ...events[0], device: 'AA:BB:CC:DD:EE:99' } ] });
+	view.snapAt = 0;
+	await ctx.polls[0].fn();
+	assert.equal(view.deviceKey, 'mac:AA:BB:CC:DD:EE:99');
+	assert.equal(rows(root).length, 1);
+});
+
+test('empty port filter, equivalent IPv6 addresses and failed client refresh', async () => {
+	const ctx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#port=' });
+	assert.equal(ctx.view.deviceKey, null);
+	assert.equal(ctx.view.category, 'port');
+	ctx.view.clients[0].ip6addrs = ['2001:db8::1'];
+	assert.equal(ctx.view.findClient('2001:0db8:0:0:0:0:0:1'), ctx.view.clients[0]);
+	ctx.setSnap(null);
+	ctx.view.snapAt = 0;
+	await ctx.polls[0].fn();
+	assert.equal(ctx.view.clients.length, 0);
+});
+
+test('timeline css keeps the desktop rail and mobile vertical list', () => {
+	assert.match(css, /\.ew-tl-body\s*\{[^}]*grid-template-columns:\s*190px minmax\(0, 1fr\)/);
+	assert.match(css, /@media \(max-width: 768px\)/);
+	assert.match(css, /\.ew-tl-rail\s*\{\s*display:\s*none;/);
+	assert.match(css, /\.ew-tl-mobile\s*\{[^}]*display:\s*block;[^}]*padding-left:\s*16px/);
+	assert.match(css, /grid-template-areas:\s*"time icon dev act" "time icon detail signal"/);
+	assert.match(css, /\.ew-tl-ev > \*\s*\{[^}]*min-width:\s*0/);
+	assert.doesNotMatch(css, /gradient|animation|@keyframes/i);
+});

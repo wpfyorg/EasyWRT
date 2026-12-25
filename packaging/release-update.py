@@ -30,6 +30,7 @@ SPLIT_MODULES = {
     'chanai': ('easywrt-addon-chanai', [NAME, 'easywrt-wifi']),
     'dns-activity': ('easywrt-addon-dns-activity', [NAME]),
     'history': ('easywrt-addon-history', [NAME]),
+    'analytics': ('easywrt-addon-analytics', [NAME]),
     'cloud': ('easywrt-addon-cloud', [NAME, 'easywrt-addon-storage']),
     'storage': ('easywrt-addon-storage', [NAME]),
     'sqm': ('easywrt-addon-sqm', [NAME]),
@@ -84,6 +85,10 @@ def split_set(version, folder):
     version_key(version)
     result = {}
     for key, (pkg, depends) in SPLIT_MODULES.items():
+        # An r24 transition feed uses only the 16 packages known to r24.
+        if key == 'analytics' and version_key(version) < version_key('1.1.0-r25') and not any(
+                (folder / module_package_name(pkg, version, kind)).exists() for kind in ('apk', 'ipk')):
+            continue
         entry = {'package': pkg, 'version': version, 'depends': list(depends)}
         for kind in ('apk', 'ipk'):
             path = folder / module_package_name(pkg, version, kind)
@@ -134,6 +139,10 @@ def build_metadata(version, apk, ipk, changelog, existing=None, rollbacks=(), pa
         if set_version not in releases:
             raise ValueError(f'Split set version is not a listed release: {set_version}')
         sets_doc[set_version] = split_set(set_version, folder)
+    # The published r24 validator rejects unknown module IDs. A transition
+    # feed must omit analytics; the upgraded signed catalog still offers it.
+    if '1.1.0-r24' in sets_doc and version == '1.1.0-r25':
+        sets_doc.get(version, {}).pop('analytics', None)
     if len(releases) > 8:
         keep = sorted(releases, key=version_key, reverse=True)[:8]
         releases = {k: releases[k] for k in keep}

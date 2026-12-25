@@ -62,9 +62,15 @@
 			]
 		}
 	},
-	"admin/ports": {
-		"title": "Ports",
+	"admin/timeline": {
+		"title": "Timeline",
 		"order": 5,
+		"action": { "type": "view", "path": "cortex/timeline" },
+		"depends": { "acl": [ "luci-app-cortex", "easywrt-timeline" ] }
+	},
+	"admin/ports": {
+		"title": "Hardware",
+		"order": 8,
 		"action": {
 			"type": "view",
 			"path": "cortex/ports"

@@ -1,0 +1,221 @@
+// rpcd ucode plugin: optional analytics add-on.
+// Markers live in /etc/easywrt-analytics and are never caller-supplied paths.
+'use strict';
+import * as fs from 'fs';
+import * as geoip from 'cortex.geoip';
+import * as regional from 'cortex.regional';
+
+const dir = '/etc/easywrt-analytics';
+const service = '/etc/init.d/easywrt-analytics';
+const flags = [ 'events', 'regions', 'usb' ];
+const allowedDays = [ 1, 7, 30, 90 ];
+const maxLookup = 256;
+let seq = 0;
+
+function optional(name) {
+	try {
+		let load = loadstring("import * as mod from '" + name + "'; return mod;");
+		if (type(load) != 'function') return null;
+		let mod = load();
+		return type(mod) == 'object' ? mod : null;
+	} catch (e) { return null; }
+}
+
+function marker(name) { return dir + '/' + name + '.enabled'; }
+
+function flag(name) {
+	try { return fs.lstat(marker(name))?.type == 'file'; } catch (e) { return false; }
+}
+
+function snapshot() {
+	return { events: flag('events'), regions: flag('regions'), usb: flag('usb') };
+}
+
+function ensureDir() {
+	let st = fs.lstat(dir);
+	if (!st) {
+		fs.mkdir(dir, 0o700);
+		st = fs.lstat(dir);
+	}
+	const owner = 0;
+	if (!st || st.type != 'directory' || st.uid != owner) return false;
+	if ((st.mode & 0o077) != 0) {
+		if (!fs.chmod(dir, 0o700)) return false;
+		st = fs.lstat(dir);
+	}
+	return !!st && st.type == 'directory' && st.uid == owner && (st.mode & 0o077) == 0;
+}
+
+// Private atomic marker update. Caller holds the configure lock.
+function setFlag(name, on) {
+	let path = marker(name);
+	if (!on) {
+		let st = fs.lstat(path);
+		if (!st) return true;
+		if (st.type != 'file') return false;
+		return !!fs.unlink(path);
+	}
+	if (!ensureDir()) return false;
+	let tmp = path + '.new.' + time() + '.' + (seq++);
+	let f = fs.open(tmp, 'wx', 0o600);
+	if (!f) return false;
+	let data = '1\n';
+	let ok = f.write(data) == length(data);
+	if (ok) f.flush();
+	f.close();
+	if (!ok || !fs.chmod(tmp, 0o600)) { fs.unlink(tmp); return false; }
+	let st = fs.lstat(path);
+	if (st && (st.type != 'file' || st.nlink != 1)) { fs.unlink(tmp); return false; }
+	if (!fs.rename(tmp, path)) { fs.unlink(tmp); return false; }
+	return true;
+}
+
+function restore(old) {
+	let ok = true;
+	for (let name in flags)
+		if (!setFlag(name, old[name])) ok = false;
+	return ok;
+}
+
+function active(state) { return state.events || state.regions; }
+
+function runService(state) {
+	if (!fs.access(service, 'x')) return !active(state);
+	if (active(state)) {
+		if (system([service, 'enable']) != 0) return false;
+		return system([service, 'restart']) == 0;
+	}
+	if (system([service, 'stop']) != 0) return false;
+	return system([service, 'disable']) == 0;
+}
+
+function serviceRunning() {
+	try {
+		let bus = require('ubus').connect();
+		let svc = bus.call('service', 'list', { name: 'easywrt-analytics' })?.['easywrt-analytics'];
+		let instances = svc?.instances || {};
+		let out = false;
+		for (let key in instances)
+			if (instances[key]?.running === true) out = true;
+		bus.disconnect();
+		return out;
+	} catch (e) { return false; }
+}
+
+function geoipAvailable() {
+	try { return type(geoip.available) == 'function' && geoip.available() === true; }
+	catch (e) { return false; }
+}
+
+function usbReady() {
+	let mod = optional('cortex.analyticsstore');
+	if (!mod || type(mod.usbReady) != 'function') return false;
+	try { return mod.usbReady() === true; } catch (e) { return false; }
+}
+
+function status() {
+	let state = snapshot();
+	let out = {
+		events: state.events,
+		regions: state.regions,
+		usb: state.usb,
+		geoip: geoipAvailable(),
+		running: serviceRunning()
+	};
+	if (state.usb) out.usbReady = usbReady();
+	return out;
+}
+
+function requested(args, base) {
+	let next = { ...base }, supplied = false;
+	for (let name in flags) {
+		if (!exists(args, name) || args[name] == null) continue;
+		if (type(args[name]) != 'bool') return null;
+		supplied = true;
+		next[name] = args[name];
+	}
+	return supplied ? next : null;
+}
+
+function configureLocked(args) {
+	let old = snapshot(), next = requested(args, old);
+	if (!next) return { error: 'invalid' };
+	// Turning USB storage on needs a mounted, helper-managed and approved volume.
+	// Switching back checks the destination history, not the removed drive.
+	if (next.usb && !old.usb && !usbReady()) return { error: 'usb' };
+	let switching = next.usb !== old.usb, stopped = false;
+	try {
+		if (switching && (active(old) || serviceRunning())) {
+			// Stop the old sampler while its marker still points at the old target.
+			if (system([service, 'stop']) != 0) return { error: 'service' };
+			stopped = true;
+		}
+		for (let name in flags) {
+			if (next[name] === old[name]) continue;
+			if (!setFlag(name, next[name])) {
+				if (stopped) return restore(old) && runService(old) ? { error: 'write' } : { error: 'rollback' };
+				return restore(old) ? { error: 'write' } : { error: 'rollback' };
+			}
+		}
+		if (switching) {
+			let mod = optional('cortex.analyticsstore'), chk = null;
+			try { chk = mod && type(mod.switchCheck) == 'function' ? mod.switchCheck() : null; }
+			catch (e) { chk = null; }
+			if (!chk || chk.ok !== true) {
+				let code = chk && (chk.error == 'conflict' || chk.error == 'usb') ? chk.error : 'storage';
+				if (restore(old) && runService(old)) return { error: code };
+				return { error: 'rollback' };
+			}
+		}
+		if (!runService(next))
+			return restore(old) && runService(old) ? { error: 'service' } : { error: 'rollback' };
+	} catch (e) {
+		return restore(old) && runService(old) ? { error: 'write' } : { error: 'rollback' };
+	}
+	return status();
+}
+
+function configure(req) {
+	let args = req?.args ?? {};
+	if (!requested(args, snapshot())) return { error: 'invalid' };
+	if (!ensureDir()) return { error: 'write' };
+	// Lock a separate file so checkpoint can lock the state directory during restart.
+	let lock = fs.open(dir + '/.lock', 'a', 0o600);
+	if (!lock) return { error: 'lock' };
+	let locked = false;
+	try { locked = lock.lock('x'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'lock' }; }
+	let result;
+	try { result = configureLocked(args); } catch (e) { result = { error: 'write' }; }
+	lock.close();
+	return result;
+}
+
+function summary(req) {
+	let days = req?.args?.days;
+	if (type(days) != 'int' || index(allowedDays, days) < 0) return { error: 'invalid' };
+	try { return regional.summary(days); } catch (e) { return { error: 'unavailable' }; }
+}
+
+function lookup(req) {
+	let ips = req?.args?.ips;
+	if (type(ips) != 'array') return { error: 'invalid' };
+	if (length(ips) > maxLookup) return { error: 'limit' };
+	let countries = {}, seen = {};
+	for (let ip in ips) {
+		if (type(ip) != 'string' || length(ip) > 64 || !iptoarr(ip) || seen[ip]) continue;
+		seen[ip] = true;
+		let code = null;
+		try { code = geoip.lookup(ip); } catch (e) { code = null; }
+		if (type(code) == 'string' && match(code, /^[A-Za-z]{2}$/)) countries[ip] = uc(code);
+	}
+	return { countries };
+}
+
+return { 'easywrt.analytics': {
+	status: { call: status },
+	routes: { call: function() { return { routes: regional.liveRoutes() }; } },
+	configure: { args: { events: false, regions: false, usb: false }, call: configure },
+	summary: { args: { days: 0 }, call: summary },
+	lookup: { args: { ips: [] }, call: lookup }
+} };

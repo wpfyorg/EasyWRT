@@ -31,6 +31,7 @@ NEW_MODULES = {
     'chanai': ('easywrt-addon-chanai', [CORE, 'easywrt-wifi']),
     'dns-activity': ('easywrt-addon-dns-activity', [CORE]),
     'history': ('easywrt-addon-history', [CORE]),
+    'analytics': ('easywrt-addon-analytics', [CORE]),
     'cloud': ('easywrt-addon-cloud', [CORE, 'easywrt-addon-storage']),
     'storage': ('easywrt-addon-storage', [CORE]),
     'sqm': ('easywrt-addon-sqm', [CORE]),
@@ -1413,6 +1414,28 @@ fi
         script.chmod(0o700)
         return script
 
+    def test_r24_transition_feed_only_names_packages_the_old_updater_knows(self):
+        import runpy
+        release = runpy.run_path(str(ROOT / 'packaging/release-update.py'))
+        old, new = '1.1.0-r24', '1.1.0-r25'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            changelog = base / 'CHANGELOG.md'
+            changelog.write_text(f'## {new}\n')
+            for version in (old, new):
+                for pkg in [CORE, *(pkg for pkg, _ in ALL_MODULES.values())]:
+                    if version == old and pkg == 'easywrt-addon-analytics':
+                        continue
+                    for kind in ('apk', 'ipk'):
+                        write_pkg(base / pkg_name(pkg, version, kind), pkg, version)
+            args = (new, base / pkg_name(CORE, new, 'apk'), base / pkg_name(CORE, new, 'ipk'), changelog)
+            feed = release['build_metadata'](*args, rollbacks=[old], packages_dir=base,
+                                             sets=[(old, base), (new, base)])
+            for version in (old, new):
+                self.assertEqual(set(feed['sets'][version]), set(ALL_MODULES) - {'analytics'})
+            full = release['build_metadata'](*args, sets=[(new, base)])
+            self.assertIn('analytics', full['sets'][new])
+
     def test_release_tool_adds_and_preserves_split_sets(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -1431,6 +1454,8 @@ fi
                 folder.mkdir()
                 for kind in ('apk', 'ipk'):
                     for key_id, (pkg, _) in ALL_MODULES.items():
+                        if version == V19 and key_id == 'analytics':
+                            continue
                         write_pkg(folder / pkg_name(pkg, version, kind), pkg, version)
                 write_pkg(pkgdir / pkg_name(CORE, version, 'apk'), CORE, version)
                 write_pkg(pkgdir / pkg_name(CORE, version, 'ipk'), CORE, version)
@@ -1446,6 +1471,7 @@ fi
             subprocess.run(cmd, check=True, capture_output=True, text=True)
             doc = json.loads((pkgdir / 'update.json').read_text())
             self.assertEqual(set(doc['sets']), {V19, V20})
+            self.assertNotIn('analytics', doc['sets'][V19])
             wifi = doc['sets'][V20]['wifi']
             self.assertEqual(wifi['package'], 'easywrt-wifi')
             self.assertEqual(wifi['version'], V20)

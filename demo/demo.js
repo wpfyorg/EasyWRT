@@ -5,7 +5,9 @@ String.prototype.format = function (...args) {
   return this.replace(/%[sd]/g, () => args.shift());
 };
 const L = {
-  env: { resource: './resources' },
+  env: { resource: './resources', resource_version: 'demo' },
+  resource: path => './' + path,
+  require: name => Promise.resolve(modules[name] || null),
   resolveDefault: (promise, fallback) => promise.catch(() => fallback),
   toArray: value => Array.isArray(value) ? value : value == null ? [] : [value],
   hasSystemFeature: name => name === 'hostapd',
@@ -121,6 +123,15 @@ const modules = {
       return { profile: 'adguardhome', running: true, enabled: true, available: true, managed: true, saved: true, stats: protection.stats };
     if (object === 'easywrt.protection' && method === 'snapshot') return protection;
     if (object === 'easywrt.storage' && method === 'status') return { mode: 'ram', collecting: true, volumes: [] };
+    if (object === 'easywrt.activity' && method === 'snapshot') return activity;
+    if (object === 'easywrt.timeline' && method === 'events') return { events: timelineEvents, persistent: false, truncated: false };
+    if (object === 'cortex.hw' && method === 'hardware') return hardware;
+    if (object === 'cortex.hw' && method === 'offload') return { software: true, hardware: false, hardware_driver: false, flows: { total: 412, software: 118, hardware: 0 } };
+    if (object === 'easywrt.analytics') {
+      if (method === 'status') return analytics.status;
+      if (method === 'summary') return { ...analytics.summary, days: Number(mac) || analytics.summary.days };
+      if (method === 'lookup') return { countries: { '198.51.100.10': 'US', '198.51.100.11': 'IN', '198.51.100.12': 'SG', '198.51.100.13': 'DE', '198.51.100.14': 'JP', '198.51.100.15': 'GB', '198.51.100.16': 'AU' } };
+    }
     if (object === 'cortex.chanai' && method === 'status') return channels;
     if (object === 'cortex.chanai' && method === 'get_settings') return { enabled: true, mode: 'manual' };
     if (method === 'getConntrackList') return { result: snap.clients.map((c, i) => ({ src: c.ip, sport: 53600 + i,
@@ -200,8 +211,15 @@ function network() {
     } else client.port = 'lan' + (i + 1);
     return client;
   });
-  const ports = ['wan', 'lan1', 'lan2', 'lan3'].map((device, i) => ({ device, label: device.toUpperCase(),
-    role: i ? 'lan' : 'wan', up: i < 3, speed: i < 3 ? 1000 : null, stats: {}, clients: clients.filter(c => c.port === device) }));
+  const ports = ['wan', 'lan1', 'lan2', 'lan3'].map((device, i) => {
+    const up = i < 3;
+    return { device, label: device.toUpperCase(), role: i ? 'lan' : 'wan', up,
+      speed: up ? 1000 : null, duplex: up ? 'full' : null, mac: '02:00:00:00:10:0' + i,
+      stats: up ? { tx_bytes: Math.round(4.3e9 / (i + 1)), rx_bytes: Math.round(7.8e8 / (i + 1)),
+        tx_packets: Math.round(3200000 / (i + 1)), rx_packets: Math.round(810000 / (i + 1)),
+        tx_errors: 0, rx_errors: 0, tx_dropped: 0, rx_dropped: 0 } : {},
+      clients: clients.filter(c => c.port === device) };
+  });
   return { board: { hostname: 'Home', model: 'OpenWrt One', release: { version: '25.12.6' } },
     info: { uptime: 321400, memory: { total: 1073741824, available: 681574400 }, root: { total: 98304, free: 64000 } },
     uplink: { kind: 'wan', iface: wan }, wans: [wan], lan, ifaces: [wan, lan], devices: {}, netcfg: {},
@@ -257,9 +275,9 @@ function navigation(page) {
     darkMode(on);
   };
   document.querySelector('#indicators').append(theme);
-  const icons = { dashboard: 'gauge', topology: 'waypoints', devices: 'router', clients: 'monitor', ports: 'ethernet-port',
+  const icons = { dashboard: 'gauge', topology: 'waypoints', devices: 'router', clients: 'monitor', timeline: 'history',
     insights: 'chart-column', 'status/logs/events': 'scroll-text', 'settings/overview': 'settings' };
-  const settings = page.startsWith('settings/');
+  const settings = page.startsWith('settings/') || page === 'ports';
   document.body.classList.add(settings ? 'u-k-set' : page === 'dashboard' ? 'u-k-app' : 'u-k-side');
   const side = document.querySelector('#u-side'), select = document.querySelector('#demo-settings');
   const list = E('ul', { class: 'u-snav-list' });
@@ -273,11 +291,14 @@ function navigation(page) {
     let node = menu;
     for (const name of ['admin', ...id.split('/')]) node = node.children[name] ??= { name, children: {} };
     node.title = title;
-    if (!settings || !id.startsWith('settings/')) continue;
+    if (!settings || !(id === 'ports' || id.startsWith('settings/'))) continue;
     list.append(E('li', {}, E('a', { class: 'u-snav-i' + (id === page ? ' active' : ''), href: '?' + id,
       'aria-current': id === page ? 'page' : null }, title)));
     select.append(E('option', { value: id, selected: id === page }, title));
   }
+  const admin = menu.children.admin;
+  admin.children.settings ??= { name: 'settings', children: {} };
+  admin.children.settings.children.accesspoints ??= { name: 'accesspoints', title: 'Access Points' };
   for (const [id, icon] of Object.entries(icons)) {
     const label = icon === 'settings' ? 'Settings' : pages[id][0];
     const active = id === page || (settings && icon === 'settings');
@@ -291,6 +312,8 @@ async function start() {
   const key = location.search.slice(1);
   const page = Object.hasOwn(pages, key) ? key : 'dashboard';
   document.title = pages[page][0] + ' · EasyWRT demo';
+  // Insights uses app.css cards, not the horizontal Settings action buttons.
+  if (page === 'insights') document.querySelector('link[data-cortex-set]')?.remove();
   navigation(page);
   // Editors can replace fields or re-enable their save buttons after validation.
   new MutationObserver(records => {
@@ -327,6 +350,7 @@ async function start() {
   modules['cortex.accesspoints'].snapshot = async () => ({ inventory: true, ready: true, aps: [ap], candidates: [] });
   modules['cortex.nlbw'].periods = async () => [];
   modules['cortex.nlbw'].names = async () => ({ 'HTTPS 0': 'HTTPS', 'QUIC 0': 'QUIC', 'Other 0': 'Other' });
+  modules['cortex.nlbw'].runState = async () => ({ ok: true, data: await modules['cortex.nlbw'].run() });
   modules['cortex.nlbw'].run = async () => ({ columns: ['mac', 'proto', 'port', 'rx_bytes', 'tx_bytes', 'conns'],
     data: snap.clients.map((c, i) => [c.mac, ['HTTPS', 'QUIC', 'Other'][i % 3], 0, c.rx_bytes, c.tx_bytes, 342 - i * 39]) });
   modules['cortex.chart'].rrd = async (file, range, mode) => {

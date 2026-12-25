@@ -25,7 +25,7 @@ if [ -n "$apk_tool" ] && [ -x "$apk_tool" ]; then
     [[ "$apk_tool" = /* ]] || apk_tool="$root/$apk_tool"
     need_apk=1
 fi
-split_packages="luci-theme-easywrt easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm easywrt-pilot-catalog"
+split_packages="luci-theme-easywrt easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-analytics easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm easywrt-pilot-catalog"
 split_target_ready() {
     dir=$1
     ver=$2

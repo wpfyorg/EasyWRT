@@ -22,6 +22,7 @@ APK_PACKAGES = (
     'easywrt-addon-chanai',
     'easywrt-addon-dns-activity',
     'easywrt-addon-history',
+    'easywrt-addon-analytics',
     'easywrt-addon-cloud',
     'easywrt-addon-storage',
     'easywrt-addon-sqm',
@@ -123,6 +124,7 @@ class PilotSmokeTest(unittest.TestCase):
             'for want in stage-install.sh \\\n'
             '    r19/luci-theme-easywrt-1.1.0-r19.apk \\\n'
             '    r19/easywrt-addon-sqm-1.1.0-r19.apk \\\n'
+            '    r20/easywrt-addon-analytics-1.1.0-r20.apk \\\n'
             '    r20/easywrt-addon-cloud-1.1.0-r20.apk \\\n'
             '    r20/easywrt-pilot-catalog-1.1.0-r20.apk; do\n'
             '    printf "%s\\n" "$list" | grep -q "$want" || { echo "missing $want"; exit 1; }\n'
@@ -173,6 +175,7 @@ class PilotSmokeTest(unittest.TestCase):
             'for want in r19/luci-theme-easywrt_1.1.0-r19_all.ipk \\\n'
             '    r19/easywrt-addon-chanai_1.1.0-r19_all.ipk \\\n'
             '    r20/easywrt-addon-dns-activity_1.1.0-r20_all.ipk \\\n'
+            '    r20/easywrt-addon-analytics_1.1.0-r20_all.ipk \\\n'
             '    r20/easywrt-pilot-catalog_1.1.0-r20_all.ipk; do\n'
             '    printf "%s\\n" "$list" | grep -q "$want" || { echo "missing $want"; exit 1; }\n'
             'done\n'

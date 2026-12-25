@@ -57,7 +57,8 @@
 					"changes"
 				],
 				"cortex.hw": [
-					"offload"
+					"offload",
+					"hardware"
 				],
 				"cortex.health": [
 					"status"

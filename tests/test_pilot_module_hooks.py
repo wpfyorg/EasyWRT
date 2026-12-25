@@ -15,6 +15,7 @@ HOOKS = {
     'chanai': PILOT / 'chanai-hook.sh',
     'dns-activity': PILOT / 'dns-activity-hook.sh',
     'history': PILOT / 'history-hook.sh',
+    'analytics': PILOT / 'analytics-hook.sh',
     'cloud': PILOT / 'cloud-hook.sh',
     'storage': PILOT / 'storage-hook.sh',
     'sqm': PILOT / 'sqm-hook.sh',
@@ -402,6 +403,60 @@ class CloudHookTest(ModuleHookBase):
             self.assertEqual(self.snapshot(root, ('etc/easywrt-cloud/config.json',)), before)
         self.assertIn('easywrt-cloud stop', self.read_log(log, 'init.log'))
         self.assertIn('easywrt-cloud disable', self.read_log(log, 'init.log'))
+
+
+class AnalyticsHookTest(ModuleHookBase):
+    def make_analytics(self, marker=None, regions=False):
+        root, log, env, _ = self.make_root(
+            'analytics', init_names=('easywrt-analytics',),
+            extra_commands=('dnsmasq', 'nlbwmon'))
+        state = root / 'etc/easywrt-analytics'
+        state.mkdir(parents=True)
+        if marker is not None:
+            (state / (marker + '.enabled')).write_text('1\n')
+        if regions:
+            (state / 'regions.enabled').write_text('1\n')
+        (state / 'regions.json').write_text('{"v":1,"hourly":{},"daily":{}}\n')
+        return root, log, env
+
+    def test_install_without_markers_does_not_enable_or_create_state(self):
+        root, log, env = self.make_analytics()
+        for action in ('install', 'upgrade'):
+            result = self.run_hook('analytics', action, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((log / 'init.log').exists())
+            self.assertFalse((log / 'mutation.log').exists())
+        self.assertIn('reload', self.read_log(log, 'rpcd.log'))
+        self.assertEqual((root / 'etc/easywrt-analytics/regions.json').read_text(),
+                         '{"v":1,"hourly":{},"daily":{}}\n')
+
+    def test_marker_enables_and_removal_preserves_markers_and_state(self):
+        root, log, env = self.make_analytics(marker='events', regions=True)
+        names = ('etc/easywrt-analytics/events.enabled',
+                 'etc/easywrt-analytics/regions.enabled',
+                 'etc/easywrt-analytics/regions.json')
+        before = self.snapshot(root, names)
+        for action in ('install', 'upgrade'):
+            result = self.run_hook('analytics', action, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.snapshot(root, names), before)
+        self.assertEqual(self.read_log(log, 'init.log').count('enable'), 2)
+        self.assertEqual(self.read_log(log, 'init.log').count('restart'), 2)
+        for action in ('remove', 'post-remove'):
+            result = self.run_hook('analytics', action, env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.snapshot(root, names), before)
+        self.assertIn('easywrt-analytics stop', self.read_log(log, 'init.log'))
+        self.assertIn('easywrt-analytics disable', self.read_log(log, 'init.log'))
+
+    def test_symlink_marker_never_enables_collection(self):
+        root, log, env = self.make_analytics()
+        outside = root / 'outside'
+        outside.write_text('1\n')
+        (root / 'etc/easywrt-analytics/events.enabled').symlink_to(outside)
+        result = self.run_hook('analytics', 'install', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((log / 'init.log').exists())
 
 
 class CommonHookContractTest(ModuleHookBase):
