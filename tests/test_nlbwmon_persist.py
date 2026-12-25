@@ -38,9 +38,14 @@ class TrafficPersistTest(unittest.TestCase):
  *) exit 1;; esac''',
             'service': '''case "$1" in
  enabled) test -z "$disabled";;
- running) test -f running;;
+ running) echo running >> checks.log; test -f running;;
  stop) rm -f running; echo stop >> service.log;;
- start) touch running; echo start >> service.log;; esac''',
+ start) echo start >> service.log
+    if [ -n "$rollback_start_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then
+        : > checks.log
+        exit 1
+    fi
+    touch running;; esac''',
             'nlbw': '''case "$2" in
  commit) test -z "$commit_fail" || exit 1; echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
  list) test -z "$bad_start" || ! grep -q easywrt db;; esac''',
@@ -95,6 +100,13 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertEqual((self.root / 'db').read_text(), '/var/lib/nlbwmon')
         self.assertTrue((self.root / 'running').exists())
         self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+
+    def test_rollback_checks_health_even_if_restart_fails(self):
+        result = self.enable(bad_start='1', rollback_commit_fail='1', rollback_start_fail='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('rollback configuration was not saved', result.stderr)
+        self.assertIn('automatic recovery failed', result.stderr)
+        self.assertIn('running', (self.root / 'checks.log').read_text())
 
     def test_rollback_commit_failure_still_restarts_and_reports(self):
         result = self.enable(bad_start='1', rollback_commit_fail='1')

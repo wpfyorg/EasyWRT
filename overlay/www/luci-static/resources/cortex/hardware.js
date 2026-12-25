@@ -194,9 +194,9 @@ function localPortFor(mac, opts) {
 
 function meshSignal(ap, up) {
 	const peer = String(up.peer || '').toUpperCase();
-	if (!peer) return null;
+	if (!peer || !up.device) return null;
 	const entries = [ ...(ap.hardware?.mesh || []), ...(ap.mesh || []) ]
-		.filter((m) => m && finite(m.signal) && String(m.peer || '').toUpperCase() == peer);
+		.filter((m) => m && m.device === up.device && finite(m.signal) && String(m.peer || '').toUpperCase() == peer);
 	const values = new Set(entries.map((m) => +m.signal));
 	return values.size == 1 ? [ ...values ][0] : null;
 }

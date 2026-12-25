@@ -368,7 +368,7 @@ test('AP hardware comes from report.hardware, and an older AP without it still r
   const meshAp = {
     id: 'ap2', name: 'Garage-2', online: true, pending: false, clients: [],
     hardware: { mesh: [{ device: 'mesh0', peer: '02:AA:BB:CC:DD:EE', signal: -55 }] },
-    uplink: { confirmed: true, kind: 'mesh', peer: '02:AA:BB:CC:DD:EE' }
+    uplink: { confirmed: true, kind: 'mesh', device: 'mesh0', peer: '02:AA:BB:CC:DD:EE' }
   };
   const ctx = await mount({
     url: 'https://router.test/admin/ports#ap=ap1',
@@ -585,7 +585,11 @@ test('AP connections match Ethernet ports by AP MAC and mesh signals by uplink p
   assert.equal(detail(rows([ mesh('strong', peers, '02:00:00:00:00:06') ], []), 'strong'), 'Mesh · −55 dBm');
   assert.doesNotMatch(detail(rows([ mesh('weak', peers) ], []), 'weak'), /:/);
 
-  // Missing, duplicate or conflicting entries fail closed without a signal.
+  const other = { ...peers[0], device: 'mesh1', signal: -42 };
+  assert.equal(detail(rows([ mesh('wrong', [other]) ], []), 'wrong'), 'Mesh');
+  assert.equal(detail(rows([ mesh('both', [...peers, other]) ], []), 'both'), 'Mesh · −60 dBm');
+
+  // Missing or conflicting entries fail closed without a signal.
   assert.equal(detail(rows([ mesh('none', [ peers[0] ], '02:00:00:00:00:06') ], []), 'none'), 'Mesh');
   assert.equal(detail(rows([ mesh('conflict', [ peers[0], { ...peers[0], signal: -61 } ]) ], []), 'conflict'), 'Mesh');
   assert.equal(detail(rows([ mesh('legacy', [{ device: 'mesh0', signal: -55 }]) ], []), 'legacy'), 'Mesh');
