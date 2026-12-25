@@ -12,7 +12,8 @@ These are published GitHub prereleases, newest first. Dates are UTC. Local test 
 - The public SSH installer moves from r19 to r26. It installs the full modular set of 17 EasyWRT packages (core plus Wi-Fi, Multi AP, Speed Test, AdGuard Home, uSteer, Traffic, Latency, Client ID, Channel AI, DNS Activity, History, Analytics, Cloud, Storage, SQM and the signed add-on catalog). Optional system packages are separate; `EASYWRT_FULL=1` is unchanged.
 - Release assets are `easywrt-1.1.0-r26-apk.tar.gz` and `easywrt-1.1.0-r26-ipk.tar.gz`, plus `SHA256SUMS` and `install.sh`. Each archive holds `stage-install.sh`, the 17 package files and `SHA256SUMS` at its root, for offline staging and rollback; the tagged raw `install.sh` is the online entry point.
 - Supported starting points: a fresh install, the published bundled r19 (its rollback package is preserved in a stage under `/tmp` until reboot), and an existing complete split r23–r25 install. Other versions and incomplete split sets stop without installing r26.
-- The signed in-app update feed is unchanged. r26 is not offered through **Settings → Management → Updates**; use the installer or the offline archive.
+- Modular r23 and r24: use **Settings → Management → Updates** to update the installed set. Network Analytics remains optional in Add-ons.
+- Bundled r19: use the SSH installer to migrate. The old in-app updater cannot safely install a modular release.
 
 ## [1.1.0-r19](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r19) — 2026-12-22
 

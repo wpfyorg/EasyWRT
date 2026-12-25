@@ -11,8 +11,7 @@ PACKAGES = ROOT / "packages"
 SMOKE = ROOT / "runtime" / "migration-smoke.sh"
 GUEST = ROOT / "runtime" / "migration-guest.sh"
 
-# Local published artifacts. Only r18/r19 are described by packages/update.json
-# and only r19 is listed in packages/SHA256SUMS; older digests are pinned here
+# Bundled r19 is listed in packages/SHA256SUMS; older digests are pinned here
 # and in migration-smoke.sh so offline rehearsals cannot silently swap bytes.
 EXPECTED_SHA256 = {
     "luci-theme-easywrt-1.0.0-r3.apk": "04a2fe4a57c34388e256178d9627812603744741beb2a785037e2d7ae25257dd",
@@ -68,15 +67,10 @@ class MigrationOlderArtifactsTest(unittest.TestCase):
                                 "luci-theme-easywrt_1.1.0-r19_all.ipk": EXPECTED_SHA256["luci-theme-easywrt_1.1.0-r19_all.ipk"]})
 
         update = json.loads((PACKAGES / "update.json").read_text())
-        self.assertEqual(update["latest"], "1.1.0-r19")
-        self.assertEqual(sorted(update["releases"]), ["1.1.0-r18", "1.1.0-r19"])
-        for version, entries in update["releases"].items():
-            for key, ext in (("apk", "apk"), ("ipk", "ipk")):
-                name = f"luci-theme-easywrt-{version}.{ext}" if key == "apk" else f"luci-theme-easywrt_{version}_all.ipk"
-                entry = entries[key]
-                self.assertEqual(entry["file"], name)
-                self.assertEqual(entry["sha256"], EXPECTED_SHA256[name])
-                self.assertEqual(entry["size"], (PACKAGES / name).stat().st_size)
+        # The bundled updater ignores sets and would install only the modular core.
+        self.assertFalse(set(SUPPORTED).intersection(update['releases']))
+        self.assertEqual(set(update['releases']), set(update['sets']))
+        self.assertIn(update['latest'], update['sets'])
 
     def test_smoke_stages_and_verifies_older_and_legacy_artifacts(self):
         self.assertIn("for old_rel in 1 6 15 16 17 18; do", self.smoke)

@@ -1417,7 +1417,7 @@ fi
     def test_r24_transition_feed_only_names_packages_the_old_updater_knows(self):
         import runpy
         release = runpy.run_path(str(ROOT / 'packaging/release-update.py'))
-        old, new = '1.1.0-r24', '1.1.0-r25'
+        old, new = '1.1.0-r24', '1.1.0-r26'
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             changelog = base / 'CHANGELOG.md'
@@ -1429,8 +1429,11 @@ fi
                     for kind in ('apk', 'ipk'):
                         write_pkg(base / pkg_name(pkg, version, kind), pkg, version)
             args = (new, base / pkg_name(CORE, new, 'apk'), base / pkg_name(CORE, new, 'ipk'), changelog)
-            feed = release['build_metadata'](*args, rollbacks=[old], packages_dir=base,
+            previous = base / 'update.json'
+            previous.write_text(json.dumps({'schema': 1, 'releases': {'1.1.0-r19': {}}}))
+            feed = release['build_metadata'](*args, existing=previous, rollbacks=[old], packages_dir=base,
                                              sets=[(old, base), (new, base)])
+            self.assertEqual(set(feed['releases']), {old, new})
             for version in (old, new):
                 self.assertEqual(set(feed['sets'][version]), set(ALL_MODULES) - {'analytics'})
             full = release['build_metadata'](*args, sets=[(new, base)])

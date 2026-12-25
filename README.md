@@ -40,7 +40,7 @@ DNS collection is off by default. If you turn it on, EasyWRT reads an existing A
 
 ## Will it work on my router?
 
-**1.1.0-r26 is a testing release.** Your router needs to be running OpenWrt already. The installer adds all 17 EasyWRT packages. It won’t flash firmware. Use this installer to move to r26; the signed in-app update feed is unchanged and does not offer r26 — see [EasyWRT updates](docs/updates.md).
+**1.1.0-r26 is a testing release.** Your router needs to be running OpenWrt already. The installer adds all 17 EasyWRT packages. It won’t flash firmware. Modular r23 and r24 can also use [Settings → Management → Updates](docs/updates.md). Bundled r19 must use the installer to preserve its features.
 
 The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It supports APK and OPKG. Wi-Fi and switch features depend on your hardware.
 

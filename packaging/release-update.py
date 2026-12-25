@@ -139,10 +139,14 @@ def build_metadata(version, apk, ipk, changelog, existing=None, rollbacks=(), pa
         if set_version not in releases:
             raise ValueError(f'Split set version is not a listed release: {set_version}')
         sets_doc[set_version] = split_set(set_version, folder)
-    # The published r24 validator rejects unknown module IDs. A transition
-    # feed must omit analytics; the upgraded signed catalog still offers it.
-    if '1.1.0-r24' in sets_doc and version == '1.1.0-r25':
-        sets_doc.get(version, {}).pop('analytics', None)
+    if version in sets_doc:
+        # Bundled updaters ignore sets. Listing them would permit a core-only migration.
+        releases = {v: entry for v, entry in releases.items() if v in sets_doc}
+    # r23/r24 reject unknown IDs anywhere in the feed. Analytics remains
+    # available through the upgraded catalog, not as part of this transition.
+    if '1.1.0-r23' in sets_doc or '1.1.0-r24' in sets_doc:
+        for entry in sets_doc.values():
+            entry.pop('analytics', None)
     if len(releases) > 8:
         keep = sorted(releases, key=version_key, reverse=True)[:8]
         releases = {k: releases[k] for k in keep}
