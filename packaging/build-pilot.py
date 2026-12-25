@@ -35,6 +35,7 @@ PILOT = frozenset({
 MULTIAP = frozenset({
     'etc/init.d/easywrt-aps',
     'usr/libexec/easywrt-ap-poll',
+    'usr/libexec/easywrt-mesh-recover',
     'usr/libexec/easywrt-ap-report.uc',
     'usr/share/easywrt/ap-enroll.sh',
     'usr/share/easywrt/ap-revoke.sh',
@@ -78,6 +79,7 @@ TRAFFIC = frozenset({
     'www/luci-static/resources/cortex/nlbw.js',
     'etc/init.d/easywrt-nlbwmon-watchdog',
     'usr/libexec/easywrt-nlbwmon-watchdog',
+    'usr/libexec/easywrt-traffic-persist',
     'usr/share/rpcd/acl.d/easywrt-traffic.json',
 })
 LATENCY = frozenset({

@@ -262,6 +262,8 @@ check_full_install() {
     [ -s /etc/config/cortex-latency ]
     [ -s /etc/config/cortex-chanai ]
     [ -s /usr/libexec/easywrt-nlbwmon-watchdog ]
+    [ -x /usr/libexec/easywrt-mesh-recover ]
+    [ -x /usr/libexec/easywrt-traffic-persist ]
     [ -s /usr/libexec/easywrt-usb-prepare ]
     [ -s /usr/share/ucode/cortex/storage.uc ]
     [ -s /usr/share/ucode/cortex/sync.uc ]
@@ -297,6 +299,8 @@ check_full_install() {
         [ -s "$f" ]
         json_valid "$f"
     done
+    pkg_owns easywrt-multiap usr/libexec/easywrt-mesh-recover
+    pkg_owns easywrt-addon-traffic usr/libexec/easywrt-traffic-persist
     pkg_owns easywrt-addon-traffic www/luci-static/resources/cortex/nlbw.js
     pkg_owns easywrt-addon-traffic usr/share/rpcd/acl.d/easywrt-traffic.json
     pkg_owns easywrt-addon-latency usr/sbin/cortex-latency
@@ -363,6 +367,8 @@ check_removed() {
     [ ! -e /usr/share/luci/menu.d/easywrt-usteer.json ]
     [ ! -e /usr/share/rpcd/ucode/cortex-speedtest.uc ]
     [ ! -e /usr/libexec/easywrt-ap-poll ]
+    [ ! -e /usr/libexec/easywrt-mesh-recover ]
+    [ ! -e /usr/libexec/easywrt-traffic-persist ]
     [ ! -e /usr/libexec/easywrt-adguard-account ]
     [ ! -e /usr/share/rpcd/ucode/easywrt-usteer.uc ]
     [ ! -e /usr/libexec/easywrt-nlbwmon-watchdog ]

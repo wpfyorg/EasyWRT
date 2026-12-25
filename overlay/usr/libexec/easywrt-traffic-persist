@@ -1,0 +1,104 @@
+#!/bin/sh
+# One-time, local administrator migration. Never run by a package hook.
+set -eu
+umask 077
+[ "$#" = 1 ] && [ "$1" = enable ] || { echo 'Usage: easywrt-traffic-persist enable' >&2; exit 1; }
+init=/etc/init.d/nlbwmon
+src=/var/lib/nlbwmon
+parent=/etc/easywrt
+dest=$parent/nlbwmon
+section='nlbwmon.@nlbwmon[0]'
+fail() { echo "Traffic history: $*" >&2; exit 1; }
+
+# BusyBox on the target does not include timeout.
+query() {
+    /usr/sbin/nlbw -c "$1" </dev/null >/dev/null 9<&- &
+    pid=$!
+    (sleep 6; kill -KILL "$pid") 9<&- >/dev/null 2>&1 &
+    timer=$!
+    rc=0
+    wait "$pid" || rc=$?
+    kill "$timer" 2>/dev/null || :
+    wait "$timer" 2>/dev/null || :
+    return "$rc"
+}
+
+healthy() {
+    for try in 1 2 3; do
+        if "$init" running && query list; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+
+[ -e "$parent" ] || mkdir "$parent"
+[ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
+exec 9<"$parent"
+flock -n 9 || fail 'Another migration is running'
+[ -f /etc/config/nlbwmon ] && [ ! -L /etc/config/nlbwmon ] || fail 'Unsafe configuration'
+changes=$(uci changes nlbwmon) || fail 'Cannot read pending changes'
+[ -z "$changes" ] || fail 'Save or discard pending nlbwmon changes first'
+[ "$(uci -q get "$section")" = nlbwmon ] || fail 'Missing nlbwmon section'
+if uci -q get 'nlbwmon.@nlbwmon[1]' >/dev/null; then fail 'Multiple nlbwmon sections'; fi
+old=$(uci -q get "$section.database_directory" || :)
+[ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
+[ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
+case "$(uci -q get "$section.commit_interval" || :)" in
+    ''|6h|12h|24h|1d) ;;
+    *) fail 'Nonstandard commit interval; check flash write frequency first' ;;
+esac
+[ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Existing destination; not replacing it'
+[ "$(readlink -f "$src")" = /tmp/lib/nlbwmon ] && [ ! -L "$src" ] || fail 'Expected RAM database'
+"$init" enabled && "$init" running || fail 'nlbwmon must be enabled and running'
+query commit || fail 'Could not commit the current history'
+
+stage=$(mktemp -d "$parent/.nlbwmon.XXXXXX") || fail 'Cannot stage history'
+stopped=0
+changed=0
+rollback() {
+    trap - EXIT HUP INT TERM
+    rm -rf "$stage"
+    [ "$stopped" = 1 ] || return 0
+    if [ "$changed" = 1 ]; then
+        "$init" stop || :
+        if [ -n "$old" ]; then
+            uci set "$section.database_directory=$old"
+        else
+            uci -q delete "$section.database_directory" || :
+        fi
+        uci commit nlbwmon || fail 'Check nlbwmon configuration; both copies retained'
+    fi
+    "$init" start && healthy || fail 'Check nlbwmon; automatic recovery failed'
+    echo 'Original RAM service restored; check retained history before retrying' >&2
+}
+trap rollback EXIT
+trap 'exit 1' HUP INT TERM
+stopped=1
+"$init" stop || fail 'Could not stop nlbwmon'
+if "$init" running; then fail 'nlbwmon is still running'; fi
+free=$(df -Pk "$parent" | awk 'END {print $4}')
+used=$(du -sk "$src" | awk '{print $1}')
+[ "$used" -le 8192 ] && [ "$free" -gt $((used + 4096)) ] || fail 'History too large or insufficient space'
+name=
+for file in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || fail 'Unsafe database entry'
+    name=${file##*/}
+    case "$name" in
+        ????????.db.gz) gzip -t "$file" || fail 'Invalid compressed database' ;;
+        ????????.db) ;;
+        *) fail 'Unexpected database file' ;;
+    esac
+    cp "$file" "$stage/$name" && chmod 600 "$stage/$name" && cmp -s "$file" "$stage/$name" || fail 'Database copy failed'
+done
+[ -n "${name:-}" ] || fail 'No history to migrate'
+[ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Destination changed'
+mv "$stage" "$dest"
+sync
+uci set "$section.database_directory=$dest"
+changed=1
+uci commit nlbwmon
+"$init" start && healthy || fail 'Persistent database did not start'
+stopped=0
+trap - EXIT HUP INT TERM
+echo "Traffic history enabled at $dest"

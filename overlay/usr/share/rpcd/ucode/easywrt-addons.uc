@@ -198,6 +198,7 @@ const ADDONS = [
 		files: [
 			'/etc/init.d/easywrt-aps',
 			'/usr/libexec/easywrt-ap-poll',
+			'/usr/libexec/easywrt-mesh-recover',
 			'/usr/libexec/easywrt-ap-report.uc',
 			'/usr/share/easywrt/ap-enroll.sh',
 			'/usr/share/easywrt/ap-revoke.sh',
@@ -297,6 +298,7 @@ const ADDONS = [
 			WWW + '/cortex/nlbw.js',
 			'/etc/init.d/easywrt-nlbwmon-watchdog',
 			'/usr/libexec/easywrt-nlbwmon-watchdog',
+			'/usr/libexec/easywrt-traffic-persist',
 			RPCD + '/acl.d/easywrt-traffic.json'
 		],
 		route: 'admin/settings/internet',

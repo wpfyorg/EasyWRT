@@ -1,0 +1,15 @@
+# Preserve bandwidth history across reboots
+
+The r24 Traffic package leaves nlbwmon settings alone at install time. On a router with a RAM database, first back up `/etc/config/nlbwmon` and the current `/var/lib/nlbwmon` files. Then run once as root during a quiet period:
+
+```sh
+/usr/libexec/easywrt-traffic-persist enable
+```
+
+This commits the live counters, briefly stops accounting, verifies the database copy under `/etc/easywrt/nlbwmon` on internal storage, changes the native `database_directory`, then starts nlbwmon and checks its client. Routing is not stopped. The RAM files are retained until reboot. Do not run concurrently with other configuration or package changes.
+
+The helper requires one enabled, running nlbwmon instance, no pending UCI changes, standard RAM paths and a 6h, 12h, 24h or 1d commit interval (or the default). It refuses an existing destination, unsafe entries, more than 8 MiB of current history or less than 4 MiB remaining free. These are migration checks, not future storage quotas. Monitor flash usage as monthly databases accumulate. Saved totals include device identifiers and are root-only.
+
+Verify with `uci get 'nlbwmon.@nlbwmon[0].database_directory'` and `nlbw -c list`. The existing commit schedule is unchanged. A hard power loss can lose changes since the last commit; this does not guarantee history across firmware replacement or a factory reset.
+
+Removing Traffic does not change the native settings. To return to RAM, commit and stop nlbwmon, back up both directories, copy the latest history into an empty RAM directory, restore the original database path and restart nlbwmon. Never replace newer records with an older RAM copy.

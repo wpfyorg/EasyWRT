@@ -263,3 +263,181 @@ class StorageWithoutCloudTest(unittest.TestCase):
                 self.assertEqual(run('sync'), {'idle': True})
                 # Existing cloud credentials are left untouched by storage.
                 self.assertEqual(cloud_config.read_text(), credentials)
+
+
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+class StorageReattachTest(unittest.TestCase):
+    def test_opt_in_boot_reattach_and_manual_disconnect(self):
+        for binary in BUILDS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                conf = base / 'conf'
+                conf.mkdir()
+                (conf / 'enabled').write_text('dnsmasq')
+                state = base / 'state.json'
+                key = base / 'uuid'
+                mounts = base / 'mounts'
+                mounts.touch()
+                (base / 'cortex').mkdir()
+                identifier = str(uuid.uuid4())
+
+                disk = base / 'disk'
+                disk.mkdir(mode=0o700)
+                device = disk.stat().st_dev
+                dev = f'{os.major(device)}:{os.minor(device)}'
+                nodes = base / 'sys/class/block'
+                nodes.mkdir(parents=True)
+                real = base / 'usb1/sda/sda1'
+                real.mkdir(parents=True)
+                (nodes / 'sda1').symlink_to(real)
+                (nodes / 'sda').symlink_to(real.parent)
+                bydev = base / 'sys/dev/block'
+                bydev.mkdir(parents=True)
+                (bydev / dev).symlink_to(real)
+                (real / 'dev').write_text(dev)
+                (real / 'size').write_text('200000')
+                (real / 'ro').write_text('0')
+                (real / 'holders').mkdir()
+                (real.parent / 'diskseq').write_text('42')
+
+                usb = (ROOT / 'overlay/usr/share/ucode/cortex/usb.uc').read_text()
+                usb = (usb.replace('/proc/self/mountinfo', str(mounts))
+                       .replace('/sys/', str(base / 'sys') + '/')
+                       .replace('/tmp/easywrt-log-drive', str(base / 'private'))
+                       .replace('system([', 'simulate([')
+                       .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+                       .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
+                usb = (usb.replace("fs.lstat('/dev/' + name)?.type", "'block'")
+                       .replace("'/sbin/block info /dev/' + name + ' 2>/dev/null'",
+                                f"`echo '/dev/sda1: UUID=\"{identifier}\" TYPE=\"ext4\"'`")
+                       .replace('fs.realpath(m[3]) != m[3]', 'false')
+                       .replace("fs.access(m[3], 'w')", 'true')
+                       .replace('path: m[3]', f"path: '{disk}'")
+                       .replace(r'\/tmp\/easywrt-log-drive\/volume', str(base / 'private/volume').replace('/', r'\/')))
+                simulate = f"""
+function simulate(args) {{
+    if (args[0] == '/bin/umount') {{ fs.writefile('{mounts}', ''); return 0; }}
+    if (join(' ', args) != '/bin/mount -t ext4 -o rw,nodev,nosuid,noexec /dev/sda1 ' + point) return 1;
+    fs.writefile('{mounts}', '7 2 {dev} / ' + point + ' rw,nodev,nosuid,noexec - ext4 /dev/sda1 rw\\n');
+    return 0;
+}}
+export function change"""
+                usb = usb.replace('export function change', simulate)
+                usb = usb.replace('after.media[v.id]?.path == point', f"after.media[v.id]?.path == '{disk}'")
+                counter = base / 'scans'
+
+                def build_usb(late=1):
+                    text = usb
+                    if late > 1:
+                        text = text.replace('export function scan() {', f"""export function scan() {{
+\tlet __n = int(trim(fs.readfile('{counter}') || '') || '0') + 1;
+\tfs.writefile('{counter}', '' + __n);
+\tif (__n < {late}) return {{ media: {{}}, volumes: [] }};""")
+                    (base / 'cortex/usb.uc').write_text(text)
+
+                build_usb()
+                scsi = real.parent / 'port:1.0/host0/target0/0:0:0:0'
+                scsi.mkdir(parents=True)
+                (real.parent / 'device').symlink_to(scsi)
+                serial = real.parent / 'serial'
+                serial.write_text('drive-1')
+                module = (ROOT / 'overlay/usr/share/ucode/cortex/storage.uc').read_text()
+                module = (module.replace('/etc/easywrt-activity', str(conf))
+                          .replace('/tmp/easywrt-activity/state.json', str(state))
+                          .replace('/proc/sys/kernel/random/uuid', str(key))
+                          .replace('/proc/self/mountinfo', str(mounts))
+                          .replace("fs.stat('/etc').uid", str(os.getuid()))
+                          .replace("'/proc/self/fd/' + fd.fileno()", 'disk.path')
+                          .replace('st.uid != 0', f'st.uid != {os.getuid()}')
+                          .replace('file.uid != 0', f'file.uid != {os.getuid()}')
+                          .replace('/sys/class/block/', str(nodes) + '/')
+                          .replace('sleep(1000)', 'sleep(1)'))
+                (base / 'store.uc').write_text(module)
+
+                def run(action, mode=''):
+                    key.write_text(str(uuid.uuid4()))
+                    expr = f'import {{ storage }} from "store"; print(storage("{action}", {json.dumps(mode)}));'
+                    return json.loads(subprocess.check_output([binary, '-L', str(binary.parent / '*.so'),
+                                                               '-L', str(base / '*.uc'), '-e', expr], timeout=3))
+
+                token = run('status')['volumes'][0]['token']
+                self.assertTrue(run('usbApply', dict(token=token, id=identifier))['ok'])
+                saved_pref = (conf / 'storage.json').read_text()
+                saved_key = json.loads(saved_pref)['key']
+                counts = dict(since=int(time.time()), domains={'example.org': 3}, total=3, dropped=0)
+                state.write_text(json.dumps(counts))
+                self.assertTrue(run('checkpoint')['ok'])
+                saved = disk / ('.easywrt-counts-' + saved_key)
+                saved_data = saved.read_text()
+                managed = run('status')['managed']
+                self.assertTrue(run('disconnect', managed)['ok'])
+                state.unlink()
+
+                # Without explicit approval a boot restore leaves the drive alone.
+                self.assertEqual(run('restore'), {})
+                self.assertFalse(mounts.read_text())
+                self.assertFalse(state.exists())
+                self.assertEqual((conf / 'storage.json').read_text(), saved_pref)
+
+                self.assertTrue(run('approveReattach')['ok'])
+                marker = conf / 'reattach.json'
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                approval = json.loads(marker.read_text())
+                self.assertEqual(approval['id'], identifier)
+                self.assertEqual(approval['identity'], f'drive-1:200000:ext4:{identifier}')
+
+                # A matching drive is mounted through the validated attach flow
+                # and its saved counts are restored without touching preference or history.
+                self.assertTrue(run('restore')['ok'])
+                self.assertIn(str(base / 'private/volume'), mounts.read_text())
+                self.assertEqual(json.loads(state.read_text())['domains'], counts['domains'])
+                self.assertEqual((conf / 'storage.json').read_text(), saved_pref)
+                self.assertEqual(saved.read_text(), saved_data)
+
+                # Manual disconnect is remembered; the next boot restore does not reattach.
+                managed = run('status')['managed']
+                self.assertTrue(run('disconnect', managed)['ok'])
+                self.assertFalse(marker.exists())
+                state.unlink()
+                self.assertEqual(run('restore'), {})
+                self.assertFalse(mounts.read_text())
+                self.assertFalse(state.exists())
+
+                # Re-approve, then change the stable device identity while keeping the UUID.
+                self.assertTrue(run('approveReattach')['ok'])
+                (real / 'size').write_text('200001')
+                self.assertEqual(run('restore'), {})
+                self.assertFalse(mounts.read_text())
+                self.assertFalse(state.exists())
+                (real / 'size').write_text('200000')
+
+                # A different drive with the same geometry and filesystem is not approved.
+                serial.write_text('other')
+                self.assertEqual(run('restore'), {})
+                self.assertFalse(mounts.read_text())
+                serial.write_text('drive-1')
+                counter.unlink(missing_ok=True)
+
+                # The drive appears only on the third scan after collector restore starts.
+                build_usb(3)
+                self.assertTrue(run('restore')['ok'])
+                self.assertGreaterEqual(int(counter.read_text()), 3)
+                self.assertIn(str(base / 'private/volume'), mounts.read_text())
+                self.assertEqual(json.loads(state.read_text())['domains'], counts['domains'])
+
+                # A missing drive cannot hold the collector forever; wait is bounded.
+                self.assertTrue(run('disconnect', run('status')['managed'])['ok'])
+                self.assertTrue(run('approveReattach')['ok'])
+                state.unlink()
+                counter.write_text('0')
+                build_usb(999)
+                self.assertEqual(run('restore'), {})
+                self.assertEqual(int(counter.read_text()), 6)
+                self.assertFalse(mounts.read_text())
+                self.assertFalse(state.exists())
+
+                build_usb()
+                # A preference change invalidates the old approval.
+                self.assertTrue(run('save', 'flash')['ok'])
+                self.assertFalse(marker.exists())
+                self.assertEqual(run('approveReattach')['error'], 'mode')

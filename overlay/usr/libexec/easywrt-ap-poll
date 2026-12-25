@@ -18,12 +18,18 @@ config() {
     for f in address port key; do
         [ ! -L "$f" ] && [ -s "$f" ] || return 1
     done
-    address=$(awk -F. '
-        NR != 1 || NF != 4 {exit 1}
-        { for (i=1;i<=4;i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1 }
-        $1==10 || ($1==172 && $2>=16 && $2<=31) || ($1==192 && $2==168) {print; next}
-        {exit 1}' address) && [ -n "$address" ] || return 1
-    port=$(awk 'NR != 1 || !/^[0-9]+$/ || $0+0<1 || $0+0>65535 {exit 1} {print $0+0}' port) && [ -n "$port" ] || return 1
+    values=$(awk -F. '
+        FNR != 1 {exit 1}
+        FILENAME == "address" {
+            if (NF != 4) exit 1
+            for (i=1;i<=4;i++) if ($i !~ /^(0|[1-9][0-9]?[0-9]?)$/ || $i>255) exit 1
+            if (!($1==10 || ($1==172 && $2>=16 && $2<=31) || ($1==192 && $2==168))) exit 1
+            addr=$0; next
+        }
+        !addr || !/^[0-9]+$/ || $0+0<1 || $0+0>65535 {exit 1}
+        {print addr, $0+0}' address port) && [ -n "$values" ] || return 1
+    address=${values% *}
+    port=${values#* }
 }
 valid_host() {
     [ ! -L "$1" ] && [ -s "$1" ] &&
@@ -181,5 +187,5 @@ if [ "$1" = pair ]; then
 fi
 while :; do
     cycle
-    sleep 10
+    sleep 15
 done

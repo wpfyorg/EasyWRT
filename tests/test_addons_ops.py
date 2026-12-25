@@ -418,6 +418,7 @@ class Fixture:
         self.multiap_files = [
             self.etc / 'init.d/easywrt-aps',
             self.usr_libexec / 'easywrt-ap-poll',
+            self.usr_libexec / 'easywrt-mesh-recover',
             self.usr_libexec / 'easywrt-ap-report.uc',
             self.usr_share / 'easywrt/ap-enroll.sh',
             self.usr_share / 'easywrt/ap-revoke.sh',
@@ -431,6 +432,7 @@ class Fixture:
             self.www / 'cortex/nlbw.js',
             self.etc / 'init.d/easywrt-nlbwmon-watchdog',
             self.usr_libexec / 'easywrt-nlbwmon-watchdog',
+            self.usr_libexec / 'easywrt-traffic-persist',
             self.rpcd / 'acl.d/easywrt-traffic.json',
         ]
         self.latency_files = [

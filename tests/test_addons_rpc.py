@@ -181,6 +181,7 @@ class Fixture:
 
     def install_multiap(self):
         for rel in ('etc/init.d/easywrt-aps', 'usr/libexec/easywrt-ap-poll',
+                    'usr/libexec/easywrt-mesh-recover',
                     'usr/libexec/easywrt-ap-report.uc', 'usr/share/easywrt/ap-enroll.sh',
                     'usr/share/easywrt/ap-revoke.sh', 'usr/share/luci/menu.d/easywrt-multiap.json',
                     'rpcd/acl.d/easywrt-aps.json', 'rpcd/ucode/easywrt-aps.uc',
@@ -322,6 +323,7 @@ exit 0
         src = src.replace("'/etc/init.d/easywrt-aps'", q(self.tmp / 'etc/init.d/easywrt-aps'))
         src = src.replace("'/usr/sbin/cortex-speedtest'", q(self.tmp / 'usr/sbin/cortex-speedtest'))
         src = src.replace("'/usr/libexec/easywrt-ap-poll'", q(self.tmp / 'usr/libexec/easywrt-ap-poll'))
+        src = src.replace("'/usr/libexec/easywrt-mesh-recover'", q(self.tmp / 'usr/libexec/easywrt-mesh-recover'))
         src = src.replace("'/usr/libexec/easywrt-ap-report.uc'", q(self.tmp / 'usr/libexec/easywrt-ap-report.uc'))
         src = src.replace("'/usr/share/easywrt/ap-enroll.sh'", q(self.tmp / 'usr/share/easywrt/ap-enroll.sh'))
         src = src.replace("'/usr/share/easywrt/ap-revoke.sh'", q(self.tmp / 'usr/share/easywrt/ap-revoke.sh'))

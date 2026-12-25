@@ -80,6 +80,7 @@ easywrt-addon-speedtest usr/share/ucode/cortex/speedtest.uc
 easywrt-addon-speedtest www/luci-static/resources/cortex/speedtest.js
 easywrt-multiap etc/init.d/easywrt-aps
 easywrt-multiap usr/libexec/easywrt-ap-poll
+easywrt-multiap usr/libexec/easywrt-mesh-recover
 easywrt-multiap usr/libexec/easywrt-ap-report.uc
 easywrt-multiap usr/share/easywrt/ap-enroll.sh
 easywrt-multiap usr/share/easywrt/ap-revoke.sh
@@ -110,6 +111,7 @@ easywrt-addon-usteer www/luci-static/resources/cortex/steering-form.css
 easywrt-addon-usteer www/luci-static/resources/view/cortex/set/profiles.js
 easywrt-addon-traffic etc/init.d/easywrt-nlbwmon-watchdog
 easywrt-addon-traffic usr/libexec/easywrt-nlbwmon-watchdog
+easywrt-addon-traffic usr/libexec/easywrt-traffic-persist
 easywrt-addon-traffic usr/share/rpcd/acl.d/easywrt-traffic.json
 easywrt-addon-traffic www/luci-static/resources/cortex/nlbw.js
 easywrt-addon-latency etc/config/cortex-latency
@@ -181,6 +183,8 @@ easywrt-addon-sqm www/luci-static/resources/cortex/sqm.js
 EOF
 
 cat > /tmp/new-split-files <<'EOF'
+usr/libexec/easywrt-mesh-recover
+usr/libexec/easywrt-traffic-persist
 usr/share/luci/menu.d/easywrt-multiap.json
 usr/share/luci/menu.d/easywrt-wifi.json
 usr/share/rpcd/acl.d/easywrt-wifi.json
