@@ -10,7 +10,7 @@
 	const cxv = pkgs_update_time ?? 0;
 	const boardinfo = blank_page ? {} : (ubus.call('system', 'board') ?? {});
 	const hostname = entityencode(boardinfo.hostname ?? '', true);
-	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, insights: true };
+	const SIDE_VIEWS = { topology: true, devices: true, clients: true, ports: true, timeline: true, insights: true };
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
 

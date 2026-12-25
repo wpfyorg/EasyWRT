@@ -108,7 +108,7 @@ class MigrationOlderArtifactsTest(unittest.TestCase):
                        "usr/share/luci/menu.d/easywrt-usteer.json", "usr/share/rpcd/ucode/easywrt-usteer.uc"}
         new_modules = {"easywrt-addon-traffic", "easywrt-addon-latency", "easywrt-addon-clientid",
                        "easywrt-addon-chanai", "easywrt-addon-dns-activity", "easywrt-addon-history",
-                       "easywrt-addon-cloud", "easywrt-addon-storage", "easywrt-addon-sqm"}
+                       "easywrt-addon-analytics", "easywrt-addon-cloud", "easywrt-addon-storage", "easywrt-addon-sqm"}
         expected = {"1.1.0-r1": 13, "1.1.0-r6": 27, "1.1.0-r15": 29, "1.1.0-r16": 29, "1.1.0-r17": 29, "1.1.0-r18": 31, "1.1.0-r19": 31}
         for version in SUPPORTED:
             files = ipk_files(PACKAGES / f"luci-theme-easywrt_{version}_all.ipk")

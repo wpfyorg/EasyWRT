@@ -5,16 +5,18 @@ const vm = require('node:vm');
 const bundle = fs.readFileSync(`${__dirname}/../dist/demo/demo.js`, 'utf8');
 const clock = { now: () => 1700000000000 };
 class DemoDate extends Date { static now() { return clock.now(); } }
-const { modules, snap, pages, rates, health } = vm.runInNewContext(
-  bundle.replace(/start\(\);\s*$/, '({ modules, snap, pages, rates, health })'), { Date: DemoDate });
+const { modules, snap, pages, rates, health, L } = vm.runInNewContext(
+  bundle.replace(/start\(\);\s*$/, '({ modules, snap, pages, rates, health, L })'), { Date: DemoDate });
 const menu = require('../overlay/usr/share/luci/menu.d/easywrt.json');
 for (const [route, item] of Object.entries(menu)) {
   if (item.action.type !== 'view') continue;
   const [, name] = pages[route.slice('admin/'.length)];
   assert.equal(typeof modules[name].render, 'function', route);
 }
-for (const name of ['cortex.activity', 'cortex.accesspoints', 'cortex.nlbw'])
+for (const name of ['cortex.activity', 'cortex.accesspoints', 'cortex.nlbw', 'cortex.history'])
   assert.equal(typeof modules[name], 'object', `demo bundle missing ${name}`);
+assert.equal(menu['admin/ports'].title, 'Hardware');
+assert.ok(pages.timeline, 'demo bundle missing timeline view');
 const connected = [...snap.ports, ...snap.wifaces].flatMap(link => link.clients);
 assert.equal(connected.length, snap.clients.length);
 assert(snap.clients.every(client => connected.includes(client)));
@@ -25,6 +27,18 @@ assert(samples.some(([down, up]) => up > down));
 assert(samples.some(([down]) => down > 40e6));
 
 async function simulate() {
+  const timeline = await modules.rpc.declare({ object: 'easywrt.timeline', method: 'events' })();
+  assert(timeline.events.length >= 6);
+  assert(timeline.events.every(event => event.time > 0 && event.category && event.action));
+  assert(['port', 'wifi', 'internet', 'vpn', 'system', 'device'].every(cat => timeline.events.some(event => event.category === cat)));
+  const hw = await modules.rpc.declare({ object: 'cortex.hw', method: 'hardware' })();
+  assert.equal(hw.model, snap.board.model);
+  assert.equal(hw.memoryTotal, snap.info.memory.total);
+  assert(hw.radios.length === snap.radios.length);
+  const summary = await modules.rpc.declare({ object: 'easywrt.analytics', method: 'summary' })(7);
+  assert.equal(summary.days, 7);
+  assert(summary.regions.every(region => /^[A-Z]{2}$/.test(region.code)));
+  assert.equal(typeof (await L.require('cortex.nlbw')).periods, 'function');
   const call = method => modules.rpc.declare({ object: 'cortex.speedtest', method })();
   assert.equal((await call('status')).state, 'idle');
   await call('start');

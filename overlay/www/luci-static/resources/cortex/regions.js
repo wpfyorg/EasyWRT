@@ -1,0 +1,477 @@
+'use strict';
+'require baseclass';
+'require rpc';
+'require cortex.data as data';
+'require cortex.regionmap as regionmap';
+
+/*
+ * Traffic by region for Insights: route totals (direct, VPN, unknown) from
+ * the router's sampled analytics, a destination map when cortex.regionmap
+ * provides one, the region table and the per-client drill-down. All values
+ * come from easywrt.analytics summary; nothing is estimated in the browser.
+ * Styles: cortex/regions.css. Licensed to the public under the Apache
+ * License 2.0.
+ */
+
+const callSummary = rpc.declare({
+	object: 'easywrt.analytics', method: 'summary', params: [ 'days' ], reject: true
+});
+
+const RANGES = [
+	{ days: 1, label: _('24 h'), long: _('Last 24 hours') },
+	{ days: 7, label: _('7 days'), long: _('7 days') },
+	{ days: 30, label: _('30 days'), long: _('30 days') },
+	{ days: 90, label: _('90 days'), long: _('90 days') }
+];
+
+const bytes = (v) => {
+	const n = Number(v);
+	return Number.isFinite(n) && n > 0 ? n : 0;
+};
+const count = (v) => {
+	const n = Number(v);
+	return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+};
+const sumBy = (list, key) => list.reduce((n, r) => n + r[key], 0);
+const routeText = (v) => v > 0 ? data.fmtBytes(v) : '—';
+
+function pctText(n, total) {
+	if (!(total > 0) || !(n > 0)) return '0%';
+	const p = n / total * 100;
+	return `${p >= 10 ? Math.round(p) : p.toFixed(1).replace(/\.0$/, '')}%`;
+}
+
+let displayNames;
+function regionName(code) {
+	if (code === 'ZZ') return _('Unknown');
+	try {
+		displayNames ??= new Intl.DisplayNames(undefined, { type: 'region' });
+		const name = displayNames.of(code);
+		if (name && name !== code) return name;
+	} catch (e) {}
+	return code;
+}
+
+function cleanDevice(d) {
+	if (!d || typeof d !== 'object') return null;
+	const direct = bytes(d.direct), vpn = bytes(d.vpn), unknown = bytes(d.unknown);
+	return {
+		device: typeof d.device === 'string' && d.device.trim() ? d.device.trim() : _('Unknown device'),
+		direct, vpn, unknown, connections: count(d.connections),
+		total: direct + vpn + unknown
+	};
+}
+
+function cleanRegions(reply) {
+	const rows = [];
+	const input = reply && Array.isArray(reply.regions) ? reply.regions : [];
+	input.forEach((r) => {
+		if (!r || typeof r !== 'object') return;
+		const raw = typeof r.code === 'string' ? r.code.trim() : '';
+		if (!/^[A-Za-z]{2}$/.test(raw)) return;
+		const code = raw.toUpperCase();
+		const direct = bytes(r.direct), vpn = bytes(r.vpn), unknown = bytes(r.unknown);
+		const devices = (Array.isArray(r.devices) ? r.devices : []).map(cleanDevice).filter(Boolean)
+			.sort((a, b) => b.total - a.total || a.device.localeCompare(b.device));
+		rows.push({
+			code, direct, vpn, unknown, connections: count(r.connections), devices,
+			total: direct + vpn + unknown
+		});
+	});
+	rows.sort((a, b) => b.total - a.total || regionName(a.code).localeCompare(regionName(b.code)));
+	return rows;
+}
+
+const access = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], reject: true });
+const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb' ], reject: true });
+
+function collectionSettings(status, refresh) {
+	const note = E('p', { class: 'u-reg-note', role: 'status' });
+	const box = E('div', { class: 'u-card' }, [ note ]);
+	if (typeof status?.events !== 'boolean') {
+		note.textContent = _('Collection settings are unavailable.');
+		return box;
+	}
+	function describe(s) {
+		note.textContent = [ s.usb && s.usbReady === false ? _('The approved drive is unavailable. History is not being saved.') : '',
+			!s.geoip ? _('Country index missing. Add geoip4.bin and geoip6.bin to /etc/easywrt-analytics, then refresh Insights.') : '',
+			s.events || s.regions ? (s.running ? _('Collection is running.') : _('Collection is starting or stopped.')) : _('Collection is off.')
+		].filter(Boolean).join(' ');
+	}
+	describe(status);
+	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
+		if (reply !== true && reply?.access !== true) return;
+		const fields = [ [ 'events', _('Keep timeline events') ], [ 'regions', _('Sample regional traffic') ], [ 'usb', _('Use the approved USB drive instead of router storage') ] ];
+		const saved = fields.map(([ key ]) => status[key] === true);
+		const inputs = fields.map(([ key ], i) => {
+			const input = E('input', { type: 'checkbox' });
+			input.checked = saved[i];
+			return input;
+		});
+		const revert = () => inputs.forEach((input, i) => { input.checked = saved[i]; });
+		const save = E('button', { type: 'button', class: 'btn', click: async () => {
+			save.disabled = true;
+			inputs.forEach(input => input.disabled = true);
+			try {
+				const result = await configure(...inputs.map(input => input.checked));
+				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Log Storage first.'); }
+				else if (result?.error === 'conflict') { revert(); note.textContent = _('That location has different history. Storage was not changed. Stop both collectors and back up the destination history before moving it aside.'); }
+				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
+				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }
+				else {
+					inputs.forEach((input, i) => { saved[i] = input.checked; });
+					describe(result); if (typeof refresh === 'function') refresh(result);
+				}
+			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
+			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }
+		} }, [ _('Save settings') ]);
+		box.appendChild(E('details', {}, [ E('summary', {}, [ _('Collection settings') ]),
+			E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
+			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save ]));
+	}).catch(() => {});
+	return box;
+}
+
+function create() {
+	let days = 1;
+	let selected = null;
+	let lastRegion = null;
+	let focusBack = false;
+	let state = { status: 'loading', data: null, error: '' };
+	let requestId = 0;
+
+	const node = E('div', { 'class': 'u-reg' });
+
+	if (typeof data.loadCss === 'function') {
+		try { Promise.resolve(data.loadCss('regions')).catch(() => {}); } catch (e) {}
+	}
+
+	function rangeBar() {
+		return E('div', { 'class': 'u-reg-range', 'role': 'group', 'aria-label': _('Date range') },
+			RANGES.map((r) => E('button', {
+				type: 'button',
+				'class': r.days === days ? 'active' : null,
+				'aria-pressed': r.days === days ? 'true' : 'false',
+				title: r.long,
+				click: () => {
+					if (days === r.days) return;
+					days = r.days;
+					selected = null;
+					state = { status: 'loading', data: null, error: '' };
+					load();
+				}
+			}, [ r.label ])));
+	}
+
+	function rangeLong() {
+		const r = RANGES.find((x) => x.days === days) || RANGES[0];
+		return r.long;
+	}
+
+	function legend(totals) {
+		return E('div', { 'class': 'u-reg-legend' }, [
+			[ 'direct', _('Direct') ],
+			[ 'vpn', _('VPN') ],
+			[ 'unknown', _('Unknown') ]
+		].map(([ key, label ]) => E('span', { 'class': 'u-reg-key' }, [
+			E('i', { 'class': `u-reg-dot ${key}`, 'aria-hidden': 'true' }),
+			E('span', {}, [ label ]),
+			E('span', { 'class': `u-reg-val ${key}` }, [ data.fmtBytes(totals[key] || 0) ])
+		])));
+	}
+
+	function notes(d) {
+		const out = [];
+		if (d.truncated) {
+			const since = d.since ? data.fmtDateTime(d.since) : null;
+			out.push(E('p', { 'class': 'u-reg-note u-reg-partial', role: 'status' }, [
+				since ? _('Partial history: totals include only data since %s.').format(since)
+					: _('Partial history: older traffic is not included.')
+			]));
+		}
+		const unknown = sumBy(d.regions, 'unknown');
+		if (unknown > 0)
+			out.push(E('p', { 'class': 'u-reg-note' }, [
+				_('Unknown includes %s without a verified route or location.').format(data.fmtBytes(unknown))
+			]));
+		out.push(E('p', { 'class': 'u-reg-note' }, [
+			_('Totals are based on sampled traffic. Locations are estimated from destination IP addresses.')
+		]));
+		return E('div', { 'class': 'u-reg-notes' }, out);
+	}
+
+	function select(code) {
+		if (!state.data || !state.data.regions.some((r) => r.code === code)) return;
+		selected = code;
+		lastRegion = code;
+		focusBack = true;
+		draw();
+	}
+
+	function regionLabel(region) {
+		return [
+			E('span', {}, [ regionName(region.code) ]),
+			region.code !== 'ZZ' ? E('span', { 'class': 'u-reg-code' }, [ region.code ]) : ''
+		];
+	}
+
+	function regionTable(d, grand) {
+		const head = E('tr', {}, [
+			E('th', {}, [ _('Region') ]),
+			E('th', {}, [ _('Direct') ]),
+			E('th', {}, [ _('VPN') ]),
+			E('th', { 'class': 'u-reg-col-total' }, [ _('Total') ]),
+			E('th', {}, [ _('Share') ]),
+			E('th', { 'class': 'u-reg-dev-conns' }, [ _('Connections') ]),
+			E('th', { 'class': 'u-reg-chev', 'aria-hidden': 'true' }, [ '' ])
+		]);
+		const rows = d.regions.map((r) => E('tr', { 'data-code': r.code }, [
+			E('td', {}, [ E('button', {
+				type: 'button', 'class': 'u-reg-link',
+				'aria-label': _('View traffic for %s').format(regionName(r.code)),
+				click: () => select(r.code)
+			}, regionLabel(r)) ]),
+			E('td', { 'class': r.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(r.direct) ]),
+			E('td', { 'class': r.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(r.vpn) ]),
+			E('td', { 'class': 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
+			E('td', {}, [ pctText(r.total, grand) ]),
+			E('td', { 'class': 'u-reg-dev-conns' }, [ String(r.connections) ]),
+			E('td', { 'class': 'u-reg-chev' }, [ data.icon('chevron-right') ])
+		]));
+		return E('table', { 'class': 'u-reg-tbl' }, [ E('thead', {}, [ head ]), E('tbody', {}, rows) ]);
+	}
+
+	function routeBar(region) {
+		const total = region.total;
+		const label = _('Direct %s, VPN %s, Unknown %s').format(
+			data.fmtBytes(region.direct), data.fmtBytes(region.vpn), data.fmtBytes(region.unknown));
+		const segs = total > 0 ? [ [ 'direct', region.direct ], [ 'vpn', region.vpn ], [ 'unknown', region.unknown ] ]
+			.filter(([, v ]) => v > 0)
+			.map(([ key, v ]) => E('i', {
+				'class': `u-reg-seg ${key}`,
+				'style': `width:${(v / total * 100).toFixed(2)}%`
+			})) : [];
+		return E('div', { 'class': 'u-reg-routebar', 'role': 'img', 'aria-label': label }, segs);
+	}
+
+	function deviceTable(region) {
+		if (!region.devices.length)
+			return E('p', { 'class': 'u-reg-note' }, [ _('No device breakdown is available for this region.') ]);
+		const hasUnknown = region.unknown > 0 || region.devices.some((d) => d.unknown > 0);
+		const head = E('tr', {}, [
+			E('th', {}, [ _('Device') ]),
+			E('th', {}, [ _('Direct') ]),
+			E('th', {}, [ _('VPN') ]),
+			hasUnknown ? E('th', {}, [ _('Unknown') ]) : '',
+			E('th', {}, [ _('Total') ]),
+			E('th', { 'class': 'u-reg-dev-conns' }, [ _('Connections') ])
+		]);
+		const rows = region.devices.map((d) => E('tr', {}, [
+			E('td', {}, [
+				E('div', { 'class': 'u-reg-devname' }, [ d.device ]),
+				E('div', { 'class': 'u-reg-devmeta' }, [ _('%s connections').format(d.connections) ])
+			]),
+			E('td', { 'class': d.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(d.direct) ]),
+			E('td', { 'class': d.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(d.vpn) ]),
+			hasUnknown ? E('td', { 'class': d.unknown > 0 ? 'u-reg-val unknown' : 'u-reg-zero' }, [ routeText(d.unknown) ]) : '',
+			E('td', {}, [ data.fmtBytes(d.total) ]),
+			E('td', { 'class': 'u-reg-dev-conns' }, [ String(d.connections) ])
+		]));
+		return E('div', { 'class': 'u-reg-tbl-wrap' }, [
+			E('table', { 'class': 'u-reg-tbl u-reg-devtbl' }, [ E('thead', {}, [ head ]), E('tbody', {}, rows) ])
+		]);
+	}
+
+	function mapView(d) {
+		if (typeof regionmap === 'undefined' || !regionmap || typeof regionmap.render !== 'function') return null;
+		let map = null;
+		try { map = regionmap.render(d.regions, select); } catch (e) { map = null; }
+		return map ? E('div', { 'class': 'u-reg-map' }, [ map ]) : null;
+	}
+
+	function listView(d) {
+		const grand = sumBy(d.regions, 'total');
+		const totals = {
+			direct: sumBy(d.regions, 'direct'),
+			vpn: sumBy(d.regions, 'vpn'),
+			unknown: sumBy(d.regions, 'unknown')
+		};
+		const kids = [
+			E('div', { 'class': 'u-reg-head' }, [
+				E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]),
+				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ])
+			]),
+			rangeBar(),
+			legend(totals)
+		];
+		if (!d.regions.length) {
+			kids.push(E('div', { 'class': 'u-reg-empty', role: 'status' }, [
+				E('strong', {}, [ _('No regional traffic recorded') ]),
+				E('span', {}, [ _('Traffic will appear here after the router records connections for this period.') ])
+			]));
+		} else {
+			const map = mapView(d);
+			kids.push(E('div', { 'class': `u-reg-body${map ? '' : ' no-map'}` }, [
+				map || '',
+				E('div', { 'class': 'u-reg-tbl-wrap' }, [ regionTable(d, grand) ])
+			]));
+		}
+		kids.push(notes(d));
+		return kids;
+	}
+
+	function detailView(d, region) {
+		const grand = sumBy(d.regions, 'total');
+		const share = pctText(region.total, grand);
+		return [
+			E('button', { type: 'button', 'class': 'u-reg-back', click: () => { lastRegion = selected; selected = null; draw(); } }, [
+				data.icon('chevron-left'),
+				E('span', {}, [ _('All regions') ])
+			]),
+			E('div', { 'class': 'u-reg-dhead' }, [
+				E('div', { 'class': 'u-reg-dtitle' }, [
+					E('h3', { 'class': 'u-reg-title' }, regionLabel(region)),
+					E('span', { 'class': 'u-reg-dperiod' }, [ rangeLong() ])
+				])
+			]),
+			E('div', { 'class': 'u-reg-dsum' }, [
+				E('strong', { 'class': 'u-reg-big' }, [ data.fmtBytes(region.total) ]),
+				E('span', { 'class': 'u-reg-meta' }, [
+					_('%s of traffic').format(share), ' · ', _('%s connections').format(region.connections)
+				])
+			]),
+			routeBar(region),
+			legend(region),
+			E('h4', { 'class': 'u-reg-sub' }, [ _('Devices') ]),
+			deviceTable(region),
+			notes(d)
+		];
+	}
+
+	function loadingView() {
+		return [
+			E('div', { 'class': 'u-reg-head' }, [ E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]) ]),
+			rangeBar(),
+			E('p', { 'class': 'u-reg-note', role: 'status' }, [ _('Loading regional traffic…') ])
+		];
+	}
+
+	function unavailableDetail(error) {
+		if (error === 'invalid') return _('This date range is not supported.');
+		if (error === 'geoip') return _('Country index missing. Add geoip4.bin and geoip6.bin to /etc/easywrt-analytics, then refresh Insights.');
+		if (error === 'unavailable') return _('Regional traffic collection is not available on this router.');
+		if (error && /denied|permission|not authori[sz]ed|forbidden/i.test(error))
+			return _('This account cannot read regional traffic.');
+		return _('The router could not provide regional traffic data for this period.');
+	}
+
+	function unavailableView(error) {
+		return [
+			E('div', { 'class': 'u-reg-head' }, [ E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]) ]),
+			rangeBar(),
+			E('div', { 'class': 'u-reg-empty', role: 'alert' }, [
+				E('strong', {}, [ _('Regional traffic unavailable') ]),
+				E('span', {}, [ unavailableDetail(error) ]),
+				E('button', { type: 'button', 'class': 'u-reg-retry btn', click: () => load() }, [ _('Try again') ])
+			])
+		];
+	}
+
+	function draw() {
+		const active = node.ownerDocument && node.ownerDocument.activeElement;
+		const activeInNode = active && node.contains(active);
+		let restore = null;
+		if (activeInNode) {
+			if (active.matches('.u-reg-range button')) {
+				const buttons = Array.from(node.querySelectorAll('.u-reg-range button'));
+				restore = { range: RANGES[buttons.indexOf(active)]?.days };
+			} else if (active.matches('.u-reg-link')) {
+				restore = { region: active.closest('[data-code]')?.getAttribute('data-code') };
+			} else if (active.matches('.u-reg-back')) {
+				restore = { back: true };
+			} else if (active.matches('.u-reg-retry')) {
+				restore = { retry: true };
+			}
+		}
+		let kids;
+		if (state.status === 'loading') {
+			kids = loadingView();
+		} else if (state.status !== 'ok' || !state.data) {
+			kids = unavailableView(state.error);
+		} else {
+			const region = selected ? state.data.regions.find((r) => r.code === selected) : null;
+			if (selected && !region) selected = null;
+			kids = region ? detailView(state.data, region) : listView(state.data);
+		}
+		while (node.firstChild) node.removeChild(node.firstChild);
+		kids.forEach((k) => { if (k) node.appendChild(k); });
+
+		const back = node.querySelector('.u-reg-back');
+		const regionButton = (code) => {
+			if (!code) return null;
+			return Array.from(node.querySelectorAll('.u-reg-link'))
+				.find((b) => b.closest('[data-code]')?.getAttribute('data-code') === code) || null;
+		};
+		let target = null;
+		if (focusBack && back) target = back;
+		else if (restore?.range != null)
+			target = Array.from(node.querySelectorAll('.u-reg-range button'))
+				.find((b, i) => RANGES[i]?.days === restore.range) || back;
+		else if (restore?.region) target = back || regionButton(restore.region);
+		else if (restore?.back) target = back || regionButton(lastRegion);
+		else if (restore?.retry) target = node.querySelector('.u-reg-retry')
+			|| Array.from(node.querySelectorAll('.u-reg-range button')).find((b) => b.classList.contains('active'));
+		focusBack = false;
+		if (target) target.focus();
+		else if ((restore?.region || restore?.back) && node.querySelector('.u-reg-link'))
+			node.querySelector('.u-reg-link').focus();
+	}
+
+	function load() {
+		const id = ++requestId;
+		if (!state.data) {
+			state = { status: 'loading', data: null, error: '' };
+			draw();
+		}
+		return Promise.resolve().then(() => callSummary(days)).then((reply) => {
+			if (id !== requestId) return;
+			if (!reply || typeof reply !== 'object') {
+				state = { status: 'unavailable', data: null, error: '' };
+				draw();
+				return;
+			}
+			if (reply.error) {
+				state = { status: 'unavailable', data: null, error: String(reply.error) };
+				draw();
+				return;
+			}
+			if (reply.available === false) {
+				state = { status: 'unavailable', data: null, error: 'geoip' };
+				draw();
+				return;
+			}
+			const regions = cleanRegions(reply);
+			const since = Number(reply.since);
+			state = {
+				status: 'ok',
+				data: {
+					regions,
+					since: Number.isFinite(since) && since > 0 ? since : null,
+					truncated: reply.truncated === true
+				},
+				error: ''
+			};
+			if (selected && !regions.some((r) => r.code === selected)) selected = null;
+			draw();
+		}, (err) => {
+			if (id !== requestId) return;
+			state = { status: 'unavailable', data: null, error: err && err.message ? String(err.message) : '' };
+			draw();
+		});
+	}
+
+	load();
+	return { node, refresh: load };
+}
+
+return baseclass.extend({ create, collectionSettings });

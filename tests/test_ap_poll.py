@@ -92,6 +92,13 @@ cat "$BASE/data"
                 self.assertEqual(run()['error'], 'config')
                 self.assertFalse(log.exists())
                 (ap / 'address').write_text('10.0.0.1')
+                for name, value in [('address', '10.0.0.1\n10.0.0.2'), ('port', '22\n23'),
+                                    ('port', '0'), ('port', '65536'), ('port', '22x')]:
+                    old_value = (ap / name).read_text()
+                    (ap / name).write_text(value)
+                    self.assertEqual(run()['error'], 'config')
+                    self.assertFalse(log.exists())
+                    (ap / name).write_text(old_value)
                 cache.unlink()
                 self.assertIsNone(run(mode='remove'))
                 cache.touch()

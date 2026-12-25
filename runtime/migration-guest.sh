@@ -24,9 +24,9 @@ v19=1.1.0-r19
 v20=1.1.0-r20
 helper=/stage-install.sh
 migrate_stage=
-split_addons="easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm easywrt-pilot-catalog"
+split_addons="easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-analytics easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm easywrt-pilot-catalog"
 split_pkgs="luci-theme-easywrt $split_addons"
-split_remove_order="easywrt-addon-cloud easywrt-addon-sqm easywrt-addon-history easywrt-addon-dns-activity easywrt-addon-clientid easywrt-addon-latency easywrt-addon-traffic easywrt-addon-chanai easywrt-addon-usteer easywrt-addon-adguard easywrt-addon-speedtest easywrt-multiap easywrt-addon-storage easywrt-wifi easywrt-pilot-catalog"
+split_remove_order="easywrt-addon-cloud easywrt-addon-sqm easywrt-addon-history easywrt-addon-analytics easywrt-addon-dns-activity easywrt-addon-clientid easywrt-addon-latency easywrt-addon-traffic easywrt-addon-chanai easywrt-addon-usteer easywrt-addon-adguard easywrt-addon-speedtest easywrt-multiap easywrt-addon-storage easywrt-wifi easywrt-pilot-catalog"
 bundled_ver=$v19
 bundled_pkg=/r19-core.$ext
 bundled_optional_expected=31
@@ -80,6 +80,7 @@ easywrt-addon-speedtest usr/share/ucode/cortex/speedtest.uc
 easywrt-addon-speedtest www/luci-static/resources/cortex/speedtest.js
 easywrt-multiap etc/init.d/easywrt-aps
 easywrt-multiap usr/libexec/easywrt-ap-poll
+easywrt-multiap usr/libexec/easywrt-mesh-recover
 easywrt-multiap usr/libexec/easywrt-ap-report.uc
 easywrt-multiap usr/share/easywrt/ap-enroll.sh
 easywrt-multiap usr/share/easywrt/ap-revoke.sh
@@ -110,6 +111,7 @@ easywrt-addon-usteer www/luci-static/resources/cortex/steering-form.css
 easywrt-addon-usteer www/luci-static/resources/view/cortex/set/profiles.js
 easywrt-addon-traffic etc/init.d/easywrt-nlbwmon-watchdog
 easywrt-addon-traffic usr/libexec/easywrt-nlbwmon-watchdog
+easywrt-addon-traffic usr/libexec/easywrt-traffic-persist
 easywrt-addon-traffic usr/share/rpcd/acl.d/easywrt-traffic.json
 easywrt-addon-traffic www/luci-static/resources/cortex/nlbw.js
 easywrt-addon-latency etc/config/cortex-latency
@@ -158,6 +160,17 @@ easywrt-addon-dns-activity www/luci-static/resources/cortex/activity.js
 easywrt-addon-dns-activity www/luci-static/resources/view/cortex/set/activity.js
 easywrt-addon-history usr/share/rpcd/acl.d/easywrt-history.json
 easywrt-addon-history www/luci-static/resources/cortex/history.js
+easywrt-addon-analytics etc/init.d/easywrt-analytics
+easywrt-addon-analytics usr/libexec/easywrt-analytics.uc
+easywrt-addon-analytics usr/share/rpcd/acl.d/easywrt-analytics.json
+easywrt-addon-analytics usr/share/rpcd/ucode/easywrt-analytics.uc
+easywrt-addon-analytics usr/share/ucode/cortex/analyticsstore.uc
+easywrt-addon-analytics usr/share/ucode/cortex/eventhistory.uc
+easywrt-addon-analytics usr/share/ucode/cortex/geoip.uc
+easywrt-addon-analytics usr/share/ucode/cortex/regional.uc
+easywrt-addon-analytics www/luci-static/resources/cortex/regions.css
+easywrt-addon-analytics www/luci-static/resources/cortex/regions.js
+easywrt-addon-analytics www/luci-static/resources/cortex/regionmap.js
 easywrt-addon-cloud etc/init.d/easywrt-cloud
 easywrt-addon-cloud usr/libexec/easywrt-cloud.uc
 easywrt-addon-cloud usr/share/rpcd/acl.d/easywrt-cloud.json
@@ -181,6 +194,8 @@ easywrt-addon-sqm www/luci-static/resources/cortex/sqm.js
 EOF
 
 cat > /tmp/new-split-files <<'EOF'
+usr/libexec/easywrt-mesh-recover
+usr/libexec/easywrt-traffic-persist
 usr/share/luci/menu.d/easywrt-multiap.json
 usr/share/luci/menu.d/easywrt-wifi.json
 usr/share/rpcd/acl.d/easywrt-wifi.json
@@ -247,7 +262,7 @@ verify_ownership() {
         owner=$(awk -F '\t' -v r="$rel" '$1 == r { print $2 }' /tmp/owner-all.tsv)
         if [ "$phase" = bundled ]; then
             case "$want" in
-                easywrt-addon-traffic|easywrt-addon-latency|easywrt-addon-clientid|easywrt-addon-chanai|easywrt-addon-dns-activity|easywrt-addon-history|easywrt-addon-cloud|easywrt-addon-storage|easywrt-addon-sqm)
+                easywrt-addon-traffic|easywrt-addon-latency|easywrt-addon-clientid|easywrt-addon-chanai|easywrt-addon-dns-activity|easywrt-addon-history|easywrt-addon-analytics|easywrt-addon-cloud|easywrt-addon-storage|easywrt-addon-sqm)
                     if [ -n "$owner" ] && [ "$owner" != luci-theme-easywrt ]; then
                         fail "new split file $rel unexpectedly owned by $owner in bundled $bundled_ver"
                     fi
@@ -389,14 +404,14 @@ check_state() {
 
 check_no_optional_daemons() {
     found=0
-    for svc in easywrt-aps cortex-speedtest adguardhome usteer; do
+    for svc in easywrt-aps cortex-speedtest adguardhome usteer easywrt-analytics; do
         for f in /etc/rc.d/S*"$svc"; do
             [ -e "$f" ] || continue
             echo "note: $svc enabled after $1 ($f)"
             found=1
         done
     done
-    if ps w 2>/dev/null | grep -E 'easywrt-ap-poll|cortex-speedtest|adguardhome|AdGuardHome|usteer' | grep -v grep >/tmp/daemons.log; then
+    if ps w 2>/dev/null | grep -E 'easywrt-ap-poll|cortex-speedtest|adguardhome|AdGuardHome|usteer|easywrt-analytics\.uc' | grep -v grep >/tmp/daemons.log; then
         cat /tmp/daemons.log
         found=1
     fi
@@ -404,7 +419,7 @@ check_no_optional_daemons() {
 }
 
 disable_optional_services() {
-    for svc in easywrt-aps cortex-speedtest adguardhome usteer; do
+    for svc in easywrt-aps cortex-speedtest adguardhome usteer easywrt-analytics; do
         [ -x "/etc/init.d/$svc" ] || continue
         "/etc/init.d/$svc" stop >/dev/null 2>&1 || :
         "/etc/init.d/$svc" disable >/dev/null 2>&1 || :
@@ -534,7 +549,7 @@ guard_cat() {
         echo "guard: catalog core $core_ver incompatible with staged $v20"
         return 1
     }
-    staged_specs="luci-theme-easywrt:$CORE_PKG easywrt-wifi:$WIFI_PKG easywrt-multiap:$MULTIAP_PKG easywrt-addon-speedtest:$SPEEDTEST_PKG easywrt-addon-adguard:$ADGUARD_PKG easywrt-addon-usteer:$USTEER_PKG easywrt-addon-traffic:$TRAFFIC_PKG easywrt-addon-latency:$LATENCY_PKG easywrt-addon-clientid:$CLIENTID_PKG easywrt-addon-chanai:$CHANAI_PKG easywrt-addon-dns-activity:$DNS_ACTIVITY_PKG easywrt-addon-history:$HISTORY_PKG easywrt-addon-cloud:$CLOUD_PKG easywrt-addon-storage:$STORAGE_PKG easywrt-addon-sqm:$SQM_PKG easywrt-pilot-catalog:$CATALOG_PKG"
+    staged_specs="luci-theme-easywrt:$CORE_PKG easywrt-wifi:$WIFI_PKG easywrt-multiap:$MULTIAP_PKG easywrt-addon-speedtest:$SPEEDTEST_PKG easywrt-addon-adguard:$ADGUARD_PKG easywrt-addon-usteer:$USTEER_PKG easywrt-addon-traffic:$TRAFFIC_PKG easywrt-addon-latency:$LATENCY_PKG easywrt-addon-clientid:$CLIENTID_PKG easywrt-addon-chanai:$CHANAI_PKG easywrt-addon-dns-activity:$DNS_ACTIVITY_PKG easywrt-addon-history:$HISTORY_PKG easywrt-addon-analytics:$ANALYTICS_PKG easywrt-addon-cloud:$CLOUD_PKG easywrt-addon-storage:$STORAGE_PKG easywrt-addon-sqm:$SQM_PKG easywrt-pilot-catalog:$CATALOG_PKG"
     for spec in $staged_specs; do
         name=${spec%%:*}
         path=${spec#*:}
@@ -576,6 +591,7 @@ guard_cat() {
         "chanai:$CHANAI_PKG" \
         "dns-activity:$DNS_ACTIVITY_PKG" \
         "history:$HISTORY_PKG" \
+        "analytics:$ANALYTICS_PKG" \
         "cloud:$CLOUD_PKG" \
         "storage:$STORAGE_PKG" \
         "sqm:$SQM_PKG"; do
@@ -599,7 +615,7 @@ verify_installed_catalog() {
     run usign -V -p /etc/easywrt/addons.pub -m /etc/easywrt/addons-catalog.json \
         -x /etc/easywrt/addons-catalog.json.sig
     for key in speedtest adguard usteer wifi multiap traffic latency clientid \
-        chanai dns-activity history cloud storage sqm; do
+        chanai dns-activity history analytics cloud storage sqm; do
         base="@.packages['$key'].$ext"
         file=$(catval /etc/easywrt/addons-catalog.json "$base.file") ||
             fail "installed catalog missing $key $ext file"
@@ -752,7 +768,7 @@ EOF
     printf 'trusted-ap-fingerprint\n' > /etc/easywrt-aps/trust-test
     disable_optional_services
     : > /tmp/seed-disabled-services
-    for svc in easywrt-aps cortex-speedtest adguardhome usteer; do
+    for svc in easywrt-aps cortex-speedtest adguardhome usteer easywrt-analytics; do
         [ -x "/etc/init.d/$svc" ] || continue
         ls /etc/rc.d/S*"$svc" >/dev/null 2>&1 || echo "$svc" >> /tmp/seed-disabled-services
     done
@@ -852,6 +868,7 @@ CLIENTID_PKG=/r20-clientid.$ext
 CHANAI_PKG=/r20-chanai.$ext
 DNS_ACTIVITY_PKG=/r20-dns-activity.$ext
 HISTORY_PKG=/r20-history.$ext
+ANALYTICS_PKG=/r20-analytics.$ext
 CLOUD_PKG=/r20-cloud.$ext
 STORAGE_PKG=/r20-storage.$ext
 SQM_PKG=/r20-sqm.$ext

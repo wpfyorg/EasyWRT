@@ -61,6 +61,8 @@ class MigrationScriptsTest(unittest.TestCase):
         ):
             self.assertIn(marker, self.guest)
         self.assertIn("for older_rel in 1 6 15 16 17 18; do", self.guest)
+        self.assertIn("analytics:easywrt-addon-analytics", self.smoke)
+        self.assertIn("easywrt-addon-analytics", self.guest)
         self.assertIn("verify_ownership split-partial", self.guest)
         self.assertIn("prepare_migration_stage", self.guest)
         self.assertIn("rollback-bundled --stage \"$migrate_stage\"", self.guest)

@@ -100,7 +100,7 @@ const MAX_SIG = 8192;
 const MAX_KEY = 8192;
 const MAX_PKG = 20 * 1024 * 1024;
 const RECOVERY_PKG = 'luci-theme-easywrt';
-const CATALOG_IDS = [ 'speedtest', 'adguard', 'usteer', 'wifi', 'multiap', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
+const CATALOG_IDS = [ 'speedtest', 'adguard', 'usteer', 'wifi', 'multiap', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
 const OPERATIONS = [ 'install', 'remove', 'repair', 'update' ];
 const VERSION_RE = /^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})-r([0-9]{1,5})$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -160,8 +160,8 @@ const USTEER_SETTING_RANGES = {
 };
 const SNAPSHOT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const LEGACY_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer' ];
-const KNOWN_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
-const OPTIONAL_IDS = [ 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'cloud', 'storage', 'sqm' ];
+const KNOWN_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
+const OPTIONAL_IDS = [ 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
 const REMOVE_LIMIT_REASON = 'Only Speed Test, AdGuard Home and uSteer can be removed here.';
 
 function adguard_base_present() {
@@ -198,6 +198,7 @@ const ADDONS = [
 		files: [
 			'/etc/init.d/easywrt-aps',
 			'/usr/libexec/easywrt-ap-poll',
+			'/usr/libexec/easywrt-mesh-recover',
 			'/usr/libexec/easywrt-ap-report.uc',
 			'/usr/share/easywrt/ap-enroll.sh',
 			'/usr/share/easywrt/ap-revoke.sh',
@@ -297,6 +298,7 @@ const ADDONS = [
 			WWW + '/cortex/nlbw.js',
 			'/etc/init.d/easywrt-nlbwmon-watchdog',
 			'/usr/libexec/easywrt-nlbwmon-watchdog',
+			'/usr/libexec/easywrt-traffic-persist',
 			RPCD + '/acl.d/easywrt-traffic.json'
 		],
 		route: 'admin/settings/internet',
@@ -396,6 +398,27 @@ const ADDONS = [
 			RPCD + '/acl.d/easywrt-history.json'
 		],
 		route: null,
+		dependencies: []
+	},
+	{
+		id: 'analytics',
+		name: 'Network Analytics',
+		summary: 'Keep local event history and traffic by region.',
+		pkg: 'easywrt-addon-analytics',
+		files: [
+			RPCD + '/ucode/easywrt-analytics.uc',
+			RPCD + '/acl.d/easywrt-analytics.json',
+			'/usr/share/ucode/cortex/eventhistory.uc',
+			'/usr/share/ucode/cortex/regional.uc',
+			'/usr/share/ucode/cortex/geoip.uc',
+			'/usr/share/ucode/cortex/analyticsstore.uc',
+			'/usr/libexec/easywrt-analytics.uc',
+			'/etc/init.d/easywrt-analytics',
+			WWW + '/cortex/regions.js',
+			WWW + '/cortex/regions.css',
+			WWW + '/cortex/regionmap.js'
+		],
+		route: 'admin/insights',
 		dependencies: []
 	},
 	{

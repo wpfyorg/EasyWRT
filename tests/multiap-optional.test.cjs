@@ -12,6 +12,7 @@ const resources = path.join(root, 'www/luci-static/resources');
 const AP_FILES = [
   'etc/init.d/easywrt-aps',
   'usr/libexec/easywrt-ap-poll',
+  'usr/libexec/easywrt-mesh-recover',
   'usr/libexec/easywrt-ap-report.uc',
   'usr/share/easywrt/ap-enroll.sh',
   'usr/share/easywrt/ap-revoke.sh',

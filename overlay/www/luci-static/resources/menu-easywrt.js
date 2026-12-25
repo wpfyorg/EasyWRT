@@ -10,7 +10,7 @@
  */
 
 /* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
-   order: Dashboard, Topology, Devices, Client Devices, Ports, AirView,
+   order: Dashboard, Topology, Devices, Client Devices, Timeline, AirView,
    Insights, Admins, then Settings and Logs below the divider. AirView and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
@@ -21,7 +21,7 @@ const RAIL = [
 	[ 'topology', 'waypoints', _('Topology'), 0 ],
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
-	[ 'ports', 'ethernet-port', _('Ports'), 0 ],
+	[ 'timeline', 'history', _('Timeline'), 0 ],
 	[ 'airview', 'radio-tower', _('AirView'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
 	[ 'admins', 'users-round', _('Admins'), 0 ],
@@ -38,7 +38,7 @@ const RAIL_ALIAS = {
 };
 
 /* Nodes that are not settings pages. */
-const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, ports: 1, insights: 1, logout: 1 };
+const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, logout: 1 };
 
 /*
  * Settings groups. A page goes to the first group listing its exact path
@@ -63,8 +63,8 @@ const GROUPS = [
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
-const NATIVE_SECTION = { overview: 0, storage: 3, policy: 2, management: 3 };
-const NATIVE_ICON = { overview: 'binoculars', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe',
+const NATIVE_SECTION = { overview: 0, ports: 3, storage: 3, policy: 2, management: 3 };
+const NATIVE_ICON = { overview: 'binoculars', ports: 'cpu', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	management: 'server-cog', addons: 'puzzle' };
 
@@ -259,7 +259,7 @@ return baseclass.extend({
 			const kids = ui.menu.getChildren(cat);
 
 			if (!kids.length) {
-				out.push({ key: cat.name, cat: cat.name, url: L.url('admin', cat.name), title: _(cat.title) });
+				out.push({ key: cat.name, cat: cat.name == 'ports' ? 'settings' : cat.name, url: L.url('admin', cat.name), title: _(cat.title) });
 				return;
 			}
 
@@ -334,7 +334,7 @@ return baseclass.extend({
 					return;
 
 				href = firstSettings.url;
-				active = document.body.classList.contains('u-k-set') &&
+				active = path[1] == 'ports' || document.body.classList.contains('u-k-set') &&
 					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin');
 			}
 			else if (!has[name]) {
@@ -451,7 +451,7 @@ return baseclass.extend({
 		};
 
 		native.forEach((p) => {
-			const name = p.key.split('/')[1];
+			const name = p.key.split('/')[1] || p.key;
 
 			sections[NATIVE_SECTION[name] ?? 1].push(Object.assign({ name }, p));
 		});

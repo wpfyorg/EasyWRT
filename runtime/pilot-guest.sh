@@ -49,8 +49,8 @@ catalog_file() {
     fi
 }
 
-optional_specs="wifi:easywrt-wifi multiap:easywrt-multiap speedtest:easywrt-addon-speedtest adguard:easywrt-addon-adguard usteer:easywrt-addon-usteer traffic:easywrt-addon-traffic latency:easywrt-addon-latency clientid:easywrt-addon-clientid chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity history:easywrt-addon-history storage:easywrt-addon-storage cloud:easywrt-addon-cloud sqm:easywrt-addon-sqm catalog:easywrt-pilot-catalog"
-optional_pkgs="easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-storage easywrt-addon-cloud easywrt-addon-sqm easywrt-pilot-catalog"
+optional_specs="wifi:easywrt-wifi multiap:easywrt-multiap speedtest:easywrt-addon-speedtest adguard:easywrt-addon-adguard usteer:easywrt-addon-usteer traffic:easywrt-addon-traffic latency:easywrt-addon-latency clientid:easywrt-addon-clientid chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity history:easywrt-addon-history analytics:easywrt-addon-analytics storage:easywrt-addon-storage cloud:easywrt-addon-cloud sqm:easywrt-addon-sqm catalog:easywrt-pilot-catalog"
+optional_pkgs="easywrt-wifi easywrt-multiap easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity easywrt-addon-history easywrt-addon-analytics easywrt-addon-storage easywrt-addon-cloud easywrt-addon-sqm easywrt-pilot-catalog"
 new_optional_files="
 www/luci-static/resources/cortex/nlbw.js
 usr/share/rpcd/acl.d/easywrt-traffic.json
@@ -69,6 +69,17 @@ usr/share/rpcd/ucode/easywrt-activity.uc
 usr/share/rpcd/acl.d/easywrt-activity.json
 www/luci-static/resources/cortex/history.js
 usr/share/rpcd/acl.d/easywrt-history.json
+etc/init.d/easywrt-analytics
+usr/libexec/easywrt-analytics.uc
+usr/share/rpcd/ucode/easywrt-analytics.uc
+usr/share/rpcd/acl.d/easywrt-analytics.json
+usr/share/ucode/cortex/analyticsstore.uc
+usr/share/ucode/cortex/eventhistory.uc
+usr/share/ucode/cortex/geoip.uc
+usr/share/ucode/cortex/regional.uc
+www/luci-static/resources/cortex/regions.css
+www/luci-static/resources/cortex/regions.js
+www/luci-static/resources/cortex/regionmap.js
 etc/init.d/easywrt-cloud
 usr/share/rpcd/ucode/easywrt-cloud.uc
 usr/share/rpcd/acl.d/easywrt-cloud.json
@@ -79,7 +90,7 @@ usr/share/rpcd/acl.d/easywrt-storage.json
 www/luci-static/resources/cortex/sqm.js
 usr/share/rpcd/acl.d/easywrt-sqm.json
 "
-new_module_objects="cortex.latency cortex.clientid cortex.chanai easywrt.activity easywrt.cloud easywrt.storage"
+new_module_objects="cortex.latency cortex.clientid cortex.chanai easywrt.activity easywrt.analytics easywrt.cloud easywrt.storage"
 
 install_core() {
     v=$1
@@ -109,7 +120,7 @@ install_addons() {
 }
 
 remove_addons() {
-    remove_order="easywrt-addon-cloud easywrt-addon-sqm easywrt-addon-history easywrt-addon-dns-activity easywrt-addon-clientid easywrt-addon-latency easywrt-addon-traffic easywrt-addon-chanai easywrt-addon-usteer easywrt-addon-adguard easywrt-addon-speedtest easywrt-multiap easywrt-addon-storage easywrt-wifi easywrt-pilot-catalog"
+    remove_order="easywrt-addon-cloud easywrt-addon-sqm easywrt-addon-history easywrt-addon-analytics easywrt-addon-dns-activity easywrt-addon-clientid easywrt-addon-latency easywrt-addon-traffic easywrt-addon-chanai easywrt-addon-usteer easywrt-addon-adguard easywrt-addon-speedtest easywrt-multiap easywrt-addon-storage easywrt-wifi easywrt-pilot-catalog"
     if [ "$pm" = apk ]; then
         run apk --no-network del $remove_order
     else
@@ -150,6 +161,10 @@ wait_object() {
         sleep 1
         i=$((i+1))
     done
+    if [ "$1" = easywrt.analytics ]; then
+        ucode -S /usr/share/rpcd/ucode/easywrt-analytics.uc || :
+        logread | grep -E 'analytics|regional.uc|geoip.uc|rpcd.*[Ee]rror' | tail -20
+    fi
     echo "missing rpcd object: $1; present: $(ubus list 2>/dev/null | tr '\n' ' ')"
     return 1
 }
@@ -221,6 +236,20 @@ depends_on() {
     fi
 }
 
+check_no_analytics_daemon() {
+    [ ! -e /etc/easywrt-analytics/events.enabled ]
+    [ ! -e /etc/easywrt-analytics/regions.enabled ]
+    if ls /etc/rc.d/S*easywrt-analytics >/dev/null 2>&1; then
+        echo 'analytics service enabled without an opt-in marker'
+        exit 1
+    fi
+    analytics_state=$(ubus -t 5 call service list '{"name":"easywrt-analytics"}') || exit 1
+    if echo "$analytics_state" | grep -Eq '"running"[[:space:]]*:[[:space:]]*true'; then
+        echo 'analytics service running without an opt-in marker'
+        exit 1
+    fi
+}
+
 check_core_minimal() {
     pkg_file_list luci-theme-easywrt > /tmp/pilot-core-files
     [ -s /tmp/pilot-core-files ]
@@ -237,6 +266,8 @@ check_core_minimal() {
     [ ! -e /usr/libexec/easywrt-usb-prepare ]
     [ ! -e /usr/share/ucode/cortex/storage.uc ]
     [ ! -e /usr/share/ucode/cortex/sync.uc ]
+    [ ! -e /etc/easywrt-analytics/events.enabled ]
+    [ ! -e /etc/easywrt-analytics/regions.enabled ]
     if grep -Eq 'admin/settings/(activity|storage|chanai)' /usr/share/luci/menu.d/easywrt.json; then
         echo 'core menu contains an optional module route'
         exit 1
@@ -246,6 +277,7 @@ check_core_minimal() {
     for obj in $new_module_objects easywrt.protection easywrt.usteer easywrt.aps cortex.speedtest; do
         wait_object_gone "$obj"
     done
+    check_no_analytics_daemon
     echo 'core-only has no optional module files, menus, ACLs or rpcd objects'
 }
 
@@ -262,12 +294,18 @@ check_full_install() {
     [ -s /etc/config/cortex-latency ]
     [ -s /etc/config/cortex-chanai ]
     [ -s /usr/libexec/easywrt-nlbwmon-watchdog ]
+    [ -x /usr/libexec/easywrt-mesh-recover ]
+    [ -x /usr/libexec/easywrt-traffic-persist ]
     [ -s /usr/libexec/easywrt-usb-prepare ]
     [ -s /usr/share/ucode/cortex/storage.uc ]
     [ -s /usr/share/ucode/cortex/sync.uc ]
     [ -s /usr/share/ucode/cortex/chanai/engine.uc ]
     [ -s /usr/share/ucode/cortex/clientid/fingerprint.uc ]
     [ -s /usr/share/ucode/cortex/latency.uc ]
+    [ -s /usr/share/ucode/cortex/eventhistory.uc ]
+    [ -s /usr/share/ucode/cortex/regional.uc ]
+    [ -s /usr/share/ucode/cortex/geoip.uc ]
+    [ -s /usr/share/ucode/cortex/analyticsstore.uc ]
     for f in \
         /usr/share/luci/menu.d/easywrt-wifi.json \
         /usr/share/luci/menu.d/easywrt-multiap.json \
@@ -286,6 +324,7 @@ check_full_install() {
         /usr/share/rpcd/acl.d/cortex-chanai.json \
         /usr/share/rpcd/acl.d/easywrt-activity.json \
         /usr/share/rpcd/acl.d/easywrt-history.json \
+        /usr/share/rpcd/acl.d/easywrt-analytics.json \
         /usr/share/rpcd/acl.d/easywrt-cloud.json \
         /usr/share/rpcd/acl.d/easywrt-storage.json \
         /usr/share/rpcd/acl.d/easywrt-sqm.json \
@@ -297,6 +336,8 @@ check_full_install() {
         [ -s "$f" ]
         json_valid "$f"
     done
+    pkg_owns easywrt-multiap usr/libexec/easywrt-mesh-recover
+    pkg_owns easywrt-addon-traffic usr/libexec/easywrt-traffic-persist
     pkg_owns easywrt-addon-traffic www/luci-static/resources/cortex/nlbw.js
     pkg_owns easywrt-addon-traffic usr/share/rpcd/acl.d/easywrt-traffic.json
     pkg_owns easywrt-addon-latency usr/sbin/cortex-latency
@@ -309,6 +350,10 @@ check_full_install() {
     pkg_owns easywrt-addon-dns-activity usr/share/luci/menu.d/easywrt-dns-activity.json
     pkg_owns easywrt-addon-history www/luci-static/resources/cortex/history.js
     pkg_owns easywrt-addon-history usr/share/rpcd/acl.d/easywrt-history.json
+    pkg_owns easywrt-addon-analytics usr/libexec/easywrt-analytics.uc
+    pkg_owns easywrt-addon-analytics usr/share/rpcd/acl.d/easywrt-analytics.json
+    pkg_owns easywrt-addon-analytics usr/share/ucode/cortex/regional.uc
+    pkg_owns easywrt-addon-analytics www/luci-static/resources/cortex/regionmap.js
     pkg_owns easywrt-addon-cloud usr/share/rpcd/ucode/easywrt-cloud.uc
     pkg_owns easywrt-addon-cloud usr/share/rpcd/acl.d/easywrt-cloud.json
     pkg_owns easywrt-addon-storage usr/libexec/easywrt-usb-prepare
@@ -325,7 +370,7 @@ check_full_install() {
     rpcd_reload
     have_socket=0
     [ -s /usr/lib/ucode/socket.so ] && have_socket=1
-    required_objects="easywrt easywrt.update easywrt.addons easywrt.protection easywrt.usteer easywrt.aps cortex.clientid cortex.chanai easywrt.activity easywrt.cloud easywrt.storage"
+    required_objects="easywrt easywrt.update easywrt.addons easywrt.protection easywrt.usteer easywrt.aps cortex.clientid cortex.chanai easywrt.activity easywrt.analytics easywrt.cloud easywrt.storage"
     if [ "$have_socket" = 1 ]; then
         required_objects="$required_objects cortex.speedtest cortex.latency"
     else
@@ -342,9 +387,16 @@ check_full_install() {
     ubus -t 5 call cortex.clientid list >/dev/null
     ubus -t 5 call cortex.chanai status >/dev/null
     ubus -t 5 call easywrt.activity snapshot >/dev/null
+    ubus -t 5 call easywrt.analytics status >/dev/null
+    ubus -t 5 call easywrt.analytics routes | grep -q '"routes"'
+    ubus -t 5 call easywrt.timeline events | grep -q '"events"'
+    ubus -t 5 call cortex.hw hardware >/dev/null
     ubus -t 5 call easywrt.storage status >/dev/null
     ubus -t 5 call easywrt.cloud status >/dev/null
-    echo "all 16 pilot packages installed at r$v; ownership, menus/ACLs, dependencies and real rpcd objects verified"
+    if [ ! -e /etc/easywrt-analytics/events.enabled ] && [ ! -e /etc/easywrt-analytics/regions.enabled ]; then
+        check_no_analytics_daemon
+    fi
+    echo "all 17 pilot packages installed at r$v; ownership, menus/ACLs, dependencies and real rpcd objects verified"
 }
 
 check_removed() {
@@ -363,6 +415,8 @@ check_removed() {
     [ ! -e /usr/share/luci/menu.d/easywrt-usteer.json ]
     [ ! -e /usr/share/rpcd/ucode/cortex-speedtest.uc ]
     [ ! -e /usr/libexec/easywrt-ap-poll ]
+    [ ! -e /usr/libexec/easywrt-mesh-recover ]
+    [ ! -e /usr/libexec/easywrt-traffic-persist ]
     [ ! -e /usr/libexec/easywrt-adguard-account ]
     [ ! -e /usr/share/rpcd/ucode/easywrt-usteer.uc ]
     [ ! -e /usr/libexec/easywrt-nlbwmon-watchdog ]
@@ -371,7 +425,7 @@ check_removed() {
     [ ! -e /usr/share/ucode/cortex/sync.uc ]
     [ ! -e /etc/easywrt/addons-catalog.json ]
     for svc in cortex-latency cortex-clientid cortex-chanai easywrt-activity \
-        easywrt-cloud easywrt-nlbwmon-watchdog; do
+        easywrt-analytics easywrt-cloud easywrt-nlbwmon-watchdog; do
         if ls /etc/rc.d/S*"$svc" >/dev/null 2>&1; then
             echo "removed module service still enabled: $svc"
             exit 1
@@ -438,6 +492,22 @@ run usign -V -p /etc/easywrt/addons.pub -m /etc/easywrt/addons-catalog.json \
 [ -s "/etc/easywrt/addons/$(catalog_file easywrt-addon-cloud 1.1.0-r19)" ]
 echo 'optional pilot packages installed and catalog signature verified'
 
+ubus call easywrt.analytics configure '{"events":true}' | tee /tmp/analytics-status | grep -q '"events": true' || { cat /tmp/analytics-status; exit 1; }
+for n in 1 2 3 4 5; do
+    [ -s /etc/easywrt-analytics/events.json ] && break
+    sleep 1
+done
+[ -s /etc/easywrt-analytics/events.json ] || {
+    ubus call easywrt.analytics status
+    ucode -e 'import * as store from "cortex.analyticsstore"; print(sprintf("%J", store.checkpoint(true)));'
+    exit 1
+}
+ubus call easywrt.timeline events | grep -q '"persistent": true'
+ubus call easywrt.analytics configure '{"events":false}' | grep -q '"events": false'
+sleep 1
+check_no_analytics_daemon
+echo 'event collection opt-in, checkpoint and stop verified'
+
 uci set easywrt.onboarding.state='complete'
 uci set easywrt.onboarding.step='9'
 uci set easywrt.update.auto='0'
@@ -446,17 +516,20 @@ sed -i "s/option enabled '0'/option enabled '1'/" /etc/config/cortex-speedtest
 printf '\n# preserved-by-test\n' >> /etc/config/cortex-speedtest
 printf '\n# preserved-latency\n' >> /etc/config/cortex-latency
 printf '\n# preserved-chanai\n' >> /etc/config/cortex-chanai
-mkdir -p /etc/cortex-clientid /tmp/cortex-clientid /etc/easywrt-activity /mnt/data
+mkdir -p /etc/cortex-clientid /tmp/cortex-clientid /etc/easywrt-activity /etc/easywrt-analytics /mnt/data
 printf '{"clients":{}}\n' > /etc/cortex-clientid/cache.json
 printf '{}\n' > /tmp/cortex-clientid/clients.json
 printf 'dnsmasq\n' > /etc/easywrt-activity/enabled
+printf '1\n' > /etc/easywrt-analytics/events.enabled
+printf '{"keep":true}\n' > /etc/easywrt-analytics/state.json
 printf 'keep\n' > /mnt/data/history-test
 mkdir -p /etc/easywrt-aps
 printf 'keep\n' > /etc/easywrt-aps/trust-test
 sha256sum /etc/config/easywrt /etc/config/cortex-speedtest \
     /etc/config/cortex-latency /etc/config/cortex-chanai \
     /etc/cortex-clientid/cache.json /tmp/cortex-clientid/clients.json \
-    /etc/easywrt-activity/enabled /mnt/data/history-test > /tmp/configs.before
+    /etc/easywrt-activity/enabled /etc/easywrt-analytics/events.enabled \
+    /etc/easywrt-analytics/state.json /mnt/data/history-test > /tmp/configs.before
 
 # Stage both signed compatible sets before replacement; partial staging is refused.
 run /bin/sh "$helper" stage --artifacts /r19 --stage /tmp/stage-r19-full --mode full --pm "$pm"
@@ -501,6 +574,8 @@ sha256sum -c /tmp/configs.before >/dev/null
 grep -q '# preserved-latency' /etc/config/cortex-latency
 grep -q '# preserved-chanai' /etc/config/cortex-chanai
 grep -qx dnsmasq /etc/easywrt-activity/enabled
+grep -qx 1 /etc/easywrt-analytics/events.enabled
+grep -q '"keep":true' /etc/easywrt-analytics/state.json
 grep -qx keep /mnt/data/history-test
 echo 'add-on config and module data preserved after removal'
 installed luci-theme-easywrt 1.1.0-r19

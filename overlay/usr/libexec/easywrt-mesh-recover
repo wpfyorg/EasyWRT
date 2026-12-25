@@ -1,0 +1,50 @@
+#!/bin/sh
+# One boot-only attempt after the five-minute mesh SAE authentication backoff.
+base=/etc/easywrt-aps
+marker=$base/recover-mesh
+[ -f "$marker" ] && [ ! -L "$marker" ] || exit 0
+section=$(cat "$marker") || exit 0
+case "$section" in ''|*[!a-zA-Z0-9_]*) exit 0 ;; esac
+iface=$(uci -q get "wireless.$section.ifname") || exit 0
+case "$iface" in ''|*[!a-zA-Z0-9_-]*) exit 0 ;; esac
+
+configured() {
+    [ ! -L "$marker" ] && [ "$(cat "$marker")" = "$section" ] &&
+    [ ! -e "$base/poll-disabled" ] &&
+    [ "$(uci -q get "wireless.$section.mode")" = mesh ] &&
+    [ "$(uci -q get "wireless.$section.ifname")" = "$iface" ] || return 1
+    radio=$(uci -q get "wireless.$section.device") || return 1
+    [ "$(uci -q get "wireless.$radio")" = wifi-device ] || return 1
+    for name in "$section" "$radio"; do
+        case "$(uci -q get "wireless.$name.disabled")" in ''|0|off|false) ;; *) return 1 ;; esac
+    done
+}
+
+control() {
+    out=$(ubus -t 5 call "wpa_supplicant.$iface" control "{\"command\":\"$1\"}") || return 1
+    printf '%s\n' "$out" | jsonfilter -e '@.result'
+}
+
+configured || exit 0
+# Once peered, a later disconnection is not a boot failure.
+for _ in $(seq 1 22); do
+    if iw dev "$iface" station dump 2>/dev/null | grep -q 'mesh plink:.*ESTAB'; then exit 0; fi
+    sleep 15 || exit 0
+done
+configured || exit 0
+if ! status=$(control STATUS); then
+    logger -t easywrt-mesh-recover "wpa_supplicant control unavailable on $iface; recovery not attempted"
+    exit 1
+fi
+printf '%s\n' "$status" | grep -qx 'mode=mesh' || exit 0
+printf '%s\n' "$status" | grep -Eq '^wpa_state=(COMPLETED|INACTIVE|DISCONNECTED)$' || exit 0
+stations=$(iw dev "$iface" station dump) || exit 0
+[ -z "$stations" ] || exit 0
+logger -t easywrt-mesh-recover "No stations on $iface after boot; requesting mesh reconnect"
+[ "$(control DISCONNECT)" = OK ] || exit 1
+for _ in 1 2; do
+    [ "$(control RECONNECT)" = OK ] && exit 0
+    sleep 1
+done
+logger -t easywrt-mesh-recover "Reconnect failed on $iface"
+exit 1

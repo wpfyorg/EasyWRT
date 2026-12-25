@@ -404,7 +404,7 @@ return view.extend({
 	clientidHidden() {
 		const pkgs = Array.isArray(this.inv?.packages) ? this.inv.packages : null;
 		if (!pkgs || !pkgs.length) return false;
-		const newIds = [ 'traffic', 'latency', 'storage', 'cloud', 'history', 'sqm', 'clientid', 'chanai', 'dns-activity' ];
+		const newIds = [ 'traffic', 'latency', 'storage', 'cloud', 'history', 'sqm', 'clientid', 'chanai', 'dns-activity', 'analytics' ];
 		if (!pkgs.some((p) => p && newIds.includes(p.id))) return false;
 		const p = pkgs.find((x) => x && x.id === 'clientid');
 		return !(p && (p.installed === true || p.state === 'installed' || p.action === 'open' ||

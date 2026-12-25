@@ -1,0 +1,15 @@
+{
+  "easywrt-analytics": {
+    "description": "Read optional network analytics and manage collection settings",
+    "read": {
+      "ubus": {
+        "easywrt.analytics": [ "status", "summary", "lookup", "routes" ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "easywrt.analytics": [ "configure" ]
+      }
+    }
+  }
+}

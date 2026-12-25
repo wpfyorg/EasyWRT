@@ -25,6 +25,7 @@ PILOT = {
 MULTIAP = {
     'etc/init.d/easywrt-aps',
     'usr/libexec/easywrt-ap-poll',
+    'usr/libexec/easywrt-mesh-recover',
     'usr/libexec/easywrt-ap-report.uc',
     'usr/share/easywrt/ap-enroll.sh',
     'usr/share/easywrt/ap-revoke.sh',
@@ -68,6 +69,7 @@ TRAFFIC = {
     'www/luci-static/resources/cortex/nlbw.js',
     'etc/init.d/easywrt-nlbwmon-watchdog',
     'usr/libexec/easywrt-nlbwmon-watchdog',
+    'usr/libexec/easywrt-traffic-persist',
     'usr/share/rpcd/acl.d/easywrt-traffic.json',
 }
 LATENCY = {
@@ -116,6 +118,19 @@ HISTORY = {
     'www/luci-static/resources/cortex/history.js',
     'usr/share/rpcd/acl.d/easywrt-history.json',
 }
+ANALYTICS = {
+    'etc/init.d/easywrt-analytics',
+    'usr/libexec/easywrt-analytics.uc',
+    'usr/share/rpcd/acl.d/easywrt-analytics.json',
+    'usr/share/rpcd/ucode/easywrt-analytics.uc',
+    'usr/share/ucode/cortex/analyticsstore.uc',
+    'usr/share/ucode/cortex/eventhistory.uc',
+    'usr/share/ucode/cortex/geoip.uc',
+    'usr/share/ucode/cortex/regional.uc',
+    'www/luci-static/resources/cortex/regions.css',
+    'www/luci-static/resources/cortex/regions.js',
+    'www/luci-static/resources/cortex/regionmap.js',
+}
 CLOUD = {
     'etc/init.d/easywrt-cloud',
     'usr/libexec/easywrt-cloud.uc',
@@ -151,6 +166,7 @@ NEW_PACKAGES = {
                ['/etc/config/cortex-chanai'], CHANAI),
     'dns-activity': ('easywrt-addon-dns-activity', ['luci-theme-easywrt'], [], DNS_ACTIVITY),
     'history': ('easywrt-addon-history', ['luci-theme-easywrt'], [], HISTORY),
+    'analytics': ('easywrt-addon-analytics', ['luci-theme-easywrt'], [], ANALYTICS),
     'cloud': ('easywrt-addon-cloud', ['luci-theme-easywrt', 'easywrt-addon-storage'], [], CLOUD),
     'storage': ('easywrt-addon-storage', ['luci-theme-easywrt'], [], STORAGE),
     'sqm': ('easywrt-addon-sqm', ['luci-theme-easywrt'], [], SQM),
@@ -510,7 +526,7 @@ esac
         result, exists, apks = self.run_with_fake_apk('root')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(exists)
-        self.assertEqual(len(apks), 16 if self.catalog_signed else 15)
+        self.assertEqual(len(apks), 17 if self.catalog_signed else 16)
 
     def test_simulated_apk_rejects_unsafe_or_failed_inspection(self):
         for mode in ('nonroot', 'nonroot-group', 'xattrs', 'fail', 'empty'):

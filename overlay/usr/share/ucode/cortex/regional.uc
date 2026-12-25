@@ -1,0 +1,816 @@
+// cortex.regional: local regional traffic breakdown from conntrack byte deltas.
+//
+// Public:
+//   sample()       one bounded conntrack delta scan; call every 30 s when opted in
+//   summary(days)  aggregate the stored hourly (<=24 h) or daily (<=90 d) buckets
+//   liveRoutes()   bounded list of verified active LAN flows and their exit
+//
+// Integrations (static ES modules):
+//   cortex.geoip           lookup(ip) -> ISO2 | null, available() -> bool
+//   cortex.analyticsstore  read('regions') -> object | null, write('regions', obj) -> bool
+//
+// Limits and privacy:
+//   - Only the original conntrack tuple is considered. A LAN client is a private
+//     (RFC1918 / IPv6 ULA) source that is not a local/router address. The destination
+//     must be public and not a local/router address; private, loopback, link-local,
+//     multicast and router-local traffic are skipped.
+//   - First observation of a tuple only establishes its baseline. Later samples add
+//     only positive byte growth; a lower counter is treated as a reset/new baseline.
+//     Duplicate lines for one tuple in a sample are counted once. ICMP type/code/id
+//     and GRE srckey/dstkey are part of the original tuple identity.
+//   - Previous tuples and destination addresses are RAM-only. Stored buckets contain
+//     only region codes, LAN client addresses and aggregate counters; destination IPs
+//     are never written.
+//   - Conntrack marks are used by other policies and are not path evidence. A flow
+//     is Direct or VPN only when its reply destination matches one unique active
+//     netifd-reported physical WAN default-route source or WireGuard interface
+//     address. USB WANs, overlapping addresses and missing netifd data stay unknown;
+//     direct and vpn are never guessed from marks or route tables. Hardware-offloaded
+//     flows whose conntrack counters do not advance cannot be measured by this sampler.
+//   - Hourly buckets are capped at 24 and daily buckets at 90. Connections count a
+//     tuple when it is first observed; byte totals are cumulative deltas in the bucket.
+//   - RAM is bounded to 2048 tracked tuples and 64 devices per region per bucket.
+//     Stored state is compacted to <=512 KiB, dropping old buckets/extra device rows
+//     while preserving the current partial aggregate rather than failing the write.
+'use strict';
+
+import * as fs from 'fs';
+import * as store from 'cortex.analyticsstore';
+import * as geoip from 'cortex.geoip';
+
+const CONNTRACK = '/proc/net/nf_conntrack';
+const CONNTRACK_ALT = '/proc/net/ip_conntrack';
+const FIB = '/proc/net/fib_trie';
+const IF6 = '/proc/net/if_inet6';
+const SYS_NET = '/sys/class/net';
+
+const HOUR = 3600;
+const DAY = 86400;
+const HOURS = 24;
+const DAYS = 90;
+const MAX_LINES = 65536;
+const MAX_PREV = 2048;
+const MAX_DEVICES = 64;
+const MAX_STATE_BYTES = 512 * 1024;
+const PREV_TTL = 120;
+const MAX_BYTES = 1000000000000000;
+
+let prev = {};
+let dirty = null;
+
+function num(v) {
+	let n = +v;
+	if (n != n || n < 0 || n > MAX_BYTES) {
+		if (n != n || n < 0) return 0;
+		n = MAX_BYTES;
+	}
+	return int(n);
+}
+
+function addNum(a, b) {
+	let n = num(a) + num(b);
+	return n > MAX_BYTES ? MAX_BYTES : int(n);
+}
+
+function geoAvailable() {
+	try { return !!geoip.available(); } catch (e) { return false; }
+}
+
+function geoCode(ip, cache) {
+	if (exists(cache, ip)) return cache[ip];
+	let code = 'ZZ';
+	try {
+		let v = geoip.lookup(ip);
+		if (type(v) == 'string') {
+			v = uc(trim(v));
+			if (match(v, /^[A-Z]{2}$/)) code = v;
+		}
+	} catch (e) {}
+	cache[ip] = code;
+	return code;
+}
+
+function loadState() {
+	if (dirty) return dirty;
+	try {
+		let d = store.read('regions');
+		if (type(d) == 'object' && d && type(d) != 'array') return d;
+	} catch (e) {}
+	return null;
+}
+
+function saveState(d) {
+	try {
+		if (store.write('regions', d)) {
+			dirty = null;
+			return true;
+		}
+	} catch (e) {}
+	dirty = d;
+	return false;
+}
+
+function ipKey(s) {
+	if (type(s) != 'string') return null;
+	let a = iptoarr(s);
+	if (!a) return null;
+	return (length(a) == 4 ? '4:' : '6:') + arrtoip(a);
+}
+
+function mapped4(a) {
+	if (length(a) != 16) return null;
+	for (let i = 0; i < 10; i++) if (a[i] != 0) return null;
+	if (a[10] != 255 || a[11] != 255) return null;
+	return [ a[12], a[13], a[14], a[15] ];
+}
+
+function private4(a) {
+	return a[0] == 10 ||
+		(a[0] == 172 && a[1] >= 16 && a[1] <= 31) ||
+		(a[0] == 192 && a[1] == 168);
+}
+
+function public4(a) {
+	if (a[0] == 0 || a[0] == 10 || a[0] == 127 || a[0] >= 224) return false;
+	if (a[0] == 169 && a[1] == 254) return false;
+	if (a[0] == 172 && a[1] >= 16 && a[1] <= 31) return false;
+	if (a[0] == 192 && a[1] == 168) return false;
+	if (a[0] == 100 && a[1] >= 64 && a[1] <= 127) return false;
+	return true;
+}
+
+function public6(a) {
+	let allzero = true, lo = true;
+	for (let i = 0; i < 16; i++) {
+		if (a[i] != 0) allzero = false;
+		if (i < 15 && a[i] != 0) lo = false;
+	}
+	if (allzero) return false;
+	if (lo && a[15] == 1) return false;
+	if (a[0] == 0xfe && (a[1] & 0xc0) == 0x80) return false;
+	if ((a[0] & 0xfe) == 0xfc) return false;
+	if (a[0] == 0xfe && (a[1] & 0xc0) == 0xc0) return false;
+	if (a[0] == 0xff) return false;
+	let v4 = mapped4(a);
+	if (v4) return public4(v4);
+	return true;
+}
+
+function isLanSource(s, locals) {
+	let k = ipKey(s);
+	if (!k || exists(locals, k)) return false;
+	let a = iptoarr(s);
+	if (!a) return false;
+	if (length(a) == 4) return private4(a);
+	let v4 = mapped4(a);
+	if (v4) return private4(v4);
+	return (a[0] & 0xfe) == 0xfc;
+}
+
+function isPublicDst(s, locals) {
+	let k = ipKey(s);
+	if (!k || exists(locals, k)) return false;
+	let a = iptoarr(s);
+	if (!a) return false;
+	if (length(a) == 4) return public4(a);
+	return public6(a);
+}
+
+function localAddresses() {
+	let set = {};
+	try {
+		let txt = fs.readfile(FIB, 262144);
+		if (txt) {
+			let last = null;
+			for (let line in split(txt, '\n')) {
+				let m = match(trim(line), /^\|--\s+(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\s*$/);
+				if (m) {
+					last = m[1];
+					continue;
+				}
+				if (last && index(line, '/32 host LOCAL') >= 0) {
+					let k = ipKey(last);
+					if (k) set[k] = true;
+					last = null;
+				}
+			}
+		}
+	} catch (e) {}
+	try {
+		let txt = fs.readfile(IF6, 65536);
+		if (txt) {
+			for (let line in split(txt, '\n')) {
+				let m = match(trim(line), /^([0-9a-fA-F]{32})\s+/);
+				if (!m) continue;
+				let b = [];
+				for (let i = 0; i < 16; i++) push(b, +('0x' + substr(m[1], i * 2, 2)));
+				set['6:' + arrtoip(b)] = true;
+			}
+		}
+	} catch (e) {}
+	return set;
+}
+
+function parseLine(line) {
+	let toks = split(trim(line), /\s+/);
+	if (length(toks) < 5) return null;
+	let proto = toks[2];
+	let p = lc(proto || '');
+	let icmp = match(p, /^(icmp|icmpv6|ipv6-icmp)$/);
+	let gre = p == 'gre';
+	let src = null, dst = null, rdst = null, sport = null, dport = null, zone = null;
+	let itype = null, icode = null, iid = null, srckey = null, dstkey = null;
+	let ns = 0, nd = 0, nsp = 0, ndp = 0;
+	let bytes = 0;
+	for (let t in toks) {
+		if (substr(t, 0, 4) == 'src=') {
+			ns++;
+			if (ns == 1) src = substr(t, 4);
+		}
+		else if (substr(t, 0, 4) == 'dst=') {
+			nd++;
+			if (nd == 1) dst = substr(t, 4);
+			else if (nd == 2) rdst = substr(t, 4);
+		}
+		else if (substr(t, 0, 6) == 'sport=') {
+			nsp++;
+			if (nsp == 1) sport = substr(t, 6);
+		}
+		else if (substr(t, 0, 6) == 'dport=') {
+			ndp++;
+			if (ndp == 1) dport = substr(t, 6);
+		}
+		else if (icmp && ns <= 1 && substr(t, 0, 5) == 'type=') {
+			if (itype == null) itype = substr(t, 5);
+		}
+		else if (icmp && ns <= 1 && substr(t, 0, 5) == 'code=') {
+			if (icode == null) icode = substr(t, 5);
+		}
+		else if (icmp && ns <= 1 && substr(t, 0, 3) == 'id=') {
+			if (iid == null) iid = substr(t, 3);
+		}
+		else if (gre && ns <= 1 && substr(t, 0, 7) == 'srckey=') {
+			if (srckey == null) srckey = substr(t, 7);
+		}
+		else if (gre && ns <= 1 && substr(t, 0, 7) == 'dstkey=') {
+			if (dstkey == null) dstkey = substr(t, 7);
+		}
+		else if (substr(t, 0, 5) == 'zone=') {
+			zone = substr(t, 5);
+		}
+		else if (substr(t, 0, 6) == 'bytes=') {
+			let n = +substr(t, 6);
+			if (n == n && n >= 0) bytes = addNum(bytes, n);
+		}
+	}
+	if (!src || !dst) return null;
+	if (index(src, ':') >= 0 || index(dst, ':') >= 0) {
+		let a = iptoarr(src), b = iptoarr(dst);
+		if (!a || !b) return null;
+		src = arrtoip(a);
+		dst = arrtoip(b);
+	}
+	return {
+		proto: proto || '', src: src, dst: dst, rdst: rdst || '',
+		sport: sport || '', dport: dport || '',
+		itype: itype == null ? '' : itype,
+		icode: icode == null ? '' : icode,
+		iid: iid == null ? '' : iid,
+		srckey: srckey == null ? '' : srckey,
+		dstkey: dstkey == null ? '' : dstkey,
+		zone: zone || '', bytes: num(bytes)
+	};
+}
+
+function tupleKey(e) {
+	let key = e.proto + '|' + e.src + '|' + e.sport + '|' + e.dst + '|' + e.dport + '|' + e.zone;
+	let p = lc(e.proto || '');
+	if (match(p, /^(icmp|icmpv6|ipv6-icmp)$/))
+		return key + '|icmp|' + e.itype + '|' + e.icode + '|' + e.iid;
+	if (p == 'gre')
+		return key + '|gre|' + e.srckey + '|' + e.dstkey;
+	return key;
+}
+
+const WG_PROTO = /^(wireguard|amneziawg)$/;
+const WAN_PROTO = /^(dhcp|dhcpv6|static|pppoe)$/;
+
+function mainTable(t) {
+	if (t == null || t == '') return true;
+	let s = '' + t;
+	return s == 'main' || s == '254';
+}
+
+function netifdInterfaces() {
+	let bus = null;
+	try {
+		let mod = require('ubus');
+		if (!mod || type(mod.connect) != 'function') return null;
+		bus = mod.connect();
+		if (!bus || type(bus.call) != 'function') return null;
+		let reply = bus.call('network.interface', 'dump');
+		if (bus && type(bus.disconnect) == 'function') bus.disconnect();
+		if (type(reply) != 'object' || !reply || type(reply.interface) != 'array') return null;
+		return reply.interface;
+	} catch (e) {
+		try { if (bus && type(bus.disconnect) == 'function') bus.disconnect(); } catch (e2) {}
+		return null;
+	}
+}
+
+// Only reply-destination NAT to a unique active WAN/WG address is evidence.
+function routeMap() {
+	let list = netifdInterfaces();
+	if (!list) return null;
+	let map = {};
+	function add(key, route, exit) {
+		if (!key) return;
+		if (exists(map, key)) {
+			let cur = map[key];
+			if (cur && cur.route == route && cur.exit == exit) return;
+			map[key] = null;
+		}
+		else map[key] = { route: route, exit: exit };
+	}
+	function poison(key) {
+		if (key) map[key] = null;
+	}
+	for (let i in list) {
+		if (type(i) != 'object' || !i || !i.up) continue;
+		let name = type(i.interface) == 'string' ? i.interface : '';
+		if (name == 'loopback' || name == 'lan') continue;
+		let dev = '';
+		for (let d in [ i.l3_device, i.device, i.interface ]) {
+			if (type(d) == 'string' && length(d) && substr(d, 0, 1) != '@' &&
+			    match(d, /^[A-Za-z0-9_.-]{1,15}$/)) {
+				dev = d;
+				break;
+			}
+		}
+		if (!dev) continue;
+		let rawdev = type(i.device) == 'string' ? i.device : '';
+		let proto = type(i.proto) == 'string' ? lc(i.proto) : '';
+		let usb = index(lc(name + ' ' + rawdev + ' ' + dev + ' ' + proto), 'usb') >= 0;
+		if (!usb) {
+			try {
+				let link = fs.readlink(SYS_NET + '/' + dev);
+				if (type(link) == 'string' && match(lc(link), /\/usb\d+(\/|$)/)) usb = true;
+			} catch (e) {}
+		}
+		let wg = match(proto, WG_PROTO);
+		if (usb) {
+			for (let fam in [ 'ipv4-address', 'ipv6-address' ]) {
+				let arr = i[fam];
+				if (type(arr) != 'array') continue;
+				for (let a in arr)
+					if (type(a) == 'object' && a && type(a.address) == 'string')
+						poison(ipKey(a.address));
+			}
+			let rr = type(i.route) == 'array' ? i.route : [];
+			for (let r in rr)
+				if (type(r) == 'object' && r && type(r.source) == 'string')
+					poison(ipKey(r.source));
+			continue;
+		}
+		if (wg) {
+			for (let fam in [ 'ipv4-address', 'ipv6-address' ]) {
+				let arr = i[fam];
+				if (type(arr) != 'array') continue;
+				for (let a in arr) {
+					if (type(a) != 'object' || !a || type(a.address) != 'string') continue;
+					let key = ipKey(a.address);
+					if (!key) continue;
+					let b = iptoarr(a.address);
+					if (b && length(b) == 16 && b[0] == 0xfe && (b[1] & 0xc0) == 0x80) continue;
+					add(key, 'VPN', dev);
+				}
+			}
+			continue;
+		}
+		if (!match(proto, WAN_PROTO) || match(dev, /^(wg|tun|tap|ovpn)/)) continue;
+		let routes = type(i.route) == 'array' ? i.route : [];
+		for (let r in routes) {
+			if (type(r) != 'object' || !r || r.valid === false) continue;
+			if (+r.mask != 0) continue;
+			if (r.target != '0.0.0.0' && r.target != '::' && r.target != 'default') continue;
+			if (!mainTable(r.table)) continue;
+			let key = type(r.source) == 'string' ? ipKey(r.source) : null;
+			if (key) {
+				add(key, 'Direct', dev);
+				continue;
+			}
+			let arr = i[r.target == '::' ? 'ipv6-address' : 'ipv4-address'];
+			if (type(arr) != 'array') continue;
+			for (let a in arr)
+				if (type(a) == 'object' && a && type(a.address) == 'string')
+					add(ipKey(a.address), 'Direct', dev);
+		}
+	}
+	return length(keys(map)) ? map : null;
+}
+
+function classify(routes, rdst) {
+	if (!routes || type(rdst) != 'string' || !length(rdst)) return null;
+	let key = ipKey(rdst);
+	if (!key || !exists(routes, key)) return null;
+	let r = routes[key];
+	return type(r) == 'object' ? r : null;
+}
+
+function stateSize(st) {
+	try { return length(sprintf('%J', st)); } catch (e) { return MAX_STATE_BYTES + 1; }
+}
+
+function trimDevices(state, limit) {
+	for (let name in [ 'hourly', 'daily' ]) {
+		let buckets = state[name];
+		if (type(buckets) != 'object' || !buckets) continue;
+		for (let k, b in buckets) {
+			if (type(b) != 'object' || !b) continue;
+			for (let code, r in b) {
+				if (type(r) != 'object' || !r || type(r.devices) != 'object' || !r.devices) continue;
+				let devs = r.devices;
+				let ks = keys(devs);
+				if (length(ks) <= limit) continue;
+				sort(ks, (a, b) => {
+					let da = devs[a], db = devs[b];
+					let ta = num(da.direct) + num(da.vpn) + num(da.unknown);
+					let tb = num(db.direct) + num(db.vpn) + num(db.unknown);
+					if (tb != ta) return tb - ta;
+					return a < b ? -1 : (a > b ? 1 : 0);
+				});
+				let kept = {};
+				for (let i = 0; i < limit; i++) kept[ks[i]] = devs[ks[i]];
+				r.devices = kept;
+				state.trimmed = true;
+			}
+		}
+	}
+}
+
+function dropSmallestRegion(state) {
+	let bestKind = null, bestKey = null, bestCode = null, bestTotal = null;
+	for (let name in [ 'hourly', 'daily' ]) {
+		let buckets = state[name];
+		if (type(buckets) != 'object' || !buckets) continue;
+		for (let k, b in buckets) {
+			if (type(b) != 'object' || !b) continue;
+			for (let code, r in b) {
+				if (type(r) != 'object' || !r) continue;
+				let t = num(r.direct) + num(r.vpn) + num(r.unknown);
+				if (bestTotal == null || t < bestTotal) {
+					bestTotal = t;
+					bestKind = name;
+					bestKey = k;
+					bestCode = code;
+				}
+			}
+		}
+	}
+	if (bestKind == null) return false;
+	delete state[bestKind][bestKey][bestCode];
+	state.trimmed = true;
+	return true;
+}
+
+function compactState(state, hourNow, dayNow) {
+	if (stateSize(state) <= MAX_STATE_BYTES) return;
+	while (stateSize(state) > MAX_STATE_BYTES) {
+		let drop = null;
+		for (let k, b in state.hourly) {
+			let t = +k;
+			if (t < hourNow && (drop == null || t < drop)) drop = t;
+		}
+		if (drop != null) {
+			delete state.hourly['' + drop];
+			state.trimmed = true;
+			continue;
+		}
+		drop = null;
+		for (let k, b in state.daily) {
+			let t = +k;
+			if (t < dayNow && (drop == null || t < drop)) drop = t;
+		}
+		if (drop != null) {
+			delete state.daily['' + drop];
+			state.trimmed = true;
+			continue;
+		}
+		break;
+	}
+	if (stateSize(state) <= MAX_STATE_BYTES) return;
+	for (let limit in [ 8, 1, 0 ]) {
+		trimDevices(state, limit);
+		if (stateSize(state) <= MAX_STATE_BYTES) return;
+	}
+	while (stateSize(state) > MAX_STATE_BYTES) {
+		if (!dropSmallestRegion(state)) break;
+	}
+}
+
+function cleanBucket(raw) {
+	let out = {};
+	if (type(raw) != 'object' || !raw || type(raw) == 'array') return out;
+	for (let code, r in raw) {
+		if (type(code) != 'string' || !match(code, /^[A-Za-z]{2}$/)) continue;
+		code = uc(code);
+		if (type(r) != 'object' || !r || type(r) == 'array') continue;
+		let o = {
+			direct: num(r.direct), vpn: num(r.vpn), unknown: num(r.unknown),
+			connections: num(r.connections), devices: {}
+		};
+		if (type(r.devices) == 'object' && r.devices && type(r.devices) != 'array') {
+			for (let ip, d in r.devices) {
+				if (type(ip) != 'string' || length(ip) > 45 || ipKey(ip) == null) continue;
+				if (type(d) != 'object' || !d || type(d) == 'array') continue;
+				o.devices[ip] = {
+					direct: num(d.direct), vpn: num(d.vpn), unknown: num(d.unknown),
+					connections: num(d.connections)
+				};
+			}
+		}
+		out[code] = o;
+	}
+	return out;
+}
+
+function cleanState(raw, now) {
+	let hourNow = int(now / HOUR) * HOUR;
+	let dayNow = int(now / DAY) * DAY;
+	let dropped = false;
+	let state = { v: 1, since: 0, hourly: {}, daily: {}, trimmed: false };
+	if (type(raw) == 'object' && raw && type(raw) != 'array') {
+		if (type(raw.since) == 'int' && raw.since > 0 && raw.since <= now + 60) state.since = raw.since;
+		if (raw.trimmed === true) state.trimmed = true;
+		if (type(raw.hourly) == 'object' && raw.hourly && type(raw.hourly) != 'array') {
+			for (let k, b in raw.hourly) {
+				let t = +k;
+				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
+				if (t < hourNow - (HOURS - 1) * HOUR || t > hourNow) { dropped = true; continue; }
+				state.hourly['' + int(t)] = cleanBucket(b);
+			}
+		}
+		if (type(raw.daily) == 'object' && raw.daily && type(raw.daily) != 'array') {
+			for (let k, b in raw.daily) {
+				let t = +k;
+				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
+				if (t < dayNow - (DAYS - 1) * DAY || t > dayNow) { dropped = true; continue; }
+				state.daily['' + int(t)] = cleanBucket(b);
+			}
+		}
+	}
+	if (!state.since) {
+		let earliest = 0;
+		for (let k, b in state.hourly) {
+			let t = +k;
+			if (!earliest || t < earliest) earliest = t;
+		}
+		for (let k, b in state.daily) {
+			let t = +k;
+			if (!earliest || t < earliest) earliest = t;
+		}
+		state.since = earliest || int(now);
+	}
+	if (dropped) state.trimmed = true;
+	compactState(state, hourNow, dayNow);
+	return { state: state, dropped: dropped };
+}
+
+function addBucket(state, name, start, code, device, cat, bytes, connection) {
+	let buckets = state[name];
+	if (type(buckets) != 'object' || !buckets) {
+		buckets = {};
+		state[name] = buckets;
+	}
+	let key = '' + start;
+	let b = buckets[key];
+	if (type(b) != 'object' || !b) {
+		b = {};
+		buckets[key] = b;
+	}
+	let r = b[code];
+	if (type(r) != 'object' || !r) {
+		r = { direct: 0, vpn: 0, unknown: 0, connections: 0, devices: {} };
+		b[code] = r;
+	}
+	if (bytes > 0) r[cat] = addNum(r[cat], bytes);
+	if (connection) r.connections = addNum(r.connections, 1);
+	let devs = r.devices;
+	if (type(devs) != 'object' || !devs) {
+		devs = {};
+		r.devices = devs;
+	}
+	let d = devs[device];
+	if (type(d) != 'object' || !d) {
+		if (length(keys(devs)) >= MAX_DEVICES) { state.trimmed = true; return; }
+		d = { direct: 0, vpn: 0, unknown: 0, connections: 0 };
+		devs[device] = d;
+	}
+	if (bytes > 0) d[cat] = addNum(d[cat], bytes);
+	if (connection) d.connections = addNum(d.connections, 1);
+}
+
+function prunePrev(map, now, active) {
+	for (let k, v in map) {
+		if (now - v.at > PREV_TTL) delete map[k];
+	}
+	let ks = keys(map);
+	if (length(ks) > MAX_PREV) {
+		sort(ks, (a, b) => {
+			let aa = exists(active, a) ? 1 : 0;
+			let ab = exists(active, b) ? 1 : 0;
+			if (aa != ab) return aa - ab;
+			return map[a].at - map[b].at;
+		});
+		let drop = length(ks) - MAX_PREV;
+		for (let i = 0; i < drop; i++) delete map[ks[i]];
+	}
+}
+
+export function sample() {
+	let now = int(time());
+	let raw = loadState();
+	let state = cleanState(raw, now).state;
+
+	let f = null;
+	try { f = fs.open(CONNTRACK, 'r'); } catch (e) {}
+	if (!f) {
+		try { f = fs.open(CONNTRACK_ALT, 'r'); } catch (e) {}
+	}
+	if (!f) return dirty ? saveState(dirty) : false;
+
+	let locals = localAddresses();
+	let cur = {};
+	let curCount = 0;
+	let n = 0;
+	let line;
+	while (n < MAX_LINES) {
+		try { line = f.read('line'); } catch (e) { line = null; }
+		if (!line) break;
+		n++;
+		if (length(line) > 4096) continue;
+		let e = parseLine(line);
+		if (!e) continue;
+		if (!isLanSource(e.src, locals) || !isPublicDst(e.dst, locals)) continue;
+		let key = tupleKey(e);
+		let old = cur[key];
+		if (old) {
+			if (e.bytes > old.bytes) cur[key] = e;
+		}
+		else if (curCount < MAX_PREV) {
+			cur[key] = e;
+			curCount++;
+		}
+		else state.trimmed = true;
+	}
+	if (n == MAX_LINES) state.trimmed = true;
+	f.close();
+
+	let hourStart = int(now / HOUR) * HOUR;
+	let dayStart = int(now / DAY) * DAY;
+	let geoCache = curCount && geoAvailable() ? {} : null;
+	let routes = curCount ? routeMap() : null;
+	for (let key, e in cur) {
+		let p = prev[key];
+		let delta = 0;
+		let isNew = false;
+		if (!p) {
+			prev[key] = { bytes: e.bytes, at: now };
+			isNew = true;
+		}
+		else if (e.bytes < p.bytes) {
+			p.bytes = e.bytes;
+			p.at = now;
+		}
+		else {
+			delta = e.bytes - p.bytes;
+			p.bytes = e.bytes;
+			p.at = now;
+		}
+		if (!isNew && delta <= 0) continue;
+		let code = geoCache ? geoCode(e.dst, geoCache) : 'ZZ';
+		let info = classify(routes, e.rdst);
+		let cat = info ? (info.route == 'VPN' ? 'vpn' : 'direct') : 'unknown';
+		addBucket(state, 'hourly', hourStart, code, e.src, cat, delta, isNew);
+		addBucket(state, 'daily', dayStart, code, e.src, cat, delta, isNew);
+	}
+	prunePrev(prev, now, cur);
+	compactState(state, hourStart, dayStart);
+	return saveState(state);
+};
+
+const MAX_LIVE = 256;
+
+export function liveRoutes() {
+	let routes = routeMap();
+	if (!routes) return [];
+	let locals = localAddresses();
+	let f = null;
+	try { f = fs.open(CONNTRACK, 'r'); } catch (e) {}
+	if (!f) {
+		try { f = fs.open(CONNTRACK_ALT, 'r'); } catch (e) {}
+	}
+	if (!f) return [];
+	let out = [], seen = {}, n = 0, line;
+	while (n < MAX_LINES && length(out) < MAX_LIVE) {
+		try { line = f.read('line'); } catch (e) { line = null; }
+		if (!line) break;
+		n++;
+		if (length(line) > 4096) continue;
+		let e = parseLine(line);
+		if (!e) continue;
+		if (!isLanSource(e.src, locals) || !isPublicDst(e.dst, locals)) continue;
+		let info = classify(routes, e.rdst);
+		if (!info) continue;
+		let key = tupleKey(e);
+		if (exists(seen, key)) continue;
+		seen[key] = true;
+		push(out, {
+			src: e.src, dst: e.dst, sport: e.sport, dport: e.dport,
+			protocol: e.proto, route: info.route, exit: info.exit
+		});
+	}
+	f.close();
+	return out;
+};
+
+function addAgg(map, code, r) {
+	let a = map[code];
+	if (!a) {
+		a = { code: code, direct: 0, vpn: 0, unknown: 0, connections: 0, devices: {} };
+		map[code] = a;
+	}
+	a.direct = addNum(a.direct, r.direct);
+	a.vpn = addNum(a.vpn, r.vpn);
+	a.unknown = addNum(a.unknown, r.unknown);
+	a.connections = addNum(a.connections, r.connections);
+	if (type(r.devices) == 'object' && r.devices) {
+		for (let ip, d in r.devices) {
+			let da = a.devices[ip];
+			if (!da) {
+				da = { device: ip, direct: 0, vpn: 0, unknown: 0, connections: 0 };
+				a.devices[ip] = da;
+			}
+			da.direct = addNum(da.direct, d.direct);
+			da.vpn = addNum(da.vpn, d.vpn);
+			da.unknown = addNum(da.unknown, d.unknown);
+			da.connections = addNum(da.connections, d.connections);
+		}
+	}
+}
+
+function total(x) {
+	return x.direct + x.vpn + x.unknown;
+}
+
+export function summary(days) {
+	let now = int(time());
+	let rawDays = (type(days) == 'int' || type(days) == 'double') ? +days : 1;
+	if (rawDays != rawDays || rawDays <= 0) rawDays = 1;
+	let req = int(rawDays);
+	if (req < 1) req = 1;
+	let tooMany = rawDays > DAYS || req > DAYS;
+	if (req > DAYS) req = DAYS;
+
+	let raw = loadState();
+	let cleaned = cleanState(raw, now);
+	let state = cleaned.state;
+	let useHourly = req <= 1;
+	let buckets = useHourly ? state.hourly : state.daily;
+	let bound = useHourly ? int(now / HOUR) * HOUR : int(now / DAY) * DAY;
+	let start = useHourly ? bound - (HOURS - 1) * HOUR : bound - (req - 1) * DAY;
+
+	let regs = {};
+	for (let k, b in buckets) {
+		let t = +k;
+		if (t < start || t > bound) continue;
+		for (let code, r in b) addAgg(regs, code, r);
+	}
+
+	let regions = [];
+	for (let code, a in regs) {
+		let devices = [];
+		for (let ip, d in a.devices) push(devices, d);
+		sort(devices, (x, y) => {
+			let d = total(y) - total(x);
+			if (d != 0) return d;
+			return x.device < y.device ? -1 : (x.device > y.device ? 1 : 0);
+		});
+		push(regions, {
+			code: a.code, direct: a.direct, vpn: a.vpn, unknown: a.unknown,
+			connections: a.connections, devices: devices
+		});
+	}
+	sort(regions, (x, y) => {
+		let d = total(y) - total(x);
+		if (d != 0) return d;
+		return x.code < y.code ? -1 : (x.code > y.code ? 1 : 0);
+	});
+
+	return {
+		regions: regions,
+		since: state.since,
+		truncated: tooMany || cleaned.dropped || state.trimmed === true || state.since > start,
+		available: geoAvailable()
+	};
+};

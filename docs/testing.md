@@ -2,6 +2,12 @@
 
 Run commands from the repository root on a development computer, not on the router. The host tests use local fixtures. They do not apply network settings, format a USB drive or upload DNS history.
 
+## r25 pilot checks
+
+The full pilot now includes 17 packages. Rebuild the overlay before `tests.test_overlay` and move aside cached `.work/update-fixture/split-r{19,20,21}` directories before `runtime/update-fixtures.sh split` when source files change. Fixture revision numbers are not public release versions.
+
+`tests.test_analytics_runtime` exercises the actual ucode imports, event checkpoint/restore and sampled regional counters against isolated files. `tests.test_analyticsstore_r25` checks USB identity, replacement and missing storage support. The pilot guests also verify that installation leaves collection off, then enable events through rpcd, check the checkpoint and Timeline response, and turn collection off again. These tests do not confirm live radio measurements, client attribution or a physical USB reboot.
+
 ## Host checks
 
 Use Python 3, a POSIX shell, Node.js with `node:sqlite` (tested with 22.23.5), and jsdom 26.1.0. If jsdom is missing, the existing test setup command is `npm install --prefix .work/tests --no-save jsdom@26.1.0`. No npm packages are installed on the router.

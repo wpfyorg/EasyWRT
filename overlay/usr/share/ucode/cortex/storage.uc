@@ -19,6 +19,7 @@ const sync = syncModule && type(syncModule.sync) == 'function' ? syncModule.sync
 
 const dir = '/etc/easywrt-activity';
 const pref = dir + '/storage.json';
+const approval = dir + '/reattach.json';
 const ram = '/tmp/easywrt-activity/state.json';
 const max = 600000;
 
@@ -72,13 +73,64 @@ function choices(media) {
 	return out;
 }
 
+// Keep the parts of a scan identity that survive a reboot or re-enumeration.
+// The volatile device node and diskseq still come from the live validated token.
+function stable(identity) {
+	let p = split(identity || '', ':');
+	if (length(p) != 7 || !match(p[0], /^sd[a-z]+\d*$/) || !match(p[1], /^\d+$/) ||
+	    !match(p[2], /^\d+$/) || !match(p[3], /^\d+$/) || !match(p[4], /^\d+$/) ||
+	    !match(p[5], /^(ext[234]|f2fs)$/) || !match(p[6], /^[a-fA-F0-9-]{36}$/)) return null;
+	let disk = match(p[0], /^sd[a-z]+/)[0];
+	let serial = trim(fs.readfile('/sys/class/block/' + disk + '/device/../../../../serial', 128) || '');
+	if (!match(serial, /^[ -~]{1,64}$/)) return null;
+	return join(':', [serial, p[4], p[5], p[6]]);
+}
+
+function binding(inventory, id) {
+	let disk = inventory.media?.[id];
+	if (disk?.identity) return stable(disk.identity);
+	for (let v in inventory.volumes || [])
+		if (v.id == id && type(v.token) == 'string') return stable(v.token);
+	return null;
+}
+
+function approved(id) {
+	try {
+		if (fs.lstat(approval)?.type != 'file') return null;
+		let a = json(fs.readfile(approval, 512));
+		if (type(a) != 'object' || a.id != id || type(a.identity) != 'string') return null;
+		return length(a.identity) <= 128 ? a.identity : null;
+	} catch (e) { return null; }
+}
+
+function reattachToken(inventory, id, identity) {
+	for (let v in inventory.volumes || [])
+		if (v.id == id && type(v.token) == 'string' && stable(v.token) == identity) return v.token;
+	return null;
+}
+
 function locked(action, mode) {
 	let cfg = { mode: 'ram' }, first = !fs.access(pref);
 	if (!first) {
 		try { cfg = json(fs.readfile(pref, 512)); } catch (e) { return { error: 'config' }; }
 		if (!match(cfg.key || '', /^[a-f0-9-]{36}$/)) return { error: 'config' };
 	}
-	if (action == 'attach' || action == 'disconnect') return change(action, mode);
+	if (action == 'approveReattach') {
+		if (!match(cfg.mode || '', /^[a-fA-F0-9-]{36}$/)) return { error: 'mode' };
+		let inventory = scan();
+		let identity = binding(inventory, cfg.mode);
+		if (!identity) return { error: 'disk' };
+		// New analytics destinations must pass configure's stopped-sampler conflict check.
+		if (fs.lstat('/etc/easywrt-analytics/usb.enabled') && approved(cfg.mode) != identity)
+			return { error: 'disable_analytics_usb_first' };
+		return atomic(approval, { id: cfg.mode, identity }) ? { ok: true } : { error: 'save' };
+	}
+	if (action == 'attach') return change(action, mode);
+	if (action == 'disconnect') {
+		let result = change(action, mode);
+		if (result.ok && fs.lstat(approval) && !fs.unlink(approval)) return { error: 'save' };
+		return result;
+	}
 	let enabled = trim(fs.readfile(dir + '/enabled', 32) || '');
 	let collecting = enabled == 'dnsmasq' || enabled == 'adguard';
 	let remote = cfg.mode == 'cloud';
@@ -130,6 +182,16 @@ function locked(action, mode) {
 	let inventory = action == 'status' || action == 'save' || (cfg.mode != 'ram' && cfg.mode != 'online' && cfg.mode != 'flash') ? scan() : {};
 	let media = inventory.media || {};
 	let old = target(cfg, media);
+	if (action == 'restore' && collecting && !old && match(cfg.mode || '', /^[a-fA-F0-9-]{36}$/)) {
+		let identity = approved(cfg.mode);
+		if (identity) {
+			let token = reattachToken(inventory, cfg.mode, identity);
+			if (!token) return { retry: true };
+			let mount = change('attach', token);
+			if (!mount.ok) return mount.error == 'changed' ? { retry: true } : mount;
+			old = target(cfg, scan().media);
+		}
+	}
 	if (action == 'status') {
 		return { mode: cfg.mode, collecting, choices: choices(media), ...detectUSB(), volumes: inventory.volumes, managed: inventory.managed, blockMissing: !fs.access('/sbin/block', 'x'), first, saved: old ? fs.lstat(old.path)?.mtime : null };
 	}
@@ -152,6 +214,7 @@ function locked(action, mode) {
 			if (connect) cloud('disconnect');
 			return { error: 'save' };
 		}
+		if (mode != cfg.mode) fs.unlink(approval);
 		if ((remote || connect) && sync) sync('forget');
 		if (remote && cloud && !cloud('disconnect').ok) return { error: 'credentials' };
 		let removed = remote || cfg.mode == 'ram' || cfg.mode == 'online' || (old && (!fs.lstat(old.path) || fs.unlink(old.path)));
@@ -175,7 +238,7 @@ function locked(action, mode) {
 	return {};
 };
 
-export function storage(action, mode) {
+function once(action, mode) {
 	if (action == 'export') return { counts: aggregate(ram) };
 	if (action == 'usbApply' || action == 'connect' || action == 'save' || action == 'attach' || action == 'disconnect') fs.mkdir(dir, 0o700);
 	let st = fs.lstat(dir);
@@ -188,4 +251,14 @@ export function storage(action, mode) {
 	catch (e) { result = { error: 'storage' }; }
 	lock.close();
 	return result;
+}
+
+export function storage(action, mode) {
+	let result = once(action, mode);
+	// A late USB drive must not block disconnects or settings changes.
+	for (let i = 0; action == 'restore' && result.retry && i < 5; i++) {
+		sleep(1000);
+		result = once(action, mode);
+	}
+	return result.retry ? {} : result;
 };

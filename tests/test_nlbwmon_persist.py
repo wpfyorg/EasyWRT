@@ -1,0 +1,118 @@
+import gzip
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+HELPER = ROOT / 'overlay/usr/libexec/easywrt-traffic-persist'
+
+
+class TrafficPersistTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.src = self.root / 'tmp/lib/nlbwmon'
+        self.dest = self.root / 'etc/easywrt/nlbwmon'
+        self.file = '20261201.db.gz'
+        self.src.mkdir(parents=True)
+        self.dest.parent.mkdir(parents=True)
+        (self.root / 'var').symlink_to('tmp')
+        (self.root / 'etc/config').mkdir()
+        (self.root / 'etc/config/nlbwmon').touch()
+        (self.src / self.file).write_bytes(gzip.compress(b'original'))
+        (self.root / 'running').touch()
+        (self.root / 'db').write_text('/var/lib/nlbwmon')
+        for name, script in {
+            'uci': '''case "$1 $2" in
+ 'changes nlbwmon') echo "${pending:-}";;
+ '-q get') case "$3" in
+    'nlbwmon.@nlbwmon[0]') echo nlbwmon;;
+    'nlbwmon.@nlbwmon[0].database_directory') cat db;;
+    'nlbwmon.@nlbwmon[0].commit_interval') echo 24h;;
+    *) exit 1;; esac;;
+ 'set '*) printf %s "${2#*=}" > db;;
+ 'commit nlbwmon') if [ -n "$rollback_commit_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then exit 1; fi;;
+ *) exit 1;; esac''',
+            'service': '''case "$1" in
+ enabled) test -z "$disabled";;
+ running) echo running >> checks.log; test -f running;;
+ stop) rm -f running; echo stop >> service.log;;
+ start) echo start >> service.log
+    if [ -n "$rollback_start_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then
+        : > checks.log
+        exit 1
+    fi
+    touch running;; esac''',
+            'nlbw': '''case "$2" in
+ commit) test -z "$commit_fail" || exit 1; echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
+ list) test -z "$bad_start" || ! grep -q easywrt db;; esac''',
+            'flock': 'exit 0',
+            'sleep': '[ "$1" = 6 ] && exec /bin/sleep 1; exit 0',
+        }.items():
+            path = self.root / name
+            path.write_text('#!/bin/sh\n' + script + '\n')
+            path.chmod(0o755)
+        self.script = (HELPER.read_text().replace('/etc/init.d/nlbwmon', './service')
+                       .replace('/usr/sbin/nlbw', './nlbw').replace('/etc/', str(self.root / 'etc') + '/')
+                       .replace('src=/var/', f'src={self.root}/var/').replace('= /tmp/lib/', f'= {self.root}/tmp/lib/')
+                       .replace('"${old:-$src}" = "$src"', '"${old:-/var/lib/nlbwmon}" = /var/lib/nlbwmon'))
+
+    def enable(self, **env):
+        return subprocess.run(['sh', '-c', self.script, 'test', 'enable'], cwd=self.root,
+                              env=dict(env, PATH=f'{self.root}:{os.environ["PATH"]}'),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_migrates_committed_history_and_preserves_original(self):
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual(gzip.decompress((self.dest / self.file).read_bytes()), b'committed\n')
+        self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+        self.assertEqual((self.dest / self.file).stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertEqual(self.enable().returncode, 0)
+
+    def test_rejects_disabled_pending_failed_and_external(self):
+        for flag in ['disabled', 'pending', 'commit_fail']:
+            with self.subTest(flag=flag):
+                self.assertNotEqual(self.enable(**{flag: '1'}).returncode, 0)
+                self.assertFalse(self.dest.exists())
+        (self.root / 'db').write_text('/mnt/external')
+        self.assertNotEqual(self.enable().returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), '/mnt/external')
+
+    def test_never_overwrites_or_follows_links(self):
+        link = self.src / '20261101.db'
+        link.symlink_to(self.root / 'db')
+        self.assertNotEqual(self.enable().returncode, 0)
+        self.assertFalse(self.dest.exists())
+        self.assertTrue((self.root / 'running').exists())
+        link.unlink()
+        self.dest.mkdir()
+        self.assertNotEqual(self.enable().returncode, 0)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_failed_start_restores_ram_configuration_and_keeps_both_copies(self):
+        self.assertNotEqual(self.enable(bad_start='1').returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), '/var/lib/nlbwmon')
+        self.assertTrue((self.root / 'running').exists())
+        self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+
+    def test_rollback_checks_health_even_if_restart_fails(self):
+        result = self.enable(bad_start='1', rollback_commit_fail='1', rollback_start_fail='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('rollback configuration was not saved', result.stderr)
+        self.assertIn('automatic recovery failed', result.stderr)
+        self.assertIn('running', (self.root / 'checks.log').read_text())
+
+    def test_rollback_commit_failure_still_restarts_and_reports(self):
+        result = self.enable(bad_start='1', rollback_commit_fail='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Check nlbwmon configuration', result.stderr)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
+        self.assertEqual((self.root / 'service.log').read_text().splitlines(),
+                         ['stop', 'start', 'stop', 'start'])
