@@ -268,7 +268,7 @@ function navigation(page) {
     theme.setAttribute('aria-pressed', String(on));
     theme.replaceChildren(ui.icon(on ? 'sun' : 'moon'));
   }
-  darkMode(!!ui.store('demo.dark'));
+  darkMode(document.documentElement.dataset.darkmode === 'true');
   theme.onclick = () => {
     const on = theme.getAttribute('aria-pressed') !== 'true';
     ui.store('demo.dark', on);

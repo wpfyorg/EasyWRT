@@ -3,6 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const bundle = fs.readFileSync(`${__dirname}/../dist/demo/demo.js`, 'utf8');
+const theme = fs.readFileSync(`${__dirname}/../dist/demo/theme.js`, 'utf8');
+for (const saved of ['true', 'false', null]) {
+  const document = { documentElement: { dataset: {} } };
+  vm.runInNewContext(theme, { document, localStorage: { getItem: key => key === 'demo.dark' ? saved : null } });
+  assert.equal(document.documentElement.dataset.darkmode, String(saved === 'true'));
+}
+vm.runInNewContext(theme, { document: { documentElement: {} } }); // Storage unavailable.
 const clock = { now: () => 1700000000000 };
 class DemoDate extends Date { static now() { return clock.now(); } }
 const { modules, snap, pages, rates, health, L } = vm.runInNewContext(

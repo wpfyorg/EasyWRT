@@ -12,6 +12,7 @@ shutil.copytree(assets / 'easywrt', out / 'easywrt', dirs_exist_ok=True)
 for css in (assets / 'resources/cortex').glob('*.css'):
     shutil.copy(css, out)
 shutil.copy(here / 'index.html', out)
+shutil.copy(here / 'theme.js', out)
 
 # Resolve LuCI's require directives at build time. No runtime loader or eval.
 modules = {}

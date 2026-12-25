@@ -6,6 +6,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; form-action 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
   <title>EasyWRT demo</title>
   <link rel="icon" href="easywrt/favicon.ico">
+  <script src="theme.js"></script>
+  <link rel="preload" href="easywrt/fonts/GoogleSans-Latin.woff2?v=14.000" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="easywrt/cascade.css">
   <link rel="stylesheet" href="app.css" data-cortex-app>
   <link rel="stylesheet" href="dash.css" data-cortex-dash>
@@ -15,6 +17,7 @@
   <link rel="stylesheet" href="connections.css" data-cortex-connections>
   <link rel="stylesheet" href="regions.css" data-cortex-regions>
   <style>
+    body:not(:has(#view > *)) #u-main { transition: none; }
     #demo-settings { display: none; }
     @media (max-width: 768px) {
       .u-k-set #demo-settings { display: block; width: 100%; margin-bottom: 12px; }
