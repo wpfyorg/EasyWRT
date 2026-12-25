@@ -4,6 +4,7 @@
 'require cortex.set as set';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
  * WAN connections (DHCP, static, PPPoE) on a port of this router, in the

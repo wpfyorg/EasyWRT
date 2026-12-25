@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 # Channel AI for the Cortex UI: one small ucode daemon at nice 10 that
 # samples the current channel of running radios once a minute and runs
 # the nightly / on-demand optimisation (see cortex-chanai.uc).

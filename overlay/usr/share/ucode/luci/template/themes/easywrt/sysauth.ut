@@ -1,4 +1,5 @@
 {#
+ Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
  Cortex theme for LuCI - login page.
  Field handling follows luci-theme-bootstrap's sysauth (Apache-2.0).
  Licensed to the public under the Apache License 2.0.

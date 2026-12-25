@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // cortex-clientid: collect identity facts for the clients on the LAN bridge
 // and publish them for the rpcd object cortex.clientid.
 //

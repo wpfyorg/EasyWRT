@@ -11,6 +11,7 @@
 'require cortex.vlanui as vui';
 'require cortex.wifiwan as wifiwan';
 'require cortex.repeater as repeater';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 /*
  * Settings > WiFi: WiFi networks (one row per name, broadcast on one or

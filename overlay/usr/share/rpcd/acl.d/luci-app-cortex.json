@@ -1,6 +1,6 @@
 {
 	"luci-app-cortex": {
-		"description": "EasyWRT dashboard, network statistics, logs and network settings (administrator access)",
+		"description": "EasyWRT dashboard, network statistics, logs and network settings (administrator access). Modified by EasyWRT on 2026-12-25 from luci-cortex.",
 		"read": {
 			"ubus": {
 				"easywrt.update": [

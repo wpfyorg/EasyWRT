@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // rpcd ucode plugin: object "cortex.chanai" (Channel AI). See README.md
 // in the package for the full API.
 //

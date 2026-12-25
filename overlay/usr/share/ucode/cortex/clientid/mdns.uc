@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // Turn a parsed mDNS response into identity facts: host names, addresses,
 // DNS-SD service instances with the TXT keys that describe a device.
 'use strict';

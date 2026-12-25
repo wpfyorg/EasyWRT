@@ -6,6 +6,7 @@
 'require cortex.set as set';
 'require cortex.wan as wan';
 'require rpc';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Settings › Internet: the WAN connection editor. build(s) lays out the

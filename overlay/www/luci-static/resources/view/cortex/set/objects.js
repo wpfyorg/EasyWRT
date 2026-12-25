@@ -5,6 +5,7 @@
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.ui as cui';
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
  * Settings > Policy Engine > Objects: named groups of devices (MAC

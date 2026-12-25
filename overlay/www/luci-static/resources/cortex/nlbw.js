@@ -2,6 +2,7 @@
 'require baseclass';
 'require rpc';
 'require fs';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 /*
  * The bandwidth monitor (nlbwmon), as the Dashboard and Insights read it:

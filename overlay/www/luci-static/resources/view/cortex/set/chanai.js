@@ -8,6 +8,7 @@
 'require cortex.set as set';
 'require cortex.chanai as chanai';
 'require rpc';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Settings › Wi-Fi Optimization › Channel AI. Per radio: what

@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# Modified by EasyWRT on 2026-12-22; based on luci-cortex by dtechterminal.
 # Live traffic counters for the Cortex dashboard (ubus cortex.live, sampled
 # every 2 s into a bounded RAM history and pushed to the browser over uhttpd's
 # server-sent events). Samples even without viewers.

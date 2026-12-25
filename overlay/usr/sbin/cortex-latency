@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // cortex-latency: internet latency monitor for the Cortex UI.
 //
 //   cortex-latency daemon              probe the targets every interval (procd)

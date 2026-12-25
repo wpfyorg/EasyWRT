@@ -1,3 +1,4 @@
+/*! Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal. */
 /*!
  * Cortex views (dashboard, devices, clients, ports, topology, insights,
  * events). Tokens and primitives (.u-box, .u-cap, .u-search, ...) come from

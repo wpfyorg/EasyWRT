@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // EasyWRT: only query Cloudflare after explicit opt-in in Management.
 // No configuration, unreadable consent or invalid values mean disabled.
 // Licensed to the public under the Apache License 2.0.

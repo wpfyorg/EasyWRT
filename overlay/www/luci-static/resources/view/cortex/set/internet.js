@@ -11,6 +11,7 @@
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Settings > Internet: WAN connections (DHCP, static, PPPoE) on a port of

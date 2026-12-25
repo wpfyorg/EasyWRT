@@ -9,6 +9,7 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.dashw as dashw';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 let apModule = null;
 let chanaiModule = null;

@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-22; based on luci-cortex by dtechterminal.
 // cortex-live: live traffic counters for the Cortex dashboard, pushed to
 // the browser as server-sent events.
 //

@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // cortex.chanai.sys: the engine's view of the router.
 //
 // Everything is read in-process: nl80211 (survey, stations, wiphy, regdb,

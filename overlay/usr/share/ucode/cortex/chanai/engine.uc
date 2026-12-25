@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.chanai.engine: the Channel AI state machine.
 //
 // One engine per daemon. Everything it does to the system goes through an

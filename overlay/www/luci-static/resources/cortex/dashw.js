@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.recognition as recognition';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Parts of view/cortex/dashboard.js, kept apart so the view stays small:

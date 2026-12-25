@@ -3,6 +3,7 @@
 'require dom';
 'require poll';
 'require cortex.data as data';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Time-series area chart for every Cortex graph, interactive like UniFi's:

@@ -3,6 +3,7 @@
 'require rpc';
 'require ui';
 'require cortex.ui as cui';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Channel AI (package cortex-chanai, rpcd object cortex.chanai): the calls,

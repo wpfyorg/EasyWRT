@@ -7,6 +7,7 @@
 'require cortex.recognition as recognition';
 'require cortex.ui as cui';
 'require cortex.vlanui as vui';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 let apModule = null;
 

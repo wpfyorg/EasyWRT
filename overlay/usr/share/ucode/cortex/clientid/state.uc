@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex-clientid's files and switches, one place for the collector
 // daemon (cortex-clientid.uc) and the rpcd plugin (rpcd-cortex-clientid.uc).
 'use strict';

@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 // cortex.hw: read-only local hardware and flow offload telemetry.
 // Driver capability is unknown until an actual hardware flow is observed.
 'use strict';

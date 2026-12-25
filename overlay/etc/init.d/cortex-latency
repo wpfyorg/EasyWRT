@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 # Internet latency monitor for the Cortex UI: one small ucode daemon at
 # nice 10 that probes the targets in uci cortex-latency every interval.
 

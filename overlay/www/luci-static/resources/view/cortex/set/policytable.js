@@ -7,6 +7,7 @@
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.fw as fw';
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
  * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every

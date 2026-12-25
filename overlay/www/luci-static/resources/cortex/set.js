@@ -5,6 +5,7 @@
 'require ui';
 'require rpc';
 'require cortex.data as data';
+// Modified by EasyWRT on 2026-12-22; based on luci-cortex by dtechterminal.
 
 /*
  * Building blocks for the Cortex settings pages (WiFi, Networks, Internet,

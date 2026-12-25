@@ -14,12 +14,15 @@ Brand marks belong to their respective owners; no endorsement implied.
 Public Suffix List: MPL-2.0, https://publicsuffix.org/list/public_suffix_list.dat
 See overlay/usr/share/easywrt/activity-notices.txt and catalog/README.md.
 
-Adapted from https://github.com/dtechterminal/luci-cortex
+Adapted from Cortex by dtechterminal, https://github.com/dtechterminal/luci-cortex
 commit 30b5980be6478facccfb70b5119f06dad5d4b429.
 luci-theme-cortex and luci-app-cortex: Apache-2.0, with asset exceptions
 listed in overlay/usr/share/easywrt/theme-notices.txt. EasyWRT modifies
 branding, navigation, hardware checks, services, RPC permissions, defaults,
-and feature availability. LuCI templates adapted from OpenWrt LuCI.
+and feature availability. Modified files carry dated notices. LuCI menu
+JSON is route data and cannot carry comments; see the file-specific list
+in overlay/usr/share/easywrt/theme-notices.txt.
+LuCI templates adapted from OpenWrt LuCI.
 cortex-common, cortex-clientid, cortex-speedtest, cortex-latency and
 cortex-chanai: GPL-2.0-only (overlay/usr/share/easywrt/GPL-2.0.txt).
 Modified source is included in overlay/ and distributed as source in the

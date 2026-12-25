@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // cortex-chanai: Channel AI for the Cortex UI.
 //
 //   cortex-chanai daemon              the sampler and scheduler (procd)

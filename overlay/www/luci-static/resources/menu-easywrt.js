@@ -2,6 +2,7 @@
 'require baseclass';
 'require ui';
 'require rpc';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 /*
  * Cortex theme navigation: the icon rail (Cortex views, Settings, Logs),
  * the settings navigation that groups every other LuCI page, capsule tabs

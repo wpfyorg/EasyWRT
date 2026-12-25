@@ -9,6 +9,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.vlanui as vui';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 let apModule = null;
 let chanaiModule = null;

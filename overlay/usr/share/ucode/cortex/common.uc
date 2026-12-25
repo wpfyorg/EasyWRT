@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.common: helpers shared by the cortex-* packages, one copy each.
 //
 //   router_seed, spread   per-router schedule offsets (cortex-speedtest,

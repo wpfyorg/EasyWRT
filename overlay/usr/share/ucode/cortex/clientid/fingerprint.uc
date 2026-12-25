@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // Device fingerprints in the UniFi Network format: map a client to a
 // device id of a locally supplied device list, so a browser can show the
 // matching product image when one is available.

@@ -1,3 +1,4 @@
+# Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 # Internet speed test (cortex-speedtest). Results: /etc/cortex/speedtest.jsonl
 
 config schedule 'schedule'

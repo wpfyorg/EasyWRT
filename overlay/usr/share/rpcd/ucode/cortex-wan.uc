@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.wan: user-requested MTU test and read-only ACME certificate metadata.
 'use strict';
 

@@ -6,6 +6,7 @@
 'require cortex.ui as cui';
 'require cortex.chart as chart';
 'require cortex.vlanui as vui';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 let apModule = null;
 let hwModule = null;

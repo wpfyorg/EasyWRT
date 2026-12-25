@@ -1,3 +1,4 @@
+# Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 # Channel AI (cortex-chanai): picks a quieter channel for each radio and
 # moves it there by channel switch announcement (CSA), never by restarting
 # Wi-Fi. It never changes the width or the transmit power, never uses DFS

@@ -7,6 +7,7 @@
 'require cortex.data as data';
 'require cortex.chart as chart';
 'require cortex.recognition as recognition';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Internet latency (package cortex-latency, rpcd object cortex.latency),

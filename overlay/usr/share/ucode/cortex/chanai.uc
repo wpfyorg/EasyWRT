@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.chanai: Channel AI for the Cortex UI, the pure part.
 //
 // Channel arithmetic, the allowed-channel set of a radio, the scorer, the

@@ -1,6 +1,6 @@
 {
 	"cortex-chanai": {
-		"description": "Grant access to Channel AI (status, history, settings, optimize, apply or dismiss a channel plan, channel plan)",
+		"description": "Grant access to Channel AI (status, history, settings, optimize, apply or dismiss a channel plan, channel plan). Modified by EasyWRT on 2026-12-22 from luci-cortex.",
 		"read": {
 			"ubus": {
 				"easywrt.aps": [ "channel_read" ],

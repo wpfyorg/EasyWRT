@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // Client classification: turn the raw facts collected per MAC (OUI vendor,
 // DHCP options, mDNS services/TXT, reverse DNS, NetBIOS) into a display
 // name, device class, OS guess, model, icon key and a confidence.

@@ -8,6 +8,7 @@
 'require cortex.chart as chart';
 'require cortex.connections as liveView';
 'require cortex.insightstats as stats';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 /*
  * Cortex insights: traffic activity from the bandwidth monitor (nlbwmon),

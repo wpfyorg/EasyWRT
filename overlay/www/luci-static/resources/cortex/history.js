@@ -1,6 +1,7 @@
 'use strict';
 'require baseclass';
 'require cortex.data as data';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Optional history helper: reads collectd's RAM-backed RRD files through

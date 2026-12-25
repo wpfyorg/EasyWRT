@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // cortex.latency: internet latency to a few well-known hosts (UniFi's
 // "Internet" latency strip: Google, Microsoft, Cloudflare by default).
 //

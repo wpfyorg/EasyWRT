@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlanui as vlanui';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /* Settings > Overview.
  * Licensed to the public under the Apache License 2.0.

@@ -3,6 +3,7 @@
 'require uci';
 'require cortex.data as data';
 'require cortex.set as set';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * The per-radio rows of a device's Settings tab (Devices › router ›

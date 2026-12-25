@@ -8,6 +8,7 @@
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 let apModule = null;
 let wifiRoute = true;

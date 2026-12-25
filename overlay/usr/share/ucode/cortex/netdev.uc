@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.netdev: what a Linux network device name may be (IFNAMSIZ: at
 // most 15 bytes), for the rpcd plugins and helpers that put one in a path
 // or on a command line: cortex-isp.uc, /usr/libexec/cortex-isp and

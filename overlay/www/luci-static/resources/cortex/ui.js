@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.recognition as recognition';
 'require cortex.chart as cchart';
+// Modified by EasyWRT on 2026-12-21; based on luci-cortex by dtechterminal.
 
 /*
  * Shared building blocks for the Cortex views: the side filter panel,

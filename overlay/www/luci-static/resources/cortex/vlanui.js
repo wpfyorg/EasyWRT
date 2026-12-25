@@ -6,6 +6,7 @@
 'require cortex.data as data';
 'require cortex.set as set';
 'require cortex.vlan as vlan';
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
  * VLAN pieces of the Cortex views: port profile summaries ("Native: Default ·

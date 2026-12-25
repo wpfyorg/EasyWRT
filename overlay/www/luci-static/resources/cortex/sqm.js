@@ -3,6 +3,7 @@
 'require uci';
 'require cortex.set as set';
 'require cortex.ui as cui';
+// Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
  * Optional Smart Queue helper (sqm-scripts, cake): loads the sqm UCI

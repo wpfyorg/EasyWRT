@@ -5,6 +5,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.set as set';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 /* Settings > Management.
  * Licensed to the public under the Apache License 2.0.

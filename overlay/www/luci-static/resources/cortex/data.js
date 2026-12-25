@@ -4,6 +4,7 @@
 'require rpc';
 'require poll';
 'require uci';
+// Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
 
 /*
  * Shared data layer for the Cortex views. Everything comes from rpc calls

@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex-health: the hourly Internet health line under the dashboard chart.
 //
 // EasyWRT: manual only; no cron or boot probe. On request each WAN in the

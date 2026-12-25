@@ -1,4 +1,5 @@
 #!/usr/bin/ucode -S
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex-speedtest: run and schedule internet speed tests.
 //
 //   cortex-speedtest start [--trigger manual|schedule] [--server ID]

@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
  * Cortex events: the system log (logread) as a dense table with a

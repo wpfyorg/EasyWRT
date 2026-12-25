@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.speedtest: internet speed test engine for the Cortex UI.
 //
 // Speaks the speedtest.net (Ookla) TCP protocol to one server, with several

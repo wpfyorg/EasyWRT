@@ -1,6 +1,6 @@
 {
 	"cortex-latency": {
-		"description": "Grant access to the internet latency monitor (status, history, favicons; editing the targets)",
+		"description": "Grant access to the internet latency monitor (status, history, favicons; editing the targets). Modified by EasyWRT on 2026-12-20 from luci-cortex.",
 		"read": {
 			"ubus": {
 				"cortex.latency": [ "status", "history", "icons" ]

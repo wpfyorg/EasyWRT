@@ -1,3 +1,4 @@
+// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 // cortex.isp: the ISP lookup's files and rules, shared by the rpcd object
 // cortex.isp (rpcd/ucode/cortex-isp.uc) and the helper that does the
 // lookup (/usr/libexec/cortex-isp).

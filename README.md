@@ -94,4 +94,6 @@ If something breaks, [file a router report](https://github.com/wpfyorg/EasyWRT/i
 
 [How to contribute](CONTRIBUTING.md) · [Build and test](docs/testing.md) · [Original code: GPL-2.0-only](LICENSE.md) · [Third-party notices](THIRD-PARTY.txt)
 
+The interface and `cortex-*` services are based on [Cortex](https://github.com/dtechterminal/luci-cortex) by dtechterminal.
+
 Device recognition and icons are based on [lookout by Rohit Meshram](https://github.com/TheRohit/lookout), with [Arnab’s changes in PR #76](https://github.com/TheRohit/lookout/pull/76) adapted for EasyWRT.
