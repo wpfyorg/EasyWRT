@@ -62,7 +62,8 @@ const rpc = {
 const _ = (s) => s;
 
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
-const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', src)({ extend: x => x }, rpc, data, regionmap, E, _);
+const icons = Function('baseclass', 'E', fs.readFileSync('overlay/www/luci-static/resources/cortex/serviceicons.js', 'utf8'))({ extend: x => x }, E);
+const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons);
 
 const saveButton = (root) => [ ...root.querySelectorAll('button') ].find((b) => b.textContent === 'Save settings');
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -108,9 +109,9 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.doesNotMatch(text(r.node), /sampled traffic|Partial history/);
 	assert.match(text(r.node), /Unknown includes 2\.0 GB without a verified route or location/);
 	assert.strictEqual(r.node.querySelectorAll('.u-reg-tbl tbody tr').length, 3);
-	assert.strictEqual(r.node.querySelector('.u-reg-flag'), null);
-	assert.ok(!/[\u{1F1E6}-\u{1F1FF}]/u.test(text(r.node)));
-	assert.strictEqual(r.node.querySelector('.u-reg-tbl .u-reg-code').textContent, 'IN');
+	assert.equal(regionButton(r.node, 'IN').querySelector('.u-country-flag').textContent, '🇮🇳');
+	assert.equal(regionButton(r.node, 'ZZ').querySelector('.u-country-flag'), null);
+	assert.deepEqual([...regionButton(r.node, 'IN').querySelectorAll('.u-service')].map(i => i.title), ['Cloudflare', 'Google']);
 
 	// Region drill-down shows the LAN IP devices, totals and connections, then back.
 	regionButton(r.node, 'IN').click();
@@ -239,7 +240,6 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	const css = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.css', 'utf8');
 	assert.match(css, /\.u-reg-tbl-wrap\s*\{[^}]*overflow-x:\s*auto/);
 	assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.u-reg-tbl\s*\{[^}]*width:\s*max-content/);
-	assert.ok(!/\.u-reg-flag\b/.test(css));
 
 	console.log('cortex-regions-r25: ok');
 	const off = { events: false, regions: false, usb: false, geoip: false, running: false };

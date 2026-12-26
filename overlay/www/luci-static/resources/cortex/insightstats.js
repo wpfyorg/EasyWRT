@@ -5,6 +5,7 @@
 'require cortex.data as data';
 'require cortex.chart as chart';
 'require cortex.ui as cui';
+'require cortex.serviceicons as icons';
 
 /*
  * Insights summary below Regions: live upload/download throughput from
@@ -134,7 +135,7 @@ function domainRows(snapshot) {
 		const name = typeof d.name === 'string' ? d.name.trim() : '';
 		const queries = number(d.queries);
 		if (!name || queries == null || queries <= 0) return;
-		rows.push({ name, queries: Math.round(queries) });
+		rows.push({ name, app: typeof d.app === 'string' ? d.app : '', queries: Math.round(queries) });
 	});
 	rows.sort((a, b) => b.queries - a.queries || a.name.localeCompare(b.name));
 	return rows.slice(0, 8);
@@ -173,7 +174,7 @@ function table(headers, rows) {
 	return E('div', { class: 'u-tbl-viewport', style: 'overflow-x:auto' }, [
 		E('table', { class: 'u-tbl' }, [
 			E('thead', {}, [ E('tr', {}, headers.map((h) => E('th', {}, [ h ]))) ]),
-			E('tbody', {}, rows.map((cells) => E('tr', {}, cells.map((cell) => E('td', {}, [ cell ])))))
+			E('tbody', {}, rows.map((cells) => E('tr', {}, cells.map((cell, i) => E('td', { 'data-label': headers[i] }, [ cell ])))))
 		])
 	]);
 }
@@ -241,7 +242,20 @@ function create(snap, liveChart = true, activity) {
 	}
 
 	let ranking = 'clients';
+	let networks = new Map();
+	const slots = new Map();
+	function updateNetworks(flows) {
+		networks = new Map();
+		for (const { mac, provider, bytes } of flows || []) {
+			if (!mac || !provider) continue;
+			if (!networks.has(mac)) networks.set(mac, Object.create(null));
+			const totals = networks.get(mac);
+			totals[provider] = (totals[provider] || 0) + (Number(bytes) || 0);
+		}
+		for (const [mac, slot] of slots) dom.content(slot, [ icons.group(networks.get(mac)) ]);
+	}
 	function drawRankings() {
+		slots.clear();
 		const clients = clientRows(currentSnap);
 		const options = [];
 		if (clients.rows.length) options.push({ id: 'clients', label: _('Active clients') });
@@ -256,14 +270,18 @@ function create(snap, liveChart = true, activity) {
 		const total = clients.rows.reduce((sum, c) => sum + c.value, 0);
 		const fmt = clients.bytes ? fmtBytes : fmtRate;
 		const rows = selected.id === 'activity' ? activity : selected.id === 'domains' ?
-			table([ _('Domain'), _('DNS queries') ], domains.map(d => [ d.name, d.queries.toLocaleString() ])) :
+			table([ _('Domain'), _('DNS queries') ], domains.map(d => [
+				E('span', { class: 'u-rank-client' }, [ icons.domain(d.name, d.app), d.name ]), d.queries.toLocaleString()
+			])) :
 			table([ _('Client'), _('Traffic share'), _('Download'), _('Upload'), clients.bytes ? _('Period total') : _('Current rate') ],
 				clients.rows.slice(0, 8).map(({ client, name, value }) => {
 					const share = value * 100 / total;
 					const down = number(clients.bytes ? client.rx_bytes : client.down);
 					const up = number(clients.bytes ? client.tx_bytes : client.up);
+					const slot = E('span', { role: 'group', 'aria-label': _('Live networks') }, [ icons.group(networks.get(client.mac)) ]);
+					if (client.mac) slots.set(client.mac, slot);
 					return [
-						E('span', { class: 'u-rank-client' }, [ cui.client(client, 24, 'u-glyph'), name ]),
+						E('span', { class: 'u-rank-client' }, [ cui.client(client, 24, 'u-glyph'), E('span', {}, [ name ]), slot ]),
 						E('span', { class: 'u-rank-share' }, [
 							E('span', { class: 'u-share-track' }, [ E('i', { style: 'width:' + share + '%' }) ]),
 							share < 0.1 ? '<0.1%' : share.toFixed(1) + '%'
@@ -357,7 +375,7 @@ function create(snap, liveChart = true, activity) {
 
 	drawRankings();
 	refresh();
-	return { node: root, chart: throughputCard, lists: rankingsHost, refresh, loadHistory,
+	return { node: root, chart: throughputCard, lists: rankingsHost, refresh, loadHistory, updateNetworks,
 		showActivity() {
 			if (!activity || ranking === 'activity') return;
 			ranking = 'activity';

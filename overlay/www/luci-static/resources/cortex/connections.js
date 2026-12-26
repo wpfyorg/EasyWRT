@@ -2,6 +2,7 @@
 'require baseclass';
 'require dom';
 'require cortex.data as data';
+'require cortex.serviceicons as icons';
 
 /*
  * Read-only live connections for Insights. Rows come from the parent's
@@ -417,10 +418,10 @@ return baseclass.extend({
 						sourceText(r)
 					]),
 					E('td', { class: 'ew-conn-c-dest', title: destinationText(r) }, known(r.provider) ? [
-						E('span', { class: 'ew-conn-provider' }, [ r.provider ]),
+						E('span', { class: 'ew-conn-provider' }, [ icons.provider(r.provider), r.provider ]),
 						E('span', { class: 'ew-conn-ip' }, [ destinationText(r) ])
 					] : [ destinationText(r) ]),
-					E('td', { class: 'ew-conn-c-country', title: text(r.country) }, [ known(r.country) ? text(r.country) : _('Unknown') ]),
+					E('td', { class: 'ew-conn-c-country', title: text(r.country) }, [ r.countryCode ? icons.flag(r.countryCode) : '', known(r.country) ? text(r.country) : _('Unknown') ]),
 					E('td', { class: 'ew-conn-c-proto' }, [ proto || _('Unknown') ]),
 					E('td', { class: 'ew-conn-c-route ew-conn-route-' + kind }, [ routeLabel(r) ]),
 					E('td', { class: 'ew-conn-c-bytes ew-conn-num' }, [ formatBytes(r.bytes) ]),

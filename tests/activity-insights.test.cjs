@@ -203,7 +203,8 @@ async function setupInsights(opts = {}) {
 		view: { extend: obj => obj }, rpc, dom: { content }, ui, data, cui, chart, nlbw, E,
 		_: s => s, L, location: { href: '' }, window, document
 	};
-	env.liveView = Function('baseclass', 'dom', 'data', 'E', '_', 'L', 'document', source('cortex/connections.js'))(env.view, env.dom, data, E, env._, L, document);
+	const icons = Function('baseclass', 'E', source('cortex/serviceicons.js'))(env.view, E);
+	env.liveView = Function('baseclass', 'dom', 'data', 'E', '_', 'L', 'document', 'icons', source('cortex/connections.js'))(env.view, env.dom, data, E, env._, L, document, icons);
 	const view = Function(...Object.keys(env), source('view/cortex/insights.js'))(...Object.values(env));
 	const loaded = await view.load();
 	const root = view.render(loaded);
@@ -880,6 +881,7 @@ test('Live connections render client art and country names and skip nonpublic lo
 	assert.deepEqual(ctx.view.live.map(r => r.country), ['Australia', 'Private network', 'Multicast', 'Multicast']);
 	assert.equal(ctx.root.querySelector('.ew-conn-art').textContent, 'Laptop');
 	assert.match(ctx.root.textContent, /Australia/);
-	assert.equal(ctx.root.querySelector('.ew-conn-provider').textContent, 'Cloudflare');
+	assert.equal(ctx.root.querySelector('.ew-conn-provider .u-service').title, 'Cloudflare');
+	assert.equal(ctx.root.querySelector('.ew-conn-c-country .u-country-flag').textContent, '🇦🇺');
 	assert.equal(ctx.root.querySelector('.ew-conn-ip').textContent, '1.1.1.1');
 });

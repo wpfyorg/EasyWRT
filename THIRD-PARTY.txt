@@ -10,6 +10,7 @@ Modified for EasyWRT: scoped device rules and bundled marks for LuCI.
 EasyWRT uses its own activity collector and service catalog.
 See overlay/usr/share/easywrt/lookout-license.txt (MIT with Attribution).
 Brand marks belong to their respective owners; no endorsement implied.
+Insights services.png: site favicons retrieved via Google S2 for the public sites listed in cortex/serviceicons.js.
 
 Country data (packages/geoip/geoip.bin.gz): IP Geolocation by DB-IP,
 https://db-ip.com. DB-IP IP to Country Lite, CC BY 4.0,

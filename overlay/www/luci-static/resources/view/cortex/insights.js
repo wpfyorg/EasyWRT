@@ -98,14 +98,18 @@ function reviewPackages(review, fallback) {
 
 return view.extend({
 	async load() {
-		const nlbwMod = await optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null);
+		const [ nlbwMod, regions ] = await Promise.all([
+			optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null),
+			optionalModule('cortex.regions', m => typeof m.create == 'function'),
+			data.useStyles()
+		]);
 		const L = getLoader();
 		this.nlbw = nlbwMod;
 		this.traffic = !!nlbwMod;
-		const regions = await optionalModule('cortex.regions', m => typeof m.create == 'function');
+		this.regionModule = regions;
 
 		const jobs = [
-			data.useStyles(),
+			regions ? L.resolveDefault(analyticsStatus(), null) : null,
 			data.load(false, { bandwidth: this.traffic && !!regions }),
 			Promise.resolve(null),
 			Promise.resolve({}),
@@ -118,13 +122,29 @@ return view.extend({
 			jobs[4] = typeof nlbwMod.dependencies == 'function' ? nlbwMod.dependencies() : Promise.resolve({ ok: true, missing: {} });
 			jobs[5] = routeWritable([ 'admin', 'settings', 'management' ]);
 		}
-		const [ , snap, periods, protos, deps, writable ] = await Promise.all(jobs);
-		this.regionModule = regions;
-		this.analytics = regions ? await L.resolveDefault(analyticsStatus(), null) : null;
-		return [ , snap, periods, protos, deps, writable, nlbwMod ];
+		const ready = Promise.all(jobs);
+		return regions ? { ready } : { values: await ready };
 	},
 
-	render([ , snap, periods, protos, deps, writable, nlbwMod ]) {
+	render({ ready, values }) {
+		const page = E('div', { class: 'u-list u-ins-page' });
+		if (!ready) return this.renderTables(page, values);
+
+		// Show the map without waiting for device discovery and accounting.
+		this.regional = this.regionModule.create();
+		this.regionBox = E('div', { class: 'u-ins-reg' }, [ this.regional.node ]);
+		const status = E('p', { class: 'u-note', role: 'status' }, [ _('Loading clients…') ]);
+		page.append(this.regionBox, status);
+		ready.then(result => this.renderTables(page, result)).catch(err => {
+			status.textContent = _('Could not load clients. Refresh the page to try again.');
+			console.error(err);
+		});
+		return page;
+	},
+
+	renderTables(page, [ analytics, snap, periods, protos, deps, writable ]) {
+		this.analytics = analytics;
+		const nlbwMod = this.nlbw;
 		this.snap = snap;
 		this.snapAt = Date.now();
 		this.nlbw = nlbwMod || (typeof nlbw != 'undefined' ? nlbw : null);
@@ -159,16 +179,13 @@ return view.extend({
 			this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 		this.body.hidden = !this.traffic;
 		let lists = '';
-		this.regionBox = '';
 		if (this.regionModule) {
-			this.regional = this.regionModule.create();
 			this.rankings = stats.create(this.snap, false, combined ? this.body : null);
 			if (combined) {
 				const showActivity = () => this.rankings.showActivity();
 				this.sideBox.addEventListener('input', showActivity);
 				this.sideBox.addEventListener('change', showActivity);
 			}
-			this.regionBox = E('div', { 'class': 'u-ins-reg' }, [ this.regional.node ]);
 			lists = this.rankings.lists;
 		}
 
@@ -194,7 +211,8 @@ return view.extend({
 			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
 		}
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, this.regionBox, lists, combined ? '' : this.body, this.flows ]);
+		dom.content(page, [ phonebar, this.headBox, this.regionBox || '', lists, combined ? '' : this.body, this.flows ]);
+		return page;
 	},
 
 	/* Collection settings live behind one button; the page only says when
@@ -316,6 +334,7 @@ return view.extend({
 				};
 			});
 			this.flowTable.update(this.live);
+			this.rankings?.updateNetworks(this.live);
 		});
 	},
 

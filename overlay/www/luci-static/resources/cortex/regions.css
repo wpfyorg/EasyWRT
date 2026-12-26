@@ -10,7 +10,7 @@
 }
 .u-reg-title { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 24px; }
 .u-reg-total { color: var(--u-t1); font-size: 16px; font-weight: 600; white-space: nowrap; }
-.u-reg-code { color: var(--u-t3); font-size: 11px; font-weight: 500; }
+.u-reg-link .u-services { margin-left: 2px; }
 
 .u-reg-head .u-reg-range { margin-left: auto; }
 .u-reg { container-type: inline-size; }
@@ -69,7 +69,7 @@
 .u-reg-tbl td.u-reg-zero { color: var(--u-t4); }
 
 .u-reg-link {
-	display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 0; border: 0;
+	display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; padding: 0; border: 0;
 	background: none; box-shadow: none; color: var(--u-blue); font: inherit; font-weight: 500;
 	text-align: left; white-space: nowrap; cursor: pointer;
 }
@@ -110,7 +110,7 @@
 
 @media (max-width: 640px) {
 	.u-reg { width: 100%; max-width: 100%; padding: 12px; gap: 10px; }
-	.u-reg-chev, .u-reg-body tr > :is(:nth-child(2), :nth-child(3)), .u-reg-body .u-reg-code { display: none; }
+	.u-reg-chev, .u-reg-body tr > :is(:nth-child(2), :nth-child(3)) { display: none; }
 	.u-reg-body .u-reg-tbl { width: 100%; table-layout: fixed; }
 	.u-reg-body tr > :nth-child(4) { width: 74px; }
 	.u-reg-body .u-reg-share, .u-reg-body th:nth-child(5) { width: 88px; padding-right: 0; }
@@ -122,6 +122,10 @@
 	.u-reg-tbl th:last-child, .u-reg-tbl td:last-child { padding-right: 0; }
 	.u-reg-dev-conns { display: none; }
 	.u-reg-devmeta { display: block; }
+	.u-reg-devtbl { width: 100%; table-layout: fixed; }
+	.u-reg-devtbl td { overflow-wrap: anywhere; white-space: normal; }
+	.u-reg-devtbl th:first-child { width: 36%; }
+	.u-reg-devtbl th { white-space: normal; overflow-wrap: anywhere; }
 	.u-reg-head .u-reg-range { width: 100%; }
 	.u-reg-range > button { padding: 0 6px; }
 }
@@ -140,7 +144,8 @@
 .u-net-row small { display: block; font-size: 12px; color: var(--u-t3); }
 .u-net-grid button.u-net-select { display: flex; align-items: center; justify-content: flex-start; white-space: normal; min-height: 44px; text-align: left; color: inherit; background: none; border: none; cursor: pointer; padding: 0; font: inherit; }
 .u-net-select:hover { text-decoration: underline; }
-.u-net-select .u-reg-code { margin-left: 6px; }
+.u-reg-body .u-reg-link { white-space: normal; }
+.u-reg-body td:first-child { white-space: normal; }
 @container (max-width: 720px) {
 	.u-net-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 	.u-net-grid .u-net-countries { max-height: 170px; }

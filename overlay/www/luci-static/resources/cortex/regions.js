@@ -3,6 +3,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.regionmap as regionmap';
+'require cortex.serviceicons as icons';
 
 /*
  * Traffic by region for Insights: route totals (direct, VPN, unknown) from
@@ -14,7 +15,7 @@
  */
 
 const callSummary = rpc.declare({
-	object: 'easywrt.analytics', method: 'summary', params: [ 'days' ], reject: true
+	object: 'easywrt.analytics', method: 'summary', params: [ 'days' ], nobatch: true, reject: true
 });
 
 const RANGES = [
@@ -248,8 +249,7 @@ function create() {
 
 	function regionLabel(region) {
 		return [
-			E('span', {}, [ regionName(region.code) ]),
-			region.code !== 'ZZ' ? E('span', { 'class': 'u-reg-code' }, [ region.code ]) : ''
+			icons.flag(region.code), E('span', {}, [ regionName(region.code) ])
 		];
 	}
 
@@ -268,7 +268,7 @@ function create() {
 				type: 'button', 'class': 'u-reg-link',
 				'aria-label': _('View traffic for %s').format(regionName(r.code)),
 				click: () => select(r.code)
-			}, regionLabel(r)) ]),
+			}, [ ...regionLabel(r), icons.group(r.providers) ]) ]),
 			E('td', { 'class': r.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(r.direct) ]),
 			E('td', { 'class': r.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(r.vpn) ]),
 			E('td', { 'class': 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
@@ -386,7 +386,7 @@ function create() {
 					region.code === 'ZZ' ? _('Network providers') : _('Networks in %s').format(regionName(region.code)),
 					E('span', {}, [ data.fmtBytes(region.total) ])
 				]),
-				...providers.map(p => row(E('span', {}, [ p.name, E('small', {}, [ data.fmtBytes(p.total) ]) ]),
+				...providers.map(p => row(E('span', {}, [ icons.provider(p.name), p.name, E('small', {}, [ data.fmtBytes(p.total) ]) ]),
 					p.total, region.total, p.muted ? 'muted' : ''))
 			])
 		]);
