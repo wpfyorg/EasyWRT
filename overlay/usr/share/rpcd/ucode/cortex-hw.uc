@@ -392,7 +392,7 @@ function load_average() {
 }
 
 function pct1(part, whole) {
-	const v = int(part * 1000 / whole + 0.5) / 10;
+	const v = int(part * 1000.0 / whole + 0.5) / 10.0;
 	return v < 0 ? 0 : v > 100 ? 100 : v;
 }
 

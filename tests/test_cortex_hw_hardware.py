@@ -344,7 +344,7 @@ class CortexHwHardwareTest(unittest.TestCase):
             300: ('odd) name', 5, 8, 100),
         }
         second = dict(first)
-        second[100] = ('dnsmasq', 70, 5, 2000)    # +20 ticks
+        second[100] = ('dnsmasq', 71, 5, 2000)    # +21 ticks
         second[101] = ('dnsmasq', 30, 6, 1000)    # +10 ticks
         second[200] = ('AdGuardHome', 150, 7, 30000)  # +50 ticks
         second[300] = ('odd) name', 999, 99, 100)  # pid reused: not counted
@@ -391,7 +391,7 @@ class CortexHwHardwareTest(unittest.TestCase):
                 # Second call: 200 ticks passed, 50 idle.
                 self.assertEqual(b['cpu'], 75)
                 names = {g['name']: g for g in b['processes']}
-                self.assertEqual(names['dnsmasq']['cpu'], 15)
+                self.assertEqual(names['dnsmasq']['cpu'], 15.5)
                 self.assertEqual(names['AdGuardHome']['cpu'], 25)
                 self.assertEqual(names['odd) name']['cpu'], 0)
                 self.assertEqual(names['procd']['cpu'], 0)
