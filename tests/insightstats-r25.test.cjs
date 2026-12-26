@@ -75,6 +75,10 @@ function setup(opts = {}) {
 		fmtBytes: n => `${Math.round(n)} B`
 	};
 	const env = {
+		cui: {
+			client: c => E('img', { alt: '', 'data-name': c.display }),
+			cap: (items, active, choose) => E('div', {}, items.map(i => E('button', { click: () => choose(i.id) }, i.label)))
+		},
 		baseclass: { extend: obj => obj }, rpc, dom: { content }, data, chart, E,
 		_: s => s, L: undefined, window, document
 	};
@@ -243,7 +247,7 @@ test('active clients rank by available snapshot traffic only', async () => {
 	assert.match(text(card), /Traffic/);
 	assert.doesNotMatch(text(card), /Current rate/);
 	const rows = [...card.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => text(td)));
-	assert.deepEqual(rows, [ [ 'Laptop', '1000 B' ], [ 'Phone', '150 B' ] ]);
+	assert.deepEqual(rows, [ [ 'Laptop', '87.0%', '1000 B', '0 B', '1000 B' ], [ 'Phone', '13.0%', '100 B', '50 B', '150 B' ] ]);
 	assert.doesNotMatch(text(card), /Offline|Idle/);
 
 	await ctx.inst.refresh({
@@ -283,4 +287,19 @@ test('refresh reloads history and activity and keeps the existing chart', async 
 	assert.equal(ctx.created.length, 1);
 	assert.equal(ctx.frames.length, 2);
 	assert.equal(ctx.calls.filter(c => c.object === 'cortex.live' && c.method === 'history').length, 2);
+});
+
+test('rankings switch between domains and clients and include traffic outside the top eight', async () => {
+	const clients = Array.from({ length: 10 }, (_, i) => ({ display: 'Device ' + i, rx_bytes: 100 }));
+	const ctx = setup({ snap: { clients }, handlers: {
+		'easywrt.activity.snapshot': async () => ({ domains: [ { name: 'example.org', queries: 42 } ] })
+	} });
+	await tick();
+	assert.equal(ctx.node.querySelectorAll('.u-rank-client img').length, 8);
+	assert.equal(ctx.node.querySelector('.u-share-track i').style.width, '10%');
+	ctx.node.querySelectorAll('button')[1].click();
+	await ctx.inst.refresh({ clients });
+	assert.match(text(ctx.node), /example.org/);
+	ctx.node.querySelector('button').click();
+	assert.ok(ctx.node.querySelector('.u-rank-share'));
 });

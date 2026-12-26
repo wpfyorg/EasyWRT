@@ -853,3 +853,26 @@ test('Application widget uses accurate bandwidth monitor wording for each state'
 	assert.match(render({ nlbwMissing: [], nlbwRun: { ok: false, denied: false, absent: true } }), /Traffic accounting is not installed/);
 	assert.match(render({ nlbwMissing: [], nlbwRun: { ok: false, denied: false, error: 'I/O error' } }), /Traffic accounting is unavailable/);
 });
+
+test('Insights switches between live counters and saved throughput without mixing charts', async () => {
+	const { view, document, chart } = await setupInsights();
+	let reads = 0;
+	view.rankings = { chart: document.createElement('section'), loadHistory: () => { reads++; } };
+	view.range = 'live';
+	view.drawChart();
+	assert.equal(reads, 1);
+	assert.equal(view.rankings.chart.hidden, false);
+	assert.equal(view.chartCard.hidden, true);
+	view.stats = false;
+	view.drawChart();
+	assert.equal(view.rankings.chart.hidden, true);
+	assert.equal(reads, 1);
+	view.stats = true;
+	view.range = '1h';
+	const before = chart.updates.length;
+	view.drawChart();
+	await tick();
+	assert.equal(chart.updates.length, before + 1);
+	assert.equal(view.chartCard.hidden, false);
+	assert.equal(view.rankings.chart.hidden, true);
+});

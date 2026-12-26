@@ -142,6 +142,7 @@ return view.extend({
 		this.mode = cui.store('cortex.ins.mode') == 'clients' ? 'clients' : 'apps';
 		this.stats = this.hasHistory && (cui.store('cortex.ins.stats') ?? true);
 		this.range = cui.store('cortex.ins.range') || '1h';
+		if ((!this.traffic || !this.regionModule) && this.range === 'live') this.range = '1h';
 		this.query = '';
 		this.filters = {};
 		this.names = protos;
@@ -163,14 +164,15 @@ return view.extend({
 			this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 		this.body.hidden = !this.traffic;
 		this.chartCard = E('section', { 'class': 'u-ins u-card u-ins-tp' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Throughput') ]), this.chartBox ]);
-		let top = this.hasHistory ? this.chartCard : '';
+		const top = this.hasHistory ? [ this.chartCard ] : [];
 		let lists = '';
 		this.regionBox = '';
 		if (this.regionModule) {
 			this.regional = this.regionModule.create();
 			this.rankings = stats.create(this.snap, !this.hasHistory);
 			this.regionBox = E('div', { 'class': 'u-ins-reg' }, [ this.regional.node ]);
-			if (!this.hasHistory) top = this.rankings.chart;
+			this.rankings.chart.hidden = this.hasHistory;
+			top.push(this.rankings.chart);
 			lists = this.rankings.lists;
 		}
 
@@ -193,10 +195,12 @@ return view.extend({
 		if (this.regionModule) {
 			const regSeen = seen(this.regionBox), topSeen = seen(this.rankings.chart), listSeen = seen(lists);
 			data.poll(() => regSeen() ? this.regional.refresh() : Promise.resolve(), 30);
-			data.poll(() => (!this.hasHistory && topSeen()) || listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
+			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
+			data.poll(() => topSeen() && !this.rankings.chart.hidden && !document.hidden ?
+				this.rankings.loadHistory() : Promise.resolve(), 5);
 		}
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, top, this.regionBox, lists, this.body, this.flows ]);
+		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, ...top, this.regionBox, lists, this.body, this.flows ]);
 	},
 
 	/* Collection settings live behind one button; the page only says when
@@ -245,11 +249,11 @@ return view.extend({
 				cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ins.stats', on); this.drawChart(); }),
 				E('div', { 'class': 'u-ins-metric' }, [ E('i', { 'class': 'u-ins-sw' }), E('span', {}, [ _('Internet Activity') ]), this.metric ])
 			]),
-			E('div', { 'class': 'u-ins-ranges' }, [ cui.cap([ [ '1h', '30m' ], [ '1h', '1h' ], [ '1d', '1D' ], [ '1w', '1W' ], [ '1m', '1M' ] ]
-				.map(([ id, label ], i) => ({ id: i ? id : '30m', label })), this.range, (id) => {
-					this.range = id == '30m' ? '1h' : id;
+			E('div', { 'class': 'u-ins-ranges' }, [ cui.cap([ ...(this.rankings ? [ [ 'live', _('Live') ] ] : []), [ '30m', '30m' ], [ '1h', '1h' ], [ '1d', '1D' ], [ '1w', '1W' ], [ '1m', '1M' ] ]
+				.map(([ id, label ]) => ({ id, label })), this.range, (id) => {
+					this.range = id;
 					cui.store('cortex.ins.range', this.range);
-					this.drawChart(id == '30m');
+					this.drawChart();
 				}, 'u-cap-sm') ])
 		] : [];
 
@@ -280,7 +284,7 @@ return view.extend({
 	/* Internet Activity chart: the uplink's collectd history (WAN when there
 	   is one, else the LAN bridge, labelled), the reference empty state
 	   when there is too little. */
-	drawChart(half) {
+	drawChart() {
 		if (!this.hasHistory) {
 			dom.content(this.chartBox, '');
 			return;
@@ -288,7 +292,17 @@ return view.extend({
 		const host = this.snap.board?.hostname;
 		const wan = (this.snap.wans || []).filter((w) => w.up)[0];
 		const dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
-		const R = chart.RANGES[this.range];
+		const half = this.range === '30m';
+		const range = half ? '1h' : this.range;
+		const R = chart.RANGES[range];
+		const live = range === 'live';
+		if (this.rankings) this.rankings.chart.hidden = !this.stats || !live;
+		if (this.metric) this.metric.parentNode.hidden = live;
+		if (live) {
+			this.chartCard.hidden = true;
+			if (this.stats) this.rankings.loadHistory();
+			return;
+		}
 
 		this.chartCard.hidden = !this.stats;
 		if (!this.stats) {
@@ -306,7 +320,7 @@ return view.extend({
 			return;
 		}
 
-		chart.rrd(data.rrdPath(host, dev), this.range).then((d) => {
+		chart.rrd(data.rrdPath(host, dev), range).then((d) => {
 			if (req != this.chartReq)
 				return;
 
