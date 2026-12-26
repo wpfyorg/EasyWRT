@@ -195,8 +195,9 @@ return view.extend({
 		if (this.regionModule) {
 			const regSeen = seen(this.regionBox), topSeen = seen(this.rankings.chart), listSeen = seen(lists);
 			data.poll(() => regSeen() ? this.regional.refresh() : Promise.resolve(), 30);
-			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
-			data.poll(() => topSeen() && !this.rankings.chart.hidden && !document.hidden ?
+			const liveSeen = () => topSeen() && !this.rankings.chart.hidden && !document.hidden;
+			data.poll(() => listSeen() || liveSeen() ? this.fetchRankings() : Promise.resolve(), 30);
+			data.poll(() => liveSeen() ?
 				this.rankings.loadHistory() : Promise.resolve(), 5);
 		}
 
