@@ -151,7 +151,7 @@ return view.extend({
 		const phonebar = cui.side([ this.sideBox ]);
 
 		this.table = new cui.Table([], { id: 'ins' });
-		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph', this.snap));
+		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph'));
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
 		this.body = E('section', { 'class': 'u-ins u-card u-ins-act' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),

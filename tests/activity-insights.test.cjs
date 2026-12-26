@@ -192,7 +192,10 @@ async function setupInsights(opts = {}) {
 		group: (id, title, body) => E('section', {}, [title, body]),
 		links: items => E('div', { class: 'u-side-links' }, items.filter(Boolean).map(([label, fn]) => E('button', { type: 'button', click: fn }, [label]))),
 		empty: (icon, title, text) => E('div', { class: 'u-empty' }, [E('strong', {}, [title]), text ? E('span', {}, [text]) : '']),
-		client: c => E('span', {}, [c.display || '']),
+		client: (c, px, cls, snapshot) => {
+			if (snapshot) snapshot.devices.get(c.mac);
+			return E('span', {}, [c.display || '']);
+		},
 		check: () => E('span'),
 		downloadCSV: () => {}
 	};
