@@ -116,18 +116,27 @@ function signalCell(c) {
 	return E('span', { 'class': `u-cl-sig u-${level.tone}`, 'title': level.word }, [ data.signalBars(c.signal), `${c.signal} dBm` ]);
 }
 
-/* recent rates as a small line, oldest left; nothing until two samples */
-function spark(values) {
-	if (values.length < 2)
-		return '';
+/* 3.7M, 445K: a rate in bit/s in the few characters of the Live Rate cell */
+function short(bps) {
+	let v = +bps || 0, i = 0;
 
-	const top = Math.max(...values, 1);
-	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 58 16', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
+	while (v >= 1000 && i < 3) { v /= 1000; i++; }
 
-	svg.appendChild(data.svgEl('polyline', {
-		'points': values.map((v, i) => `${(i * 58 / (values.length - 1)).toFixed(1)},${(15 - v / top * 14).toFixed(1)}`).join(' '),
-		'fill': 'none', 'stroke': 'currentColor', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'
-	}));
+	return (v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)) + [ '', 'K', 'M', 'G' ][i];
+}
+
+/* recent [ up, down ] samples as mirrored bars, newest right: upload above
+   the midline, download below, scaled to the row's highest sample; idle
+   samples keep a short stub, so an idle client shows a dotted midline */
+function spark(samples) {
+	const top = Math.max(1, ...samples.flat());
+	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 110 26', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
+	const bars = (k, dir) => samples.map((s, i) =>
+		`M${(110 - (samples.length - i - 0.5) * 2.75).toFixed(2)} 13v${(dir * Math.max(1, s[k] / top * 12)).toFixed(1)}`).join('');
+
+	svg.appendChild(data.svgEl('path', { 'class': 'u-cl-mid', 'd': 'M0 13H110' }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-up', 'd': bars(0, -1) }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-down', 'd': bars(1, 1) }));
 
 	return svg;
 }
@@ -263,6 +272,7 @@ return view.extend({
 		this.showLL = false;
 
 		this.rates = {};
+		this.counters = {};
 		this.sample();
 
 		const columns = [
@@ -272,7 +282,7 @@ return view.extend({
 				render: (c) => c.ipaddrs?.[0] ? two(c.ipaddrs[0], staticIp(c) ? _('Static IP') : '') : null },
 			{ key: 'uplink', w: 150, title: _('Uplink'), value: (c) => uplink(c, this.snap).join(' '), render: (c) => two(...uplink(c, this.snap)) },
 			{ key: 'signal', w: 96, title: _('Signal'), value: (c) => c.wireless ? c.signal : null, render: (c) => signalCell(c) },
-			{ key: 'live', w: 150, title: _('Live Rate'), phone: true, value: (c) => c.activity, render: (c) => this.liveCell(c) },
+			{ key: 'live', w: 170, title: _('Live Rate'), phone: true, value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
 			{ key: 'total', w: 110, title: _('Total Traffic'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
 				value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null,
 				render: (c) => c.rx_bytes != null ? two(arrow(data.fmtBytes(c.tx_bytes || 0), 'u-up', '↑'), arrow(data.fmtBytes(c.rx_bytes || 0), 'u-down', '↓')) : this.usageCell(c) },
@@ -376,24 +386,50 @@ return view.extend({
 		return this.showLL ? this.snap.clients.concat(this.snap.llonly || []) : this.snap.clients;
 	},
 
-	/* the last 30 polled rates per client (about 5 minutes), for the Live Rate line */
+	/*
+	 * The last 40 [ up, down ] rates per client, one per poll (10 s), for the
+	 * Live Rate bars. nlbwmon rates change every 30 s (the collector's tick);
+	 * local WiFi clients get a 10 s rate from the station byte counters the
+	 * poll already reads (AP rx is the client's upload), unless they went
+	 * back (reconnect).
+	 */
 	sample() {
+		const now = Date.now();
 		const rates = {};
+		const counters = {};
 
-		for (const c of this.snap.clients.concat(this.snap.llonly || []))
-			if (c.activity != null)
-				rates[c.mac] = (this.rates[c.mac] || []).concat(c.activity).slice(-30);
+		for (const c of this.snap.clients.concat(this.snap.llonly || [])) {
+			let up = c.up, down = c.down;
+			const p = this.counters[c.mac];
+
+			if (c.rxbytes != null && c.txbytes != null) {
+				counters[c.mac] = { t: now, rx: c.rxbytes, tx: c.txbytes };
+
+				if (p && now > p.t && c.rxbytes >= p.rx && c.txbytes >= p.tx) {
+					up = (c.rxbytes - p.rx) * 8000 / (now - p.t);
+					down = (c.txbytes - p.tx) * 8000 / (now - p.t);
+				}
+			}
+
+			if (up != null && down != null)
+				rates[c.mac] = (this.rates[c.mac] || []).concat([ [ up, down ] ]).slice(-40);
+		}
 
 		this.rates = rates;
+		this.counters = counters;
 	},
 
 	liveCell(c) {
-		if (c.activity == null)
+		const r = this.rates[c.mac];
+
+		if (!r)
 			return null;
 
+		const [ up, down ] = r[r.length - 1];
+
 		return E('span', { 'class': 'u-cl-live' }, [
-			spark(this.rates[c.mac] || []),
-			two(rate(c.up, 'u-up', '↑'), rate(c.down, 'u-down', '↓'))
+			spark(r),
+			E('span', { 'class': 'u-cl-two' }, [ arrow(short(up), 'u-up', '↑'), arrow(short(down), 'u-down', '↓') ])
 		]);
 	},
 

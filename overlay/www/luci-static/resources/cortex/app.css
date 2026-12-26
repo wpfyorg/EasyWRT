@@ -190,7 +190,11 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-cl-sub { color: var(--u-t3); font-size: 11px; }
 .u-cl-live { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .u-cl-live .u-cl-sub { font-size: inherit; }
-.u-cl-spark { flex: none; width: 58px; height: 16px; color: var(--u-down); }
+.u-cl-spark { flex: none; width: 110px; height: 26px; }
+.u-cl-spark path { fill: none; stroke-width: 1.5; }
+.u-cl-spark .u-up { stroke: var(--u-up); }
+.u-cl-spark .u-down { stroke: var(--u-down); }
+.u-cl-spark .u-cl-mid { stroke: var(--u-n04); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .u-cl-sig { display: inline-flex; align-items: center; gap: 6px; }
 .u-cl-sig .cx-bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 10px; }
 .u-cl-sig .cx-bars i { width: 3px; border-radius: 1px; background: var(--u-n04); }
@@ -202,6 +206,7 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 @media (max-width: 768px) {
 	.u-cl-bar > .u-search { flex-basis: 100%; max-width: none; }
 	.u-cl-totals { margin-left: 0; }
+	.u-cl-spark { width: 66px; }
 }
 
 .u-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 12px 0 24px; font-size: 11px; line-height: 16px; }
@@ -536,6 +541,10 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-topo-svg.grab { cursor: grabbing; }
 .u-topo-links path { fill: none; stroke: #c0dbff; stroke-width: 2; vector-effect: non-scaling-stroke; }
 :root[data-darkmode="true"] .u-topo-links path { stroke: #1f344f; }
+/* traffic on a link: dashes moving away from the Internet, speed set inline */
+:root .u-topo-links path.u-flow { stroke: var(--u-blue); stroke-opacity: .6; stroke-dasharray: 6 6; animation: u-topo-flow 2s linear infinite; }
+@keyframes u-topo-flow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { :root .u-topo-links path.u-flow { animation: none; } }
 .u-tnode { cursor: pointer; }
 .u-tnode-hit { fill: transparent; }
 .u-tnode:is(:hover, :focus-visible) .u-tnode-hit { fill: var(--u-hover); }
@@ -868,20 +877,23 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-tl-empty { position: absolute; top: 40px; left: 92px; right: 4px; color: var(--u-t4); font-size: 11px; line-height: 16px; }
 
 /* Topology (TO01): view capsule, Navigation Mode and the Infrastructure
-   digital twin; the events timeline sits beside the canvas there. */
+   digital twin. */
 .u-topo-page { display: flex; align-items: flex-start; }
 .u-topo-page > .u-topo { flex: 1; min-width: 0; }
-.u-topo-page > .u-tl { margin: 12px 0 0 16px; }
 .u-topo.u-pointer .u-topo-svg { cursor: default; }
 .u-topo-side { display: flex; flex-direction: column; }
 /* Topology time scrubber: the network as recorded at a past time. */
-.u-topo-time { position: absolute; left: 72px; bottom: 0; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 92px); padding: 4px 8px; border-radius: 4px; background: var(--u-card); box-shadow: var(--u-sh-low); color: var(--u-t1); font-size: 13px; }
+.u-topo-time { position: absolute; left: 72px; right: 20px; bottom: 0; display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 4px; background: var(--u-card); box-shadow: var(--u-sh-low); color: var(--u-t1); font-size: 13px; }
 .u-topo-time[hidden], .u-topo-now[hidden] { display: none; }
-.u-topo-time input { width: 220px; min-width: 0; margin: 0; accent-color: var(--u-blue); }
+.u-topo-track { position: relative; flex: 1; min-width: 0; display: flex; }
+.u-topo-time input { flex: 1; min-width: 0; margin: 0; accent-color: var(--u-blue); }
+/* recorded events along the time bar */
+.u-topo-ticks { position: absolute; left: 8px; right: 8px; bottom: -3px; height: 4px; pointer-events: none; }
+.u-topo-ticks i { position: absolute; top: 0; width: 1px; height: 4px; background: var(--u-t3); }
 .u-topo-time-t { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .u-topo-now { min-height: 24px; padding: 0 8px; border: 1px solid var(--u-div); border-radius: 4px; background: none; color: var(--u-blue); font: inherit; cursor: pointer; }
 .u-topo-now:hover { background: var(--u-hover); }
-@media (max-width: 768px) { .u-topo-time { left: 64px; right: 8px; } .u-topo-time input { flex: 1; width: auto; } }
+@media (max-width: 768px) { .u-topo-time { left: 64px; right: 8px; } }
 .u-navrow { margin-top: 4px; border-top: 1px solid var(--u-div); }
 .u-navmode { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--u-div); border-radius: 6px; }
 .u-navmode > button { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); }
