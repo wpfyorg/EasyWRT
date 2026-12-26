@@ -74,6 +74,12 @@
 .u-hw-jack.up { background: rgba(var(--u-green-rgb, 56, 204, 101), .16); color: var(--u-green); }
 .u-hw-jack.up::after { background: rgba(var(--u-green-rgb, 56, 204, 101), .22); }
 .u-hw-jack.down::after { background: var(--u-n02); }
+/* Link LED: lit while connected, blinks while traffic passes (about 1 KB/s or more). */
+.u-hw-led { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 1px; background: var(--u-n04); }
+.u-hw-jack.up .u-hw-led { background: var(--u-green); }
+.u-hw-jack.busy .u-hw-led { animation: u-hw-blink .5s steps(2, jump-none) infinite; }
+@keyframes u-hw-blink { to { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .u-hw-jack.busy .u-hw-led { animation: none; } }
 
 .u-hw-pdetail { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--u-div); }
 .u-hw-pdetail-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -130,9 +136,12 @@
 .u-hw-all-count { color: var(--u-t2); font-size: 13px; margin-left: auto; }
 .u-hw-all-h .u-hw-all-count + .u-hw-link { margin-left: 0; }
 
-body.u-hw-overview { --u-side-w: 0px; }
-body.u-hw-overview #u-side { display: none; }
-body.u-hw-overview .u-fold-btn { display: none; }
+/* Side column: the device list, then the port filters on All ports. */
+.u-hw-side-h { margin: 0 0 8px 6px; color: var(--u-t1); font-size: 14px; font-weight: 600; }
+#u-side .u-hw-tabs { flex-direction: column; flex-wrap: nowrap; gap: 2px; margin-bottom: 12px; }
+#u-side .u-hw-tab { justify-content: flex-start; width: 100%; min-width: 0; height: 35px; padding: 0 12px; border-radius: 5px; background: none; }
+#u-side .u-hw-tab:hover { background: var(--u-hover); }
+#u-side .u-hw-tab.active { background: var(--u-blue-tint); }
 
 @media (max-width: 768px) {
 	body.u-hw-allports { width: 100%; }
@@ -142,8 +151,6 @@ body.u-hw-overview .u-fold-btn { display: none; }
 	.u-hw-title { flex: 1 1 auto; }
 	.u-hw-head-r { flex: 0 0 auto; gap: 10px; }
 	.u-hw-updated { order: 1; }
-	.u-hw-tabs { order: 3; flex: 1 1 100%; }
-	.u-hw-tab { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 8px; }
 	.u-hw-cards, .u-hw-cards.no-usb { grid-template-columns: minmax(0, 1fr); grid-template-areas: "eth" "specs" "radios" "conn" "usb"; gap: 16px; }
 	.u-hw-cards.no-usb { grid-template-areas: "eth" "specs" "radios" "conn"; }
 	.u-hw-sock { padding: 8px 2px; }

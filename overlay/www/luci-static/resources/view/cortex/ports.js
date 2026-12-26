@@ -161,12 +161,12 @@ return view.extend({
 		this.timelineLink = E('a', { 'class': 'u-hw-link', 'href': '#' }, [ _('Port events') ]);
 		this.header = E('div', { 'class': 'u-hw-head' }, [
 			E('h1', { 'class': 'u-hw-title' }, [ _('Hardware') ]),
-			this.scopeTabs,
 			E('div', { 'class': 'u-hw-head-r' }, [ this.updatedEl, this.timelineLink ])
 		]);
 		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
 
-		const phonebar = cui.side([
+		this.sideOverview = cui.links([ [ _('All ports'), () => this.showPorts() ] ]);
+		this.sidePorts = E('div', {}, [
 			search,
 			cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ports.stats', on); this.applyStats(); this.draw(); }),
 			this.groupsBox,
@@ -179,6 +179,12 @@ return view.extend({
 				} ],
 				[ _('Customize Columns'), () => this.table.customize() ]
 			])
+		]);
+		const phonebar = cui.side([
+			E('h3', { 'class': 'u-hw-side-h' }, [ _('Device') ]),
+			this.scopeTabs,
+			this.sideOverview,
+			this.sidePorts
 		]);
 
 		this.hwBox = E('div', { 'class': 'u-hw-cards-host' });
@@ -290,6 +296,10 @@ return view.extend({
 			this.hwBox.hidden = !overview;
 		if (this.allPortsBox)
 			this.allPortsBox.hidden = overview;
+		if (this.sidePorts) {
+			this.sidePorts.hidden = overview;
+			this.sideOverview.hidden = !overview;
+		}
 		if (this.timelineLink) {
 			const dev = this.scope === null && overview ? this.selectedPort : null;
 			this.timelineLink.href = L.url('admin/timeline') + (dev ? '#port=' + encodeURIComponent(dev) : '#ports');
