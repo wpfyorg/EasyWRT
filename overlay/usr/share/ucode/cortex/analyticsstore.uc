@@ -21,11 +21,22 @@ const STORAGE_DIR = '/etc/easywrt-activity';
 const APPROVAL = STORAGE_DIR + '/reattach.json';
 const USB_POINT = '/tmp/easywrt-log-drive/volume';
 const MAX_BYTES = 524288;
+const MAX_STATES_FLASH = 1024 * 1024;
+const MAX_STATES_USB = 16 * 1024 * 1024;
 const RESERVE_BYTES = 65536;
-const KEYS = ['regions', 'events'];
+const KEYS = ['regions', 'events', 'states'];
 
 function validKey(key) {
-	return key == 'regions' || key == 'events';
+	return key == 'regions' || key == 'events' || key == 'states';
+}
+
+function ramMax(key) {
+	return key == 'states' ? MAX_STATES_USB : MAX_BYTES;
+}
+
+function keyMax(key, mode) {
+	if (key != 'states') return MAX_BYTES;
+	return mode == 'usb' ? MAX_STATES_USB : MAX_STATES_FLASH;
 }
 
 function private(st) {
@@ -45,18 +56,20 @@ function hasSpace(path, need) {
 	return !!sv && sv.freesize >= need + RESERVE_BYTES;
 }
 
-function encode(obj) {
+function encode(obj, max) {
 	if (type(obj) != 'object' && type(obj) != 'array') return null;
+	max = max || MAX_BYTES;
 	let data;
 	try { data = sprintf('%J', obj); } catch (e) { return null; }
-	if (type(data) != 'string' || !length(data) || length(data) > MAX_BYTES) return null;
+	if (type(data) != 'string' || !length(data) || length(data) > max) return null;
 	return data;
 }
 
-function atomicWrite(base, name, data) {
+function atomicWrite(base, name, data, max) {
+	max = max || MAX_BYTES;
 	let target = base + '/' + name;
 	let st = fs.lstat(target);
-	if (st && !privateFile(st, MAX_BYTES)) return false;
+	if (st && !privateFile(st, max)) return false;
 	for (let attempt = 0; attempt < 16; attempt++) {
 		let tmp = base + '/' + name + '.tmp.' + time() + '.' + clock(true)[1] + '.' + attempt;
 		let f = fs.open(tmp, 'wx', 0o600);
@@ -66,12 +79,12 @@ function atomicWrite(base, name, data) {
 		f.close();
 		if (ok) fs.chmod(tmp, 0o600);
 		let tst = fs.lstat(tmp);
-		if (!ok || !privateFile(tst, MAX_BYTES) || tst.size != length(data)) {
+		if (!ok || !privateFile(tst, max) || tst.size != length(data)) {
 			fs.unlink(tmp);
 			return false;
 		}
 		let cur = fs.lstat(target);
-		if (cur && !privateFile(cur, MAX_BYTES)) {
+		if (cur && !privateFile(cur, max)) {
 			fs.unlink(tmp);
 			return false;
 		}
@@ -85,11 +98,12 @@ function atomicWrite(base, name, data) {
 export function read(key) {
 	if (!validKey(key)) return null;
 	if (!private(fs.lstat(RAM_DIR))) return null;
+	let max = ramMax(key);
 	let path = RAM_DIR + '/' + key + '.json';
-	if (!privateFile(fs.lstat(path), MAX_BYTES)) return null;
+	if (!privateFile(fs.lstat(path), max)) return null;
 	try {
-		let raw = fs.readfile(path, MAX_BYTES + 1);
-		if (type(raw) != 'string' || length(raw) > MAX_BYTES) return null;
+		let raw = fs.readfile(path, max + 1);
+		if (type(raw) != 'string' || length(raw) > max) return null;
 		let val = json(raw);
 		return type(val) == 'object' || type(val) == 'array' ? val : null;
 	} catch (e) { return null; }
@@ -97,7 +111,8 @@ export function read(key) {
 
 export function write(key, obj) {
 	if (!validKey(key)) return false;
-	let data = encode(obj);
+	let max = ramMax(key);
+	let data = encode(obj, max);
 	if (data == null) return false;
 	let st = fs.lstat(RAM_DIR);
 	if (!st) {
@@ -114,7 +129,7 @@ export function write(key, obj) {
 		if (private(cur) && cur.inode == st.inode &&
 		    cur.dev.major + ':' + cur.dev.minor == st.dev.major + ':' + st.dev.minor &&
 		    hasSpace(RAM_DIR, length(data)))
-			ok = atomicWrite(RAM_DIR, key + '.json', data);
+			ok = atomicWrite(RAM_DIR, key + '.json', data, max);
 	} catch (e) { ok = false; }
 	lock.close();
 	return ok;
@@ -204,6 +219,10 @@ export function pin() {
 	return pinned;
 };
 
+export function limit(key) {
+	return keyMax(key, pin() == 'usb' ? 'usb' : 'flash');
+};
+
 function changed() {
 	if (!pinned || pinned == 'marker') return false;
 	let st = fs.lstat(USB_MARKER);
@@ -251,23 +270,24 @@ export function checkpoint(force) {
 		else {
 			let now = time(), items = [], total = 0, due = false;
 			for (let key in KEYS) {
+				let max = keyMax(key, t.mode);
 				let st = fs.lstat(t.path + '/' + key + '.json');
-				if (st && !privateFile(st, MAX_BYTES)) { result = { error: 'target' }; break; }
+				if (st && !privateFile(st, max)) { result = { error: 'target' }; break; }
 				if (st && !force && st.mtime <= now && now - st.mtime < t.interval) continue;
-				due = true;
 				let val = read(key);
 				if (val == null) continue;
-				let data = encode(val);
+				due = true;
+				let data = encode(val, max);
 				if (data == null) { result = { error: 'data' }; break; }
-				push(items, { key, data });
+				push(items, { key, data, max });
 				total += length(data);
 			}
-			if (!result.error && !due) result = { ok: true, skipped: 'interval' };
+			if (!result.error && !due && !force) result = { ok: true, skipped: 'interval' };
 			if (!result.error && !result.skipped && length(items)) {
 				if (changed()) result = { error: 'changed' };
 				else if (!hasSpace(t.path, total)) result = { error: 'space' };
 				else for (let item in items)
-					if (!atomicWrite(t.path, item.key + '.json', item.data)) {
+					if (!atomicWrite(t.path, item.key + '.json', item.data, item.max)) {
 						result = { error: 'write' };
 						break;
 					}
@@ -287,19 +307,20 @@ export function switchCheck() {
 	let result = { ok: true };
 	try {
 		for (let key in KEYS) {
+			let max = keyMax(key, t.mode);
 			let path = t.path + '/' + key + '.json';
 			let st = fs.lstat(path);
 			if (!st) continue;
-			if (!privateFile(st, MAX_BYTES)) { result = { error: 'target' }; break; }
-			let raw = fs.readfile(path, MAX_BYTES + 1);
-			if (type(raw) != 'string' || length(raw) > MAX_BYTES) { result = { error: 'data' }; break; }
+			if (!privateFile(st, max)) { result = { error: 'target' }; break; }
+			let raw = fs.readfile(path, max + 1);
+			if (type(raw) != 'string' || length(raw) > max) { result = { error: 'data' }; break; }
 			let val;
 			try { val = json(raw); } catch (e) { val = null; }
 			if (type(val) != 'object' && type(val) != 'array') { result = { error: 'data' }; break; }
-			let saved = encode(val);
+			let saved = encode(val, max);
 			if (saved == null) { result = { error: 'data' }; break; }
 			let ram = read(key);
-			if (ram != null && saved != encode(ram)) { result = { error: 'conflict' }; break; }
+			if (ram != null && saved != encode(ram, max)) { result = { error: 'conflict' }; break; }
 		}
 	} catch (e) { result = { error: 'storage' }; }
 	if (t.fd) t.fd.close();
@@ -318,16 +339,17 @@ export function restore() {
 			let items = [];
 			for (let key in KEYS) {
 				if (read(key) != null) continue;
+				let max = keyMax(key, t.mode);
 				let path = t.path + '/' + key + '.json';
 				let st = fs.lstat(path);
 				if (!st) continue;
-				if (!privateFile(st, MAX_BYTES)) { result = { error: 'data' }; break; }
-				let raw = fs.readfile(path, MAX_BYTES + 1);
-				if (type(raw) != 'string' || length(raw) > MAX_BYTES) { result = { error: 'data' }; break; }
+				if (!privateFile(st, max)) { result = { error: 'data' }; break; }
+				let raw = fs.readfile(path, max + 1);
+				if (type(raw) != 'string' || length(raw) > max) { result = { error: 'data' }; break; }
 				let val;
 				try { val = json(raw); } catch (e) { val = null; }
 				if (type(val) != 'object' && type(val) != 'array') { result = { error: 'data' }; break; }
-				if (encode(val) == null) { result = { error: 'data' }; break; }
+				if (encode(val, max) == null) { result = { error: 'data' }; break; }
 				push(items, { key, val });
 			}
 			if (!result.error && changed()) result = { error: 'changed' };

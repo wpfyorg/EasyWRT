@@ -1,9 +1,9 @@
 {
 	"easywrt-timeline": {
-		"description": "Read the recent device, Wi-Fi, internet and system event timeline",
+		"description": "Read the recent device, Wi-Fi, internet and system event timeline and device state history",
 		"read": {
 			"ubus": {
-				"easywrt.timeline": [ "events" ]
+				"easywrt.timeline": [ "events", "state", "changes" ]
 			}
 		}
 	}

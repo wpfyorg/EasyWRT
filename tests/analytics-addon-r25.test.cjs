@@ -66,6 +66,9 @@ export function sample() {
 	if (f) { f.write('sample\\n'); f.close(); }
 };
 `);
+	fs.writeFileSync(path.join(cortex, 'devicestate.uc'), `
+export function capture() {};
+`);
 	return { dir, cortex, state: path.join(dir, 'state.json'), recent: path.join(dir, 'recent.json'), calls: path.join(dir, 'calls.log') };
 }
 

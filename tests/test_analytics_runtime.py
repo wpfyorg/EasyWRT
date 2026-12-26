@@ -23,21 +23,14 @@ SERVICE = ROOT / 'overlay/usr/libexec/easywrt-analytics.uc'
 BINS = [UCODE] if UCODE.is_file() and (UCODE.parent / 'fs.so').exists() else []
 
 
-def geoip_header(count):
-    return b'EWGEO1\0\0' + struct.pack('>I', count)
-
-
 def make_geoip(etc_dir):
-    records = [
-        (socket.inet_aton('1.1.1.1'), socket.inet_aton('1.1.1.1'), b'AU'),
-        (socket.inet_aton('8.8.8.8'), socket.inet_aton('8.8.8.8'), b'US'),
-    ]
-    v4 = geoip_header(len(records)) + b''.join(a + b + c for a, b, c in records)
-    v6 = geoip_header(0)
-    for name, data in (('geoip4.bin', v4), ('geoip6.bin', v6)):
-        path = etc_dir / name
-        path.write_bytes(data)
-        path.chmod(0o600)
+    # EWGEO2 boundary list: 1.1.1.1 AU, 8.8.8.8 US, unknown elsewhere.
+    starts = ['1.1.1.1', '1.1.1.2', '8.8.8.8', '8.8.8.9']
+    data = (b'EWGEO2\0\0' + struct.pack('>IIB', len(starts), 0, 2) + b'AUUS' +
+            b''.join(socket.inet_aton(s) for s in starts) + bytes([1, 0, 2, 0]))
+    path = etc_dir / 'geoip.bin'
+    path.write_bytes(data)
+    path.chmod(0o600)
 
 
 def rewrite(text, mapping):
@@ -255,7 +248,7 @@ print(sprintf('%J', {
         self.assertEqual(flash.stat().st_mode & 0o777, 0o600)
         self.assertEqual(ram.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.fx.ram_dir.stat().st_mode & 0o777, 0o700)
-        self.assertEqual(sorted(p.name for p in self.fx.etc_dir.iterdir()), ['.sampler.lock', 'events.json'])
+        self.assertEqual(sorted(p.name for p in self.fx.etc_dir.iterdir()), ['.sampler.lock', 'events.json', 'states.json'])
 
         # timeline.snapshot exposes persisted history only with the marker.
         self.fx.log_fixture.write_text('')

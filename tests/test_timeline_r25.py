@@ -269,7 +269,7 @@ class TimelineTest(unittest.TestCase):
 
     def test_acl_only_reads_events(self):
         acl = json.loads((USR / 'share/rpcd/acl.d/easywrt-timeline.json').read_text())['easywrt-timeline']
-        self.assertEqual(acl['read'], {'ubus': {'easywrt.timeline': ['events']}})
+        self.assertEqual(acl['read'], {'ubus': {'easywrt.timeline': ['events', 'state', 'changes']}})
         self.assertNotIn('write', acl)
         self.assertNotIn('file', acl)
         self.assertNotIn('exec', acl)

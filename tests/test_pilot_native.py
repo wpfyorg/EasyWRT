@@ -124,6 +124,7 @@ ANALYTICS = {
     'usr/share/rpcd/acl.d/easywrt-analytics.json',
     'usr/share/rpcd/ucode/easywrt-analytics.uc',
     'usr/share/ucode/cortex/analyticsstore.uc',
+    'usr/share/ucode/cortex/devicestate.uc',
     'usr/share/ucode/cortex/eventhistory.uc',
     'usr/share/ucode/cortex/geoip.uc',
     'usr/share/ucode/cortex/regional.uc',

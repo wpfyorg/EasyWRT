@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as store from 'cortex.analyticsstore';
 import * as history from 'cortex.eventhistory';
 import * as regional from 'cortex.regional';
+import * as devicestate from 'cortex.devicestate';
 
 const EVENTS = '/etc/easywrt-analytics/events.enabled';
 const REGIONS = '/etc/easywrt-analytics/regions.enabled';
@@ -60,7 +61,10 @@ if (stopping || !enabled()) exit(0);
 
 while (!stopping && enabled()) {
 	if (regions_on()) attempt('regions', () => regional.sample());
-	if (events_on()) attempt('events', () => history.capture());
+	if (events_on()) {
+		attempt('events', () => history.capture());
+		attempt('states', () => devicestate.capture());
+	}
 	attempt('checkpoint', () => {
 		let r = store.checkpoint();
 		return !(type(r) == 'object' && r && r.error);

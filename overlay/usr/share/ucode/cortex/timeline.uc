@@ -306,6 +306,16 @@ function read_history() {
 	return { events: out, truncated };
 };
 
+function enrich_events(events) {
+	try {
+		const load = loadstring("import * as mod from 'cortex.devicestate'; return mod;");
+		if (type(load) != 'function') return events;
+		const mod = load();
+		if (mod && type(mod.enrich) == 'function') return mod.enrich(events);
+	} catch (e) {}
+	return events;
+};
+
 function gather() {
 	const log = read_log();
 	const module = installed();
@@ -338,6 +348,7 @@ function gather() {
 		all = slice(all, 0, MAX_EVENTS);
 		truncated = true;
 	}
+	all = enrich_events(all);
 	return { events: all, persistent, truncated };
 };
 
