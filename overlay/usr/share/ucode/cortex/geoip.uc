@@ -225,11 +225,12 @@ export function lookup(ip) {
 	let v4 = parse4(ip);
 
 	if (v4)
-		return search(v4, false);
+		return ord(v4, 0) >= 224 ? null : search(v4, false);
 
 	let v6 = parse6(ip);
 
-	return v6 ? search(v6, true) : null;
+	// Multicast ranges can have a registry country but no destination country.
+	return v6 && ord(v6, 0) != 255 ? search(v6, true) : null;
 };
 
 // True when the index file is present and valid.
