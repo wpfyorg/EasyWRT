@@ -175,6 +175,7 @@ function collectionSettings(status, refresh) {
 }
 
 function create() {
+	let origin;
 	let days = 1;
 	let selected = null;
 	let lastRegion = null;
@@ -269,7 +270,10 @@ function create() {
 			E('td', { 'class': r.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(r.direct) ]),
 			E('td', { 'class': r.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(r.vpn) ]),
 			E('td', { 'class': 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
-			E('td', {}, [ pctText(r.total, grand) ]),
+			E('td', { class: 'u-reg-share' }, [
+				E('span', { class: 'u-share-track' }, [ E('i', { style: 'width:' + (grand ? r.total * 100 / grand : 0) + '%' }) ]),
+				pctText(r.total, grand)
+			]),
 			E('td', { 'class': 'u-reg-dev-conns' }, [ String(r.connections) ]),
 			E('td', { 'class': 'u-reg-chev' }, [ data.icon('chevron-right') ])
 		]));
@@ -320,8 +324,12 @@ function create() {
 	function mapView(d) {
 		if (typeof regionmap === 'undefined' || !regionmap || typeof regionmap.render !== 'function') return null;
 		let map = null;
-		try { map = regionmap.render(d.regions, select); } catch (e) { map = null; }
-		return map ? E('div', { 'class': 'u-reg-map' }, [ map ]) : null;
+		try { map = regionmap.render(d.regions, select, origin); } catch (e) { map = null; }
+		return map ? E('div', { 'class': 'u-reg-map' }, [
+			map, origin && map.querySelector('g path') ? E('span', { class: 'u-reg-meta' }, [
+				_('ISP country: %s').format(regionName(origin))
+			]) : ''
+		]) : null;
 	}
 
 	function listView(d) {
@@ -334,9 +342,9 @@ function create() {
 		const kids = [
 			E('div', { 'class': 'u-reg-head' }, [
 				E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]),
-				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ])
+				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ]),
+				rangeBar()
 			]),
-			rangeBar(),
 			legend(totals)
 		];
 		if (!d.regions.length) {
@@ -502,6 +510,11 @@ function create() {
 		});
 	}
 
+	if (data.isp) data.isp(null).then(isp => {
+		if (!/^[A-Z]{2}$/.test(isp?.country)) return;
+		origin = isp.country;
+		if (state.data && !selected) draw();
+	});
 	load();
 	return { node, refresh: load };
 }

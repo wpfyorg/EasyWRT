@@ -174,8 +174,20 @@ const outlines = {
  "SS": "M422,161 419,159 415,158 413,156 410,153 408,151 410,148 413,149 418,149 420,147 422,149 424,147 425,144 426,147 428,149 426,152 428,154 431,157 428,160 424,161Z"
 };
 
+// Anchor routes on the largest outline, excluding outlying islands.
+function center(code) {
+	const shape = outlines[code];
+	if (typeof shape !== 'string') return null;
+	const ring = shape.split('M').sort((a, b) => b.length - a.length)[0];
+	const points = ring.match(/\d+,\d+/g).map(pair => pair.split(',').map(Number));
+	return [ 0, 1 ].map(i => {
+		const axis = points.map(p => p[i]);
+		return (Math.min(...axis) + Math.max(...axis)) / 2;
+	});
+}
+
 return baseclass.extend({
-	render(regions, select) {
+	render(regions, select, origin) {
 		const rows = new Map(regions.map(r => [r.code, r]));
 		function svg(tag, attrs) {
 			const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -185,6 +197,9 @@ return baseclass.extend({
 		const map = svg('svg', { viewBox: '0 0 720 285', width: '100%', role: 'img',
 			'aria-label': _('Destination countries. Select a country in the table for details.') });
 		let found = false;
+		const start = center(origin);
+		const routes = svg('g', { 'pointer-events': 'none' });
+		const top = regions.filter(r => r.total > 0 && r.code !== origin && outlines[r.code]).slice(0, 8);
 		for (const [code, d] of Object.entries(outlines)) {
 			const r = rows.get(code);
 			const fill = !r ? 'currentColor' : r.unknown >= Math.max(r.vpn, r.direct) ? '#8593a6' :
@@ -192,6 +207,17 @@ return baseclass.extend({
 			const path = svg('path', { d, fill, 'fill-opacity': r ? 1 : 0.16, stroke: 'currentColor', 'stroke-opacity': 0.22, 'stroke-width': 0.6 });
 			if (r) {
 				found = true;
+				if (top.includes(r)) {
+					const [ x, y ] = center(code);
+					if (start) {
+						const [ a, b ] = start;
+						const bend = Math.max(0, Math.min(y, b) - Math.abs(x - a) * 0.22);
+						routes.appendChild(svg('path', { d: `M${a},${b} Q${(a + x) / 2},${bend} ${x},${y}`,
+							fill: 'none', stroke: fill, 'stroke-width': 1.6, opacity: 0.85 }));
+					}
+					routes.appendChild(svg('circle', { cx: x, cy: y, r: 3 + 4 * Math.sqrt(r.total / top[0].total),
+						fill, stroke: 'var(--u-card)', 'stroke-width': 2 }));
+				}
 				path.style.cursor = 'pointer';
 				path.addEventListener('click', () => select(code));
 				const title = svg('title', {});
@@ -200,6 +226,9 @@ return baseclass.extend({
 			}
 			map.appendChild(path);
 		}
+		if (start && top.length)
+			routes.appendChild(svg('circle', { cx: start[0], cy: start[1], r: 6, fill: 'var(--u-card)', stroke: 'var(--u-t1)', 'stroke-width': 2 }));
+		map.appendChild(routes);
 		return found ? map : null;
 	}
 });

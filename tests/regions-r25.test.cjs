@@ -323,3 +323,14 @@ test('regions r25: country data download and attribution', { timeout: 10000 }, a
 	assert.match(text(box), /Not enough free storage. Country data needs 5.0 MB, 1.0 MB is free./);
 	assert.equal(dl.disabled, false);
 });
+
+test('regional routes require a known origin and exclude domestic and unknown destinations', () => {
+	const source = fs.readFileSync('overlay/www/luci-static/resources/cortex/regionmap.js', 'utf8');
+	const map = new Function('baseclass', 'document', '_', source)({ extend: x => x }, document, _);
+	const rows = ['IN', 'US', 'ZZ'].map(code => ({ code, total: 100, direct: 100, vpn: 0, unknown: 0 }));
+	assert.equal(map.render(rows, () => {}).querySelectorAll('g path').length, 0);
+	const svg = map.render(rows, () => {}, 'IN');
+	assert.equal(svg.querySelectorAll('g path').length, 1);
+	assert.equal(svg.querySelectorAll('g circle').length, 2);
+	assert.doesNotMatch(svg.outerHTML, /NaN|undefined/);
+});

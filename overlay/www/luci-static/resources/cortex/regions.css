@@ -12,12 +12,23 @@
 .u-reg-total { color: var(--u-t1); font-size: 16px; font-weight: 600; white-space: nowrap; }
 .u-reg-code { color: var(--u-t3); font-size: 11px; font-weight: 500; }
 
+.u-reg-head .u-reg-range { margin-left: auto; }
+.u-reg { container-type: inline-size; }
+@container (max-width: 940px) {
+	.u-reg .u-reg-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@container (min-width: 941px) and (max-width: 1220px) {
+	.u-reg-body :is(.u-reg-col-total, .u-reg-dev-conns) { display: none; }
+}
+.u-reg-share .u-share-track { width: 52px; margin-right: 8px; }
+.u-reg-body .u-reg-tbl-wrap { max-height: 370px; }
+.u-reg-body .u-reg-tbl th { position: sticky; top: 0; background: var(--u-card); }
 .u-reg-range {
 	display: flex; gap: 2px; padding: 2px; border: 1px solid var(--u-div); border-radius: 6px;
 	background: var(--u-panel, transparent);
 }
 .u-reg-range > button {
-	flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; border: 0; border-radius: 4px;
+	flex: 1 0 auto; min-width: 0; min-height: 32px; padding: 0 10px; border: 0; border-radius: 4px;
 	background: none; box-shadow: none; color: var(--u-t2); font: inherit; white-space: nowrap; cursor: pointer;
 }
 .u-reg-range > button:hover { background: var(--u-hover); }
@@ -106,5 +117,6 @@
 	.u-reg-tbl th:last-child, .u-reg-tbl td:last-child { padding-right: 0; }
 	.u-reg-dev-conns { display: none; }
 	.u-reg-devmeta { display: block; }
+	.u-reg-head .u-reg-range { width: 100%; }
 	.u-reg-range > button { padding: 0 6px; }
 }
