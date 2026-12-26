@@ -154,7 +154,7 @@ function apChain(aps, ports) {
 		const port = !ap.uplink && ports.find((p) => onPort(p, ap));
 		const shared = port ? aps.filter((o) => o !== ap && o.mac && onPort(port, o)) : [];
 		if (peer && peer !== ap) links.set(ap, { ap: peer, link: ap.uplink.kind == 'ethernet' ? _('Bridge path') : _('Mesh') });
-		else if (heard.length == 1) links.set(ap, { ap: heard[0], link: _('Mesh') });
+		else if (!ap.uplink?.confirmed && heard.length == 1) links.set(ap, { ap: heard[0], link: _('Mesh') });
 		else if (shared.length == 1) links.set(ap, { ap: shared[0], link: _('Bridge path') });
 	}
 	const loop = (ap) => {
@@ -207,17 +207,22 @@ return view.extend({
 		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
 		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
 		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
+		this.first = null;
+		this.events = [];
+		const [ , snap, isp ] = await Promise.all([ data.useStyles(), snapshot(false), data.isp(null), this.refreshEvents() ]);
+		this.isp = isp;
+		return snap;
+	},
+
+	async refreshEvents() {
+		if (!callChanges) return;
 		const now = Math.floor(Date.now() / 1000);
-		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null),
-			callChanges ? Promise.resolve().then(() => callChanges(0, now)).catch(() => null) : null ])
-			.then((r) => {
-				this.isp = r[2];
-				const first = r[3]?.first == null ? NaN : Number(r[3].first);
-				this.first = Number.isFinite(first) && first > 0 ? first : null;
-				this.events = this.first == null || !Array.isArray(r[3].items) ? [] :
-					r[3].items.map((e) => Number(e?.time)).filter((t) => t >= this.first && t <= now);
-				return r[1];
-			});
+		const reply = await Promise.resolve().then(() => callChanges(this.events.at(-1) || 0, now)).catch(() => null);
+		if (!Array.isArray(reply?.items)) return;
+		const first = Number(reply.first);
+		this.first = Number.isFinite(first) && first > 0 ? first : null;
+		const times = reply.items.map((e) => Number(e?.time)).concat(this.events);
+		this.events = this.first == null ? [] : [ ...new Set(times.filter((t) => t >= first && t <= now)) ].sort((a, b) => a - b).slice(-500);
 	},
 
 	render(snap) {
@@ -282,7 +287,7 @@ return view.extend({
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
 		/* live polling waits while a past time is shown */
-		data.poll(() => this.pastTime ? null : snapshot(true).then((s) => {
+		data.poll(() => this.pastTime ? null : Promise.all([ snapshot(true), this.refreshEvents() ]).then(([ s ]) => {
 			if (this.pastTime) return;
 			this.snap = s; this.draw(); this.drawSide(); this.drawTime();
 		}), 15);
@@ -716,7 +721,7 @@ return view.extend({
 				return p;
 			};
 			links.appendChild(flow(el('path', { 'd': `M${n.x},${y + G + (n.sub ? 36 : 22)}V${jy}` }),
-				Math.max(0, ...n.shown.filter((k) => !k.logical).map((k) => k.rate || 0))));
+				n.shown.reduce((sum, k) => sum + (k.logical ? 0 : k.rate || 0), 0)));
 
 			n.shown.forEach((k) => {
 				const path = el('path', { 'd': `M${n.x},${jy}H${k.x}V${by}` });

@@ -178,6 +178,13 @@ test('the time bar marks recorded events only when there are some', async () => 
 	const view = await topology(undefined, timelineRpc({}, first, [ { time: now - 500 }, { time: now - 499 }, { time: first - 10 }, { time: now } ]));
 	assert.equal(view.first, first);
 	assert.deepEqual(view.ticks(), [ 50, 100 ]);
+	const items = [ { time: first + 10 } ];
+	const rpc = timelineRpc({}, first, items);
+	const live = await topology(undefined, rpc);
+	items.push({ time: now });
+	await live.refreshEvents();
+	assert.deepEqual(live.events, [ first + 10, now ]);
+	assert.equal(rpc.calls.at(-1)[1], first + 10);
 	const quiet = await topology(undefined, timelineRpc({}, first));
 	assert.deepEqual(quiet.ticks(), []);
 	assert.deepEqual((await topology(undefined, timelineRpc({}, null, [ { time: now } ]))).events, []);
@@ -222,7 +229,7 @@ test('an AP reporting another AP as its uplink peer hangs under it', async () =>
 
 test('an AP heard by exactly one other AP as a station or mesh peer hangs under it', async () => {
 	for (const extra of [ { clients: [ { mac: GARAGE2 } ] }, { hardware: { mesh: [ { device: 'mesh0', peer: GARAGE2, signal: -60 } ] } } ]) {
-		const view = await topology(() => ({ aps: [ garage(extra), { id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [] } ] }));
+		const view = await topology(() => ({ aps: [ garage(extra), { id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [], hardware: { mesh: [ { peer: GARAGE } ] } } ] }));
 		const g = branches(view)['ap:g1'];
 		assert.deepEqual(ids(g), [ 'ap:g2' ]);
 		assert.equal(g.children[0].link, 'Mesh');
