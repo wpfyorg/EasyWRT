@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -370,7 +371,9 @@ class CortexHwHardwareTest(unittest.TestCase):
                     f'base = pathlib.Path({str(base)!r})\n'
                     "(base / 'stat').write_text('cpu  200 0 100 900 0 0 0 0 0 0\\ncpu0 100 0 50 450 0 0 0 0\\ncpu1 100 0 50 450 0 0 0 0\\n')\n")
                 write_procs(base / 'next', second)
-                cmd = f'{sys.executable} {swap} && rm -rf {proc} && mv {base / "next"} {proc}'
+                cmd = ' && '.join(shlex.join(args) for args in [
+                    [sys.executable, str(swap)], ['rm', '-rf', str(proc)], ['mv', str(base / 'next'), str(proc)]
+                ])
                 result = subprocess.run(
                     [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(mod / '*.uc'), str(script), cmd],
                     capture_output=True, text=True, timeout=15)
