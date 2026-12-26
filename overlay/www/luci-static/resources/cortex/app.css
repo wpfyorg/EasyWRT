@@ -919,25 +919,13 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 body.u-k-side:has(.u-ins-page > .u-ins-act[hidden]) { --u-side-w: 0px; }
 body:has(.u-ins-page > .u-ins-act[hidden]) :is(#u-side, .u-fold-btn) { display: none; }
 .u-ins.u-card { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); }
-.u-ins[hidden], .u-ins-metric[hidden], .u-ins-flows[hidden] { display: none; }
-.u-ins-chart { margin-bottom: 10px; }
+.u-ins[hidden], .u-ins-flows[hidden] { display: none; }
 .u-ins .u-tbl th { height: 32px; padding-block: 0; line-height: 16px; }
 .u-rank-client, .u-rank-share { display: inline-flex; align-items: center; gap: 8px; }
 .u-rank-client .u-glyph { width: 24px; height: 24px; flex: none; }
 .u-rank-share, .u-reg-share { font-variant-numeric: tabular-nums; }
 .u-share-track { display: inline-block; width: clamp(48px, 8vw, 120px); height: 5px; border-radius: 3px; background: var(--u-n04); vertical-align: middle; }
 .u-share-track > i { display: block; height: 100%; border-radius: inherit; background: var(--u-green); }
-.u-ins-chart:empty { display: none; }
-.u-ins-src { margin: 0 0 8px; font-size: 11px; }
-.u-ins-stats { margin-bottom: 8px; padding: 4px 8px 8px; border: 1px solid var(--u-div); border-radius: 8px; }
-.u-ins-stats > .u-tgl-row { padding-inline: 0; }
-.u-ins-metric { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; border-radius: 4px; background: var(--u-tint); color: var(--u-t1); }
-.u-ins-metric-v { margin-left: auto; color: var(--u-t3); font-size: 11px; }
-.u-ins-sw { width: 8px; height: 8px; border-radius: 2px; background: linear-gradient(var(--u-down) 50%, var(--u-up) 50%); }
-.u-ins-ranges { margin-bottom: 8px; padding: 4px; border: 1px solid var(--u-div); border-radius: 8px; }
-.u-ins-ranges > .u-cap { display: flex; flex-wrap: wrap; background: none; }
-.u-ins-ranges > .u-cap > * { flex: 1; padding-inline: 5px; }
-.u-ins-pnote { margin: 4px 0 0; font-size: 11px; line-height: 16px; }
 .u-ins-side > .u-search { margin-bottom: 8px; }
 .u-ins-flows { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); border-radius: 8px; }
 .u-ins-fempty { display: flex; flex-direction: column; gap: 4px; max-width: 560px; color: var(--u-t2); font-size: 13px; line-height: 20px; }

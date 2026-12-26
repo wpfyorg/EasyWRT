@@ -140,7 +140,6 @@ async function insights(modules = {}, store = () => null) {
 test('Insights without traffic or history keeps core Flows and makes no nlbw or rrd calls', async () => {
   const ctx = await insights({});
   assert.equal(ctx.view.traffic, false);
-  assert.equal(ctx.view.hasHistory, false);
   assert.equal(ctx.view.body.hidden, true, 'Activity section hidden when traffic module is absent');
   assert.equal(ctx.calls.cap, 0, 'no Activity tab when traffic module is absent');
   assert.equal(ctx.calls.toggle, 0);
@@ -188,7 +187,6 @@ test('Insights traffic present and history absent/present follow module presence
   };
   const absentHistory = await build({ 'cortex.nlbw': nlbwMod });
   assert.equal(absentHistory.view.traffic, true);
-  assert.equal(absentHistory.view.hasHistory, false);
   assert.deepEqual(absentHistory.calls.nlbw, ['periods', 'names', 'dependencies', 'runState']);
   assert.equal(absentHistory.calls.rrd, 0);
   assert.equal(absentHistory.calls.toggle, 0);
@@ -196,9 +194,8 @@ test('Insights traffic present and history absent/present follow module presence
   assert.match(absentHistory.root.textContent, /100 B/);
 
   const present = await build({ 'cortex.nlbw': nlbwMod, 'cortex.history': {} });
-  assert.equal(present.view.hasHistory, true);
-  assert.ok(present.calls.rrd >= 1);
-  assert.ok(present.calls.toggle >= 1);
+  assert.equal(present.calls.rrd, 0);
+  assert.equal(present.calls.toggle, 0);
 });
 
 /* ---------- Internet ---------- */

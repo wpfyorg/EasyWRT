@@ -170,7 +170,6 @@ async function setupInsights(opts = {}) {
 		fmtRate: n => `${n} bit/s`,
 		icon: () => E('span'),
 		rrdPath: (host, dev) => `/rrd/${host}/${dev}`,
-		vendorHint: () => '',
 		isIp6: a => /^[0-9a-f:.]+$/i.test(a || '') && (a || '').includes(':'),
 		v6expand: a => {
 			const h = String(a || '').split('::');
@@ -239,7 +238,6 @@ test('Insights missing packages explain the state, install through review/apply/
 	assert.equal(execCalls(ctx, 'download').length, 1);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 1);
 	assert.deepEqual(ctx.polls, [30, 10]);
-	assert.ok(ctx.chart.updates.length >= 1, 'throughput chart still renders while accounting is unavailable');
 
 	button(ctx.root, 'Install required packages').click();
 	await tick();
@@ -325,7 +323,6 @@ test('Insights distinguishes installed but stopped from missing packages', async
 	assert.ok(button(ctx.root, 'Refresh'));
 	assert.ok(ctx.root.querySelector('a[href="/luci/admin/settings/management"]'));
 	assert.equal(button(ctx.root, 'Install required packages'), undefined);
-	assert.ok(ctx.chart.updates.length >= 1);
 });
 
 test('Insights distinguishes permission denial from missing packages', async () => {
@@ -854,25 +851,15 @@ test('Application widget uses accurate bandwidth monitor wording for each state'
 	assert.match(render({ nlbwMissing: [], nlbwRun: { ok: false, denied: false, error: 'I/O error' } }), /Traffic accounting is unavailable/);
 });
 
-test('Insights switches between live counters and saved throughput without mixing charts', async () => {
-	const { view, document, chart } = await setupInsights();
-	let reads = 0;
-	view.rankings = { chart: document.createElement('section'), loadHistory: () => { reads++; } };
-	view.range = 'live';
-	view.drawChart();
-	assert.equal(reads, 1);
-	assert.equal(view.rankings.chart.hidden, false);
-	assert.equal(view.chartCard.hidden, true);
-	view.stats = false;
-	view.drawChart();
-	assert.equal(view.rankings.chart.hidden, true);
-	assert.equal(reads, 1);
-	view.stats = true;
-	view.range = '1h';
-	const before = chart.updates.length;
-	view.drawChart();
-	await tick();
-	assert.equal(chart.updates.length, before + 1);
-	assert.equal(view.chartCard.hidden, false);
-	assert.equal(view.rankings.chart.hidden, true);
+test('Insights shows clients without vendor information and omits throughput', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.mode' ? 'clients' : null,
+		exec: args => args[0] === 'download' ? {
+			columns: ['mac', 'proto', 'port', 'conns', 'rx_bytes', 'tx_bytes'],
+			data: [['AA:BB:CC:DD:EE:FF', 6, 443, 1, 123, 10]]
+		} : { periods: [] }
+	});
+	assert.equal(ctx.view.table.rows[0].name, 'Laptop');
+	assert.doesNotMatch(ctx.root.textContent, /Throughput|Internet Activity|chart range/);
+	assert.equal(ctx.chart.updates.length, 0);
 });
