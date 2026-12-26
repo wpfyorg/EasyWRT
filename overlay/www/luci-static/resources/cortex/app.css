@@ -13,10 +13,10 @@ body.u-fallback {
 	--u-t1: #212327; --u-t2: #50565e; --u-t3: #808893; --u-t4: #c2c6cb;
 	--u-div: rgba(var(--u-ink), .07); --u-tint-2: rgba(var(--u-ink), .07); --u-hover: rgba(var(--u-ink), .02);
 	--u-blue: #006eff; --u-blue-2: #0058cc; --u-blue-tint: rgba(0, 110, 255, .1);
-	--u-green: #38cc65; --u-orange: #f5a524; --u-red: #f0383b; --u-down: #44c6fd; --u-up: #a354e3;
+	--u-green: #38cc65; --u-orange: #f5a524; --u-red: #f0383b; --u-down: #087c40; --u-up: #0063da;
 	--u-card: #fff; --u-panel: #f9fafa; --u-sh-low: 0 2px 6px rgba(0, 0, 0, .12);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12); --u-head-h: 0px; --u-strip-h: 0px;
-	--u-tip-bg: #2b2b2b; --u-tip-t1: #f9fafa; --u-tip-t2: #dee0e3; --u-tip-t3: #b7bcc2; --u-tip-down: #63bde3; --u-tip-up: #b47cde;
+	--u-tip-bg: #2b2b2b; --u-tip-t1: #f9fafa; --u-tip-t2: #dee0e3; --u-tip-t3: #b7bcc2; --u-tip-down: #50d584; --u-tip-up: #66adff;
 }
 
 /* ================================================================== *
@@ -175,8 +175,8 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-name .u-chip { flex: none; }
 .u-sub { display: none; }
 
-.u-down { color: var(--u-down); }
-.u-up { color: var(--u-up); }
+.u-down, .u-tbl td.u-down { color: var(--u-down); }
+.u-up, .u-tbl td.u-up { color: var(--u-up); }
 .u-arrow { margin-right: 3px; }
 
 /* Client Devices: the bar above the table and its two-line cells */
@@ -681,7 +681,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 }
 .u-cx-dot.up { background: var(--u-up); }
 .u-cx-tip {
-	--u-down: var(--u-tip-down, #63bde3); --u-up: var(--u-tip-up, #b47cde);
+	--u-down: var(--u-tip-down, #50d584); --u-up: var(--u-tip-up, #66adff);
 	position: absolute; top: 0; left: 0; z-index: 5; min-width: 160px; max-width: 280px; padding: 8px 16px; border-radius: 4px;
 	background: var(--u-tip-bg, #2b2b2b); color: var(--u-tip-t1, #f9fafa); font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
 	box-shadow: 0 8px 24px rgba(33, 35, 39, .08), 0 0 1px rgba(33, 35, 39, .08); will-change: transform;
@@ -792,7 +792,7 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-sw.lat, .u-area.lat, .u-line.lat { --c: var(--u-lat, var(--u-blue)); }
 .u-area.lat { opacity: .12; }
 .u-cx-dot.lat { background: var(--u-lat, var(--u-blue)); }
-.u-cx-sw.lat, .u-cx-v.lat { --u-down: var(--u-lat, var(--u-tip-down, #63bde3)); }
+.u-cx-sw.lat, .u-cx-v.lat { --u-down: var(--u-lat, var(--u-tip-down, #50d584)); }
 /* editor (dialog and Settings › Internet) */
 .u-lat-intro { color: var(--u-t2); font-size: 13px; line-height: 20px; }
 .u-lat-ed .u-sempty { padding: 12px 0; }

@@ -68,8 +68,8 @@
 	--u-orange: rgb(var(--u-orange-rgb));
 	--u-red-rgb: 240, 56, 59;
 	--u-red: rgb(var(--u-red-rgb));
-	--u-down: #44c6fd;
-	--u-up: #a354e3;
+	--u-down: #087c40;
+	--u-up: #0063da;
 
 	--u-header: var(--u-n02);
 	--u-logo-c: #005aff;
@@ -85,8 +85,8 @@
 	--u-tip-t1: #f9fafa;
 	--u-tip-t2: #dee0e3;
 	--u-tip-t3: #b7bcc2;
-	--u-tip-down: #63bde3;
-	--u-tip-up: #b47cde;
+	--u-tip-down: #50d584;
+	--u-tip-up: #66adff;
 	--u-sh-low: 0 8px 24px rgba(var(--u-ink), .08), 0 0 1px rgba(var(--u-ink), .08);
 	--u-sh-high: 0 12px 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
 	--u-sh-panel: -4px 0 48px rgba(var(--u-ink), .12), 0 0 1px rgba(var(--u-ink), .08);
