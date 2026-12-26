@@ -881,17 +881,17 @@ return view.extend({
 			[ item.label, item.raw, item.key ].some((v) => String(v || '').toLowerCase().indexOf(q) >= 0));
 		this.deviceItems = all;
 
-		const button = (key, label, icon, raw) => E('button', {
+		const button = (key, label, picture, raw) => E('button', {
 			type: 'button',
 			class: 'ew-tl-device',
 			'aria-pressed': String((this.deviceKey || null) === key),
 			'data-focus-id': 'device:' + (key || ''),
 			click: () => this.setDevice(key, raw)
-		}, [ data.icon(icon), E('span', {}, [ label ]) ]);
+		}, [ picture, E('span', {}, [ label ]) ]);
 
 		this.replaceContent(this.sideDevices, [
-			button(null, _('All devices'), 'monitor-smartphone', ''),
-			...visible.map((item) => button(item.key, item.label, item.icon, item.raw))
+			button(null, _('All devices'), data.icon('monitor-smartphone'), ''),
+			...visible.map((item) => button(item.key, item.label, this.eventPicture({ name: item.label }, item), item.raw))
 		]);
 
 		const option = (key, label) => E('option', { value: key }, [ label ]);

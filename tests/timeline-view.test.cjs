@@ -563,7 +563,9 @@ test('recorded changes become readable rows and replace duplicate log lines', as
 	assert.equal(roam.querySelector('.ew-tl-icon img.pic').getAttribute('width'), '28');
 	assert.equal(band.querySelector('.ew-tl-icon img.pic').getAttribute('data-mac'), 'AA:BB:CC:DD:EE:03');
 	assert.ok(list.find((r) => r.textContent.includes('LAN 1')).querySelector('.ew-tl-icon i.icon.ethernet-port'));
-	assert.equal(root.querySelector('.ew-tl-device img'), null);
+	assert.ok(root.querySelector('.ew-tl-device img[data-mac="AA:BB:CC:DD:EE:02"]'));
+	assert.equal(root.querySelector('.ew-tl-device:first-child img'), null);
+	assert.match(css, /\.ew-tl-chips\s*\{[^}]*flex-wrap: wrap/);
 
 	// Changes count in the filters: online/offline are devices, roams Wi-Fi.
 	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
