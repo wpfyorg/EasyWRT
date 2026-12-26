@@ -395,7 +395,7 @@ return baseclass.extend({
 				const list = s.clients.filter((c) => c.online).map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ]).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
 				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					recognition.device(c, v.activity) || cui.client(c, 24), c.display, n ? data.fmtBytes(n) : null)) : empty(_('No Active Clients'));
+					cui.client(c, 24, null, v.activity), c.display, n ? data.fmtBytes(n) : null)) : empty(_('No Active Clients'));
 			},
 			apps: activity
 		};

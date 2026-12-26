@@ -269,5 +269,14 @@ return baseclass.extend({
 		const paths = mark.g ? marks.google : [{ d: mark.p, fill: (mark.c || 'currentColor').replace('var(--t1)', 'var(--u-t1)') }];
 		for (const attrs of paths) svg.appendChild(data.svgEl('path', attrs));
 		return svg;
+	},
+
+	// A brand's mark as plain path data, to draw in one colour on a device picture; null for image-only marks.
+	path(name) {
+		const row = find(name);
+		if (!row) return null;
+		const mark = row[3] ? { p: row[3] } : marks.brands[row[1] === 'microsoft' ? 'windows' : row[1]];
+		if (mark?.g) return { key: row[1], d: marks.google.map(x => x.d), box: 48 };
+		return mark?.p ? { key: row[1], d: [mark.p], box: 24 } : null;
 	}
 });

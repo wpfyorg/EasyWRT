@@ -37,14 +37,16 @@ test('latency uses bundled marks for known hosts even without a favicon', () => 
   assert.equal(avatar({ host: 'other.example', name: 'Google' }).textContent, 'G');
 });
 test('a selected device image falls back to its glyph on failure', () => {
-  const data = { ...env.data, icon: name => tag('span', {}, [name]), devImage: dev => dev?.id ? { src: '/device.png' } : null };
+  const data = { ...env.data, icon: name => tag('span', {}, [name]), devImage: dev => dev?.id ? { src: '/device.png' } : null,
+    artName: kind => kind == 'generic' ? 'unknown' : kind, deviceArt: kind => tag('span', {}, [`p-${kind}`]) };
   const ui = load('ui', { ...env, data });
   const client = { kind: 'tablet', ident: { override: true }, dev: { id: 7 } };
   const box = tag('div', {}, [ui.client(client)]);
   assert.equal(box.firstChild.getAttribute('referrerpolicy'), 'no-referrer');
   box.firstChild.dispatchEvent(new window.Event('error'));
-  assert.equal(box.textContent, 'd-tablet');
-  assert.equal(ui.client({ ...client, dev: null }).textContent, 'd-tablet');
+  assert.equal(box.textContent, 'p-tablet');
+  assert.equal(ui.client({ ...client, dev: null }).textContent, 'p-tablet');
+  assert.equal(ui.client({ ...client, dev: null }, 16).textContent, 'd-tablet');
 });
 test('old device widget becomes AdGuard totals without turning missing data into zero', () => {
   env.cui.store = () => ['devices','apps','sites'];

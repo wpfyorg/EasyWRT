@@ -79,6 +79,14 @@ return baseclass.extend({
 		if (has(marks.brands, brand)) return logo(marks.brands[brand], size, false);
 		return maker ? brands.mark(maker, size) : null;
 	},
+	// The brand mark to draw on a device picture: brands.path, or null.
+	mark(c, snapshot) {
+		if (!c || c.gateway) return null;
+		const { brand, maker } = identity(c, snapshot);
+		const mark = brands.path(has(marks.brands, brand) ? brand : maker);
+		// platforms and operating systems are not printed on the device
+		return /^(android|chrome|windows|homeassistant|esphome|openwrt|proxmox|tasmota|truenas|unraid)$/.test(mark?.key) ? null : mark;
+	},
 	app(name, size = 22) {
 		if (has(marks.apps, name)) return logo(marks.apps[name], size, true);
 		const normalized = String(name).trim().toLowerCase();

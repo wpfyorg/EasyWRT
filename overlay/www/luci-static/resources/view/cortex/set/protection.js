@@ -304,7 +304,7 @@ function overview(state, activity, clients) {
 		return [note(caption), ...rows.slice(0, 5).map(row => {
 			const device = row.device || (!apps && deviceFor(row.name, clients));
 			const mark = apps ? recognition.app(row.app || row.name, 20) :
-				device ? recognition.device(device, current) || cui.client(device, 20) : cui.icon('monitor-smartphone');
+				device ? cui.client(device, 20, null, current) : cui.icon('monitor-smartphone');
 			const percent = activityShare(row.bytes ?? row.queries, total);
 			return E('div', { class: 'ew-protection-row' }, [
 				E('span', { class: 'ew-protection-mark' }, [mark]), E('span', {}, [device?.display || row.name]),

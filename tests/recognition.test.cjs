@@ -127,6 +127,47 @@ test('client glyphs use inline symbols only for actual SVG symbols', () => {
   assert.equal(data.icon('d-phone').child.href, '#d-phone');
   target = { localName: 'div' };
   assert.equal(data.icon('d-phone').child.href, '/prefix/luci-static/easywrt/icons.svg?v=0#d-phone');
+  assert.equal(data.deviceArt('phone').child.href, '/prefix/luci-static/easywrt/devices.svg?v=0#p-phone');
+  assert.equal(data.artName('laptop', { os: 'Windows' }), 'laptop-windows');
+  assert.equal(data.artName('desktop', { model: 'Mac mini' }), 'mini');
+  assert.equal(data.artName('server'), 'nas');
+  assert.equal(data.artName('switch'), 'switch');
+  assert.equal(data.artName('watch'), 'watch');
+});
+
+test('device pictures follow kind, brand and names; brand marks go on the picture', () => {
+  const mac = '02:11:22:33:44:55';
+  const art = (c) => data.artName(c.kind || recognition.glyph(c), c, recognition.mark(c)?.key);
+  for (const [c, name] of [
+    [{ hostname: 'iPhone' }, 'iphone'], [{ hostname: 'Redmi-Note-12' }, 'phone-xiaomi'], [{ model: 'SM-S928B' }, 'phone-samsung'],
+    [{ hostname: 'OnePlus-Nord' }, 'phone-oppo'], [{ kind: 'phone', hostname: 'realme-GT' }, 'phone-oppo'], [{ hostname: 'V2321' }, 'phone-vivo'],
+    [{ kind: 'phone', hostname: 'HONOR-X9b' }, 'phone-huawei'], [{ model: 'Pixel 9 Pro' }, 'phone-pixel'], [{ hostname: 'LG-G8X' }, 'phone-back'],
+    [{ kind: 'phone' }, 'phone'], [{ model: 'MacBookPro18,1' }, 'macbook'], [{ model: 'Macmini9,1' }, 'mini'], [{ model: 'iPad13,1' }, 'ipad'],
+    [{ model: 'AppleTV14,1' }, 'appletv'], [{ model: 'AudioAccessory5,1' }, 'homepod'], [{ hostname: 'desk-ThinkPad' }, 'laptop-lid'],
+    [{ kind: 'laptop', hostname: 'DESKTOP-ABC', os: 'Windows' }, 'laptop-windows'], [{ hostname: 'Galaxy-Tab-S8' }, 'tablet-back'],
+    [{ hostname: 'chromecast' }, 'stick'], [{ hostname: 'roborock-vacuum-a15' }, 'vacuum'], [{ hostname: 'yeelink-light-color1' }, 'bulb'],
+    [{ hostname: 'tapo-p100' }, 'plug'], [{ hostname: 'shelly1pm-1234' }, 'switch-wall'], [{ hostname: 'hue-bridge' }, 'hub'],
+    [{ hostname: 'washing-machine' }, 'washer'], [{ hostname: 'dishwasher' }, 'dishwasher'], [{ hostname: 'zhimi-airpurifier-ma4' }, 'purifier'],
+    [{ kind: 'server', hostname: 'docker-host' }, 'docker'], [{ hostname: 'raspberrypi' }, 'mini'], [{ hostname: 'Kindle' }, 'ereader'],
+    [{ hostname: 'ring-doorbell' }, 'doorbell'], [{ hostname: 'Echo-Show' }, 'display'], [{ hostname: 'Nintendo-Switch' }, 'console'],
+    [{ kind: 'router', hostname: 'deco-x20' }, 'mesh'], [{ hostname: 'some-thing' }, 'unknown'], [{ kind: 'phone', hostname: 'kettle' }, 'phone']
+  ]) assert.equal(art({ mac, ...c }), name, JSON.stringify(c));
+  assert.equal(recognition.mark({ mac, hostname: 'DESKTOP-ABC', kind: 'laptop' }), null);
+  assert.equal(recognition.mark({ mac, hostname: 'iPhone', gateway: true }), null);
+  assert.equal(brands.path('Roborock'), null);
+  assert.equal(brands.path('Microsoft').d[0], marks.brands.windows.p);
+  assert.equal(brands.path('Google').box, 48);
+  const svgEl = (tag) => ({ tag, attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = v; }, appendChild(x) { this.kids.push(x); } });
+  const saved = global.document;
+  global.document = { createElementNS: (ns, tag) => svgEl(tag) };
+  try {
+    const m = data.artMark('iphone', brands.path('Apple'));
+    assert.equal(m.attrs.viewBox, '0 0 40 40');
+    assert.equal(m.kids[0].attrs.fill, '#d9dde2');
+    assert.equal(m.kids[0].kids[0].attrs.d, marks.brands.apple.p);
+    assert.equal(data.artMark('bulb', brands.path('Apple')), null);
+    assert.equal(data.artMark('iphone', null), null);
+  } finally { global.document = saved; }
 });
 
 test('multiple remote radios merge by host; only current, unambiguous clients appear', () => {

@@ -125,6 +125,94 @@ const CLASS_GLYPH = {
 	server: 'server', watch: 'watch', router: 'router', switch: 'switch', ap: 'ap', generic: 'generic'
 };
 
+/* Device kind -> picture in devices.svg (p-*); kinds without one keep the glyph. */
+const DEVICE_ART = {
+	phone: 'phone', tablet: 'tablet', laptop: 'laptop', desktop: 'desktop', tv: 'tv', streaming: 'streaming',
+	speaker: 'speaker', console: 'console', printer: 'printer', camera: 'camera', iot: 'iot', server: 'nas',
+	watch: 'watch', router: 'router', gateway: 'router', ap: 'ap', switch: 'switch', generic: 'unknown'
+};
+
+/* Phone backs by brand mark (or the model or name where the brand has no mark, as realme). */
+const ART_PHONE = [
+	[ /\b(apple|iphone)/, 'iphone' ], [ /\b(xiaomi|redmi|poco)/, 'phone-xiaomi' ], [ /\b(huawei|honor)/, 'phone-huawei' ],
+	[ /\b(samsung|galaxy)/, 'phone-samsung' ], [ /\b(oppo|oneplus|realme)/, 'phone-oppo' ], [ /\b(vivo|iqoo)\b/, 'phone-vivo' ],
+	[ /\b(google|pixel)/, 'phone-pixel' ]
+];
+
+/* Words in the vendor, model or name -> a closer picture. Without a list of
+   pictures the word refines only smart-home ones; unknown and iot always. */
+const ART_HOME = 'unknown iot bulb strip light-ceiling lamp fan-ceiling fan purifier ac heater humidifier vacuum washer fridge microwave oven dishwasher kettle coffee cooker plug switch-wall lock doorbell thermostat sensor temp smoke hub garage water-heater';
+const ART_WORDS = [
+	[ /\b(docker|containers?|portainer|kubernetes|k3s|proxmox|unraid)\b/, 'docker', 'nas desktop' ],
+	[ /\b(mac ?mini\w*|nuc|mini ?pc|raspberry ?pi\w*|raspi\w*)\b/, 'mini', 'nas desktop' ],
+	[ /\b(tower|workstation|optiplex|thinkcentre|prodesk)\b/, 'tower', 'desktop' ],
+	[ /\b(modem|ont|onu|dsl|fritz ?box)\b/, 'modem', 'router' ],
+	[ /\b(mesh|deco|orbi|eero|velop)\b/, 'mesh', 'router ap' ],
+	[ /\b(network ?switch|poe ?switch|usw\w*|gs\d{3}\w*)\b/, 'switch', 'router ap' ],
+	[ /\b(access ?point|uap\w*|eap\d*\w*)\b/, 'ap', 'router' ],
+	[ /\b((usb|external|portable) ?(drive|disk|hdd|ssd)|my ?passport)\b/, 'drive', 'nas' ],
+	[ /\b(adapter|dongle|usb ?(ethernet|lan))\b/, 'adapter', 'laptop desktop' ],
+	[ /\b(projector|beamer)\b/, 'projector', 'tv streaming' ],
+	[ /\b(echo ?show|nest ?hub|smart ?display)\b/, 'display', 'speaker streaming' ],
+	[ /\bapple ?tv\b/, 'appletv', 'streaming tv' ],
+	[ /\b(chromecast|fire ?tv ?stick|firestick|stick)\b/, 'stick', 'streaming tv' ],
+	[ /\b(fire ?tv|roku)\b/, 'stick', 'streaming' ],
+	[ /\b(tv ?box|mi ?box|android ?box|shield|set ?top ?box)\b/, 'tvbox', 'streaming tv' ],
+	[ /\b(kindle|kobo|e ?reader)\b/, 'ereader', 'tablet' ],
+	[ /doorbell/, 'doorbell', 'camera' ],
+	[ /dish ?washer/, 'dishwasher' ],
+	[ /washer|washing|dryer|laundry/, 'washer' ],
+	[ /fridge|refrigerator|freezer/, 'fridge' ],
+	[ /microwave/, 'microwave' ],
+	[ /\b(oven|stove|cooktop|air ?fryer)\b/, 'oven' ],
+	[ /kettle/, 'kettle' ],
+	[ /coffee|espresso/, 'coffee' ],
+	[ /cooker|instant ?pot/, 'cooker' ],
+	[ /vacuum|roborock|roomba|irobot|deebot|ecovacs|dreame|\bmop\b/, 'vacuum' ],
+	[ /purifier|air ?filter/, 'purifier' ],
+	[ /humidifier/, 'humidifier' ],
+	[ /water ?heater|boiler|geyser/, 'water-heater' ],
+	[ /heater|radiator/, 'heater' ],
+	[ /ceiling ?fan/, 'fan-ceiling' ],
+	[ /\bfan\b/, 'fan' ],
+	[ /\b(air ?con\w*|aircon|hvac|ac)\b/, 'ac' ],
+	[ /thermostat|ecobee|\btado\b/, 'thermostat' ],
+	[ /\b(smoke|co alarm|nest protect)\b/, 'smoke' ],
+	[ /\b(temperature|thermometer|hygrometer|humidity|weather)\b/, 'temp' ],
+	[ /\b(sensor|motion|contact|presence)\b/, 'sensor' ],
+	[ /\bgarage\b/, 'garage' ],
+	[ /\b(smart ?lock|door ?lock|lock|nuki)\b/, 'lock' ],
+	[ /\b(hub|bridge|zigbee|conbee|home ?assistant)\b/, 'hub' ],
+	[ /\b(plug|socket|outlet|tapo ?p\d+|kasa|hs1\d\d|kp\d{3}|shellyplug\w*)\b/, 'plug' ],
+	[ /\b(wall ?switch|light ?switch|dimmer|sonoff|shelly\w*)\b|(?<!nintendo )\bswitch\b/, 'switch-wall' ],
+	[ /\b(light ?strip|led ?strip|strip)\b/, 'strip' ],
+	[ /\b(ceiling ?light|downlight|panel ?light)\b/, 'light-ceiling' ],
+	[ /\blamp\b/, 'lamp' ],
+	[ /\b(bulb|yeelight|lifx|wiz|philipshue|hue|tapo ?l\d+|light)\b/, 'bulb' ],
+	[ /\btapo\b/, 'plug' ]
+];
+
+/* Where a picture carries a brand mark: [ centre x, centre y, size, colour ] in its 40 x 40 box. */
+const ART_MARK = {
+	iphone: [ 20, 20, 6, '#d9dde2' ], 'phone-xiaomi': [ 20, 24, 6, '#fff' ], 'phone-huawei': [ 20, 24, 6, '#fff' ],
+	'phone-samsung': [ 20, 23, 6, '#1c1f24' ], 'phone-oppo': [ 20, 24, 6, '#fff' ], 'phone-vivo': [ 20, 25, 6, '#1c1f24' ],
+	'phone-pixel': [ 20, 22, 6, '#1c1f24' ], 'phone-back': [ 20, 22, 6, '#fff' ],
+	ipad: [ 20, 19.5, 8, '#6b727c' ], 'tablet-back': [ 20, 19.5, 8, '#fff' ],
+	macbook: [ 20, 15.5, 8, '#6b727c' ], 'laptop-lid': [ 20, 15.5, 8, '#fff' ], mini: [ 20, 22.5, 5, '#6b727c' ],
+	desktop: [ 20, 15.4, 8, '#fff' ], tower: [ 20, 31.8, 4.5, '#c3c8cf' ], tv: [ 20, 17.7, 8, '#fff' ], display: [ 20, 16.5, 8, '#fff' ],
+	watch: [ 20, 20, 5, '#fff' ], streaming: [ 15, 25.3, 5, '#c3c8cf' ], appletv: [ 15, 25.5, 5, '#c3c8cf' ],
+	stick: [ 16, 20.75, 4.5, '#c3c8cf' ], tvbox: [ 14, 24.25, 5, '#c3c8cf' ], console: [ 20, 18.3, 4.5, '#c3c8cf' ],
+	speaker: [ 20, 17, 7, '#c3c8cf' ], homepod: [ 20, 20.5, 7, '#8b929b' ], camera: [ 20, 32.2, 4, '#5b616b' ],
+	printer: [ 14.5, 18.5, 6, '#5b616b' ], nas: [ 21, 31.5, 4, '#c3c8cf' ], router: [ 27, 25, 6, '#5b616b' ],
+	modem: [ 20, 23.6, 5, '#5b616b' ], ap: [ 20, 20, 8, '#8b929b' ], mesh: [ 24.5, 21.5, 7, '#5b616b' ],
+	drive: [ 17, 17, 6, '#c3c8cf' ], hub: [ 20, 20, 5.5, '#5b616b' ], vacuum: [ 20, 28, 4.5, '#5b616b' ],
+	purifier: [ 20, 12, 3.6, '#c3c8cf' ], fridge: [ 21, 8, 5, '#5b616b' ], ac: [ 20, 15, 6, '#5b616b' ],
+	doorbell: [ 20, 19.2, 4, '#c3c8cf' ], projector: [ 27.5, 15.5, 4, '#5b616b' ]
+};
+
+/* Word marks are wide and short: drawn wider to stay as tall as the others. */
+const WIDE_MARK = /^(samsung|honor|oppo|vivo|sony|asus|acer|lenovo|lg|dell|epson|netgear|roku|sonos|garmin|nokia|tplink|bose|jbl|tcl|motorola)$/;
+
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
 const fallbackPrev = {};
 const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
@@ -1472,13 +1560,54 @@ return baseclass.extend({
 
 		svg.setAttribute('class', cls || 'cx-icon');
 		svg.setAttribute('aria-hidden', 'true');
-		const key = /^[id]-/.test(name) ? name : `i-${name}`;
+		const key = /^[idp]-/.test(name) ? name : `i-${name}`;
 		const inline = document.getElementById(key);
 		const sprite = inline?.namespaceURI === SVG_NS && inline.localName === 'symbol'
-			? '' : `${base}/icons.svg?v=${L.env.resource_version || 0}`;
+			? '' : `${base}/${key[0] == 'p' ? 'devices' : 'icons'}.svg?v=${L.env.resource_version || 0}`;
 		use.setAttribute('href', `${sprite}#${key}`);
 		svg.appendChild(use);
 
+		return svg;
+	},
+
+	/* The picture of a device kind (devices.svg), or null. c (vendor, model,
+	   names) and brand (a brands.path key) pick a closer one: a phone back
+	   by brand, a MacBook, a robot vacuum. */
+	artName(kind, c, brand) {
+		let n = DEVICE_ART[kind];
+		if (!n) return null;
+		const id = c?.ident || {};
+		const text = [ brand, c?.vendor, c?.model, id.model, id.alias?.model, id.icon, c?.name, c?.hostname ]
+			.filter((s) => typeof s == 'string').join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+		const apple = brand == 'apple';
+		if (n == 'phone') return (ART_PHONE.find((r) => r[0].test(brand || text)) || [])[1] || (brand ? 'phone-back' : 'phone');
+		if (n == 'tablet' && !/\b(kindle|kobo|e ?reader)\b/.test(text)) return apple ? 'ipad' : brand ? 'tablet-back' : 'tablet';
+		if (n == 'laptop') return apple ? 'macbook' : brand ? 'laptop-lid' : /windows/i.test(c?.os || '') ? 'laptop-windows' : 'laptop';
+		if (n == 'streaming' && apple) return 'appletv';
+		if (n == 'speaker' && apple) return 'homepod';
+		const w = ART_WORDS.find((r) => r[0].test(text) && (n == 'unknown' || n == 'iot' || (r[2] ? r[2].split(' ').includes(n) : ART_HOME.split(' ').includes(n))));
+		return w ? w[1] : n;
+	},
+
+	/* A brand mark (brands.path) drawn on picture n, as a nested <svg> to
+	   add to the picture's <svg>; null where n carries no mark. */
+	artMark(n, mark) {
+		const a = ART_MARK[n];
+		if (!a || !mark?.d) return null;
+		const s = a[2] * (WIDE_MARK.test(mark.key) ? 1.8 : 1);
+		const svg = svgEl('svg', { viewBox: '0 0 40 40', width: '100%', height: '100%', 'class': 'u-art-mark' });
+		const g = svgEl('g', { transform: `translate(${a[0] - s / 2} ${a[1] - s / 2}) scale(${s / (mark.box || 24)})`, fill: a[3], stroke: 'none' });
+		mark.d.forEach((d) => g.appendChild(svgEl('path', { d })));
+		svg.appendChild(g);
+		return svg;
+	},
+
+	/* Picture n (artName) with mark (brands.path) on it where it has a place for one. */
+	deviceArt(n, mark, cls) {
+		if (!n) return null;
+		const svg = this.icon(`p-${n}`, `${cls || 'cx-icon u-glyph'} u-art`);
+		const m = this.artMark(n, mark);
+		if (m) svg.appendChild(m);
 		return svg;
 	},
 

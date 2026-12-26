@@ -1,0 +1,528 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- p-*: device pictures for client lists, panels and the topology. EasyWRT, Apache-2.0 -->
+<defs>
+<linearGradient id="p-scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#62ade6"/><stop offset="1" stop-color="#2d68b0"/></linearGradient>
+<linearGradient id="p-alu" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f3"/><stop offset="1" stop-color="#c3c8cf"/></linearGradient>
+<radialGradient id="p-lens" cx=".4" cy=".35" r=".7"><stop offset="0" stop-color="#4a6a8c"/><stop offset=".55" stop-color="#18202a"/><stop offset="1" stop-color="#0a0c0f"/></radialGradient>
+<linearGradient id="p-warm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset="1" stop-color="#f6c95a"/></linearGradient>
+</defs>
+<symbol id="p-phone" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#25282e" stroke="#636a74"/>
+<rect x="14" y="5.2" width="12" height="28.6" rx="2.1" fill="url(#p-scr)"/>
+<rect x="18" y="6.3" width="4" height="1.3" rx=".65" fill="#25282e"/>
+</g></symbol>
+<symbol id="p-tablet" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.6" rx="14" ry="1.4" fill="#000" opacity=".18"/>
+<rect x="4" y="7" width="32" height="27" rx="3.2" fill="#25282e" stroke="#636a74"/>
+<rect x="6" y="9" width="28" height="23" rx="1.6" fill="url(#p-scr)"/>
+<circle cx="20" cy="8" r=".45" fill="#636a74"/>
+</g></symbol>
+<symbol id="p-laptop" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="32.4" rx="16" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="7" y="6" width="26" height="19" rx="1.8" fill="#2b2f36" stroke="#636a74"/>
+<rect x="8.6" y="7.6" width="22.8" height="15.6" rx=".7" fill="url(#p-scr)"/>
+<path d="M3 25.5h34l-1 3.3a1.6 1.6 0 0 1-1.5 1.1h-30a1.6 1.6 0 0 1-1.5-1.1z" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="16.5" y="25.6" width="7" height="1.1" rx=".55" fill="#9aa1aa"/>
+</g></symbol>
+<symbol id="p-laptop-windows" viewBox="0 0 40 40">
+<use href="#p-laptop" xlink:href="#p-laptop" width="40" height="40"/>
+<g fill="#fff" stroke="none" opacity=".92"><rect x="16.9" y="12.3" width="2.8" height="2.8"/><rect x="20.3" y="12.3" width="2.8" height="2.8"/><rect x="16.9" y="15.7" width="2.8" height="2.8"/><rect x="20.3" y="15.7" width="2.8" height="2.8"/></g>
+</symbol>
+<symbol id="p-desktop" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.4" rx="10" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="17.5" y="26" width="5" height="6.5" fill="#9aa1aa"/>
+<rect x="12.5" y="32" width="15" height="2.4" rx="1.2" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="3.5" y="5" width="33" height="22.5" rx="1.8" fill="#2b2f36" stroke="#636a74"/>
+<rect x="5.1" y="6.6" width="29.8" height="17.6" rx=".7" fill="url(#p-scr)"/>
+</g></symbol>
+<symbol id="p-mini" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="30.6" rx="15" ry="1.4" fill="#000" opacity=".2"/>
+<rect x="5" y="16" width="30" height="13.5" rx="3.6" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M8.6 16.4h22.8" stroke="#fff" fill="none" opacity=".8"/>
+<rect x="9" y="25.2" width="8" height=".9" rx=".45" fill="#8b929b"/>
+<circle cx="30" cy="25.6" r=".8" fill="#7d848d"/>
+</g></symbol>
+<symbol id="p-tv" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="33.6" rx="15" ry="1.2" fill="#000" opacity=".18"/>
+<path d="M10 28l-1.6 4.2M30 28l1.6 4.2" stroke="#8b929b" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+<rect x="2.5" y="7" width="35" height="21.5" rx="1.5" fill="#1f2227" stroke="#636a74"/>
+<rect x="3.9" y="8.4" width="32.2" height="18.7" rx=".5" fill="url(#p-scr)"/>
+</g></symbol>
+<symbol id="p-streaming" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="18" cy="31.4" rx="16" ry="1.4" fill="#000" opacity=".2"/>
+<rect x="3.5" y="20" width="23" height="10.5" rx="2.8" fill="#2b2f36" stroke="#636a74"/>
+<path d="M6.5 20.4h17" stroke="#4a5059" fill="none"/>
+<circle cx="23" cy="26.8" r=".8" fill="#9aa1aa"/>
+<rect x="29.5" y="12" width="6" height="19" rx="3" fill="#3a3f47" stroke="#636a74"/>
+<circle cx="32.5" cy="16.2" r="1.6" fill="#1f2227"/>
+<circle cx="32.5" cy="21.3" r=".7" fill="#9aa1aa"/><circle cx="32.5" cy="24.3" r=".7" fill="#9aa1aa"/>
+</g></symbol>
+<symbol id="p-console" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="33.4" rx="15" ry="1.3" fill="#000" opacity=".18"/>
+<path d="M12.5 11.5h15c4.2 0 6.6 3 7.5 7.6l1.1 6.3c.6 3.3-2.2 5.5-4.8 3.6L27.5 25h-15l-3.8 4c-2.6 1.9-5.4-.3-4.8-3.6l1.1-6.3c.9-4.6 3.3-7.6 7.5-7.6z" fill="#2b2f36" stroke="#636a74"/>
+<rect x="9.5" y="17.2" width="6" height="2" rx=".5" fill="#9aa1aa"/>
+<rect x="11.5" y="15.2" width="2" height="6" rx=".5" fill="#9aa1aa"/>
+<circle cx="28" cy="15.6" r="1.1" fill="#c3c8cf"/><circle cx="30.6" cy="18.2" r="1.1" fill="#c3c8cf"/>
+<circle cx="25.4" cy="18.2" r="1.1" fill="#c3c8cf"/><circle cx="28" cy="20.8" r="1.1" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-watch" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="14.5" y="2.5" width="11" height="9" rx="2.2" fill="#3a3f47"/>
+<rect x="14.5" y="28.5" width="11" height="9" rx="2.2" fill="#3a3f47"/>
+<rect x="28.2" y="15.6" width="2" height="4" rx=".8" fill="#8b929b"/>
+<rect x="11" y="8.5" width="18" height="23" rx="5.2" fill="#25282e" stroke="#636a74"/>
+<rect x="12.9" y="10.4" width="14.2" height="19.2" rx="3.7" fill="#0e1013"/>
+<circle cx="20" cy="20" r="4.6" fill="none" stroke="#24384d" stroke-width="2"/>
+<circle cx="20" cy="20" r="4.6" fill="none" stroke="#4fa3e3" stroke-width="2" stroke-linecap="round" stroke-dasharray="20 29" transform="rotate(-90 20 20)"/>
+</g></symbol>
+<symbol id="p-camera" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.4" rx="9" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="15.5" y="29" width="9" height="6.5" rx="1.6" fill="#d9dde2" stroke="#a9b0b8"/>
+<circle cx="20" cy="17.5" r="13" fill="url(#p-alu)" stroke="#a9b0b8"/>
+<circle cx="20" cy="17.5" r="7.6" fill="#1c1f24"/>
+<circle cx="20" cy="17.5" r="4" fill="#2c3f58" stroke="#3d4450"/>
+<circle cx="18.6" cy="16.1" r="1.1" fill="#fff" opacity=".55"/>
+</g></symbol>
+<symbol id="p-speaker" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="9" ry="1.3" fill="#000" opacity=".2"/>
+<rect x="11.5" y="5" width="17" height="30" rx="7" fill="#3a3f47" stroke="#636a74"/>
+<path d="M12 25h16M12 28.5h16" stroke="#4a5059" fill="none"/>
+<rect x="15" y="7.6" width="10" height="1.8" rx=".9" fill="#62ade6" opacity=".85"/>
+</g></symbol>
+<symbol id="p-printer" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="33" rx="16" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="11" y="5.5" width="18" height="10" fill="#fff" stroke="#b4bac2"/>
+<rect x="4" y="13" width="32" height="18.5" rx="2.6" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="9" y="24" width="22" height="2.2" rx="1.1" fill="#4a5059"/>
+<rect x="11.5" y="25.2" width="17" height="8" fill="#fff" stroke="#b4bac2"/>
+<rect x="26" y="16.5" width="6" height="3" rx=".7" fill="#2d68b0"/>
+</g></symbol>
+<symbol id="p-nas" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="11" ry="1.3" fill="#000" opacity=".2"/>
+<rect x="9.5" y="4.5" width="21" height="30.5" rx="2.6" fill="#2b2f36" stroke="#636a74"/>
+<rect x="12" y="8" width="16" height="9" rx="1.1" fill="#3a3f47" stroke="#4d535c"/>
+<rect x="12" y="19" width="16" height="9" rx="1.1" fill="#3a3f47" stroke="#4d535c"/>
+<path d="M14 12.5h8M14 23.5h8" stroke="#5b616b" fill="none"/>
+<circle cx="25.5" cy="12.5" r=".8" fill="#62ade6"/><circle cx="25.5" cy="23.5" r=".8" fill="#62ade6"/>
+<circle cx="14" cy="31.5" r=".8" fill="#9aa1aa"/>
+</g></symbol>
+<symbol id="p-router" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="31.6" rx="16" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="8.5" y="7" width="2.4" height="15" rx="1.2" fill="#5b616b"/>
+<rect x="29.1" y="7" width="2.4" height="15" rx="1.2" fill="#5b616b"/>
+<rect x="4" y="20" width="32" height="10" rx="2.8" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="11" cy="25" r=".9" fill="#2d68b0"/><circle cx="14.5" cy="25" r=".9" fill="#8b929b"/><circle cx="18" cy="25" r=".9" fill="#8b929b"/>
+</g></symbol>
+<symbol id="p-iot" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="16.5" y="26" width="7" height="8" rx="1.4" fill="#9aa1aa"/>
+<path d="M16.5 28.6h7M16.5 31h7" stroke="#7d848d" fill="none"/>
+<path d="M20 4.5a10.5 10.5 0 0 0-6 19.1c1 .7 1.5 1.6 1.5 2.4h9c0-.8.5-1.7 1.5-2.4A10.5 10.5 0 0 0 20 4.5z" fill="#f4ecd2" stroke="#c4b98f"/>
+<path d="M17.5 21.5l1.2-5 1.3 3 1.3-3 1.2 5" stroke="#c4a54f" fill="none" stroke-linejoin="round"/>
+</g></symbol>
+<symbol id="p-unknown" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.6" rx="11" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="9" y="6" width="22" height="28" rx="4" fill="#3a3f47" stroke="#636a74"/>
+<path d="M16.8 16.2a3.2 3.2 0 1 1 4.8 2.8c-1 .6-1.6 1.3-1.6 2.5v.6" stroke="#c3c8cf" stroke-width="2" stroke-linecap="round" fill="none"/>
+<circle cx="20" cy="26.4" r="1.25" fill="#c3c8cf"/>
+</g></symbol>
+<symbol id="p-modem" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.8" rx="10" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="4" width="15" height="31" rx="2.4" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M17.5 9.5h5M17.5 13h5M17.5 16.5h5" stroke="#2d68b0" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+<path d="M17.5 20h5" stroke="#a9b0b8" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+<path d="M15.5 27h9M15.5 29.5h9M15.5 32h9" stroke="#b4bac2" fill="none"/>
+</g></symbol>
+<symbol id="p-ap" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<circle cx="20" cy="20" r="15" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="20" r="12" fill="none" stroke="#62ade6" stroke-width="1.6"/>
+<circle cx="20" cy="20" r="9.6" fill="#f6f7f9" stroke="#c3c8cf"/>
+</g></symbol>
+<symbol id="p-mesh" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="21" cy="35" rx="15" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="3.5" y="15" width="13" height="18" rx="4.6" fill="#d9dde2" stroke="#a9b0b8"/>
+<rect x="13.5" y="8.5" width="22" height="25.5" rx="7.4" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M16.5 13.5h16" stroke="#fff" fill="none"/>
+<circle cx="24.5" cy="29" r="1" fill="#2d68b0"/><circle cx="10" cy="29" r=".8" fill="#2d68b0"/>
+</g></symbol>
+<symbol id="p-switch" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="29.2" rx="17" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="2.5" y="15" width="35" height="12" rx="2" fill="#3a3f47" stroke="#636a74"/>
+<path d="M6 19.5h3v4H6zM10.5 19.5h3v4h-3zM15 19.5h3v4h-3zM19.5 19.5h3v4h-3zM24 19.5h3v4h-3zM28.5 19.5h3v4h-3z" fill="#15171a"/>
+<path d="M6.5 17.6h2M11 17.6h2M15.5 17.6h2M20 17.6h2" stroke="#62ade6" fill="none"/>
+<circle cx="34.3" cy="21.5" r=".8" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-docker" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.4" rx="15" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="4" y="24" width="32" height="10" rx="2" fill="#2b2f36" stroke="#636a74"/>
+<circle cx="8" cy="29" r=".8" fill="#62ade6"/>
+<path d="M12 29h20" stroke="#4a5059" fill="none"/>
+<rect x="6" y="16.5" width="13" height="7" rx=".8" fill="#2d68b0" stroke="#1f4f8a"/>
+<rect x="21" y="16.5" width="13" height="7" rx=".8" fill="#62ade6" stroke="#3f86c2"/>
+<rect x="13.5" y="9" width="13" height="7" rx=".8" fill="#e08a3c" stroke="#b96a26"/>
+<path d="M9 18v4M12.5 18v4M16 18v4M24 18v4M27.5 18v4M31 18v4M16.5 10.5v4M20 10.5v4M23.5 10.5v4" stroke="#000" opacity=".22" fill="none"/>
+</g></symbol>
+<symbol id="p-drive" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="18" cy="34" rx="10" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="9.5" y="5" width="15" height="27" rx="2.8" fill="#2b2f36" stroke="#636a74"/>
+<rect x="11.5" y="7" width="11" height="23" rx="1.6" fill="#3a3f47"/>
+<circle cx="17" cy="27.5" r=".8" fill="#62ade6"/>
+<path d="M24.5 25.5h3c1.6 0 2.5 1 2.5 2.5v2.5" stroke="#5b616b" stroke-width="1.4" fill="none"/>
+<rect x="28" y="30" width="4" height="4.5" rx=".8" fill="url(#p-alu)" stroke="#8b929b"/>
+</g></symbol>
+<symbol id="p-macbook" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="30.4" rx="17" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="6" y="5" width="28" height="21" rx="1.8" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M3 26h34l-.6 1.6a1.6 1.6 0 0 1-1.5 1H5.1a1.6 1.6 0 0 1-1.5-1z" fill="#c3c8cf" stroke="#8b929b"/>
+</g></symbol>
+<symbol id="p-ipad" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="12" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="9" y="3" width="22" height="33" rx="3.4" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="11.2" y="5.2" width="4.6" height="4.6" rx="1.3" fill="#c3c8cf"/>
+<circle cx="13.5" cy="7.5" r="1.3" fill="url(#p-lens)"/>
+</g></symbol>
+<symbol id="p-iphone" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.6" fill="#5a6169" stroke="#8b929b"/>
+<rect x="13.8" y="4.8" width="7.6" height="7.6" rx="2" fill="#474d55" stroke="#7d848d"/>
+<g fill="url(#p-lens)" stroke="#8b929b" stroke-width=".5"><circle cx="15.9" cy="6.9" r="1.35"/><circle cx="15.9" cy="10.3" r="1.35"/><circle cx="19.2" cy="8.6" r="1.35"/></g>
+</g></symbol>
+<symbol id="p-phone-xiaomi" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#23272d" stroke="#636a74"/>
+<rect x="14" y="5" width="12" height="12" rx="2.6" fill="#3a3f47" stroke="#7d848d"/>
+<g fill="url(#p-lens)" stroke="#8b929b" stroke-width=".5"><circle cx="17.1" cy="8.1" r="1.9"/><circle cx="22.9" cy="8.1" r="1.9"/><circle cx="17.1" cy="13.9" r="1.9"/></g>
+<circle cx="22.9" cy="13.9" r=".9" fill="#f4ecd2"/>
+</g></symbol>
+<symbol id="p-phone-huawei" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#3c4a5e" stroke="#6b7a8f"/>
+<circle cx="20" cy="11.5" r="5.6" fill="#1c1f24" stroke="#d9dde2" stroke-width="1.6"/>
+<g fill="url(#p-lens)"><circle cx="18" cy="9.6" r="1.3"/><circle cx="22" cy="9.6" r="1.3"/><circle cx="18" cy="13.4" r="1.3"/></g>
+<circle cx="22" cy="13.4" r=".7" fill="#f4ecd2"/>
+</g></symbol>
+<symbol id="p-phone-samsung" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#c8ced6" stroke="#8b929b"/>
+<g fill="url(#p-lens)" stroke="#5b616b" stroke-width=".7"><circle cx="16.2" cy="7.6" r="1.7"/><circle cx="16.2" cy="11.8" r="1.7"/><circle cx="16.2" cy="16" r="1.7"/></g>
+<circle cx="19.6" cy="7.6" r=".6" fill="#f4ecd2" stroke="#8b929b" stroke-width=".3"/>
+</g></symbol>
+<symbol id="p-phone-oppo" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#2f5a55" stroke="#5f8a84"/>
+<rect x="14" y="5" width="9.5" height="12.5" rx="3.2" fill="#1f3d3a" stroke="#7fa9a3"/>
+<g fill="url(#p-lens)"><circle cx="17.2" cy="8.4" r="1.8"/><circle cx="17.2" cy="13.6" r="1.8"/></g>
+<circle cx="21" cy="8.4" r=".7" fill="#f4ecd2"/>
+</g></symbol>
+<symbol id="p-phone-vivo" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#e9ecef" stroke="#8b929b"/>
+<circle cx="20" cy="12" r="6.4" fill="#23272d" stroke="#8b929b"/>
+<circle cx="20" cy="12" r="2.8" fill="url(#p-lens)" stroke="#6b727c" stroke-width=".6"/>
+<g fill="url(#p-lens)"><circle cx="20" cy="7.6" r="1"/><circle cx="20" cy="16.4" r="1"/></g>
+</g></symbol>
+<symbol id="p-phone-pixel" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#8fb0c9" stroke="#5f7f98"/>
+<rect x="12.5" y="8.5" width="15" height="5.4" rx="2.7" fill="#1c1f24"/>
+<g fill="url(#p-lens)"><circle cx="16.3" cy="11.2" r="1.6"/><circle cx="20.3" cy="11.2" r="1.6"/></g>
+<circle cx="23.8" cy="11.2" r=".7" fill="#f4ecd2"/>
+</g></symbol>
+<symbol id="p-appletv" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="18" cy="31.4" rx="16" ry="1.4" fill="#000" opacity=".2"/>
+<rect x="3.5" y="20.5" width="23" height="10" rx="2.6" fill="#15171a" stroke="#4d535c"/>
+<path d="M6.5 21h17" stroke="#5b616b" fill="none"/>
+<rect x="29.5" y="10" width="6" height="21" rx="3" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="32.5" cy="14.4" r="2" fill="#2b2f36"/>
+<circle cx="32.5" cy="20" r=".7" fill="#5b616b"/><circle cx="32.5" cy="23" r=".7" fill="#5b616b"/>
+</g></symbol>
+<symbol id="p-homepod" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="10" ry="1.3" fill="#000" opacity=".2"/>
+<path d="M10 16c0-5 4.5-8 10-8s10 3 10 8v12c0 4.4-4.5 7-10 7s-10-2.6-10-7z" fill="#e4e7eb" stroke="#a9b0b8"/>
+<path d="M10.5 18h19M10 22h20M10 26h20M10.5 30h19" stroke="#c9ced4" fill="none"/>
+<ellipse cx="20" cy="10.4" rx="5" ry="1.2" fill="#62ade6" opacity=".7"/>
+</g></symbol>
+<symbol id="p-display" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35" rx="13" ry="1.3" fill="#000" opacity=".18"/>
+<path d="M9 26h22l2 6a2 2 0 0 1-1.9 2.6H8.9A2 2 0 0 1 7 32z" fill="#b9bec5" stroke="#8b929b"/>
+<rect x="4" y="6" width="32" height="21" rx="2.2" fill="#f2f3f5" stroke="#a9b0b8"/>
+<rect x="5.6" y="7.6" width="28.8" height="17.8" rx="1" fill="url(#p-scr)"/>
+</g></symbol>
+<symbol id="p-projector" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="31.6" rx="16" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="7" y="28" width="3" height="2.4" fill="#5b616b"/><rect x="30" y="28" width="3" height="2.4" fill="#5b616b"/>
+<rect x="3.5" y="13" width="33" height="16" rx="3" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="12.5" cy="21" r="5.6" fill="#3a3f47" stroke="#8b929b"/>
+<circle cx="12.5" cy="21" r="3.4" fill="url(#p-lens)"/>
+<path d="M22 18h11M22 21h11M22 24h11" stroke="#a9b0b8" fill="none"/>
+</g></symbol>
+<symbol id="p-stick" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="27.6" rx="15" ry="1.1" fill="#000" opacity=".18"/>
+<rect x="5" y="16" width="22" height="9.5" rx="3" fill="#2b2f36" stroke="#636a74"/>
+<rect x="27" y="17.6" width="7.5" height="6.3" rx=".8" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M29 20.75h4" stroke="#5b616b" fill="none"/>
+<circle cx="9" cy="20.75" r=".8" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-tvbox" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="18" cy="31.4" rx="16" ry="1.4" fill="#000" opacity=".2"/>
+<rect x="3.5" y="18" width="21" height="12.5" rx="2.2" fill="#1f2227" stroke="#4d535c"/>
+<circle cx="21" cy="27" r=".8" fill="#62ade6"/>
+<rect x="28.5" y="9" width="7" height="22" rx="2.2" fill="#2b2f36" stroke="#636a74"/>
+<circle cx="32" cy="14.2" r="2.3" fill="none" stroke="#9aa1aa"/>
+<circle cx="32" cy="14.2" r=".8" fill="#9aa1aa"/>
+<path d="M30.6 20h2.8M30.6 23h2.8M30.6 26h2.8" stroke="#5b616b" stroke-width="1.2" stroke-linecap="round" fill="none"/>
+</g></symbol>
+<symbol id="p-tower" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="11" ry="1.3" fill="#000" opacity=".2"/>
+<rect x="10.5" y="3.5" width="19" height="31.5" rx="2" fill="#2b2f36" stroke="#636a74"/>
+<rect x="13" y="6.5" width="14" height="3" rx=".6" fill="#3a3f47"/>
+<circle cx="20" cy="13.5" r="1.6" fill="none" stroke="#62ade6"/>
+<path d="M13.5 19h13M13.5 21.5h13M13.5 24h13M13.5 26.5h13M13.5 29h13" stroke="#4a5059" fill="none"/>
+</g></symbol>
+<symbol id="p-adapter" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="28.6" rx="16" ry="1.1" fill="#000" opacity=".18"/>
+<path d="M25 20.5h5" stroke="#5b616b" stroke-width="1.8" fill="none"/>
+<rect x="29.5" y="18.3" width="6" height="4.4" rx="1" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="5" y="14" width="20.5" height="13" rx="2.6" fill="#3a3f47" stroke="#636a74"/>
+<path d="M8.5 17h9v6h-2.5v1.6h-4V23H8.5z" fill="#15171a"/>
+<rect x="9.6" y="17.8" width="6.8" height="1.1" fill="#c4a54f"/>
+<circle cx="21.5" cy="17.5" r=".7" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-bulb" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="16.5" y="26" width="7" height="8" rx="1.4" fill="#9aa1aa"/>
+<path d="M16.5 28.6h7M16.5 31h7" stroke="#7d848d" fill="none"/>
+<path d="M20 4.5a10.5 10.5 0 0 0-6 19.1c1 .7 1.5 1.6 1.5 2.4h9c0-.8.5-1.7 1.5-2.4A10.5 10.5 0 0 0 20 4.5z" fill="url(#p-warm)" stroke="#d6a93a"/>
+<path d="M11.2 20h17.6c-.7 1.5-1.6 2.7-2.8 3.6-1 .7-1.5 1.6-1.5 2.4h-9c0-.8-.5-1.7-1.5-2.4-1.2-.9-2.1-2.1-2.8-3.6z" fill="#eef0f3" stroke="#a9b0b8"/>
+</g></symbol>
+<symbol id="p-strip" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<path d="M4 27c5 0 6-10 11-10s6 10 11 10 6-10 10-10" stroke="#a9b0b8" stroke-width="5" stroke-linecap="round" fill="none"/>
+<path d="M4 27c5 0 6-10 11-10s6 10 11 10 6-10 10-10" stroke="#f4f5f7" stroke-width="3.4" stroke-linecap="round" fill="none"/>
+<g fill="#f6c24a"><circle cx="5" cy="27" r="1"/><circle cx="10" cy="23.4" r="1"/><circle cx="15" cy="17" r="1"/><circle cx="20" cy="22" r="1"/><circle cx="25" cy="26.8" r="1"/><circle cx="30.5" cy="21.6" r="1"/><circle cx="35" cy="17.2" r="1"/></g>
+</g></symbol>
+<symbol id="p-light-ceiling" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="14" y="3.5" width="12" height="2.2" rx="1" fill="#8b929b"/>
+<rect x="19" y="5.5" width="2" height="5" fill="#8b929b"/>
+<path d="M5 14.5h30c0 7.5-6.7 12-15 12S5 22 5 14.5z" fill="url(#p-warm)" stroke="#d6a93a"/>
+<rect x="4" y="10" width="32" height="4.5" rx="1.6" fill="url(#p-alu)" stroke="#8b929b"/>
+</g></symbol>
+<symbol id="p-lamp" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.6" rx="9" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="19" y="17" width="2" height="15" fill="#8b929b"/>
+<rect x="13" y="31" width="14" height="3.4" rx="1.7" fill="#5b616b"/>
+<path d="M12.5 5h15l5 13h-25z" fill="url(#p-warm)" stroke="#d6a93a" stroke-linejoin="round"/>
+</g></symbol>
+<symbol id="p-fan-ceiling" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="19" y="3" width="2" height="8.5" fill="#8b929b"/>
+<path d="M2.5 17l13.5-2.8v4.6zM37.5 17L24 14.2v4.6z" fill="#a4785a" stroke="#7d5a40" stroke-linejoin="round"/>
+<rect x="15" y="11" width="10" height="9" rx="3" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M15.5 20h9l-1.5 4.5h-6z" fill="url(#p-warm)" stroke="#d6a93a" stroke-linejoin="round"/>
+</g></symbol>
+<symbol id="p-fan" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.2" rx="9" ry="1.1" fill="#000" opacity=".18"/>
+<rect x="19" y="22" width="2" height="12" fill="#a9b0b8"/>
+<ellipse cx="20" cy="34.2" rx="7.5" ry="1.6" fill="#d9dde2" stroke="#8b929b"/>
+<circle cx="20" cy="13" r="10.5" fill="#f2f3f5" stroke="#8b929b"/>
+<g fill="#62ade6"><ellipse cx="20" cy="8.5" rx="2.7" ry="4.3"/><ellipse cx="20" cy="8.5" rx="2.7" ry="4.3" transform="rotate(120 20 13)"/><ellipse cx="20" cy="8.5" rx="2.7" ry="4.3" transform="rotate(240 20 13)"/></g>
+<circle cx="20" cy="13" r="7.6" fill="none" stroke="#c3c8cf" stroke-width=".6"/>
+<circle cx="20" cy="13" r="1.8" fill="#8b929b"/>
+</g></symbol>
+<symbol id="p-purifier" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="10" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="11" y="4" width="18" height="31" rx="4" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="12" r="5" fill="#3a3f47"/>
+<circle cx="20" cy="12" r="3" fill="none" stroke="#5b616b"/>
+<circle cx="20" cy="18.6" r=".7" fill="#62ade6"/>
+<path d="M14.5 22v9M17.2 22v9M20 22v9M22.8 22v9M25.5 22v9" stroke="#b4bac2" stroke-linecap="round" fill="none"/>
+</g></symbol>
+<symbol id="p-ac" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<rect x="2.5" y="10" width="35" height="14" rx="4" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M5.5 20.5h29" stroke="#5b616b" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+<circle cx="32" cy="14" r=".8" fill="#62ade6"/>
+<path d="M12 27v3M20 27v4M28 27v3" stroke="#9cc9ec" stroke-width="1.3" stroke-linecap="round" fill="none"/>
+</g></symbol>
+<symbol id="p-heater" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35" rx="15" ry="1.2" fill="#000" opacity=".18"/>
+<g fill="url(#p-alu)" stroke="#8b929b"><rect x="5" y="7" width="4.6" height="24" rx="2.2"/><rect x="10" y="7" width="4.6" height="24" rx="2.2"/><rect x="15" y="7" width="4.6" height="24" rx="2.2"/><rect x="20" y="7" width="4.6" height="24" rx="2.2"/><rect x="25" y="7" width="4.6" height="24" rx="2.2"/><rect x="30" y="7" width="4.6" height="24" rx="2.2"/></g>
+<circle cx="8" cy="33" r="1.4" fill="#5b616b"/><circle cx="32" cy="33" r="1.4" fill="#5b616b"/>
+<circle cx="32.3" cy="10" r=".9" fill="#e8743b"/>
+</g></symbol>
+<symbol id="p-humidifier" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.6" rx="10" ry="1.3" fill="#000" opacity=".18"/>
+<path d="M18 9.5c-1.6-1.8 1.2-3 0-5M22 9.5c1.6-1.8-1.2-3 0-5" stroke="#b4bac2" stroke-linecap="round" fill="none"/>
+<rect x="16.5" y="10.5" width="7" height="4" rx="1.5" fill="#d9dde2" stroke="#8b929b"/>
+<rect x="11" y="14" width="18" height="20.5" rx="6" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="11.4" y="20" width="17.2" height="7" fill="#9cc9ec" opacity=".85"/>
+<circle cx="20" cy="30.6" r=".8" fill="#2d68b0"/>
+</g></symbol>
+<symbol id="p-vacuum" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="34.4" rx="14" ry="1.4" fill="#000" opacity=".2"/>
+<circle cx="20" cy="19.5" r="14" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="19.5" r="10.5" fill="none" stroke="#c3c8cf"/>
+<circle cx="20" cy="13.5" r="3.8" fill="#3a3f47" stroke="#5b616b"/>
+<circle cx="17.6" cy="24" r=".9" fill="#7d848d"/><circle cx="22.4" cy="24" r=".9" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-washer" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.2" rx="13" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="7" y="4" width="26" height="31" rx="2.6" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M7.4 10h25.2" stroke="#a9b0b8" fill="none"/>
+<rect x="10" y="6" width="9" height="2" rx=".6" fill="#3a3f47"/>
+<circle cx="28" cy="7" r="1.5" fill="#d9dde2" stroke="#8b929b"/>
+<circle cx="20" cy="22.5" r="8.8" fill="#d9dde2" stroke="#8b929b"/>
+<circle cx="20" cy="22.5" r="6.4" fill="#3d6f9c"/>
+<path d="M16 19a5 5 0 0 1 5-1.6" stroke="#fff" opacity=".5" stroke-linecap="round" fill="none"/>
+</g></symbol>
+<symbol id="p-fridge" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="11" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="10" y="2.5" width="20" height="33.5" rx="2.2" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M10.4 13.5h19.2" stroke="#8b929b" fill="none"/>
+<path d="M13 6.5v4M13 17v7" stroke="#7d848d" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+</g></symbol>
+<symbol id="p-microwave" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="32" rx="16" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="3" y="11" width="34" height="19.5" rx="2.4" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="6" y="14" width="21" height="13.5" rx="1.2" fill="#2b2f36"/>
+<rect x="29.5" y="14.5" width="5" height="2.4" rx=".5" fill="#2d68b0"/>
+<circle cx="32" cy="21" r="1.3" fill="#a9b0b8"/><circle cx="32" cy="25.3" r="1.3" fill="#a9b0b8"/>
+</g></symbol>
+<symbol id="p-oven" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="13" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="7" y="4" width="26" height="31" rx="2.2" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="7.4" y="4.4" width="25.2" height="5.6" rx="1.8" fill="#3a3f47"/>
+<g fill="#c3c8cf"><circle cx="11.5" cy="7.2" r="1.2"/><circle cx="15.5" cy="7.2" r="1.2"/><circle cx="28.5" cy="7.2" r="1.2"/></g>
+<rect x="19" y="6.2" width="5.5" height="2" rx=".4" fill="#e8843b"/>
+<path d="M11 13.5h18" stroke="#7d848d" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+<rect x="10" y="16" width="20" height="15" rx="1.4" fill="#1c1f24"/>
+<rect x="12" y="18" width="16" height="11" rx="1" fill="#e8843b" opacity=".4"/>
+</g></symbol>
+<symbol id="p-dishwasher" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="13" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="7.5" y="4" width="25" height="31" rx="2" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="7.9" y="4.4" width="24.2" height="4.6" rx="1.6" fill="#3a3f47"/>
+<path d="M11 6.7h8" stroke="#6b727c" fill="none"/>
+<circle cx="28.5" cy="6.7" r=".8" fill="#62ade6"/>
+<path d="M12 12.5h16" stroke="#7d848d" stroke-width="1.4" stroke-linecap="round" fill="none"/>
+<path d="M10.5 31.5h19" stroke="#b4bac2" fill="none"/>
+</g></symbol>
+<symbol id="p-kettle" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="19" cy="35.6" rx="11" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="9" y="31" width="20" height="3.5" rx="1.5" fill="#3a3f47"/>
+<path d="M27 14h3a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 30 28h-2" stroke="#3a3f47" stroke-width="2.2" fill="none"/>
+<path d="M12.2 19L6.5 14l1 5.6 4.3 3.4" fill="url(#p-alu)" stroke="#8b929b" stroke-linejoin="round"/>
+<path d="M11 31l1.5-17c.2-2 1.6-3 3.5-3h6c1.9 0 3.3 1 3.5 3L27 31z" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="16.5" y="8.6" width="5" height="2.6" rx="1" fill="#3a3f47"/>
+<rect x="14.5" y="17" width="2" height="10" rx="1" fill="#9cc9ec"/>
+</g></symbol>
+<symbol id="p-coffee" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="12" ry="1.3" fill="#000" opacity=".2"/>
+<rect x="9" y="4" width="22" height="31" rx="2.5" fill="#2b2f36" stroke="#636a74"/>
+<rect x="12" y="15" width="16" height="16" rx="1" fill="#15171a"/>
+<rect x="18" y="15" width="4" height="3" fill="#8b929b"/>
+<path d="M16.5 25h7v3.5a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2z" fill="#f4f5f7"/>
+<rect x="11" y="31" width="18" height="2" rx=".6" fill="#5b616b"/>
+<circle cx="15" cy="9.5" r="1.2" fill="#9aa1aa"/><circle cx="20" cy="9.5" r="1.2" fill="#9aa1aa"/><circle cx="25" cy="9.5" r="1.2" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-cooker" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.4" rx="13" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="16" y="7.5" width="8" height="2.6" rx="1.2" fill="#8b929b"/>
+<path d="M7 18c0-5 6-8 13-8s13 3 13 8v11a5 5 0 0 1-5 5H12a5 5 0 0 1-5-5z" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M7.3 18.5h25.4" stroke="#a9b0b8" fill="none"/>
+<rect x="15" y="22" width="10" height="6" rx="1.5" fill="#3a3f47"/>
+<circle cx="20" cy="25" r=".8" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-plug" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="34.4" rx="10" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="9" y="7" width="22" height="25" rx="5" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="18" r="6.5" fill="#e1e4e8" stroke="#a9b0b8"/>
+<circle cx="17.4" cy="18" r="1.1" fill="#3a3f47"/><circle cx="22.6" cy="18" r="1.1" fill="#3a3f47"/>
+<circle cx="20" cy="28" r=".8" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-switch-wall" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.4" rx="10" ry="1.1" fill="#000" opacity=".14"/>
+<rect x="9" y="6" width="22" height="28" rx="2.5" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="13.5" y="10" width="13" height="20" rx="1.5" fill="#f6f7f9" stroke="#a9b0b8"/>
+<path d="M13.9 20h12.2" stroke="#c3c8cf" fill="none"/>
+<circle cx="20" cy="12.6" r=".7" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-lock" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="37" rx="9" ry="1.1" fill="#000" opacity=".18"/>
+<rect x="12" y="3.5" width="14" height="32.5" rx="4" fill="#2b2f36" stroke="#636a74"/>
+<g fill="#9aa1aa"><circle cx="16.4" cy="9" r=".8"/><circle cx="19" cy="9" r=".8"/><circle cx="21.6" cy="9" r=".8"/><circle cx="16.4" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/><circle cx="21.6" cy="12" r=".8"/><circle cx="16.4" cy="15" r=".8"/><circle cx="19" cy="15" r=".8"/><circle cx="21.6" cy="15" r=".8"/></g>
+<rect x="19" y="25.8" width="16" height="3.6" rx="1.8" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="19" cy="27.6" r="3.3" fill="url(#p-alu)" stroke="#8b929b"/>
+</g></symbol>
+<symbol id="p-doorbell" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="37" rx="7" ry="1.1" fill="#000" opacity=".18"/>
+<rect x="13.5" y="3.5" width="13" height="33" rx="6.5" fill="#2b2f36" stroke="#636a74"/>
+<circle cx="20" cy="10.5" r="3.6" fill="#15171a" stroke="#4d535c"/>
+<circle cx="20" cy="10.5" r="1.7" fill="url(#p-lens)"/>
+<circle cx="20" cy="28" r="3.4" fill="#3a3f47" stroke="#62ade6" stroke-width="1.2"/>
+</g></symbol>
+<symbol id="p-thermostat" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<circle cx="20" cy="20" r="15" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="20" r="11.2" fill="#1c1f24"/>
+<circle cx="20" cy="20" r="8" fill="none" stroke="#e8843b" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="28 50.3" transform="rotate(140 20 20)"/>
+<circle cx="20" cy="20" r="2.4" fill="#3a3f47"/>
+</g></symbol>
+<symbol id="p-sensor" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35" rx="13" ry="1.1" fill="#000" opacity=".16"/>
+<rect x="8" y="6" width="12" height="27" rx="2.6" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="23.5" y="10.5" width="7.5" height="18" rx="2.2" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="14" cy="10.5" r=".9" fill="#62ade6"/>
+</g></symbol>
+<symbol id="p-temp" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="33.6" rx="12" ry="1.2" fill="#000" opacity=".16"/>
+<rect x="7.5" y="7.5" width="25" height="25" rx="5.4" fill="url(#p-alu)" stroke="#8b929b"/>
+<rect x="11" y="11" width="18" height="13" rx="1.6" fill="#dfe3e7" stroke="#b4bac2"/>
+<rect x="14.4" y="13.4" width="1.6" height="6" rx=".8" fill="#3a3f47"/><circle cx="15.2" cy="20.2" r="1.7" fill="#3a3f47"/>
+<rect x="18.5" y="14" width="8" height="3" rx=".6" fill="#3a3f47"/><rect x="18.5" y="19" width="5.5" height="2" rx=".6" fill="#6b727c"/>
+</g></symbol>
+<symbol id="p-smoke" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<circle cx="20" cy="20" r="15" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="20" r="10.5" fill="none" stroke="#a9b0b8" stroke-width="2.2" stroke-dasharray="1.8 1.6"/>
+<circle cx="20" cy="20" r="5" fill="#f6f7f9" stroke="#a9b0b8"/>
+<circle cx="20" cy="20" r="1" fill="#d9534f"/>
+</g></symbol>
+<symbol id="p-hub" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="34.6" rx="13" ry="1.2" fill="#000" opacity=".16"/>
+<rect x="6.5" y="6.5" width="27" height="27" rx="7" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="20" r="7.2" fill="none" stroke="#62ade6" stroke-width="1.4"/>
+<circle cx="20" cy="20" r="5" fill="#eef0f3" stroke="#a9b0b8"/>
+</g></symbol>
+<symbol id="p-garage" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="35.8" rx="17" ry="1.1" fill="#000" opacity=".16"/>
+<path d="M3 35V14l17-9 17 9v21z" fill="#5b616b" stroke="#7d848d" stroke-linejoin="round"/>
+<rect x="8" y="16" width="24" height="19" fill="url(#p-alu)" stroke="#8b929b"/>
+<path d="M8 20.6h24M8 25.2h24M8 29.8h24" stroke="#a9b0b8" fill="none"/>
+</g></symbol>
+<symbol id="p-water-heater" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36" rx="10" ry="1.2" fill="#000" opacity=".18"/>
+<path d="M15 3v4" stroke-width="2" fill="none" stroke="#d9534f"/>
+<path d="M25 3v4" stroke-width="2" fill="none" stroke="#2d68b0"/>
+<rect x="11" y="6" width="18" height="29" rx="5" fill="url(#p-alu)" stroke="#8b929b"/>
+<circle cx="20" cy="24" r="3" fill="#3a3f47"/>
+<circle cx="20" cy="22.2" r=".7" fill="#e8743b"/>
+</g></symbol>
+<symbol id="p-ereader" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="11" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="9" y="3.5" width="22" height="32" rx="2.5" fill="#2b2f36" stroke="#636a74"/>
+<rect x="11" y="5.5" width="18" height="25" rx=".6" fill="#e6e3da"/>
+<path d="M13 9.5h14M13 12.5h14M13 15.5h11M13 18.5h14M13 21.5h14M13 24.5h9" stroke="#9b968a" fill="none"/>
+</g></symbol>
+<symbol id="p-laptop-lid" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="30.4" rx="17" ry="1.2" fill="#000" opacity=".18"/>
+<rect x="6" y="5" width="28" height="21" rx="1.8" fill="#2b2f36" stroke="#636a74"/>
+<path d="M3 26h34l-.6 1.6a1.6 1.6 0 0 1-1.5 1H5.1a1.6 1.6 0 0 1-1.5-1z" fill="#3a3f47" stroke="#636a74"/>
+</g></symbol>
+<symbol id="p-tablet-back" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="12" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="9" y="3" width="22" height="33" rx="3.4" fill="#2b2f36" stroke="#636a74"/>
+<rect x="11.2" y="5.2" width="4.6" height="4.6" rx="1.3" fill="#3a3f47"/>
+<circle cx="13.5" cy="7.5" r="1.3" fill="url(#p-lens)"/>
+</g></symbol>
+<symbol id="p-phone-back" viewBox="0 0 40 40"><g stroke="none" stroke-width=".8">
+<ellipse cx="20" cy="36.6" rx="8" ry="1.3" fill="#000" opacity=".18"/>
+<rect x="12.5" y="3.5" width="15" height="32" rx="3.4" fill="#2b2f36" stroke="#636a74"/>
+<rect x="14.2" y="5.2" width="4.6" height="8.4" rx="2.3" fill="#1c1f24" stroke="#4d535c" stroke-width=".5"/>
+<g fill="url(#p-lens)"><circle cx="16.5" cy="7.5" r="1.4"/><circle cx="16.5" cy="11.3" r="1.4"/></g>
+<circle cx="20.6" cy="6.6" r=".6" fill="#f4ecd2"/>
+</g></symbol>
+</svg>
