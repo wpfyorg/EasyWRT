@@ -15,7 +15,7 @@ const BRANDS = {
 	nintendo: 'Nintendo', valve: 'Valve', raspberrypi: 'Raspberry Pi', ubiquiti: 'Ubiquiti', sonos: 'Sonos',
 	roku: 'Roku', tesla: 'Tesla', oneplus: 'OnePlus', xiaomi: 'Xiaomi', oppo: 'OPPO', vivo: 'vivo',
 	realme: 'realme', motorola: 'Motorola', huawei: 'Huawei', honor: 'Honor', nothing: 'Nothing',
-	tecno: 'Tecno', itel: 'itel', infinix: 'Infinix', lg: 'LG'
+	tecno: 'Tecno', itel: 'itel', infinix: 'Infinix', lg: 'LG', tplink: 'TP-Link'
 };
 
 export function brand_name(brand) {
@@ -270,8 +270,9 @@ const HOST_RULES = [
 	[ [ 'steamdeck', 'steam-deck' ], 'console', 'Linux', 'steam-deck', 70, 'valve' ],
 	[ [ 'printer', 'laserjet', 'officejet', 'deskjet', '=envy', '^brn', '^brw', '^epson', '^canon', '^npi' ], 'printer', null, 'printer', 65, null ],
 	[ [ '=cam', '=camera', '=ipcam', 'doorbell', 'reolink', 'hikvision', 'wyze', 'arlo', '^ring-' ], 'camera', null, 'camera', 55, null ],
-	[ [ 'plug', 'socket', 'outlet', '^hs1', '^kp1', '^kp4', 'tapo', '=kasa', '=p100', '=p105', '=p110', '=p115', '=p125' ], 'iot', null, 'plug', 55, null ],
+	[ [ 'plug', 'socket', 'outlet', '^hs1', '^kp1', '^kp4', '=kasa', '=p100', '=p105', '=p110', '=p115', '=p125' ], 'iot', null, 'plug', 55, null ],
 	[ [ 'bulb', 'lamp', '=light', 'lifx', 'nanoleaf', 'wled', 'hue-bridge', 'philips-hue' ], 'iot', null, 'bulb', 55, null ],
+	[ [ '=tapo' ], 'iot', null, 'iot', 50, 'tplink' ],
 	[ [ 'thermostat', 'ecobee' ], 'iot', null, 'thermostat', 60, null ],
 	[ [ '^esp-', '^esp_', '^esp32', '^esp8266', 'esphome', 'tasmota', 'shelly', 'sonoff', 'tuya', 'meross',
 	    '=wlan0', 'smartthings', 'homey', 'zigbee' ], 'iot', null, 'iot', 55, null ],
@@ -623,9 +624,22 @@ function apply_host(v, name, src) {
 	if (!name)
 		return;
 
-	const l = lc(name);
 	if (product(v, name, src, 80))
 		return;
+
+	let l = lc(name);
+	const samsung = match(l, /^samsung[-_ ](sm-[afgmpstx][0-9]{3}[a-z0-9]{0,2})(\.local\.?)?$/);
+	if (samsung)
+		l = samsung[1];
+
+	// Tapo factory names may end in a per-device suffix, not part of the model.
+	const tapo = match(l, /^tapo[-_ ](c200|c210|c220|c310|c320ws|c500|c510w|c520ws|l510e|l530e|p100|p110|h100|h200)([-_][0-9a-f]{4})?(\.local\.?)?$/);
+	if (tapo) {
+		const icon = { c: 'camera', l: 'bulb', p: 'plug', h: 'hub' }[substr(tapo[1], 0, 1)];
+		vote4(v, icon == 'camera' ? 'camera' : 'iot', null, icon, 'tplink', 80, null, src);
+		vote(v, 'model', 'Tapo ' + uc(tapo[1]), 80, src);
+		return;
+	}
 
 	if (match(l, /^umbrel(os)?(\.local\.?)?$/)) {
 		vote4(v, 'server', null, 'server', null, 70, null, src);

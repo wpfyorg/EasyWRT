@@ -375,7 +375,16 @@ function localProduct(value) {
 		return { maker: 'Xiaomi', model: 'Xiaomi Mi TV', kind: 'tv' };
 	if (key === 'umbrel' || key === 'umbrelos')
 		return { kind: 'server', label: key === 'umbrel' ? 'Umbrel' : 'umbrelOS' };
-	return models.lookup(key);
+	const tapo = key.match(/^tapo[-_ ](c200|c210|c220|c310|c320ws|c500|c510w|c520ws|l510e|l530e|p100|p110|h100|h200)(?:[-_][0-9a-f]{4})?$/);
+	if (tapo)
+		return { maker: 'TP-Link', model: 'Tapo ' + tapo[1].toUpperCase(), kind: tapo[1][0] === 'c' ? 'camera' : 'iot' };
+	const exact = models.lookup(key);
+	if (exact) return exact;
+	// Only strip a manufacturer prefix if the catalog confirms it.
+	const parts = key.match(/^([a-z]+)[-_ ](.+)$/);
+	if (!parts) return null;
+	const product = models.lookup(parts[2]);
+	return product?.maker.toLowerCase() === parts[1] ? product : null;
 }
 
 function guessKind(name) {

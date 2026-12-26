@@ -70,6 +70,54 @@ test('local model identifiers retain names and avoid unsupported variants', () =
   assert.equal(data.vendorOf({ alias: { vendor: 'My maker' } }, mac), 'My maker');
 });
 
+test('manufacturer prefixes must agree with the exact catalog code', () => {
+  for (const [hostname, label, ic] of [
+    ['Samsung-SM-S928B.local', 'Samsung Galaxy S24 Ultra', 'phone'],
+    ['samsung_SM-X710', 'Samsung Galaxy Tab S9', 'tablet'],
+    ['OnePlus CPH2467', 'OnePlus Nord CE 3 Lite 5G', 'phone'],
+    ['Xiaomi-2312DRA50I', 'Redmi Note 13 Pro 5G', 'phone']
+  ]) {
+    const id = recognition.identity({ hostname, mac: '02:00:00:00:00:01' });
+    assert.deepEqual([id.label, id.ic], [label, ic], hostname);
+  }
+  for (const name of ['OPPO-CPH2467', 'Samsung-SM-X710-backup', 'Samsung-SM-R910'])
+    assert.equal(data.localProduct(name), null);
+});
+
+const tapo = {
+  camera: ['C200', 'C210', 'C220', 'C310', 'C320WS', 'C500', 'C510W', 'C520WS'],
+  bulb: ['L510E', 'L530E'], plug: ['P100', 'P110'], hub: ['H100', 'H200']
+};
+
+test('Tapo factory names identify the product without the unit suffix', () => {
+  for (const [icon, codes] of Object.entries(tapo)) for (const code of codes) {
+    const hostname = `Tapo_${code}_aB12.local`;
+    const id = recognition.identity({ hostname, mac: '02:00:00:00:00:01' });
+    assert.deepEqual([id.brand, id.label, id.ic], ['tplink', 'Tapo ' + code, icon === 'camera' ? 'camera' : 'iot'], hostname);
+    assert.equal(data.localProduct(id.model).model, id.model);
+  }
+  for (const name of ['C200', 'Tapo-C2000', 'Tapo-C200-backup', 'Tapo-C200-zzzz', 'Tapo'])
+    assert.equal(data.localProduct(name), null);
+});
+
+test('collector distinguishes Tapo families and Samsung phone and tablet codes', t => {
+  const bin = `${__dirname}/../.work/ctest/ucode`;
+  if (!fs.existsSync(bin)) return t.skip('local ucode build unavailable');
+  const cases = [
+    ['Samsung-SM-S928B', 'android-phone', null], ['Samsung_SM-X710.local', 'android-tablet', null],
+    ['Samsung-SM-R910', 'generic', null], ['Tapo-Unknown', 'iot', null]
+  ];
+  for (const [icon, codes] of Object.entries(tapo)) for (const code of codes)
+    cases.push([`Tapo-${code}-ab12.local`, icon, 'Tapo ' + code]);
+  require('node:child_process').execFileSync(bin, ['-L', `${__dirname}/../overlay/usr/share/ucode/*.uc`, '-e', `
+    import { identify } from 'cortex.clientid.classify';
+    for (let row in ${JSON.stringify(cases)}) {
+      const id = identify({ mac: '02:00:00:00:00:01', dhcp: { hostname: row[0] } });
+      assert(id.icon == row[1] && id.model == row[2], row[0]);
+    }
+  `]);
+});
+
 test('local model beats adapter, ties stay unresolved, unsupported services do not vote', () => {
   const c = { mac: '00:11:22:33:44:55', vendor: 'Samsung', hostname: 'Galaxy', model: 'Pixel 9' };
   assert.equal(recognition.identity(c).brand, 'google');
