@@ -323,7 +323,10 @@ return view.extend({
 		this.atTime = this.at ?? nowSec();
 		this.drawAt();
 		this.drawTime();
-		if (!this.innerScroll()) this.atBox.scrollIntoView?.({ block: 'start' });
+		if (!this.innerScroll()) {
+			this.syncUntil = Date.now() + 300;
+			this.atBox.scrollIntoView?.({ block: 'start' });
+		}
 		this.fetchState();
 	},
 
@@ -702,7 +705,7 @@ return view.extend({
 			change: (ev) => {
 				if (!ev.target.value) return this.setAt(null);
 				const [ h, m, s ] = String(ev.target.value).split(':').map(Number);
-				if (Number.isFinite(h)) this.setAt(parseDateKey(this.date).setHours(h, m || 0, s || 0) / 1000);
+				if (Number.isFinite(h)) this.setAt(parseDateKey(this.at == null ? this.date : eventDay(this.at)).setHours(h, m || 0, s || 0) / 1000);
 			}
 		});
 		const atButton = () => E('button', { type: 'button', class: 'ew-tl-atbtn', hidden: '', click: () => this.openAt() });

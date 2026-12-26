@@ -583,7 +583,7 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	assert.equal(view.rail.getAttribute('role'), 'slider');
 	assert.equal(view.rail.getAttribute('tabindex'), '0');
 	const hours = root.querySelectorAll('.ew-tl-rail-row');
-	assert.equal(hours.length, new Date().getHours() + 1);
+	assert.equal(hours.length, Math.floor((Date.now() / 1000 - at(0, 0)) / 3600) + 1);
 	assert.equal(Array.from(hours).every((r) => /^\d\d:00$/.test(r.querySelector('.ew-tl-hour').textContent)), true);
 	assert.equal(view.atBtn.hidden, false);
 	assert.match(view.atBtn.textContent, /^Show devices at \d\d:\d\d$/);
@@ -693,16 +693,19 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	assert.equal(root.querySelector('.ew-tl-ev.at'), null);
 
 	// The phone time picker moves the marker on the chosen day.
-	view.setDate(new Date(fx.items[3].time * 1000).toLocaleDateString('en-CA'));
+	view.setAt(at(6, 28, -1));
 	await settle();
 	view.mTime.value = '06:29:00';
 	view.mTime.dispatchEvent(new window.Event('change'));
 	await settle();
 	assert.equal(view.at, fx.items[3].time);
+	view.syncUntil = 0;
+	view.atBox.scrollIntoView = () => window.dispatchEvent(new window.Event('scroll'));
 	view.mAtBtn.click();
 	await settle();
+	assert.equal(view.at, fx.items[3].time);
 	assert.equal(root.querySelector('.ew-tl-at').hidden, false);
-	view.setDate(view.date);
+	view.setDate(new Date(fx.items[3].time * 1000).toLocaleDateString('en-CA'));
 	assert.equal(view.atBox.hidden, true);
 	view.setAt(at(0, 0) - 5);
 	view.railKey({ key: 'PageUp', preventDefault() {} });
