@@ -12,7 +12,7 @@
 
 /* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
    order: Dashboard, Topology, Devices, Client Devices, Timeline, AirView,
-   Insights, Admins, then Settings and Logs below the divider. AirView and
+   Insights, Hardware, Admins, then Settings and Logs below the divider. AirView and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
@@ -25,6 +25,7 @@ const RAIL = [
 	[ 'timeline', 'history', _('Timeline'), 0 ],
 	[ 'airview', 'radio-tower', _('AirView'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
+	[ 'ports', 'cpu', _('Hardware'), 0 ],
 	[ 'admins', 'users-round', _('Admins'), 0 ],
 	[ 'settings', 'settings', _('Settings'), 1 ],
 	[ 'status/logs', 'scroll-text', _('Logs'), 1 ]
@@ -335,7 +336,7 @@ return baseclass.extend({
 					return;
 
 				href = firstSettings.url;
-				active = path[1] == 'ports' || document.body.classList.contains('u-k-set') &&
+				active = document.body.classList.contains('u-k-set') &&
 					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin');
 			}
 			else if (!has[name]) {

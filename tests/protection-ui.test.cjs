@@ -281,8 +281,9 @@ test('one-time sign-in can be cleared without saving credentials', async () => {
 });
 
 test('AdGuard client counts and saved login pairing stay connect-only', async () => {
-	const p = await panel({ topClients: [{ name: 'Office', queries: 18 }] });
+	const p = await panel({ topClients: [{ name: '127.0.0.1', queries: 90 }, { name: '::1', queries: 70 }, { name: 'Office', queries: 18 }] });
 	assert.ok(p.nodes().includes('Office'));
+	assert.ok(!p.nodes().includes('127.0.0.1') && !p.nodes().includes('::1'), 'the router itself is not a top device');
 	assert.ok(p.nodes().includes('18'));
 	const auth = await panel({ error: 'auth', protection: null });
 	auth.input('Username').value = 'admin';

@@ -289,7 +289,7 @@ async function loadClients(copy, modules, permission, options) {
 
 function overviewBox(view, client, env) {
   const box = env.document.createElement('div');
-  box.append(...[view.overview(client)].flat(Infinity).filter(x => x != null && x !== false));
+  box.append(...[view.head(client), view.overview(client)].flat(Infinity).filter(x => x != null && x !== false));
   env.document.body.append(box);
   return box;
 }

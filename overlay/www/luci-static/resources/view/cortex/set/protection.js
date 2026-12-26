@@ -317,15 +317,17 @@ function overview(state, activity, clients) {
 	const traffic = (clients || []).filter(c => c.online).map(c => ({
 		name: c.display, device: c, bytes: (c.rx_bytes || 0) + (c.tx_bytes || 0)
 	})).filter(c => c.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+	/* the router itself asking AdGuard Home */
+	const topClients = state?.topClients?.filter(c => c.name !== '::1' && !/^127\./.test(c.name));
 	const caption = stats.history?.queries?.length === 24 ? _('AdGuard Home statistics · last 24 hours') :
 		state?.stats ? _('AdGuard Home statistics') : current ? source : _('Statistics unavailable');
 	return [
 		activityTotals(stats, !!state), note(caption),
 		E('div', { class: 'ew-protection-grid' }, [
 			set.box(_('Top apps'), null, ranking(current?.apps, _('Queries · %s').format(source), activityMessage(activity, 'apps'), current?.total, true)),
-			set.box(_('Top devices'), null, !state?.topClients?.length && traffic.length ?
+			set.box(_('Top devices'), null, !topClients?.length && traffic.length ?
 				ranking(traffic, _('Traffic · online devices'), '', traffic.reduce((sum, item) => sum + item.bytes, 0)) :
-				ranking(state?.topClients, _('Queries · AdGuard Home'), state?.topClients ? _('No client queries yet.') :
+				ranking(topClients, _('Queries · AdGuard Home'), topClients ? _('No client queries yet.') :
 					_('No per-device query counts available.'), state?.stats?.queries))
 		]),
 		note(_('DNS requests are not visits or time spent online.'))

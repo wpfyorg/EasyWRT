@@ -181,7 +181,7 @@ test('dashboard still loads and uses optional modules when present', async () =>
     const latency = {
       GOOD: 50,
       status: async () => { calls.push('latency.status'); return { targets: [] }; },
-      widget: () => ({ node: E('div'), bar: E('div'), load() { calls.push('latency.load'); }, history: async () => null }),
+      widget: () => ({ node: E('div'), bar: E('div'), load() { calls.push('latency.load'); return latency.status(); }, history: async () => null }),
       fmt: { level: () => 'good', label: () => 'Good' }
     };
     const activity = { snapshot: async () => { calls.push('activity.snapshot'); return null; }, guardTotals: () => E('div'), message: () => '' };

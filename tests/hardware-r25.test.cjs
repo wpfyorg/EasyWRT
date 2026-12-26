@@ -277,6 +277,9 @@ test('Hardware overview renders sockets, specs, trend, radios, connections and U
   assert.match(root.textContent, /1 GbE, full duplex/);
   assert.match(root.textContent, /CRC errors/);
   assert.equal(root.querySelectorAll('.u-hw-sock').length, 2);
+  assert.equal(root.querySelectorAll('.u-hw-jack .u-hw-led.link').length, 2, 'each jack has a link LED');
+  assert.equal(root.querySelectorAll('.u-hw-jack .u-hw-led.act').length, 2, 'each jack has an activity LED');
+  assert.equal(root.querySelector('.u-hw-jack.slow'), null, 'a 1 GbE link is not amber');
   assert.equal(view.timelineLink.getAttribute('href'), '/cgi-bin/luci/admin/timeline#port=lan1');
   assert.equal(view.selector.querySelectorAll('option').length, 2);
   assert.equal(ctx.hwCalls.length, 1);

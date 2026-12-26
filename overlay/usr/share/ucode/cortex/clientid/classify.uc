@@ -248,8 +248,8 @@ const HOST_RULES = [
 	[ [ 'homepod' ], 'speaker', 'audioOS', 'homepod', 75, 'apple' ],
 	[ [ 'applewatch', 'apple-watch', 'apple watch' ], 'watch', 'watchOS', 'apple-watch', 75, 'apple' ],
 	[ [ 'galaxy-watch', 'galaxywatch', 'gear-s' ], 'watch', 'Wear OS', 'watch', 70, 'samsung' ],
-	[ [ 'galaxy-tab', 'galaxytab', 'galaxy tab', '^sm-t', '^sm-p', '^sm-x' ], 'tablet', 'Android', 'android-tablet', 70, 'samsung' ],
-	[ [ 'galaxy', '^sm-' ], 'phone', 'Android', 'android-phone', 70, 'samsung' ],
+	[ [ 'galaxy-tab', 'galaxytab', 'galaxy tab' ], 'tablet', 'Android', 'android-tablet', 70, 'samsung' ],
+	[ [ 'galaxy' ], 'phone', 'Android', 'android-phone', 70, 'samsung' ],
 	[ [ 'pixel-tablet', 'pixeltablet' ], 'tablet', 'Android', 'android-tablet', 70, 'google' ],
 	[ [ 'pixel-watch', 'pixelwatch' ], 'watch', 'Wear OS', 'watch', 70, 'google' ],
 	[ [ 'pixel' ], 'phone', 'Android', 'android-phone', 70, 'google' ],
@@ -620,11 +620,76 @@ function product(v, name, src, weight) {
 	return true;
 }
 
+// Model-code shapes for phones that send only their factory code. These
+// identify the maker and class, never a marketing name. Exact catalog
+// entries win on the frontend; here only shapes not in the static table
+// are new. Cheap length/prefix checks keep the regex engine off most names.
+function model_code(v, name, src, weight) {
+	let key = replace(lcs(name), /\.(local|lan)\.?$/, '');
+
+	let maker;
+	for (let p in [ 'vivo', 'samsung', 'oppo', 'oneplus', 'realme', 'xiaomi', 'redmi', 'poco' ]) {
+		const n = length(p);
+
+		if (starts(key, p) && length(key) > n && index([ '-', '_', ' ' ], substr(key, n, 1)) >= 0) {
+			maker = p;
+			key = substr(key, n + 1);
+			break;
+		}
+	}
+
+	const n = length(key);
+
+	// vivo V2xxx / V2xxxA (all V2 codes in models.js are vivo phones)
+	if ((n == 5 || n == 6) && starts(key, 'v2') && match(key, /^v2[0-9][0-9][0-9][a-z]?$/)) {
+		vote4(v, 'phone', 'Android', 'android-phone', 'vivo', weight, null, src);
+		return true;
+	}
+
+	// Samsung SM-Xxxx: T/X/P are tablets; R is a watch family, not a phone.
+	if (n >= 7 && n <= 11 && starts(key, 'sm-') && match(key, /^sm-[a-z][0-9][0-9][0-9][a-z0-9]*$/)) {
+		const fam = substr(key, 3, 1);
+
+		if (fam != 'r') {
+			const tab = index([ 't', 'x', 'p' ], fam) >= 0;
+
+			vote4(v, tab ? 'tablet' : 'phone', 'Android', tab ? 'android-tablet' : 'android-phone',
+			      'samsung', weight, null, src);
+			return true;
+		}
+	}
+
+	// OPPO/OnePlus CPHnnnn: models.js is mostly OPPO. realme RMXnnnn.
+	if (n == 7 && starts(key, 'cph') && match(key, /^cph[0-9][0-9][0-9][0-9]$/)) {
+		vote4(v, 'phone', 'Android', 'android-phone', maker == 'oneplus' ? maker : 'oppo', weight, null, src);
+		return true;
+	}
+
+	if (n == 7 && starts(key, 'rmx') && match(key, /^rmx[0-9][0-9][0-9][0-9]$/)) {
+		vote4(v, 'phone', 'Android', 'android-phone', 'realme', weight, null, src);
+		return true;
+	}
+
+	// Xiaomi/Redmi/POCO YYMMxxxxX: leading digits, a middle letter and an
+	// ending region letter, lengths 9-13 as in models.js.
+	if (n >= 9 && n <= 13 && substr(key, 0, 1) == '2' &&
+	    match(key, /^2[0-9][0-9][0-9][a-z0-9]*[a-z]$/) &&
+	    match(substr(key, 4, n - 5), /[a-z]/) && match(substr(key, 4), /[0-9]/)) {
+		vote4(v, 'phone', 'Android', 'android-phone', 'xiaomi', weight, null, src);
+		return true;
+	}
+
+	return false;
+}
+
 function apply_host(v, name, src) {
 	if (!name)
 		return;
 
 	if (product(v, name, src, 80))
+		return;
+
+	if (model_code(v, name, src, 60))
 		return;
 
 	let l = lc(name);
