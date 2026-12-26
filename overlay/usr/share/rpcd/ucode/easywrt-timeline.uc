@@ -16,7 +16,7 @@ function state(req) {
 	let mod = optional('cortex.devicestate');
 	let empty = { time: time(), first: null, last: null, clients: [], aps: [] };
 	if (!mod || type(mod.state) != 'function') return empty;
-	try { return mod.state(req?.time > 0 ? { time: req.time } : {}); }
+	try { return mod.state(req?.args ?? {}); }
 	catch (e) { return empty; }
 }
 
@@ -24,7 +24,7 @@ function changes(req) {
 	let mod = optional('cortex.devicestate');
 	let empty = { first: null, last: null, items: [] };
 	if (!mod || type(mod.changes) != 'function') return empty;
-	try { return mod.changes({ from: req?.from, to: req?.to, mac: req?.mac, ticks: req?.ticks }); }
+	try { return mod.changes(req?.args ?? {}); }
 	catch (e) { return empty; }
 }
 
