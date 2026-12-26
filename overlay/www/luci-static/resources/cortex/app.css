@@ -951,10 +951,14 @@ body:has(.u-ins-page > .u-ins-act[hidden]) :is(#u-side, .u-fold-btn) { display: 
 	.u-ins .u-tbl tbody tr td { height: auto; max-width: 100%; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
 	.u-ins .u-tbl td:first-child { flex: 1 1 60%; color: var(--u-t1); }
 	.u-ins .u-tbl td:not(:first-child)::before { content: attr(data-label); display: block; font-size: 11px; line-height: 16px; color: var(--u-t3); }
-	.u-ins .u-tbl td:has(.u-rank-share) { margin-left: auto; }
+	.u-ins .u-tbl tr:has(.u-rank-share) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.u-ins .u-tbl tr:has(.u-rank-share) td:first-child { grid-column: span 2; }
+	.u-ins .u-tbl td:has(.u-rank-share) { justify-self: end; }
+	.u-ins .u-tbl tr:has(.u-rank-share) td:last-child { text-align: right; }
 	.u-ins .u-tbl td:has(.u-rank-share)::before { display: none; }
 	.u-ins .u-rank-client { max-width: 100%; gap: 4px 6px; }
 	.u-ins .u-rank-client:has(.u-glyph) { flex-wrap: wrap; }
+	.u-ins .u-rank-client [role=group]:empty { display: none; }
 	.u-ins .u-rank-share .u-share-track { width: 30px; }
 	.u-ins .u-tbl td:first-child:has(.u-rank-client) { flex-basis: 50%; }
 	.u-ins .u-rank-client > span:nth-child(2) { max-width: calc(100% - 30px); }

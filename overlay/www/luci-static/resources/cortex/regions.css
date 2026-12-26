@@ -10,7 +10,8 @@
 }
 .u-reg-title { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 24px; }
 .u-reg-total { color: var(--u-t1); font-size: 16px; font-weight: 600; white-space: nowrap; }
-.u-reg-link .u-services { margin-left: 2px; }
+.u-reg-body .u-reg-link { height: auto; min-height: 32px; justify-content: flex-start; white-space: normal; }
+.u-reg-body td:first-child { white-space: normal; }
 
 .u-reg-head .u-reg-range { margin-left: auto; }
 .u-reg { container-type: inline-size; }
@@ -144,8 +145,6 @@
 .u-net-row small { display: block; font-size: 12px; color: var(--u-t3); }
 .u-net-grid button.u-net-select { display: flex; align-items: center; justify-content: flex-start; white-space: normal; min-height: 44px; text-align: left; color: inherit; background: none; border: none; cursor: pointer; padding: 0; font: inherit; }
 .u-net-select:hover { text-decoration: underline; }
-.u-reg-body .u-reg-link { white-space: normal; }
-.u-reg-body td:first-child { white-space: normal; }
 @container (max-width: 720px) {
 	.u-net-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 	.u-net-grid .u-net-countries { max-height: 170px; }
