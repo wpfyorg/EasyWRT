@@ -74,12 +74,15 @@
 .u-hw-jack.up { background: rgba(var(--u-green-rgb, 56, 204, 101), .16); color: var(--u-green); }
 .u-hw-jack.up::after { background: rgba(var(--u-green-rgb, 56, 204, 101), .22); }
 .u-hw-jack.down::after { background: var(--u-n02); }
-/* Link LED: lit while connected, blinks while traffic passes (about 1 KB/s or more). */
-.u-hw-led { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 1px; background: var(--u-n04); }
+/* Left LED: link (green, amber at 100 Mbps or slower). Right LED: activity, blinks while traffic passes (about 1 KB/s or more). */
+.u-hw-led { position: absolute; top: 3px; width: 5px; height: 5px; border-radius: 1px; background: var(--u-n04); }
+.u-hw-led.link { left: 3px; }
+.u-hw-led.act { right: 3px; }
 .u-hw-jack.up .u-hw-led { background: var(--u-green); }
-.u-hw-jack.busy .u-hw-led { animation: u-hw-blink .5s steps(2, jump-none) infinite; }
+.u-hw-jack.up.slow .u-hw-led.link { background: var(--u-orange); }
+.u-hw-jack.busy .u-hw-led.act { animation: u-hw-blink .5s steps(2, jump-none) infinite; }
 @keyframes u-hw-blink { to { opacity: .2; } }
-@media (prefers-reduced-motion: reduce) { .u-hw-jack.busy .u-hw-led { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .u-hw-jack.busy .u-hw-led.act { animation: none; } }
 
 .u-hw-pdetail { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--u-div); }
 .u-hw-pdetail-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }

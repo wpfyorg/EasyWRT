@@ -260,6 +260,7 @@ function ethernetCard(opts) {
 		const tip = [ p.label || p.device, state, p.up && p.duplex ? `${p.duplex} duplex` : null ].filter(Boolean).join(' · ');
 		const rate = opts.rates?.[p.device];
 		const busy = p.up && !p.remote && rate && (rate[0] + rate[1]) >= 8000;
+		const slow = p.up && p.speed > 0 && p.speed <= 100;
 		return E('button', {
 			'type': 'button',
 			'class': `u-hw-sock${p.up ? ' up' : ' down'}${active ? ' sel' : ''}`,
@@ -269,7 +270,10 @@ function ethernetCard(opts) {
 			'click': () => opts.onSelect?.(p.device)
 		}, [
 			E('span', { 'class': 'u-hw-sock-label' }, [ p.label || p.device ]),
-			E('span', { 'class': `u-hw-jack${p.up ? ' up' : ' down'}${busy ? ' busy' : ''}`, 'aria-hidden': 'true' }, [ E('i', { 'class': 'u-hw-led' }) ]),
+			E('span', { 'class': `u-hw-jack${p.up ? ' up' : ' down'}${busy ? ' busy' : ''}${slow ? ' slow' : ''}`, 'aria-hidden': 'true' }, [
+				E('i', { 'class': 'u-hw-led link' }),
+				E('i', { 'class': 'u-hw-led act' })
+			]),
 			E('span', { 'class': 'u-hw-sock-rate' }, [ state ])
 		]);
 	})) : E('p', { 'class': 'u-hw-note' }, [ _('No Ethernet ports reported.') ]);
