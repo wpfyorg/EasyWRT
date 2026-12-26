@@ -627,10 +627,12 @@ function product(v, name, src, weight) {
 function model_code(v, name, src, weight) {
 	let key = replace(lcs(name), /\.(local|lan)\.?$/, '');
 
+	let maker;
 	for (let p in [ 'vivo', 'samsung', 'oppo', 'oneplus', 'realme', 'xiaomi', 'redmi', 'poco' ]) {
 		const n = length(p);
 
 		if (starts(key, p) && length(key) > n && index([ '-', '_', ' ' ], substr(key, n, 1)) >= 0) {
+			maker = p;
 			key = substr(key, n + 1);
 			break;
 		}
@@ -639,7 +641,7 @@ function model_code(v, name, src, weight) {
 	const n = length(key);
 
 	// vivo V2xxx / V2xxxA (all V2 codes in models.js are vivo phones)
-	if ((n == 4 || n == 5) && starts(key, 'v2') && match(key, /^v2[0-9][0-9][0-9][a-z]?$/)) {
+	if ((n == 5 || n == 6) && starts(key, 'v2') && match(key, /^v2[0-9][0-9][0-9][a-z]?$/)) {
 		vote4(v, 'phone', 'Android', 'android-phone', 'vivo', weight, null, src);
 		return true;
 	}
@@ -659,7 +661,7 @@ function model_code(v, name, src, weight) {
 
 	// OPPO/OnePlus CPHnnnn: models.js is mostly OPPO. realme RMXnnnn.
 	if (n == 7 && starts(key, 'cph') && match(key, /^cph[0-9][0-9][0-9][0-9]$/)) {
-		vote4(v, 'phone', 'Android', 'android-phone', 'oppo', weight, null, src);
+		vote4(v, 'phone', 'Android', 'android-phone', maker == 'oneplus' ? maker : 'oppo', weight, null, src);
 		return true;
 	}
 
@@ -672,7 +674,7 @@ function model_code(v, name, src, weight) {
 	// ending region letter, lengths 9-13 as in models.js.
 	if (n >= 9 && n <= 13 && substr(key, 0, 1) == '2' &&
 	    match(key, /^2[0-9][0-9][0-9][a-z0-9]*[a-z]$/) &&
-	    match(substr(key, 4, n - 5), /[a-z]/)) {
+	    match(substr(key, 4, n - 5), /[a-z]/) && match(substr(key, 4), /[0-9]/)) {
 		vote4(v, 'phone', 'Android', 'android-phone', 'xiaomi', weight, null, src);
 		return true;
 	}
