@@ -72,6 +72,7 @@ const timeOf = (sec) => {
 };
 const eventDay = (sec) => dateKey(new Date(sec * 1000));
 const dayStart = (key) => Math.floor((parseDateKey(key) || new Date()).getTime() / 1000);
+const dayEnd = (key) => dayStart(shiftDate(key, 1)) - 1;
 const nowSec = () => Math.floor(Date.now() / 1000);
 const clockOf = (sec) => {
 	const d = new Date(sec * 1000);
@@ -260,7 +261,7 @@ return view.extend({
 	async loadDay(day) {
 		if (this.first == null || (this.changes.has(day) && day !== dateKey(new Date()))) return;
 		const from = dayStart(day);
-		const reply = await Promise.resolve().then(() => callChanges(from, Math.min(nowSec(), from + 86399))).catch(() => null);
+		const reply = await Promise.resolve().then(() => callChanges(from, Math.min(nowSec(), dayEnd(day)))).catch(() => null);
 		this.applyChanges(day, reply);
 	},
 
@@ -296,7 +297,7 @@ return view.extend({
 			this.hlKey = null;
 		} else {
 			const lo = dayStart(this.days[this.days.length - 1]);
-			this.at = Math.round(Math.max(lo, Math.min(nowSec(), time)));
+			this.at = Math.round(Math.max(lo, Math.min(nowSec(), dayEnd(this.days[0]), time)));
 		}
 		this.drawTime();
 		if (scroll) this.scrollToTime(this.at);
@@ -372,11 +373,15 @@ return view.extend({
 		if (this.dragging || Date.now() < this.syncUntil) return;
 		const box = this.scroller;
 		let at = null;
-		if (box.scrollTop > 0 || this.days[0] !== dateKey(new Date())) {
-			const row = Array.from(box.querySelectorAll('.ew-tl-ev')).find((r) => r.offsetTop + r.offsetHeight > box.scrollTop);
+		const inner = this.innerScroll();
+		let row = null;
+		if ((inner ? box.scrollTop > 0 : box.getBoundingClientRect().top < 0) || this.days[0] !== dateKey(new Date())) {
+			row = Array.from(box.querySelectorAll('.ew-tl-ev')).find((r) =>
+				inner ? r.offsetTop + r.offsetHeight > box.scrollTop : r.getBoundingClientRect().bottom > 0);
 			if (!row) return;
 			at = Number(row.getAttribute('data-time'));
 		}
+		if (this.hlKey !== (row?.getAttribute('data-key') ?? null)) this.markRow(row);
 		if (at === this.at) return;
 		this.at = at;
 		this.drawTime();
@@ -621,6 +626,10 @@ return view.extend({
 		if (!d) return;
 		this.date = dateKey(d);
 		this.days = [ this.date ];
+		clearTimeout(this.atTimer);
+		this.showAt = false;
+		this.atSeq++;
+		this.atState = this.atTime = null;
 		this.at = null;
 		this.hlKey = null;
 		this.draw();
@@ -693,7 +702,7 @@ return view.extend({
 			change: (ev) => {
 				if (!ev.target.value) return this.setAt(null);
 				const [ h, m, s ] = String(ev.target.value).split(':').map(Number);
-				if (Number.isFinite(h)) this.setAt(dayStart(this.date) + h * 3600 + (m || 0) * 60 + (s || 0));
+				if (Number.isFinite(h)) this.setAt(parseDateKey(this.date).setHours(h, m || 0, s || 0) / 1000);
 			}
 		});
 		const atButton = () => E('button', { type: 'button', class: 'ew-tl-atbtn', hidden: '', click: () => this.openAt() });
@@ -769,6 +778,9 @@ return view.extend({
 			E('span', {}, [ _('Signal or router') ])
 		]);
 		this.scroller = E('div', { class: 'ew-tl-scroll', scroll: () => this.listScroll() }, [ this.eventsBox, this.stateBox, this.foot ]);
+		window.addEventListener('scroll', () => {
+			if (!this.innerScroll()) this.listScroll();
+		}, { passive: true });
 		const list = E('div', { class: 'ew-tl-list' }, [ this.noHistory, this.atBox, cols, this.scroller ]);
 		const body = E('div', { class: 'ew-tl-body' }, [ railCol, list ]);
 		const main = E('section', { class: 'ew-tl-main' }, [ head, body ]);
@@ -907,17 +919,17 @@ return view.extend({
 	   spaced row per hour with its events grouped by icon and tone. */
 	drawRail() {
 		const now = nowSec();
-		const today = dateKey(new Date());
 		const nodes = [];
 		for (const day of this.days) {
 			let list = this.dayEvents(day);
 			if (this.deviceKey) list = list.filter((e) => this.eventKey(e) === this.deviceKey);
 			if (this.category) list = list.filter((e) => e.category === this.category);
-			const d = parseDateKey(day);
+			const midnight = dayStart(day);
 			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ dayLabel(day) ]));
 
-			for (let h = day === today ? new Date().getHours() : 23; h >= 0; h--) {
-				const start = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime() / 1000);
+			const last = Math.min(now, dayEnd(day));
+			for (let start = midnight + Math.floor((last - midnight) / 3600) * 3600; start >= midnight; start -= 3600) {
+				const h = new Date(start * 1000).getHours();
 				const groups = new Map();
 				for (const e of list) {
 					if (e.time < start || e.time >= start + 3600) continue;
@@ -947,11 +959,12 @@ return view.extend({
 		}
 		dom.content(this.rail, nodes);
 
-		const at = this.at ?? now;
+		const max = Math.min(now, dayEnd(this.days[0]));
+		const at = this.at ?? max;
 		const attrs = {
 			role: 'slider', tabindex: '0', 'aria-orientation': 'vertical',
 			'aria-valuemin': String(dayStart(this.days[this.days.length - 1])),
-			'aria-valuemax': String(now), 'aria-valuenow': String(at),
+			'aria-valuemax': String(max), 'aria-valuenow': String(at),
 			'aria-valuetext': this.at == null ? _('Now') : `${dateShort(eventDay(at))} ${clockOf(at)}`
 		};
 		for (const [ k, v ] of Object.entries(attrs)) this.rail.setAttribute(k, v);
@@ -1015,8 +1028,8 @@ return view.extend({
 		}
 		if (!step) return;
 		ev.preventDefault();
-		const next = (this.at ?? nowSec()) + step;
-		if (step > 0 && next >= nowSec()) return this.setAt(null);
+		const next = (this.at ?? Math.min(nowSec(), dayEnd(this.days[0]))) + step;
+		if (step > 0 && next >= nowSec() && this.days[0] === dateKey(new Date())) return this.setAt(null);
 		this.setAt(next);
 	},
 

@@ -483,7 +483,7 @@ function historyFixture() {
 	const first = at(0, 10, -1);
 	return {
 		items, first,
-		changes: (from, to) => ({ first, last: at(19, 16), items: items.filter((i) => i.time >= from && i.time < from + 86400).sort((a, b) => b.time - a.time) }),
+		changes: (from, to) => ({ first, last: at(19, 16), items: items.filter((i) => i.time >= from && (from === at(0, 0) || i.time <= to)).sort((a, b) => b.time - a.time) }),
 		state: (time) => ({ time, first, last: at(19, 16), aps: [], clients: [
 			{ mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', online: true, ip: '192.168.1.51', uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' },
 				band: '5 GHz', ssid: 'HomeLab', signal: -60, since: time - 60 },
@@ -590,7 +590,7 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	// Scrolling to the end adds yesterday under its header.
 	root.querySelector('.ew-tl-more').click();
 	await settle();
-	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0, -1) + 86399 ]);
+	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0) - 1 ]);
 	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h').length, 2);
 	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 2 events$/);
 	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h ~ .ew-tl-rail-row').length >= 24, true);
@@ -669,9 +669,16 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	view.scroller.scrollTop = 120;
 	view.scroller.dispatchEvent(new window.Event('scroll'));
 	assert.equal(view.at, Number(listed[2].getAttribute('data-time')));
+	assert.equal(root.querySelector('.ew-tl-ev.at'), listed[2]);
 	view.scroller.scrollTop = 0;
 	view.scroller.dispatchEvent(new window.Event('scroll'));
 	assert.equal(view.at, null);
+	assert.equal(root.querySelector('.ew-tl-ev.at'), null);
+	view.scroller.style.overflowY = 'visible';
+	view.scroller.getBoundingClientRect = () => ({ top: -20 });
+	listed.forEach((r, i) => { r.getBoundingClientRect = () => ({ bottom: i * 50 - 20 }); });
+	window.dispatchEvent(new window.Event('scroll'));
+	assert.equal(root.querySelector('.ew-tl-ev.at'), listed[1]);
 
 	// Hide closes the device list; Now returns the marker to now.
 	box.querySelector('.ew-tl-close').click();
@@ -693,6 +700,11 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	view.mAtBtn.click();
 	await settle();
 	assert.equal(root.querySelector('.ew-tl-at').hidden, false);
+	view.setDate(view.date);
+	assert.equal(view.atBox.hidden, true);
+	view.setAt(at(0, 0) - 5);
+	view.railKey({ key: 'PageUp', preventDefault() {} });
+	assert.equal(view.at, at(0, 0) - 1);
 });
 
 test('raw radio interface names give way to the network name', async () => {
@@ -712,4 +724,15 @@ test('timeline css styles the ruler chips and marker without decoration', () => 
 	assert.match(css, /\.ew-tl-device\s*\{\s*justify-content:\s*flex-start;/);
 	assert.match(css, /\.ew-tl-pill\s*\{[^}]*touch-action:\s*none/);
 	assert.match(css, /\.ew-tl-scroll\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('day requests stop at the next local midnight across clock changes', async () => {
+	const ctx = await setup({ changes: historyFixture().changes });
+	for (const day of [ '2026-03-08', '2026-11-01' ]) {
+		const start = new Date(day + 'T00:00:00');
+		const end = new Date(start);
+		end.setDate(end.getDate() + 1);
+		await ctx.view.loadDay(day);
+		assert.deepEqual(ctx.changeCalls.at(-1), [ start / 1000, end / 1000 - 1 ]);
+	}
 });
