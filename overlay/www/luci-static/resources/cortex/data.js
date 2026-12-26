@@ -825,11 +825,11 @@ return baseclass.extend({
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
 	ports: () => quiet(shared('ports', callPorts), []),
 	radios: () => quiet(shared('wireless', callWireless), {}),
-	info() { return quiet(callInfo(), {}); },
+	info: () => quiet(shared('info', callInfo), {}),
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
 	netDevices: () => quiet(shared('devices', callDevices), {}),
-	leases: () => quiet(callLeases(), {}),
+	leases: () => quiet(shared('leases', callLeases), {}),
 	exec: (cmd, args) => callExec(cmd, args),
 	/* cortex.isp status, or dflt when it fails */
 	isp: (dflt) => quiet(callIsp(), dflt),
@@ -843,19 +843,21 @@ return baseclass.extend({
 	},
 
 	/* Bridge forwarding tables: { MAC: { port: 'lan1', bridge: 'br-lan', age } } */
-	loadFdb(bridges) {
+	loadFdb(bridges, cache = {}) {
+		const once = (key, fn) => cache[key] ??= fn();
+
 		return Promise.all(bridges.map((br) => {
 			const base = `/sys/class/net/${br}`;
 
 			return Promise.all([
-				quiet(callRead(`${base}/brforward`, true), ''),
-				quiet(callList(`${base}/brif`), [])
+				quiet(once(`${base}/brforward`, () => callRead(`${base}/brforward`, true)), ''),
+				quiet(once(`${base}/brif`, () => callList(`${base}/brif`)), [])
 			]).then(([ fdb, ports ]) => {
 				const names = ports.map((p) => p.name).sort().join(' ');
 				const known = memo(`brif.${br}`);
 
 				return (known?.names == names ? Promise.resolve(known.byNo) : Promise.all(ports.map((p) =>
-					quiet(callRead(`${base}/brif/${p.name}/port_no`, false), '').then((no) => [ parseInt(no, 16), p.name ])
+					quiet(once(`${base}/brif/${p.name}/port_no`, () => callRead(`${base}/brif/${p.name}/port_no`, false)), '').then((no) => [ parseInt(no, 16), p.name ])
 				)).then((pairs) => {
 					const byNo = {};
 					pairs.forEach(([ no, name ]) => { if (!isNaN(no)) byNo[no] = name; });
@@ -1035,19 +1037,20 @@ return baseclass.extend({
 		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
-		const fdbGuess = quiet(this.loadFdb(guess), {});
+		const fdbCache = {};
+		const fdbGuess = quiet(this.loadFdb(guess, fdbCache), {});
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
 		/* the client list carries the collector's nlbwmon rates */
-		const identP = clientidOk ? quiet(callIdent(), null) : Promise.resolve(null);
+		const identP = clientidOk ? quiet(shared('ident', callIdent), null) : Promise.resolve(null);
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
 			this.info(),
 			quiet(shared('ifaces', callIfaces), []),
-			quiet(callDevices(), {}),
+			this.netDevices(),
 			this.wireless(),
-			quiet(callHints(), {}),
-			quiet(callLeases(), {}),
+			quiet(shared('hints', callHints), {}),
+			this.leases(),
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			quiet(callUci('network'), {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident)) : null,
@@ -1060,7 +1063,7 @@ return baseclass.extend({
 
 			if (!same) memo('bridges', bridges);
 
-			return (same ? fdbGuess : quiet(this.loadFdb(bridges), {})).then((fdb) =>
+			return (same ? fdbGuess : quiet(this.loadFdb(bridges, fdbCache), {})).then((fdb) =>
 				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg,
 					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident,
 					clientidAvailable: clientidOk }));

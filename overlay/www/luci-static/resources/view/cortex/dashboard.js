@@ -223,7 +223,6 @@ return view.extend({
 			/* one load of the optional configs (one uci changes request, not three) */
 			cfgs.then((h) => nlbwModule && h.indexOf('nlbwmon') >= 0 ? uci.get_first('nlbwmon', 'nlbwmon', 'database_interval') : null),
 			this.chanaiRoute && chanaiModule?.status ? chanaiModule.status() : null,
-			latencyModule?.status ? latencyModule.status() : null,
 			nlbwModule?.names ? nlbwModule.names() : null,
 			sqmP,
 			data.isp(null),
@@ -237,7 +236,7 @@ return view.extend({
 		return text && long ? E('span', { 'class': 'u-ip6', 'data-tip': text }, [ text ]) : text || '-';
 	},
 
-	render([ , snap, periods, interval, channelStatus, lat, protos, sqmHave, isp, , deps, speedtest ]) {
+	render([ , snap, periods, interval, channelStatus, protos, sqmHave, isp, , deps, speedtest ]) {
 		const mods = this._mods || {};
 		this.nlbwMod = mods.nlbw || null;
 		this.latencyMod = mods.latency || null;
@@ -254,7 +253,7 @@ return view.extend({
 		this.haveSqm = !!this.sqmMod && (sqmHave === true || this.sqmMod.have === true);
 		this.snapAt = Date.now();
 		this.chanai = channelStatus;
-		this.latSt = lat;
+		this.latSt = null;
 		this.interval = interval;
 		this.deps = deps || { ok: true, missing: {} };
 		this.nlbwMissing = missingActivity(this.deps);
@@ -308,7 +307,6 @@ return view.extend({
 			this.lpanel ??= new cui.Panel({});
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
 		} }) : null;
-		this.latency?.load?.();
 		this.widgets = E('div', { 'class': 'u-dgrid' });
 
 		this.chart = chart.create({
@@ -366,11 +364,17 @@ return view.extend({
 
 		this.healthCard = E('section', { 'class': 'u-box u-router-health' });
 		this.trends = [[], []];
-		this.refreshHealth();
+		this.refreshHealth(snap.info);
 		data.poll(() => this.refreshHealth(), 3);
 		this.draw();
-		this.history();
-		this.uptime();
+		const afterLatency = () => {
+			if (this.latency?.st) this.latSt = this.latency.st;
+			this.history();
+			this.uptime();
+		};
+		const latLoad = this.latency?.load?.();
+		if (latLoad && typeof latLoad.then == 'function') latLoad.then(afterLatency, afterLatency);
+		else afterLatency();
 		this.loadApps().then(() => dashw.draw(this));
 		this.startLive();
 
@@ -711,8 +715,9 @@ return view.extend({
 		return true;
 	},
 
-	async refreshHealth() {
-		const [stat, info] = await Promise.all([L.resolveDefault(readHealth(), {}), L.resolveDefault(data.info(), this.snap.info)]);
+	async refreshHealth(info = null) {
+		const [stat, got] = await Promise.all([L.resolveDefault(readHealth(), {}), info ? Promise.resolve(info) : L.resolveDefault(data.info(), this.snap.info)]);
+		info ||= got;
 		const prev = this.cpuTicks, mem = info?.memory;
 		this.cpuTicks = stat;
 		const cpu = stat.total > prev?.total && stat.idle >= prev.idle ?
