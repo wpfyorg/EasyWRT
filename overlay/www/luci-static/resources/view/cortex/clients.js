@@ -665,7 +665,7 @@ return view.extend({
 			cui.section(null, [
 				this.path(c),
 				...cui.kv([
-					[ _('IPv4 Address'), c.ipaddrs?.length > 1 ? addrs(c.ipaddrs) : null ],
+					[ _('IPv4 Address'), c.gateway || c.ipaddrs?.length > 1 ? addrs(c.ipaddrs) : null ],
 					[ _('Network'), c.network ],
 					[ _('Connected for'), c.uptime ? data.fmtDuration(c.uptime) : null ],
 					[ _('Period Activity'), usage ]
