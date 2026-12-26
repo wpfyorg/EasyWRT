@@ -50,8 +50,10 @@ function button(scope, text) {
 }
 
 function loadNlbw(rpc, fsMock, L) {
-	return Function('baseclass', 'rpc', 'fs', 'L', '_', source('cortex/nlbw.js'))(
+	const nlbw = Function('baseclass', 'rpc', 'fs', 'L', '_', source('cortex/nlbw.js'))(
 		{ extend: obj => obj }, rpc, fsMock, L, s => s);
+	nlbw.retryMs = 0;
+	return nlbw;
 }
 
 function makeTable(E, content) {
@@ -334,6 +336,8 @@ test('Insights distinguishes permission denial from missing packages', async () 
 			throw new Error('Access denied');
 		}
 	});
+	await wait(10);
+	await tick();
 	assert.match(ctx.root.textContent, /Traffic accounting is not available for this account/);
 	assert.match(ctx.root.textContent, /permission/);
 	assert.doesNotMatch(ctx.root.textContent, /not installed|is installed but/i);
@@ -613,6 +617,8 @@ test('Dashboard Data Usage distinguishes missing packages, stopped data, valid z
 		if (args[0] === 'periods') return { periods: [] };
 		throw new Error('Permission denied');
 	} });
+	await wait(10);
+	await tick();
 	assert.equal(ctx.view.usageEl.textContent, '-');
 	assert.match(ctx.view.usageEl.getAttribute('data-tip'), /not available for this account/);
 	assert.doesNotMatch(ctx.view.usageEl.getAttribute('data-tip'), /not installed/i);
@@ -694,6 +700,23 @@ test('Dashboard install failure keeps the reason and does not claim success', as
 	assert.match(ctx.modal.textContent, /Package feed is unreachable\./);
 	assert.doesNotMatch(ctx.modal.textContent, /Packages installed|installed\./i);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 1);
+});
+
+test('Bandwidth monitor reads retry a refusal before reporting it as denied', async () => {
+	let calls = 0;
+	const flaky = loadNlbw({ declare: () => async () => ({}) }, { exec_direct: async () => {
+		if (++calls == 1) throw new Error('Forbidden');
+		return { columns: [], data: [] };
+	} }, {});
+	const ok = await flaky.runState([ 'periods' ], 1000, 1);
+	assert.equal(ok.ok, true);
+	assert.equal(calls, 2);
+
+	calls = 0;
+	const refused = loadNlbw({ declare: () => async () => ({}) }, { exec_direct: async () => { calls++; throw new Error('Forbidden'); } }, {});
+	const res = await refused.runState([ 'periods' ], 1000, 1);
+	assert.equal(res.denied, true);
+	assert.equal(calls, 2);
 });
 
 test('Protocols names distinguish denied, absent, empty and valid files', async () => {

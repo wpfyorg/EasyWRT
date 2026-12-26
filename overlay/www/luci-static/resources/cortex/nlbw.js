@@ -164,13 +164,19 @@ return baseclass.extend({
 	run(args, timeoutMs) {
 		return this.runState(args, timeoutMs).then((res) => res.ok ? res.data : null);
 	},
-	/* the same call with its failure kept, so permission errors are not lost */
-	runState(args, timeoutMs = READ_TIMEOUT) {
+	retryMs: 1500,
+	/* the same call with its failure kept, so permission errors are not lost.
+	   The router answers 403 both for a missing permission and when its
+	   permission check times out on a busy rpcd, so a refusal is retried
+	   twice before it is reported as denied. */
+	runState(args, timeoutMs = READ_TIMEOUT, retries = 2) {
 		return Promise.resolve().then(() => withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR)).then(
 			(data) => data == null ? { ok: false, data: null, denied: false, absent: false, timeout: false, error: 'empty' } :
 				{ ok: true, data, denied: false, absent: false, timeout: false, error: '' },
 			(error) => {
 				const text = String(error?.message ?? error ?? '');
+				if (isDenied(error) && retries > 0)
+					return new Promise((resolve) => setTimeout(resolve, this.retryMs)).then(() => this.runState(args, timeoutMs, retries - 1));
 				return { ok: false, data: null, denied: isDenied(error), absent: isAbsent(error),
 					timeout: text === READ_TIMEOUT_ERROR, error: text };
 			}

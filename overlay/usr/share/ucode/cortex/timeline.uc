@@ -24,11 +24,11 @@ function ev(t, category, device, action, detail, signal, source) {
 };
 
 function label(s) {
-	return type(s) == 'string' && match(s, /^[A-Za-z0-9_.-]{1,32}$/) ? s : null;
+	return type(s) == 'string' && length(s) <= 32 && match(s, /^[A-Za-z0-9_.-]+$/) ? s : null;
 };
 
 function mac(s) {
-	return type(s) == 'string' && match(s, /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/) ? lc(s) : null;
+	return type(s) == 'string' && length(s) == 17 && match(s, /^[0-9a-fA-F][0-9a-fA-F](:[0-9a-fA-F][0-9a-fA-F])+$/) ? lc(s) : null;
 };
 
 function ip(s) {
@@ -82,7 +82,7 @@ function parse(line) {
 	const t = h.t, tag = lc(h.tag), msg = h.msg;
 
 	// Reboot and boot completion.
-	if (tag == 'reboot' || match(msg, /(^|[ \t])reboot:[ \t]*(Restarting system|Power down)/i) || match(msg, /^Restarting system/i))
+	if (tag == 'reboot' || (index(msg, 'eboot:') >= 0 && match(msg, /(^|[ \t])reboot:[ \t]*(Restarting system|Power down)/i)) || match(substr(msg, 0, 17), /^Restarting system/i))
 		return ev(t, 'system', 'router', 'Rebooting', '', null, 'system');
 	if (tag == 'procd' && match(msg, /^- init complete -$/))
 		return ev(t, 'system', 'router', 'System ready', '', null, 'procd');
@@ -118,14 +118,20 @@ function parse(line) {
 		}
 	}
 
-	// hostapd station events.
+	// hostapd station events. Bounded repeats such as {1,32} are slow in
+	// the system regex engine (about 10 ms a line), so match loosely and
+	// validate with label() and mac().
 	if (tag == 'hostapd') {
-		if ((m = match(msg, /^(([A-Za-z0-9_.-]{1,32}):[ \t]*)?STA ([0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}) IEEE 802\.11: (authenticated|associated|deauthenticated|disassociated|disconnected)/))) {
-			const action = m[5] == 'authenticated' ? 'Authenticated' : m[5] == 'associated' ? 'Associated' : 'Disconnected';
+		if (index(msg, 'IEEE 802.11: ') >= 0 &&
+		    (m = match(msg, /^(([^ :]+):[ \t]*)?STA ([0-9a-fA-F:]+) IEEE 802\.11: (authenticated|associated|deauthenticated|disassociated|disconnected)/)) &&
+		    (m[2] == null || label(m[2]))) {
+			const action = m[4] == 'authenticated' ? 'Authenticated' : m[4] == 'associated' ? 'Associated' : 'Disconnected';
 			const device = mac(m[3]);
 			if (device) return ev(t, 'wifi', device, action, label(m[2]) || '', rssi(msg), 'hostapd');
 		}
-		if ((m = match(msg, /^(([A-Za-z0-9_.-]{1,32}):[ \t]*)?(AP-STA-CONNECTED|AP-STA-DISCONNECTED|AP-STA-POSSIBLE-PSK-MISMATCH) ([0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5})/))) {
+		if (index(msg, 'AP-STA-') >= 0 &&
+		    (m = match(msg, /^(([^ :]+):[ \t]*)?(AP-STA-CONNECTED|AP-STA-DISCONNECTED|AP-STA-POSSIBLE-PSK-MISMATCH) ([0-9a-fA-F:]+)/)) &&
+		    (m[2] == null || label(m[2]))) {
 			const action = m[3] == 'AP-STA-CONNECTED' ? 'Connected' :
 				m[3] == 'AP-STA-DISCONNECTED' ? 'Disconnected' : 'Authentication failed';
 			const device = mac(m[4]);
@@ -160,7 +166,7 @@ function parse(line) {
 		else if (match(msg, /(^|[^A-Za-z0-9_])(up|ok|healthy|connected|online|restored|reachable|handshake)([^A-Za-z0-9_]|$)/i)) action = 'VPN up';
 		if (action) return ev(t, 'vpn', device, action, '', null, 'wg-check');
 	}
-	if (tag == 'openvpn' || match(tag, /^openvpn\([A-Za-z0-9_.-]{1,32}\)$/)) {
+	if (tag == 'openvpn' || (substr(tag, 0, 8) == 'openvpn(' && label(substr(tag, 8, -1)) && substr(tag, -1) == ')')) {
 		if (match(msg, /Initialization Sequence Completed/i))
 			return ev(t, 'vpn', 'openvpn', 'VPN up', '', null, 'openvpn');
 		if (match(msg, /process exiting|SIGTERM|connection reset|TLS Error/i))
