@@ -7,11 +7,12 @@
 'require cortex.ui as cui';
 
 /*
- * Cortex timeline: one day of device, Wi-Fi, Internet, VPN, system and
- * port events. The side column filters by event type and device; the
- * main column shows a time ruler back to the oldest recorded state and
- * the event list. Choosing a time on the ruler lists the devices as they
- * were then. Licensed to the public under the Apache License 2.0.
+ * Cortex timeline: device, Wi-Fi, Internet, VPN, system and port events,
+ * newest day first, earlier days below. The side column filters by event
+ * type and device; the main column shows an hour ruler and the event list.
+ * Moving the ruler's marker scrolls the list to that time, and scrolling
+ * the list moves the marker. With recorded history, the devices as they
+ * were at the marker can be listed. Licensed under the Apache License 2.0.
  */
 
 const callEvents = rpc.declare({ object: 'easywrt.timeline', method: 'events', expect: { '': {} } });
@@ -168,6 +169,16 @@ function countLabel(n) {
 	return n === 1 ? _('1 event') : _('%d events').format(n);
 }
 
+function dayLabel(day) {
+	const today = dateKey(new Date());
+	const d = parseDateKey(day);
+	const prefix = day === today ? _('Today') : day === shiftDate(today, -1) ? _('Yesterday') :
+		d.toLocaleDateString(undefined, { weekday: 'short' });
+	return `${prefix} ${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+const PIC = 'cx-icon u-glyph ew-tl-pic';
+
 return view.extend({
 	async load() {
 		const today = dateKey(new Date());
@@ -202,6 +213,13 @@ return view.extend({
 		this.deviceKey = null;
 		this.deviceValue = '';
 		this.date = dateKey(new Date());
+		this.days = [ this.date ];
+		this.showAt = false;
+		this.atTime = null;
+		this.hlKey = null;
+		this.dragging = false;
+		this.tapTime = null;
+		this.syncUntil = 0;
 		this.deviceItems = [];
 		this.refreshing = false;
 
@@ -244,30 +262,137 @@ return view.extend({
 		const from = dayStart(day);
 		const reply = await Promise.resolve().then(() => callChanges(from, Math.min(nowSec(), from + 86399))).catch(() => null);
 		this.applyChanges(day, reply);
-		this.draw();
 	},
 
-	/* Devices as recorded at one time; null returns to live. */
-	async setAt(time) {
-		if (time == null || this.first == null) {
-			this.at = null;
-			this.atState = null;
-			this.draw();
-			return;
-		}
-		const t = Math.round(Math.max(this.first, Math.min(nowSec(), time)));
-		const seq = ++this.atSeq;
-		const day = eventDay(t);
-		this.at = t;
-		if (day !== this.date) {
-			this.date = day;
-			this.loadDay(day);
+	/* The oldest known event or recorded change is before this day. */
+	hasBefore(day) {
+		const oldest = Math.min(this.first ?? Infinity, this.events.length ? this.events[this.events.length - 1].time : Infinity);
+		return Number.isFinite(oldest) && shiftDate(day, -1) >= eventDay(oldest);
+	},
+
+	/* Adds the day before the last listed one to the list. */
+	async moreDay() {
+		const last = this.days[this.days.length - 1];
+		if (this.loadingMore || !this.hasBefore(last)) return;
+		const day = shiftDate(last, -1);
+		this.loadingMore = true;
+		this.days.push(day);
+		try {
+			await this.loadDay(day);
+		} finally {
+			this.loadingMore = false;
 		}
 		this.draw();
+		/* Observing again reports the end of the list if it is still in view. */
+		this.io?.unobserve(this.foot);
+		this.io?.observe(this.foot);
+	},
+
+	/* Moves the ruler marker; null is now. scroll: bring the nearest event
+	   into view and highlight it. fetch: refresh the open device list. */
+	setAt(time, { scroll = true, fetch = true } = {}) {
+		if (time == null) {
+			this.at = null;
+			this.hlKey = null;
+		} else {
+			const lo = dayStart(this.days[this.days.length - 1]);
+			this.at = Math.round(Math.max(lo, Math.min(nowSec(), time)));
+		}
+		this.drawTime();
+		if (scroll) this.scrollToTime(this.at);
+		if (!this.dragging) this.railToMarker();
+		if (fetch) this.fetchState();
+	},
+
+	/* Devices as recorded at the marker (or now). */
+	async fetchState() {
+		if (!this.showAt || this.first == null) return;
+		const t = this.at ?? nowSec();
+		const seq = ++this.atSeq;
 		const reply = await Promise.resolve().then(() => callState(t)).catch(() => null);
-		if (seq !== this.atSeq) return;
+		if (seq !== this.atSeq || !this.showAt) return;
 		this.atState = reply && Array.isArray(reply.clients) ? reply : { clients: [] };
+		this.atTime = t;
 		this.drawAt();
+	},
+
+	openAt() {
+		this.showAt = true;
+		this.atState = null;
+		this.atTime = this.at ?? nowSec();
+		this.drawAt();
+		this.drawTime();
+		if (!this.innerScroll()) this.atBox.scrollIntoView?.({ block: 'start' });
+		this.fetchState();
+	},
+
+	closeAt() {
+		this.showAt = false;
+		this.atSeq++;
+		this.drawAt();
+		this.drawTime();
+	},
+
+	/* The list scrolls inside its column on wide screens, with the page on phones. */
+	innerScroll() {
+		return window.getComputedStyle(this.scroller).overflowY !== 'visible';
+	},
+
+	scrollToTime(t) {
+		const box = this.scroller;
+		this.syncUntil = Date.now() + 300;
+		if (t == null) {
+			this.markRow(null);
+			box.scrollTop = 0;
+			return;
+		}
+		let best = null;
+		for (const row of box.querySelectorAll('.ew-tl-ev')) {
+			if (!best || Math.abs(Number(row.getAttribute('data-time')) - t) < Math.abs(Number(best.getAttribute('data-time')) - t)) best = row;
+		}
+		this.markRow(best);
+		if (!best) return;
+		if (this.innerScroll()) box.scrollTop = Math.max(0, best.offsetTop - box.clientHeight / 3);
+		else best.scrollIntoView?.({ block: 'center' });
+	},
+
+	markRow(row) {
+		this.hlKey = row ? row.getAttribute('data-key') : null;
+		for (const r of this.scroller.querySelectorAll('.ew-tl-ev.at')) {
+			r.classList.remove('at');
+			r.removeAttribute('aria-current');
+		}
+		if (!row) return;
+		row.classList.add('at');
+		row.setAttribute('aria-current', 'true');
+	},
+
+	/* Scrolling the list moves the marker to the top visible event. */
+	listScroll() {
+		if (this.dragging || Date.now() < this.syncUntil) return;
+		const box = this.scroller;
+		let at = null;
+		if (box.scrollTop > 0 || this.days[0] !== dateKey(new Date())) {
+			const row = Array.from(box.querySelectorAll('.ew-tl-ev')).find((r) => r.offsetTop + r.offsetHeight > box.scrollTop);
+			if (!row) return;
+			at = Number(row.getAttribute('data-time'));
+		}
+		if (at === this.at) return;
+		this.at = at;
+		this.drawTime();
+		this.railToMarker();
+		if (this.showAt) {
+			clearTimeout(this.atTimer);
+			this.atTimer = setTimeout(() => this.fetchState(), 300);
+		}
+	},
+
+	railToMarker() {
+		const row = this.rail.querySelector('.ew-tl-marker')?.parentNode;
+		const rail = this.rail;
+		if (!row) return;
+		if (row.offsetTop < rail.scrollTop + 24 || row.offsetTop > rail.scrollTop + rail.clientHeight - 48)
+			rail.scrollTop = Math.max(0, row.offsetTop - rail.clientHeight / 2);
 	},
 
 	async refresh() {
@@ -495,9 +620,13 @@ return view.extend({
 		const d = parseDateKey(value);
 		if (!d) return;
 		this.date = dateKey(d);
+		this.days = [ this.date ];
+		this.at = null;
+		this.hlKey = null;
 		this.draw();
-		this.loadDay(this.date);
-		this.rail.querySelector(`[data-day="${this.date}"]`)?.scrollIntoView?.({ block: 'nearest' });
+		this.scroller.scrollTop = 0;
+		this.rail.scrollTop = 0;
+		this.loadDay(this.date).then(() => this.draw());
 	},
 
 	build() {
@@ -562,10 +691,14 @@ return view.extend({
 			class: 'ew-tl-mtime',
 			'aria-label': _('Time'),
 			change: (ev) => {
+				if (!ev.target.value) return this.setAt(null);
 				const [ h, m, s ] = String(ev.target.value).split(':').map(Number);
 				if (Number.isFinite(h)) this.setAt(dayStart(this.date) + h * 3600 + (m || 0) * 60 + (s || 0));
 			}
 		});
+		const atButton = () => E('button', { type: 'button', class: 'ew-tl-atbtn', hidden: '', click: () => this.openAt() });
+		this.atBtn = atButton();
+		this.mAtBtn = atButton();
 
 		const mobile = E('div', { class: 'ew-tl-mobile' }, [
 			E('div', { class: 'ew-tl-mobile-head' }, [
@@ -575,9 +708,9 @@ return view.extend({
 			E('div', { class: 'ew-tl-mfilters' }, [ this.mCat, this.mDev ]),
 			E('div', { class: 'ew-tl-mdate' }, [
 				E('label', { class: 'ew-tl-mdate-pick' }, [ data.icon('calendar-days'), this.mDateLabel, this.mDateInput ]),
-				this.mTime,
 				this.mCount
-			])
+			]),
+			E('div', { class: 'ew-tl-mtimebar' }, [ this.mTime, this.mAtBtn ])
 		]);
 
 		this.title = E('h1');
@@ -602,21 +735,29 @@ return view.extend({
 
 		const head = E('header', { class: 'ew-tl-head' }, [
 			E('div', { class: 'ew-tl-title' }, [ this.title, this.count ]),
-			dateControl
+			E('div', { class: 'ew-tl-tools' }, [ this.atBtn, dateControl ])
 		]);
 
-		this.rail = E('aside', {
+		this.rail = E('div', {
 			class: 'ew-tl-rail',
 			'aria-label': _('Events by hour'),
-			click: (ev) => this.railClick(ev),
+			pointerdown: (ev) => this.railDown(ev),
+			pointermove: (ev) => this.railMove(ev),
+			pointerup: (ev) => this.railUp(ev),
+			pointercancel: (ev) => this.railUp(ev),
 			keydown: (ev) => this.railKey(ev)
 		});
+		this.nowBtn = E('button', { type: 'button', class: 'ew-tl-now', hidden: '', click: () => this.setAt(null) }, [ _('Now') ]);
+		const railCol = E('aside', { class: 'ew-tl-railcol' }, [
+			E('div', { class: 'ew-tl-rail-h' }, [ E('span', {}, [ _('Time') ]), this.nowBtn ]),
+			this.rail
+		]);
 		this.atBox = E('section', { class: 'ew-tl-at', hidden: '' });
 		this.noHistory = E('p', { class: 'ew-tl-nohistory', hidden: '' }, [
 			_('To see past device states, turn on Keep timeline events in '),
 			E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]), '.'
 		]);
-		this.eventsBox = E('div', { class: 'ew-tl-events', role: 'list' });
+		this.eventsBox = E('div', { class: 'ew-tl-events' });
 		this.stateBox = E('div', { class: 'ew-tl-state', hidden: '' });
 		this.foot = E('div', { class: 'ew-tl-foot' });
 		const cols = E('div', { class: 'ew-tl-cols', 'aria-hidden': 'true' }, [
@@ -627,11 +768,20 @@ return view.extend({
 			E('span', {}, [ _('Connection') ]),
 			E('span', {}, [ _('Signal or router') ])
 		]);
-		const list = E('div', { class: 'ew-tl-list' }, [ this.noHistory, this.atBox, cols, this.eventsBox, this.stateBox, this.foot ]);
-		const body = E('div', { class: 'ew-tl-body' }, [ this.rail, list ]);
+		this.scroller = E('div', { class: 'ew-tl-scroll', scroll: () => this.listScroll() }, [ this.eventsBox, this.stateBox, this.foot ]);
+		const list = E('div', { class: 'ew-tl-list' }, [ this.noHistory, this.atBox, cols, this.scroller ]);
+		const body = E('div', { class: 'ew-tl-body' }, [ railCol, list ]);
 		const main = E('section', { class: 'ew-tl-main' }, [ head, body ]);
 
 		this.root = E('div', { class: 'ew-timeline' }, [ phonebar, mobile, main ]);
+
+		/* Reaching the end of the list adds the day before. */
+		if (window.IntersectionObserver) {
+			this.io = new window.IntersectionObserver((entries) => {
+				if (entries.some((e) => e.isIntersecting) && this.foot.querySelector('.ew-tl-more')) this.moreDay();
+			});
+			this.io.observe(this.foot);
+		}
 	},
 
 	replaceContent(container, nodes) {
@@ -647,7 +797,7 @@ return view.extend({
 
 	draw() {
 		const today = dateKey(new Date());
-		const dateEvents = this.dayEvents();
+		const dateEvents = this.days.flatMap((day) => this.dayEvents(day));
 		const devFiltered = this.deviceKey ? dateEvents.filter((e) => this.eventKey(e) === this.deviceKey) : dateEvents;
 		const shown = this.category ? devFiltered.filter((e) => e.category === this.category) : devFiltered;
 		const counts = { all: devFiltered.length };
@@ -663,8 +813,9 @@ return view.extend({
 			dateShort(this.date);
 
 		dom.content(this.title, [ title ]);
-		this.count.textContent = countLabel(shown.length);
-		this.mCount.textContent = countLabel(shown.length);
+		const firstDay = shown.filter((e) => eventDay(e.time) === this.date).length;
+		this.count.textContent = countLabel(firstDay);
+		this.mCount.textContent = countLabel(firstDay);
 		dom.content(this.dateLabel, [ dateText ]);
 		dom.content(this.mDateLabel, [ dateText ]);
 		this.dateInput.value = this.date;
@@ -673,14 +824,12 @@ return view.extend({
 		this.mDateInput.max = today;
 		this.mCat.value = this.category || '';
 		this.noHistory.hidden = this.first != null;
-		this.mTime.hidden = this.first == null;
-		this.mTime.value = this.at ? clockOf(this.at) : '';
 
 		this.drawFilters(counts);
 		this.drawDevices(dateEvents);
-		this.drawRail();
+		this.drawTime();
 		this.drawAt();
-		this.drawEvents(shown, dateEvents);
+		this.drawEvents(shown);
 		this.drawState();
 		this.drawFoot();
 	},
@@ -701,7 +850,7 @@ return view.extend({
 	},
 
 	drawDevices(dateEvents) {
-		if (!Array.isArray(dateEvents)) dateEvents = this.dayEvents();
+		if (!Array.isArray(dateEvents)) dateEvents = this.days.flatMap((day) => this.dayEvents(day));
 		const map = new Map();
 		for (const event of dateEvents) {
 			if (this.category && event.category !== this.category) continue;
@@ -741,34 +890,33 @@ return view.extend({
 		this.mDev.value = this.deviceKey || '';
 	},
 
-	/* The time ruler: every recorded day, newest first, one row per hour
-	   with its events grouped by icon and tone. With history, a click or
-	   the arrow keys choose a time. */
+	/* The marker's time on the ruler, the buttons that follow it and the
+	   phone time picker. */
+	drawTime() {
+		this.drawRail();
+		const label = _('Show devices at %s').format(timeOf(this.at ?? nowSec()));
+		for (const btn of [ this.atBtn, this.mAtBtn ]) {
+			btn.hidden = this.first == null || this.showAt;
+			btn.textContent = label;
+		}
+		this.nowBtn.hidden = this.at == null;
+		this.mTime.value = this.at ? clockOf(this.at) : '';
+	},
+
+	/* The time ruler: the listed days, newest hour at the top, one evenly
+	   spaced row per hour with its events grouped by icon and tone. */
 	drawRail() {
-		const history = this.first != null;
 		const now = nowSec();
 		const today = dateKey(new Date());
-		const days = [];
-		if (history) {
-			for (let key = today, oldest = eventDay(Math.min(this.first, dayStart(this.date))); days.length < 3660; key = shiftDate(key, -1)) {
-				days.push(key);
-				if (key <= oldest) break;
-			}
-		} else {
-			days.push(this.date);
-		}
-
-		const nodes = [ E('div', { class: 'ew-tl-rail-h' }, [ _('Time') ]) ];
-		for (const day of days) {
+		const nodes = [];
+		for (const day of this.days) {
 			let list = this.dayEvents(day);
 			if (this.deviceKey) list = list.filter((e) => this.eventKey(e) === this.deviceKey);
 			if (this.category) list = list.filter((e) => e.category === this.category);
 			const d = parseDateKey(day);
-			const prefix = day === today ? _('Today') : day === shiftDate(today, -1) ? _('Yesterday') :
-				d.toLocaleDateString(undefined, { weekday: 'short' });
-			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ `${prefix} ${pad(d.getMonth() + 1)}-${pad(d.getDate())}` ]));
+			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ dayLabel(day) ]));
 
-			for (let h = day === today ? new Date().getHours() : 23, top = h; h >= 0; h--) {
+			for (let h = day === today ? new Date().getHours() : 23; h >= 0; h--) {
 				const start = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime() / 1000);
 				const groups = new Map();
 				for (const e of list) {
@@ -781,15 +929,16 @@ return view.extend({
 					groups.set(icon + '|' + tone, g);
 				}
 				const chips = Array.from(groups.values()).sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone]).map((g) =>
-					E(history ? 'button' : 'span', {
-						class: `ew-tl-chip ${g.tone}`, type: history ? 'button' : null, tabindex: history ? '-1' : null,
-						'data-time': String(g.time), title: countLabel(g.n)
-					}, [ data.icon(g.icon), String(g.n) ]));
+					E('span', { class: `ew-tl-chip ${g.tone}`, 'data-time': String(g.time), title: countLabel(g.n) }, [ data.icon(g.icon), String(g.n) ]));
 				const marker = this.at != null && this.at >= start && this.at < start + 3600 ?
-					E('div', { class: 'ew-tl-marker', style: `top:${((1 - (this.at - start) / 3600) * 100).toFixed(1)}%` },
-						[ E('span', { class: 'ew-tl-pill' }, [ clockOf(this.at) ]) ]) : '';
+					E('div', { class: 'ew-tl-marker', style: `top:${((1 - (this.at - start) / 3600) * 100).toFixed(1)}%` }, [
+						E('span', { class: 'ew-tl-pill' }, [
+							clockOf(this.at),
+							E('span', { class: 'ew-tl-grab', 'aria-hidden': 'true' }, [ data.icon('chevron-up'), data.icon('chevron-down') ])
+						])
+					]) : '';
 				nodes.push(E('div', { class: 'ew-tl-rail-row', 'data-start': String(start) }, [
-					E('span', { class: 'ew-tl-hour' }, [ (h % 2 === 0 || h === top) ? `${pad(h)}:00` : '' ]),
+					E('span', { class: 'ew-tl-hour' }, [ `${pad(h)}:00` ]),
 					E('span', { class: 'ew-tl-rmark', 'aria-hidden': 'true' }),
 					E('span', { class: 'ew-tl-chips' }, chips),
 					marker
@@ -799,29 +948,66 @@ return view.extend({
 		dom.content(this.rail, nodes);
 
 		const at = this.at ?? now;
-		const attrs = history ? {
-			role: 'slider', tabindex: '0', 'aria-orientation': 'vertical', 'aria-valuemin': String(this.first),
+		const attrs = {
+			role: 'slider', tabindex: '0', 'aria-orientation': 'vertical',
+			'aria-valuemin': String(dayStart(this.days[this.days.length - 1])),
 			'aria-valuemax': String(now), 'aria-valuenow': String(at),
 			'aria-valuetext': this.at == null ? _('Now') : `${dateShort(eventDay(at))} ${clockOf(at)}`
-		} : { role: null, tabindex: null, 'aria-orientation': null, 'aria-valuemin': null, 'aria-valuemax': null, 'aria-valuenow': null, 'aria-valuetext': null };
-		for (const [ k, v ] of Object.entries(attrs)) v == null ? this.rail.removeAttribute(k) : this.rail.setAttribute(k, v);
-		this.rail.classList.toggle('pick', history);
+		};
+		for (const [ k, v ] of Object.entries(attrs)) this.rail.setAttribute(k, v);
 	},
 
-	railClick(ev) {
-		if (this.first == null) return;
-		const chip = ev.target.closest('.ew-tl-chip');
-		if (chip) return this.setAt(Number(chip.getAttribute('data-time')));
-		const row = ev.target.closest('.ew-tl-rail-row');
-		if (!row) return;
+	/* The time under the pointer: a chip's newest event, else the place in
+	   the hour row. down: the pointer went down on ev.target. */
+	railTime(ev, down) {
+		const chip = down && ev.target.closest?.('.ew-tl-chip');
+		if (chip) return Number(chip.getAttribute('data-time'));
+		const rows = Array.from(this.rail.querySelectorAll('.ew-tl-rail-row'));
+		const row = (down && ev.target.closest?.('.ew-tl-rail-row')) ||
+			rows.find((r) => ev.clientY < r.getBoundingClientRect().bottom) || rows[rows.length - 1];
+		if (!row) return null;
 		const start = Number(row.getAttribute('data-start'));
 		const r = row.getBoundingClientRect();
 		const frac = r.height ? Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) : 1;
-		this.setAt(start + Math.min(3599, Math.round((1 - frac) * 3600)));
+		return start + Math.min(3599, Math.round((1 - frac) * 3600));
+	},
+
+	/* Mouse and pen drag anywhere on the ruler; touch drags the marker and
+	   taps elsewhere, so a touch swipe still scrolls the ruler. */
+	railDown(ev) {
+		if (ev.button > 0) return;
+		const t = this.railTime(ev, true);
+		if (t == null) return;
+		if (ev.pointerType === 'touch' && !ev.target.closest?.('.ew-tl-pill')) {
+			this.tapTime = t;
+			return;
+		}
+		ev.preventDefault();
+		this.rail.focus?.({ preventScroll: true });
+		this.dragging = true;
+		try { this.rail.setPointerCapture?.(ev.pointerId); } catch (e) {}
+		this.setAt(t, { fetch: false });
+	},
+
+	railMove(ev) {
+		if (!this.dragging) return;
+		const t = this.railTime(ev, false);
+		if (t != null) this.setAt(t, { fetch: false });
+	},
+
+	railUp(ev) {
+		const tap = ev.type === 'pointerup' ? this.tapTime : null;
+		const dragged = this.dragging;
+		this.tapTime = null;
+		this.dragging = false;
+		if (tap != null) this.setAt(tap);
+		else if (dragged) {
+			this.railToMarker();
+			this.fetchState();
+		}
 	},
 
 	railKey(ev) {
-		if (this.first == null) return;
 		const step = { ArrowUp: 60, ArrowRight: 60, ArrowDown: -60, ArrowLeft: -60, PageUp: 3600, PageDown: -3600 }[ev.key];
 		if (ev.key === 'Escape' || ev.key === 'End') {
 			ev.preventDefault();
@@ -834,9 +1020,9 @@ return view.extend({
 		this.setAt(next);
 	},
 
-	/* Devices at the chosen time, from the recorded state. */
+	/* Devices at the marker, from the recorded state. */
 	drawAt() {
-		if (this.at == null) {
+		if (!this.showAt) {
 			this.atBox.hidden = true;
 			this.replaceContent(this.atBox, []);
 			return;
@@ -850,10 +1036,9 @@ return view.extend({
 		const rows = clients.map((c) => {
 			const mac = String(c.mac).toUpperCase();
 			const live = this.clients.find((x) => String(x.mac || '').toUpperCase() === mac);
-			const img = data.devImage?.(live?.dev, 32)?.src;
 			const sig = c.online ? fmtSignal(c.signal) : '';
 			return E('div', { class: 'ew-tl-atrow' + (c.online ? '' : ' off'), role: 'listitem' }, [
-				E('span', { class: 'ew-tl-aticon', 'aria-hidden': 'true' }, [ img ? E('img', { src: img, alt: '' }) : data.icon('d-' + (live?.kind || 'generic')) ]),
+				E('span', { class: 'ew-tl-aticon', 'aria-hidden': 'true' }, [ cui.client(live || c, 28, PIC) ]),
 				E('span', { class: 'ew-tl-dev' }, [ E('a', { href: L.url('admin/clients') + '#client=' + encodeURIComponent(mac), 'data-focus-id': 'at:' + mac },
 					[ live?.display || cleanText(c.name) || mac ]) ]),
 				E('span', { class: 'ew-tl-act ' + (c.online ? 'ok' : 'warn') }, [ c.online ? _('Online') : _('Offline') ]),
@@ -868,27 +1053,35 @@ return view.extend({
 		this.atBox.hidden = false;
 		this.replaceContent(this.atBox, [
 			E('div', { class: 'ew-tl-at-head' }, [
-				E('h2', {}, [ _('Devices at %s').format(timeOf(this.at)) ]),
-				E('button', { type: 'button', class: 'ew-tl-now', 'data-focus-id': 'at:now', click: () => this.setAt(null) }, [ _('Now') ])
+				E('h2', {}, [ _('Devices at %s').format(timeOf(this.atTime ?? this.at ?? nowSec())) ]),
+				E('button', { type: 'button', class: 'ew-tl-close', 'data-focus-id': 'at:close', click: () => this.closeAt() }, [ _('Hide') ])
 			]),
 			!state ? E('p', { class: 'ew-tl-note' }, [ _('Loading…') ]) :
-				rows.length ? E('div', { role: 'list' }, rows) : E('p', { class: 'ew-tl-note' }, [ _('No devices recorded at this time.') ])
+				rows.length ? E('div', { class: 'ew-tl-atlist', role: 'list' }, rows) : E('p', { class: 'ew-tl-note' }, [ _('No devices recorded at this time.') ])
 		]);
 	},
 
-	drawEvents(shown, dateEvents) {
-		if (!shown.length) {
-			const title = this.error && !this.events.length ? _('Timeline unavailable') :
-				this.error ? _('Could not refresh events') :
-				this.category || this.deviceKey ? _('No events match these filters') : _('No events recorded');
-			const text = this.error && !this.events.length ? _('Could not load events. Try again.') :
-				this.category || this.deviceKey ? _('Try another event type or device.') :
-				this.date !== dateKey(new Date()) ? _('No events recorded for this day.') : _('Events appear here as devices and services change state.');
-			this.replaceContent(this.eventsBox, [ E('div', { class: 'ew-tl-empty' }, [ E('strong', {}, [ title ]), E('span', {}, [ text ]) ]) ]);
-			return;
-		}
+	emptyBlock() {
+		const title = this.error && !this.events.length ? _('Timeline unavailable') :
+			this.error ? _('Could not refresh events') :
+			this.category || this.deviceKey ? _('No events match these filters') : _('No events recorded');
+		const text = this.error && !this.events.length ? _('Could not load events. Try again.') :
+			this.category || this.deviceKey ? _('Try another event type or device.') :
+			this.date !== dateKey(new Date()) ? _('No events recorded for this day.') : _('Events appear here as devices and services change state.');
+		return E('div', { class: 'ew-tl-empty' }, [ E('strong', {}, [ title ]), E('span', {}, [ text ]) ]);
+	},
 
-		const rows = shown.map((event) => {
+	/* A device's picture where the event names a device; a line icon for
+	   ports and services. */
+	eventPicture(event, info) {
+		if (info.client) return cui.client(info.client, 28, PIC);
+		if (info.key.startsWith('mac:')) return cui.client({ mac: info.key.slice(4), name: event.name }, 28, PIC);
+		return data.icon(info.icon);
+	},
+
+	/* The listed days, each under its own header after the first. */
+	drawEvents(shown) {
+		const row = (event) => {
 			const info = this.infoForEvent(event);
 			const tone = toneOf(event);
 			const source = /^hostapd$/i.test(event.source) ? '' : event.source;
@@ -897,17 +1090,33 @@ return view.extend({
 			const detail = this.eventDetail(event);
 			const focusId = 'event:' + [ event.time, event.category, info.key, event.action, event.detail ].join('|');
 			const label = info.href ? E('a', { href: info.href, 'data-focus-id': focusId }, [ info.label ]) : info.label;
-			return E('div', { class: 'ew-tl-ev', role: 'listitem', 'data-category': event.category }, [
+			const hl = focusId === this.hlKey;
+			return E('div', {
+				class: 'ew-tl-ev' + (hl ? ' at' : ''), role: 'listitem', 'data-category': event.category,
+				'data-time': String(event.time), 'data-key': focusId, 'aria-current': hl ? 'true' : null
+			}, [
 				E('span', { class: 'ew-tl-time' }, [ timeOf(event.time) ]),
-				E('span', { class: 'ew-tl-icon', 'aria-hidden': 'true' }, [ data.icon(info.icon) ]),
+				E('span', { class: 'ew-tl-icon', 'aria-hidden': 'true' }, [ this.eventPicture(event, info) ]),
 				E('span', { class: 'ew-tl-dev' }, [ label ]),
 				E('span', { class: `ew-tl-act ${tone}` }, [ event.action || '-' ]),
 				E('span', { class: 'ew-tl-detail' }, event.meta ?
 					[ E('span', {}, [ detail ]), E('span', { class: 'ew-tl-meta' }, [ event.meta ]) ] : [ detail ]),
 				E('span', { class: 'ew-tl-signal' + (sig ? ' ' + signalTone(event.signal) : '') }, [ signal ])
 			]);
+		};
+
+		if (!shown.length) {
+			this.replaceContent(this.eventsBox, [ this.emptyBlock() ]);
+			return;
+		}
+		const nodes = [];
+		this.days.forEach((day, i) => {
+			const list = shown.filter((e) => eventDay(e.time) === day);
+			if (i > 0) nodes.push(E('h3', { class: 'ew-tl-dayrow' }, [ dayLabel(day), E('span', {}, [ ' · ' + countLabel(list.length) ]) ]));
+			if (!list.length && i === 0) nodes.push(this.emptyBlock());
+			if (list.length) nodes.push(E('div', { role: 'list', 'aria-label': dayLabel(day) }, list.map(row)));
 		});
-		this.replaceContent(this.eventsBox, rows);
+		this.replaceContent(this.eventsBox, nodes);
 	},
 
 	drawState() {
@@ -955,12 +1164,13 @@ return view.extend({
 	drawFoot() {
 		const nodes = [];
 		if (this.truncated) nodes.push(E('p', { class: 'ew-tl-note' }, [ _('Showing the most recent events only.') ]));
-		nodes.push(E('button', {
+		const last = this.days[this.days.length - 1];
+		if (this.hasBefore(last)) nodes.push(E('button', {
 			type: 'button',
 			class: 'ew-tl-more',
 			'data-focus-id': 'foot:previous',
-			click: () => this.setDate(shiftDate(this.date, -1))
-		}, [ _('Previous day') ]));
+			click: () => this.moreDay()
+		}, [ _('Show %s').format(dayLabel(shiftDate(last, -1))) ]));
 		this.replaceContent(this.foot, nodes);
 	},
 
