@@ -539,11 +539,11 @@ return view.extend({
 		this.table.select(mac);
 
 		const tabs = [
-			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => this.overview(c) },
-			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => this.insights(c) }
+			{ id: 'overview', icon: 'binoculars', label: _('Overview'), render: () => [ this.head(c), ...this.overview(c) ] },
+			{ id: 'insights', icon: 'chart-column', label: _('Insights'), render: () => [ this.head(c), ...this.insights(c) ] }
 		];
 		if (settingsWritable)
-			tabs.push({ id: 'settings', icon: 'settings', label: _('Settings'), render: () => this.settings(c) });
+			tabs.push({ id: 'settings', icon: 'settings', label: _('Settings'), render: () => [ this.head(c), ...this.settings(c) ] });
 
 		this.panel.open(c.display, tabs, refresh ? this.panel.active : 'overview');
 	},
@@ -557,40 +557,84 @@ return view.extend({
 	},
 
 	/*
-	 * Overview (CL04): one card, as in 10.6: the identity block (image
-	 * slot, MAC and name, where it is connected, when), Open Observability
-	 * (the router's activity view for this client: the Insights tab), then
-	 * the key/value rows. Diagnostic rows follow in their own card.
+	 * The panel's head on every tab, after Lookout's device page (MIT,
+	 * credited in this repo): picture, name, maker and model, and the live
+	 * facts (rates, signal, link rate); facts the router lacks are left out.
+	 */
+	head(c) {
+		const w = c.wireless;
+		const picture = cui.client(c, 80, 'cx-icon u-glyph u-dimg-l');
+		const canEdit = this.snap.identify && clientWritable && !c.gateway && c.mac != '00:00:00:00:00:00';
+		const model = c.model || c.dev?.name;
+		const maker = c.vendor && !(model && model.toLowerCase().includes(c.vendor.toLowerCase())) ? c.vendor : null;
+		const level = w ? data.signalLevel(c.signal) : null;
+		const facts = [
+			[ _('Download'), rate(c.down, 'u-down', '↓') ],
+			[ _('Upload'), rate(c.up, 'u-up', '↑') ],
+			[ _('Signal'), w ? (level ? E('span', { 'class': `u-${level.tone}`, 'title': level.word }, [ `${c.signal} dBm` ]) : null) : _('Wired') ],
+			[ _('Link rate'), w ? (c.rxrate > 0 ? E('span', {}, [ rate(c.rxrate, '', '↓'), ' ', rate(c.txrate, '', '↑') ]) : null) : c.tech ]
+		].filter(([ , v ]) => v != null && v !== '');
+
+		return cui.section(null, [
+			E('div', { 'class': 'u-chead' }, [
+				E('span', { 'class': `u-tile${c.online ? '' : ' off'}` }, [ canEdit ? E('button', {
+					'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Icon'),
+					'data-tip': _('Change Icon'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
+				}, [ picture, E('span', { 'class': 'u-icon-edit-badge' }, [ data.icon('pencil') ]) ]) : picture ]),
+				E('div', { 'class': 'u-chead-t' }, [
+					E('strong', {}, [ c.display ]),
+					E('span', { 'class': 'u-muted' }, [ [ maker, model ].filter(Boolean).join(' ') || _('Unknown device') ]),
+					c.online ? '' : E('span', {}, [ _('Offline') ])
+				])
+			]),
+			facts.length ? E('dl', { 'class': 'u-cfacts' }, facts.map(([ k, v ]) => E('div', {}, [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))) : ''
+		]);
+	},
+
+	/* device -> radio or port -> access point -> router -> Internet */
+	path(c) {
+		if (c.gateway)
+			return '';
+
+		const w = c.wireless, r = w?.iface?.radio || {};
+		const width = /(\d+)$/.exec(r.htmode || '')?.[1];
+		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/settings/wifi' : null) : (portsRoute ? 'admin/ports' : null);
+		const link = w
+			? [ r.band ? _('%s radio').format(r.band) : _('WiFi'), r.channel ? [ _('Ch. %s').format(r.channel), width ? `${width} MHz` : '' ].filter(Boolean).join(', ') : '' ].filter(Boolean).join(' · ')
+			: [ c.via, c.tech ].filter(Boolean).join(' · ');
+		const router = this.snap.board?.hostname || _('Router');
+		const steps = [
+			[ cui.client(c, 20), c.display, [ c.ipaddrs?.[0], c.mac ].filter(Boolean).join(' · ') ],
+			[ data.icon(w ? 'wifi' : 'ethernet-port'), href ? E('a', { 'href': L.url(href) }, [ link ]) : link, w?.iface?.ssid ],
+			c.ap ? [ data.icon('radio-tower'), c.ap ] : null,
+			[ data.icon('router'), router ],
+			[ data.icon('globe'), _('Internet') ]
+		].filter(Boolean);
+
+		return E('ol', { 'class': 'u-cpath', 'aria-label': c.online ? _('Connected through') : _('Last connected through') }, steps.map(([ icon, main, sub ]) =>
+			E('li', {}, [ icon, E('div', {}, [ E('span', {}, [ main ]), sub ? E('span', { 'class': 'u-cl-sub' }, [ sub ]) : '' ]) ])));
+	},
+
+	/*
+	 * Overview (CL04): the connection path with the key/value rows and
+	 * Open Observability (the Insights tab). Diagnostic rows follow in
+	 * their own card.
 	 */
 	overview(c) {
 		const w = c.wireless;
 		const addrs = (list) => list && list.length ? E('span', { 'class': 'u-addrs' }, list.map((a) => E('span', {}, [ a ]))) : null;
-		const via = c.via ? (c.ap && apModule ? E('a', { 'href': L.url('admin/settings/accesspoints') }, [ c.via ]) : w ? (wifiRoute ? E('a', { 'href': L.url('admin/settings/wifi') }, [ c.via ]) : E('span', {}, [ c.via ])) : (portsRoute ? E('a', { 'href': L.url('admin/ports') }, [ c.via ]) : E('span', {}, [ c.via ]))) : null;
 		const usage = c.rx_bytes != null ? data.fmtBytes(c.rx_bytes + c.tx_bytes) : null;
-		const picture = cui.client(c, 80, 'cx-icon u-glyph u-dimg-l');
-		const canEdit = this.snap.identify && clientWritable && !c.gateway && c.mac != '00:00:00:00:00:00';
 
 		return [
 			cui.section(null, [
-				cui.ident({
-					glyph: canEdit ? E('button', {
-						'type': 'button', 'class': 'u-icon-edit', 'aria-label': _('Change Icon'),
-						'data-tip': _('Change Icon'), 'click': (ev) => this.iconPicker(c, ev.currentTarget)
-					}, [ picture, E('span', { 'class': 'u-icon-edit-badge' }, [ data.icon('pencil') ]) ]) : picture,
-					off: !c.online, cls: 'u-pid-l',
-					sub: c.mac, title: c.display,
-					link: via ? [ c.online ? _('Connected to') : _('Last Connected to'), ' ', via, c.tech ? E('span', { 'class': 'u-ok' }, [ ' ', c.tech ]) : '' ] : null,
-					when: c.uptime ? _('Connected for %s').format(data.fmtDuration(c.uptime)) : (c.online ? null : _('Offline')),
-					action: cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); })
-				}),
+				this.path(c),
 				...cui.kv([
-					[ _('IPv4 Address'), addrs(c.ipaddrs) || _('Unknown') ],
+					[ _('IPv4 Address'), c.ipaddrs?.length > 1 ? addrs(c.ipaddrs) : null ],
 					[ _('Network'), c.network ],
-					[ _('Period Activity'), usage ],
-					[ _('Device'), c.dev?.name ],
-					[ _('Manufacturer'), c.vendor ],
-					[ _('Model'), c.model ]
-				])
+					[ _('Connected for'), c.uptime ? data.fmtDuration(c.uptime) : null ],
+					[ _('Period Activity'), usage ]
+				]),
+				cui.cardAction('eye', _('Open Observability'), () => { this.panel.active = 'insights'; this.panel.draw(); })
 			]),
 			cui.section(_('Details'), cui.kv([
 				[ _('Status'), E('span', {}, [ cui.dot(c.online ? 'ok' : ''), ' ', c.online ? _('Online') : _('Offline') ]) ],
@@ -778,7 +822,7 @@ return view.extend({
 			cui.section(w ? _('WiFi Experience') : _('Wired Experience'), [
 				...cui.kv([
 					[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : '-' ],
-					[ E('span', {}, [ rate(c.down || 0, 'u-down', '↓'), '  ', rate(c.up || 0, 'u-up', '↑') ]), c.uptime ? data.fmtDuration(c.uptime) : '-' ]
+					[ _('Connected for'), c.uptime ? data.fmtDuration(c.uptime) : null ]
 				])
 			]),
 			this.clientidAvailable ? cui.section(null, [ this.history(c) ], { cls: 'u-psec-chart' }) : '',
@@ -788,11 +832,11 @@ return view.extend({
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Upload') ]), E('strong', { 'class': 'u-up' }, [ data.fmtBytes(c.tx_bytes) ]) ])
 				]),
 				...cui.kv([
-					[ _('Connections'), c.conns != null ? String(c.conns) : null ],
-					[ _('Period'), _('Current bandwidth monitor period') ]
+					[ _('Connections'), c.conns != null ? Number(c.conns).toLocaleString() : null ],
+					[ _('Period'), _('Since the counters last reset') ]
 				])
 			]),
-			cui.section(_('Connection Logs'), [ logs ], { id: 'client.logs' })
+			cui.section(_('Connection Logs'), [ logs ], { id: 'client.logs', open: false })
 		];
 	},
 

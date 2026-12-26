@@ -32,8 +32,10 @@ async function clients(snapshot, opts = {}) {
 		Table: class { constructor(cols) { this.cols = cols; } update(rows) { this.rows = rows; } }, Panel: class {},
 		group: (id, title, children) => ({ id, children }), check: (name, count, checked, click) => ({ name, count, checked, click }),
 		search: () => ({ querySelector: () => ({}) }), links: items => items, side: items => items, ticks() {}, toggle: (label, checked, click) => ({ label, checked, click }),
-		store: (k, v) => v === undefined ? opts.store?.[k] : ((opts.store ??= {})[k] = v)
+		store: (k, v) => v === undefined ? opts.store?.[k] : ((opts.store ??= {})[k] = v),
+		...opts.cui
 	};
+	Object.assign(data, opts.data);
 	const view = new Function('view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', source)(
 		{ extend: x => x }, data, { snapshot }, { declare() {} }, cui, dom, E, x => x, { addEventListener() {}, setTimeout() {} }, opts.nlbw);
 	const root = view.render(await view.load());
@@ -149,4 +151,47 @@ test('live rates keep the last 30 polled samples per client', async () => {
 	assert.equal(view.rates.A.length, 30);
 	assert.equal(view.rates.A[29], 40);
 	assert.equal(view.rates.B, undefined);
+});
+
+test('the client panel shows a head with live facts, the connection path and folded logs', async () => {
+	globalThis.L = { url: p => `/${p}`, resolveDefault: () => new Promise(() => {}) };
+	globalThis.fs = { exec_direct() {} };
+	const format = String.prototype.format;
+	String.prototype.format = function (...a) { let i = 0; return this.replace(/%[sd]/g, () => a[i++]); };
+	try {
+		const sections = [];
+		const cui = {
+			client: () => ({ tag: 'pic' }), section: (title, body, o) => { sections.push({ title, o }); return { tag: 'section', title, o, children: body }; },
+			kv: rows => rows.filter(r => r[1] != null && r[1] !== '').map(([k, v]) => ({ tag: 'kv', children: [k, v] })),
+			cardAction: () => ({ tag: 'action' }), note: t => t
+		};
+		const wifi = { mac: 'A', display: 'Phone', online: true, vendor: 'Apple', model: 'iPhone 15', ipaddrs: ['10.0.0.5'], signal: -58,
+			down: 2e6, up: 1e5, rxrate: 866e6, txrate: 433e6, rx_bytes: 18.5e9, tx_bytes: 792e6, conns: 42318,
+			wireless: { sta: {}, iface: { ssid: 'Home', radio: { band: '5 GHz', channel: 149, htmode: 'HE80' } } } };
+		const wired = { mac: 'B', display: 'NAS', online: true, via: 'LAN 1', port: 'lan1', tech: '1 GbE', ipaddrs: [] };
+		const snap = { board: { hostname: 'Gate' }, identify: false, clients: [wifi, wired] };
+		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { fmtRate: n => `${n} bps`, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
+		const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('|');
+		const facts = n => !n || typeof n != 'object' ? [] : n.tag == 'dt' ? [n.children[0]] : [].concat(n.children || []).flat(Infinity).flatMap(facts);
+
+		const head = view.head(wifi);
+		assert.match(text(head), /Phone\|Apple iPhone 15/);
+		assert.deepEqual(facts(head), ['Download', 'Upload', 'Signal', 'Link rate']);
+		assert.match(text(head), /-58 dBm/);
+		assert.match(JSON.stringify(head), /"class":"u-ok"/);
+		assert.deepEqual(facts(view.head(wired)), ['Signal', 'Link rate']);
+		assert.match(text(view.head(wired)), /NAS\|Unknown device.*Wired.*1 GbE/);
+
+		const steps = n => text(n).split('|').filter(Boolean);
+		assert.deepEqual(steps(view.path(wifi)), ['Phone', '10.0.0.5 · A', '5 GHz radio · Ch. 149, 80 MHz', 'Home', 'Gate', 'Internet']);
+		assert.deepEqual(steps(view.path(wired)), ['NAS', 'B', 'LAN 1 · 1 GbE', 'Gate', 'Internet']);
+		assert.deepEqual(steps(view.path({ ...wifi, ap: 'Hall' })).slice(4), ['Hall', 'Gate', 'Internet']);
+		assert.equal(view.path({ ...wired, gateway: true }), '');
+
+		const insights = text({ children: view.insights(wifi) });
+		assert.match(insights, /42,318/);
+		assert.match(insights, /Since the counters last reset/);
+		assert.equal(sections.find(s => s.title == 'Connection Logs').o.open, false);
+	}
+	finally { delete globalThis.L; delete globalThis.fs; String.prototype.format = format; }
 });

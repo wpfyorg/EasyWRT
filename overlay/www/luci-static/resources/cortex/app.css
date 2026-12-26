@@ -290,6 +290,24 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-pid-l .u-pid-row { gap: 4px; }
 .u-pid-l .u-pid-t { padding-top: 6px; }
 .u-pid-l .u-tile, .u-pid-l .u-icon-edit, .u-pid-l .u-tile img.u-dimg-l { width: 80px; height: 80px; }
+/* client panel head and connection path (after Lookout's device page) */
+.u-chead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.u-chead .u-tile, .u-chead .u-icon-edit, .u-chead .u-tile img.u-dimg-l { width: 80px; height: 80px; background: none; }
+.u-chead-t { display: flex; flex-direction: column; min-width: 0; color: var(--u-t2); }
+.u-chead-t > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.u-chead-t strong { color: var(--u-t1); font-size: 16px; line-height: 24px; font-weight: 600; }
+.u-cfacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 16px 0 0; }
+.u-cfacts > div { min-width: 0; }
+.u-cfacts dt { color: var(--u-t3); font-size: 11px; line-height: 16px; }
+.u-cfacts dd { margin: 0; overflow: hidden; color: var(--u-t1); white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.u-cpath { margin: 0 0 16px; padding: 0; list-style: none; }
+.u-cpath li { position: relative; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding-bottom: 16px; }
+.u-cpath li:last-child { padding-bottom: 0; }
+.u-cpath li:not(:last-child)::before { content: ''; position: absolute; top: 24px; bottom: 4px; left: 10px; width: 1px; background: var(--u-div); }
+.u-cpath li > :first-child { flex: none; width: 20px; height: 20px; color: var(--u-t3); }
+.u-cpath li > div { display: flex; flex-direction: column; min-width: 0; line-height: 20px; }
+.u-cpath li > div > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.u-psec-b > .u-pact:not(:first-child) { margin-top: 12px; }
 .u-psec-b > [hidden] { display: none; }
 .u-psec-b > .u-check:has(> input:disabled) { color: var(--u-t4); cursor: default; }
 .u-pact { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 32px;
