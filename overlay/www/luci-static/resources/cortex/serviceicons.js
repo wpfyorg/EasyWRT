@@ -16,7 +16,7 @@ const aliases = new Map(Object.entries({
 function logo(brand, label) {
 	const i = brands.indexOf(brand);
 	return i < 0 ? '' : E('span', { class: 'u-service', role: 'img', title: label, 'aria-label': label,
-		style: 'background-position-x:' + (-18 * i) + 'px' });
+		style: `background-position-x:${100 * i / (brands.length - 1)}%` });
 }
 
 function domain(name, app) {

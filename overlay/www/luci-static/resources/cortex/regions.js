@@ -219,7 +219,7 @@ function create() {
 			[ 'direct', _('Direct') ],
 			[ 'vpn', _('VPN') ],
 			[ 'unknown', _('Unknown') ]
-		].map(([ key, label ]) => E('span', { 'class': 'u-reg-key' }, [
+		].filter(([ key ]) => totals[key] > 0).map(([ key, label ]) => E('span', { 'class': 'u-reg-key' }, [
 			E('i', { 'class': `u-reg-dot ${key}`, 'aria-hidden': 'true' }),
 			E('span', {}, [ label ]),
 			E('span', { 'class': `u-reg-val ${key}` }, [ data.fmtBytes(totals[key] || 0) ])
@@ -255,11 +255,9 @@ function create() {
 
 	function regionTable(d, grand) {
 		const head = E('tr', {}, [
-			E('th', {}, [ _('Region') ]),
-			E('th', {}, [ _('Direct') ]),
-			E('th', {}, [ _('VPN') ]),
-			E('th', { 'class': 'u-reg-col-total' }, [ _('Total') ]),
-			E('th', {}, [ _('Share') ]),
+			E('th', {}, [ _('Country') ]),
+			E('th', { class: 'u-reg-share' }, [ _('Share') ]),
+			E('th', { class: 'u-reg-col-total' }, [ _('Total') ]),
 			E('th', { 'class': 'u-reg-dev-conns' }, [ _('Connections') ]),
 			E('th', { 'class': 'u-reg-chev', 'aria-hidden': 'true' }, [ '' ])
 		]);
@@ -269,14 +267,12 @@ function create() {
 				'aria-label': _('View traffic for %s').format(regionName(r.code)),
 				click: () => select(r.code)
 			}, [ ...regionLabel(r), icons.group(r.providers) ]) ]),
-			E('td', { 'class': r.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(r.direct) ]),
-			E('td', { 'class': r.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(r.vpn) ]),
-			E('td', { 'class': 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
-			E('td', { class: 'u-reg-share' }, [
+			E('td', { class: 'u-reg-share' }, [ E('span', { class: 'u-rank-share' }, [
 				E('span', { class: 'u-share-track' }, [ E('i', { style: 'width:' + (grand ? r.total * 100 / grand : 0) + '%' }) ]),
 				pctText(r.total, grand)
-			]),
-			E('td', { 'class': 'u-reg-dev-conns' }, [ String(r.connections) ]),
+			]) ]),
+			E('td', { class: 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
+			E('td', { 'class': 'u-reg-dev-conns' }, [ r.connections.toLocaleString() ]),
 			E('td', { 'class': 'u-reg-chev' }, [ data.icon('chevron-right') ])
 		]));
 		return E('table', { 'class': 'u-reg-tbl' }, [ E('thead', {}, [ head ]), E('tbody', {}, rows) ]);
@@ -347,7 +343,7 @@ function create() {
 				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ]),
 				rangeBar()
 			]),
-			legend(totals)
+			totals.vpn || totals.unknown ? legend(totals) : ''
 		];
 		if (!d.regions.length) {
 			kids.push(E('p', { 'class': 'u-reg-line', role: 'status' }, [ _('No regional traffic recorded for this period.') ]));
@@ -494,7 +490,7 @@ function create() {
 		if (focusBack && back) target = back;
 		else if (restore?.range != null)
 			target = Array.from(node.querySelectorAll('.u-reg-range button'))
-				.find((b, i) => RANGES[i]?.days === restore.range) || back;
+				.find((_, i) => RANGES[i]?.days === restore.range) || back;
 		else if (restore?.region) target = back || regionButton(restore.region);
 		else if (restore?.network) target = node.querySelector('.u-net-select[aria-pressed="true"]') || back;
 		else if (restore?.back) target = back || regionButton(lastRegion);

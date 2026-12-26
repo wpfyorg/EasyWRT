@@ -190,4 +190,5 @@
 
 .ew-conn-provider, .ew-conn-ip { display: block; overflow: hidden; text-overflow: ellipsis; }
 .ew-conn-provider { font-weight: 500; }
+.ew-conn-provider:has(.u-service) + .ew-conn-ip { padding-left: 24px; }
 .ew-conn-ip { color: var(--u-t3); font-size: 12px; font-weight: 400; }

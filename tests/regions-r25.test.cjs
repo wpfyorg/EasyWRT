@@ -105,6 +105,8 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.match(text(r.node), regionRe('US'));
 	assert.match(text(r.node), /Unknown/);
 	assert.match(text(r.node), /59%/);
+	assert.deepEqual([...r.node.querySelectorAll('.u-reg-body th')].map(text).filter(Boolean), ['Country', 'Share', 'Total', 'Connections']);
+	assert.equal(text(r.node.querySelector('[data-code="IN"] .u-reg-col-total')), '40.0 GB');
 	assert.match(text(r.node), /326/);
 	assert.doesNotMatch(text(r.node), /sampled traffic|Partial history/);
 	assert.match(text(r.node), /Unknown includes 2\.0 GB without a verified route or location/);
