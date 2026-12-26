@@ -1163,7 +1163,10 @@ return baseclass.extend({
 			c.name = c.name || h.name;
 			addAddrs(c.ipaddrs, h.ipaddrs);
 			addAddrs(c.ip6addrs, h.ip6addrs);
-			c.seen = true;
+			/* A static DHCP host entry is a hint with a name and no
+			   address: it says the device is known, not that it is here. */
+			if ((h.ipaddrs || []).length || (h.ip6addrs || []).length)
+				c.seen = true;
 		});
 
 		(d.leases.dhcp_leases || []).forEach((l) => {
@@ -1220,6 +1223,7 @@ return baseclass.extend({
 			return s ? netLabel(s.name) : null;
 		};
 		const idents = {};
+		const fdbKnown = Object.keys(d.fdb || {}).length > 0;
 
 		Object.keys(d.ident?.clients || {}).forEach((m) => idents[upper(m)] = d.ident.clients[m]);
 
@@ -1297,7 +1301,13 @@ return baseclass.extend({
 			const wanSide = !c.wireless && !c.lease && c.ipaddrs.length > 0 &&
 				c.ipaddrs.every((a) => wanNets.some(([ net, bits ]) => inNet(a, net, bits)));
 
-			return !c.llonly && !wanSide;
+			/* Neither are nameless hosts that no LAN bridge has seen, such
+			 * as the peer of a router-internal link (a VoLTE veth): with
+			 * no lease, name, Wi-Fi association or bridge port they are
+			 * not a device on the network. */
+			const internal = fdbKnown && !c.wireless && !c.lease && !c.lease6 && !c.name && !d.fdb[c.mac];
+
+			return !c.llonly && !wanSide && !internal;
 		}).sort((a, b) => (b.gateway - a.gateway) || (b.online - a.online) ||
 			String(a.display).localeCompare(String(b.display), undefined, { numeric: true }));
 

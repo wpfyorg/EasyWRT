@@ -204,7 +204,7 @@ test('dashboard still loads and uses optional modules when present', async () =>
   } finally { cleanup(); }
 });
 
-function dataModule(copy, modules, access) {
+function dataModule(copy, modules, access, hints) {
   const calls = [];
   const specs = [];
   const rpc = {
@@ -223,7 +223,7 @@ function dataModule(copy, modules, access) {
       if (object === 'system' && method === 'board') return { hostname: 'Gateway' };
       if (object === 'system' && method === 'info') return { uptime: 10 };
       if (object === 'luci-rpc' && method === 'getDHCPLeases') return { dhcp_leases: [{ macaddr: 'AA:BB:CC:DD:EE:FF', hostname: 'Laptop', ipaddr: '192.168.1.2' }] };
-      if (object === 'luci-rpc' && method === 'getHostHints') return { 'AA:BB:CC:DD:EE:FF': { name: 'Laptop' } };
+      if (object === 'luci-rpc' && method === 'getHostHints') return hints || { 'AA:BB:CC:DD:EE:FF': { name: 'Laptop' } };
       if (object === 'luci-rpc' && method === 'getNetworkDevices') return {};
       if (object === 'network.interface' && method === 'dump') return [];
       if (object === 'network.wireless' && method === 'status') return {};
@@ -257,6 +257,23 @@ test('data loads basic clients without optional modules and makes no absent-modu
     await data.deviceIcons();
     await data.searchDevices('', '', 10);
     assert.equal(calls.some(c => c[0] === 'cortex.clientid'), false);
+  } finally { cleanup(); }
+});
+
+test('data keeps static host entries offline and hides nameless hosts no LAN bridge has seen', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { data } = dataModule(copy, {}, false, {
+      'AA:BB:CC:DD:EE:FF': { name: 'Laptop', ipaddrs: ['192.168.1.2'] },
+      '11:22:33:44:55:66': { name: 'Old phone', ipaddrs: [], ip6addrs: [] },
+      'A6:EE:F4:93:D4:BF': { ipaddrs: ['10.98.0.1'], ip6addrs: [] }
+    });
+    data.loadFdb = async () => ({ 'AA:BB:CC:DD:EE:FF': { port: 'lan1' } });
+    const snap = await data.load();
+    const byMac = Object.fromEntries(snap.clients.map((c) => [c.mac, c]));
+    assert.equal(byMac['AA:BB:CC:DD:EE:FF'].online, true);
+    assert.equal(byMac['11:22:33:44:55:66'].online, false);
+    assert.equal(byMac['A6:EE:F4:93:D4:BF'], undefined);
   } finally { cleanup(); }
 });
 
