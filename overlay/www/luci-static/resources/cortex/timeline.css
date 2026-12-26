@@ -16,6 +16,9 @@
 .ew-tl-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 42px; margin-bottom: 12px; }
 .ew-tl-title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
 .ew-tl-title h1 { overflow: hidden; color: var(--u-t1); font-size: 21px; font-weight: 600; line-height: 28px; white-space: nowrap; text-overflow: ellipsis; }
+.ew-tl-tools { display: flex; align-items: center; gap: 12px; flex: none; }
+.ew-tl-atbtn, .ew-tl-now, .ew-tl-close { min-height: 32px; padding: 0 12px; border: 1px solid var(--u-div); border-radius: 5px; background: var(--u-card); color: var(--u-blue); white-space: nowrap; cursor: pointer; }
+.ew-tl-atbtn:hover, .ew-tl-now:hover, .ew-tl-close:hover { background: var(--u-hover); }
 .ew-tl-count { color: var(--u-t3); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .ew-tl-date { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 42px; padding: 0 12px 0 6px; border: 1px solid var(--u-div); border-radius: 6px; background: var(--u-card); color: var(--u-t1); }
@@ -28,20 +31,21 @@
 .ew-tl-date-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .ew-tl-date:has(.ew-tl-date-input:focus-visible), .ew-tl-mdate-pick:has(.ew-tl-date-input:focus-visible) { outline: 2px solid var(--u-focus, var(--u-blue)); outline-offset: 2px; }
 
-.ew-tl-body { display: grid; grid-template-columns: 190px minmax(0, 1fr); border-top: 1px solid var(--u-div); min-width: 0; }
+.ew-tl-body { display: grid; grid-template-columns: 190px minmax(0, 1fr); height: calc(100vh - 120px); min-height: 420px; border-top: 1px solid var(--u-div); min-width: 0; }
 
-/* Time ruler: every recorded day, newest hour at the top. */
-.ew-tl-rail { position: sticky; top: 0; align-self: start; min-width: 0; max-height: calc(100vh - 120px); overflow-y: auto; padding: 12px 0; border-right: 1px solid var(--u-div); }
+/* Time ruler: the listed days, newest hour at the top, one row per hour. */
+.ew-tl-railcol { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--u-div); }
+.ew-tl-rail-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 8px 6px 12px; color: var(--u-t3); font-size: 13px; }
+.ew-tl-rail-h .ew-tl-now { min-height: 28px; padding: 0 10px; font-size: 13px; }
+.ew-tl-rail { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 12px 0; cursor: pointer; user-select: none; }
 .ew-tl-rail:focus-visible { outline: 2px solid var(--u-focus, var(--u-blue)); outline-offset: -2px; }
-.ew-tl-rail-h { padding: 0 0 8px 12px; color: var(--u-t3); font-size: 13px; }
 .ew-tl-day-h { position: sticky; top: -12px; z-index: 3; padding: 6px 12px; background: var(--u-card); color: var(--u-t1); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ew-tl-rail-row { position: relative; display: grid; grid-template-columns: 43px 14px minmax(0, 1fr); align-items: center; gap: 0 4px; height: 24px; padding: 0 4px 0 12px; color: var(--u-t3); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ew-tl-rail.pick .ew-tl-rail-row { cursor: pointer; }
-.ew-tl-rail.pick .ew-tl-rail-row:hover { background: var(--u-hover); }
+.ew-tl-rail-row { position: relative; display: grid; grid-template-columns: 43px 14px minmax(0, 1fr); align-items: center; gap: 0 4px; min-height: 24px; padding: 0 4px 0 12px; color: var(--u-t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ew-tl-rail-row:hover { background: var(--u-hover); }
 .ew-tl-hour { white-space: nowrap; }
 .ew-tl-rmark { position: relative; align-self: stretch; border-left: 1px solid var(--u-div); }
 .ew-tl-rmark::before { content: ''; position: absolute; left: 0; top: 50%; width: 6px; border-top: 1px solid var(--u-div); }
-.ew-tl-chips { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+.ew-tl-chips { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap; padding-block: 3px; }
 .ew-tl-chip { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 18px; padding: 0 5px 0 4px; border: 0; border-radius: 9px; background: var(--u-tint-2, var(--u-hover)); color: var(--u-t3); font-size: 11px; font-weight: 500; line-height: 18px; }
 .ew-tl-chip .cx-icon { width: 11px; height: 11px; }
 button.ew-tl-chip { cursor: pointer; }
@@ -50,14 +54,17 @@ button.ew-tl-chip { cursor: pointer; }
 .ew-tl-chip.info { background: var(--u-blue-tint); color: var(--u-blue); }
 /* The chosen time on the ruler. */
 .ew-tl-marker { position: absolute; left: 0; right: 0; z-index: 2; height: 0; border-top: 2px solid var(--u-blue); pointer-events: none; }
-.ew-tl-pill { position: absolute; left: 4px; top: -10px; padding: 0 6px; border-radius: 9px; background: var(--u-blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; }
+/* The pill is the drag handle; touch drags it without scrolling the ruler. */
+.ew-tl-pill { position: absolute; left: 4px; top: -10px; display: inline-flex; align-items: center; gap: 2px; padding: 0 2px 0 6px; border-radius: 9px; background: var(--u-blue); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; pointer-events: auto; touch-action: none; cursor: ns-resize; }
+.ew-tl-grab { display: flex; flex-direction: column; }
+.ew-tl-grab .cx-icon { width: 10px; height: 8px; }
 
 .ew-tl-nohistory { margin-bottom: 8px; color: var(--u-t3); font-size: 13px; }
 .ew-tl-nohistory a { color: var(--u-blue); text-decoration: none; }
 .ew-tl-nohistory a:hover { color: var(--u-blue-2); }
 
 /* Devices at the chosen time. */
-.ew-tl-at { margin-bottom: 20px; }
+.ew-tl-at { flex: none; max-height: 45%; margin-bottom: 16px; overflow-y: auto; }
 .ew-tl-at-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; margin-bottom: 4px; }
 .ew-tl-at-head h2 { color: var(--u-t1); font-size: 16px; font-weight: 600; line-height: 22px; }
 .ew-tl-now { min-height: 32px; padding: 0 12px; border: 1px solid var(--u-div); border-radius: 5px; background: var(--u-card); color: var(--u-blue); cursor: pointer; }
@@ -65,15 +72,19 @@ button.ew-tl-chip { cursor: pointer; }
 .ew-tl-atrow { display: grid; grid-template-columns: 28px minmax(120px, 1.1fr) 72px minmax(140px, 1.3fr) 80px; align-items: center; gap: 12px; min-height: 44px; padding: 6px 4px; border-top: 1px solid var(--u-div); }
 .ew-tl-atrow.off { opacity: .6; }
 .ew-tl-aticon { display: grid; place-items: center; width: 28px; height: 28px; color: var(--u-t3); }
-.ew-tl-aticon img { width: 28px; height: 28px; object-fit: contain; }
-.ew-tl-aticon .cx-icon { width: 18px; height: 18px; }
+.ew-timeline :is(.ew-tl-icon, .ew-tl-aticon) .ew-tl-pic { width: 28px; height: 28px; }
 
-/* Event list */
-.ew-tl-list { min-width: 0; padding: 12px 0 8px 20px; }
-.ew-tl-cols, .ew-tl-ev { display: grid; grid-template-columns: 76px 18px minmax(120px, 1.1fr) minmax(110px, .9fr) minmax(140px, 1.3fr) minmax(100px, .8fr); align-items: center; gap: 12px; padding: 0 4px; }
+/* Event list: scrolls in its column; earlier days follow under a header. */
+.ew-tl-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 0 0 20px; }
+.ew-tl-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 8px; }
+.ew-tl-dayrow { display: flex; align-items: baseline; gap: 4px; padding: 20px 4px 8px; color: var(--u-t1); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ew-tl-dayrow span { color: var(--u-t3); font-weight: 400; }
+.ew-tl-cols, .ew-tl-ev { display: grid; grid-template-columns: 76px 28px minmax(120px, 1.1fr) minmax(110px, .9fr) minmax(140px, 1.3fr) minmax(100px, .8fr); align-items: center; gap: 12px; padding: 0 4px; }
 .ew-tl-cols { height: 30px; color: var(--u-t3); font-size: 13px; }
 .ew-tl-ev { min-height: 49px; padding-top: 8px; padding-bottom: 8px; border-top: 1px solid var(--u-div); color: var(--u-t2); }
 .ew-tl-ev:last-child { border-bottom: 1px solid var(--u-div); }
+/* The event nearest the ruler marker. */
+.ew-tl-ev.at { background: var(--u-blue-tint); }
 .ew-tl-time { color: var(--u-t3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ew-tl-dev { overflow: hidden; color: var(--u-t1); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .ew-tl-dev a { color: inherit; text-decoration: none; }
@@ -122,6 +133,7 @@ button.ew-tl-chip { cursor: pointer; }
 .ew-tl-filter[aria-pressed="true"] .ew-tl-fcount { color: var(--u-blue); }
 .ew-tl-search { margin: 0 0 8px 6px; }
 .ew-tl-device .cx-icon { flex: none; width: 16px; height: 16px; color: var(--u-t3); }
+.ew-tl-device .ew-tl-pic { width: 24px; height: 24px; }
 .ew-tl-device[aria-pressed="true"] .cx-icon { color: var(--u-blue); }
 .ew-tl-device > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ew-tl-side-links { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding: 12px 6px 0; border-top: 1px solid var(--u-div); }
@@ -140,6 +152,7 @@ button.ew-tl-chip { cursor: pointer; }
 	.ew-tl-mfilters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 12px 0 4px; }
 	.ew-tl-mfilters select { width: 100%; min-width: 0; height: 43px; }
 	.ew-tl-mdate { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 8px; }
+	.ew-tl-mtimebar { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 	.ew-tl-mdate-pick { gap: 8px; min-width: 0; min-height: 32px; padding: 0; color: var(--u-t1); font-size: 15px; font-weight: 600; }
 	.ew-tl-mdate-pick > .cx-icon { width: 17px; height: 17px; color: var(--u-blue); flex: none; }
 	.ew-tl-mdate .ew-tl-count { font-size: 13px; font-weight: 400; }
@@ -151,9 +164,12 @@ button.ew-tl-chip { cursor: pointer; }
 	.ew-tl-atrow .ew-tl-act { grid-area: act; justify-self: end; font-size: 13px; }
 	.ew-tl-atrow .ew-tl-detail { grid-area: detail; color: var(--u-t3); font-size: 12px; }
 	.ew-tl-atrow .ew-tl-signal { grid-area: signal; justify-self: end; font-size: 12px; }
-	.ew-tl-body { display: block; border-top: 0; }
-	.ew-tl-rail { display: none; }
-	.ew-tl-list { padding: 0; }
+	.ew-tl-body { display: block; height: auto; min-height: 0; border-top: 0; }
+	.ew-tl-railcol { display: none; }
+	.ew-tl-list { display: block; padding: 0; }
+	.ew-tl-scroll { overflow: visible; }
+	.ew-tl-at { max-height: none; overflow: visible; }
+	.ew-tl-dayrow { padding: 16px 0 4px; }
 	.ew-tl-cols { display: none; }
 	.ew-tl-events { position: relative; }
 	.ew-tl-events::before { content: ''; position: absolute; left: 58px; top: 16px; bottom: 16px; border-left: 1px solid var(--u-div); }
@@ -161,8 +177,9 @@ button.ew-tl-chip { cursor: pointer; }
 	.ew-tl-ev > * { min-width: 0; }
 	.ew-tl-ev:last-child { border-bottom: 1px solid var(--u-div); }
 	.ew-tl-time { grid-area: time; padding-top: 3px; font-size: 12px; }
-	.ew-tl-icon { grid-area: icon; position: relative; z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--u-card); color: var(--u-t3); }
+	.ew-tl-icon { grid-area: icon; position: relative; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--u-card); color: var(--u-t3); }
 	.ew-tl-icon .cx-icon { width: 16px; height: 16px; }
+	.ew-timeline .ew-tl-icon .ew-tl-pic { width: 24px; height: 24px; }
 	.ew-tl-dev { grid-area: dev; color: var(--u-t1); font-size: 14px; font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 	.ew-tl-act { grid-area: act; justify-self: end; color: inherit; font-size: 13px; font-weight: 500; text-align: right; white-space: normal; overflow-wrap: anywhere; }
 	.ew-tl-detail { grid-area: detail; color: var(--u-t3); font-size: 12px; white-space: normal; overflow-wrap: anywhere; }

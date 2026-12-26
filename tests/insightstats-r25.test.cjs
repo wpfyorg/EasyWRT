@@ -75,11 +75,16 @@ function setup(opts = {}) {
 		fmtBytes: n => `${Math.round(n)} B`
 	};
 	const env = {
+		cui: {
+			client: c => E('img', { alt: '', 'data-name': c.display }),
+			cap: (items, active, choose) => E('div', {}, items.map(i => E('button', { click: () => choose(i.id) }, i.label)))
+		},
 		baseclass: { extend: obj => obj }, rpc, dom: { content }, data, chart, E,
 		_: s => s, L: undefined, window, document
 	};
+	env.icons = Function('baseclass', 'E', fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/serviceicons.js'), 'utf8'))(env.baseclass, E);
 	const mod = Function(...Object.keys(env), source)(...Object.values(env));
-	const inst = mod.create(opts.snap || {});
+	const inst = mod.create(opts.snap || {}, !opts.activity, opts.activity ? E('div', {}, 'Detailed activity') : null);
 	return { inst, node: inst.node, frames, created, calls, handlers, E, window, document };
 }
 
@@ -225,6 +230,22 @@ test('unauthorized activity snapshot is ignored without breaking the module', as
 	assert.match(text(ctx.node), /No active Internet interface was detected/);
 });
 
+test('live network icons stay with the matching device; DNS icons use local assets only', async () => {
+	const ctx = setup({ snap: { clients: [ { mac: 'A', display: 'Phone', rx_bytes: 5 }, { mac: 'B', display: 'TV', rx_bytes: 3 } ] }, handlers: {
+		'easywrt.activity.snapshot': async () => ({ domains: [ { name: 'www.google.com', queries: 5 }, { name: 'private.test', queries: 1 } ] })
+	} });
+	await tick();
+	ctx.inst.updateNetworks([ { mac: 'A', provider: 'Google Ireland', bytes: 5 }, { mac: 'A', provider: 'Google', bytes: 3 } ]);
+	assert.equal(ctx.node.querySelectorAll('.u-service').length, 1);
+	assert.match(ctx.node.querySelector('.u-service').closest('tr').textContent, /Phone/);
+	ctx.inst.updateNetworks(null);
+	assert.equal(ctx.node.querySelector('.u-service'), null);
+	ctx.node.querySelectorAll('button')[1].click();
+	assert.equal(ctx.node.querySelector('.u-service').title, 'google.com');
+	assert.ok(ctx.node.querySelector('.u-site-letter'));
+	assert.equal(ctx.node.querySelector('[src]'), null);
+});
+
 test('active clients rank by available snapshot traffic only', async () => {
 	const ctx = setup({
 		noChart: true,
@@ -243,7 +264,7 @@ test('active clients rank by available snapshot traffic only', async () => {
 	assert.match(text(card), /Traffic/);
 	assert.doesNotMatch(text(card), /Current rate/);
 	const rows = [...card.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => text(td)));
-	assert.deepEqual(rows, [ [ 'Laptop', '1000 B' ], [ 'Phone', '150 B' ] ]);
+	assert.deepEqual(rows, [ [ 'Laptop', '87.0%', '1000 B', '0 B', '1000 B' ], [ 'Phone', '13.0%', '100 B', '50 B', '150 B' ] ]);
 	assert.doesNotMatch(text(card), /Offline|Idle/);
 
 	await ctx.inst.refresh({
@@ -283,4 +304,34 @@ test('refresh reloads history and activity and keeps the existing chart', async 
 	assert.equal(ctx.created.length, 1);
 	assert.equal(ctx.frames.length, 2);
 	assert.equal(ctx.calls.filter(c => c.object === 'cortex.live' && c.method === 'history').length, 2);
+});
+
+test('rankings switch between domains and clients and include traffic outside the top eight', async () => {
+	const clients = Array.from({ length: 10 }, (_, i) => ({ display: 'Device ' + i, rx_bytes: 100 }));
+	const ctx = setup({ snap: { clients }, handlers: {
+		'easywrt.activity.snapshot': async () => ({ domains: [ { name: 'example.org', queries: 42 } ] })
+	} });
+	await tick();
+	assert.equal(ctx.node.querySelectorAll('.u-rank-client img').length, 8);
+	assert.equal(ctx.node.querySelector('.u-share-track i').style.width, '10%');
+	ctx.node.querySelectorAll('button')[1].click();
+	await ctx.inst.refresh({ clients });
+	assert.match(text(ctx.node), /example.org/);
+	ctx.node.querySelector('button').click();
+	assert.ok(ctx.node.querySelector('.u-rank-share'));
+});
+
+test('Activity replaces the client ranking and stays selected on refresh', async () => {
+	const ctx = setup({ activity: true, snap: { clients: [ { display: 'Laptop', online: true, rx_bytes: 42 } ] } });
+	await tick();
+	assert.match(text(ctx.node), /Laptop/);
+	assert.doesNotMatch(text(ctx.node), /Detailed activity/);
+	[...ctx.node.querySelectorAll('button')].find(b => text(b) === 'Activity').click();
+	await ctx.inst.refresh();
+	assert.match(text(ctx.node), /Detailed activity/);
+	assert.doesNotMatch(text(ctx.node), /Laptop/);
+	ctx.node.querySelector('button').click();
+	assert.match(text(ctx.node), /Laptop/);
+	ctx.inst.showActivity();
+	assert.match(text(ctx.node), /Detailed activity/);
 });

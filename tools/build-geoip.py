@@ -2,6 +2,10 @@
 """Build the offline country index read by /usr/share/ucode/cortex/geoip.uc.
 
   tools/build-geoip.py INPUT.csv OUTDIR
+  tools/build-geoip.py --asn DBIP-ASN-LITE.csv OUTDIR
+
+The --asn form writes providers.bin from DB-IP ASN Lite (CC BY 4.0).
+Each boundary references one length-prefixed UTF-8 provider name by offset.
 
 Writes OUTDIR/geoip.bin. The router downloads the published copy
 (packages/geoip/geoip.bin.gz) on request, or copy it by hand to
@@ -45,6 +49,7 @@ prefixes: a /64 shared by several ranges takes the first range's country.
 import csv
 import ipaddress
 import os
+from pathlib import Path
 import re
 import struct
 import sys
@@ -190,6 +195,36 @@ def encode(v4, v6):
     return b''.join(chunks)
 
 
+def provider_index(path):
+    names = Path(__file__).resolve().parents[1] / 'overlay/usr/share/cortex/asn-names.tsv'
+    brands = dict(line.split('\t', 1) for line in names.read_text().splitlines() if '\t' in line)
+    v4, v6 = [], []
+    with open(path, encoding='utf-8-sig', newline='') as fh:
+        for first, last, asn, org in csv.reader(fh, strict=True):
+            start, end = ipaddress.ip_address(first), ipaddress.ip_address(last)
+            if start.version != end.version or start > end or not asn.isdecimal():
+                fail('invalid provider range: ' + first)
+            name = brands.get(asn) or re.sub(r'(?i),? (?:Inc\.?|LLC|Ltd\.?|Limited)$', '', org.strip())
+            if name and asn != '0':
+                (v4 if start.version == 4 else v6).append((int(start), int(end), name))
+    runs4 = boundaries(compact(v4), 0, 32)
+    runs6 = boundaries(compact(v6), 0, 128)
+    data = bytearray(struct.pack('>8sII', b'EWNET001', len(runs4), len(runs6)))
+    labels = bytearray(b'\0')
+    offsets = {None: 0}
+    for runs, width in ((runs4, 4), (runs6, 16)):
+        for key, name in runs:
+            data.extend(key.to_bytes(width, 'big'))
+        for _, name in runs:
+            if name not in offsets:
+                offsets[name] = len(labels)
+                raw = name[:60].encode()
+                labels.append(len(raw))
+                labels.extend(raw)
+            data.extend(struct.pack('>I', offsets[name]))
+    return data + labels
+
+
 def write_atomic(outdir, name, data):
     fd, tmp = tempfile.mkstemp(prefix=name + '.', dir=outdir)
     try:
@@ -206,6 +241,10 @@ def write_atomic(outdir, name, data):
 
 
 def main(argv):
+    if len(argv) == 4 and argv[1] == '--asn':
+        os.makedirs(argv[3], exist_ok=True)
+        write_atomic(argv[3], 'providers.bin', provider_index(argv[2]))
+        return 0
     if len(argv) != 3 or argv[1] in ('-h', '--help'):
         print(__doc__.strip(), file=sys.stderr)
         return 2

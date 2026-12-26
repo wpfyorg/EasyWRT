@@ -13,6 +13,7 @@
  */
 
 const callHardware = rpc.declare({ object: 'cortex.hw', method: 'hardware', expect: { '': {} } });
+const callProcesses = rpc.declare({ object: 'cortex.hw', method: 'processes', expect: { '': {} } });
 const callStorage = rpc.declare({ object: 'easywrt.storage', method: 'status', expect: { '': {} } });
 
 const LOCAL_TTL = 20000;
@@ -98,14 +99,15 @@ function svg(tag, attrs) {
 	return el;
 }
 
-function tempTrend(samples) {
+/* range: fixed [lo, hi] for percentages; otherwise the scale follows the samples */
+function tempTrend(samples, range) {
 	const list = (Array.isArray(samples) ? samples : [])
 		.filter((s) => s && finite(s.t) && finite(s.v))
 		.map((s) => ({ t: +s.t, v: +s.v }));
 	if (!list.length) return null;
 
 	const vals = list.map((s) => s.v);
-	let lo = Math.min(...vals), hi = Math.max(...vals);
+	let lo = range ? range[0] : Math.min(...vals), hi = range ? range[1] : Math.max(...vals);
 	if (hi - lo < 1) { lo -= 1; hi += 1; }
 	const t0 = list[0].t, t1 = list[list.length - 1].t;
 	const span = Math.max(1, t1 - t0);
@@ -328,12 +330,14 @@ function specsCard(opts) {
 	const kernel = hw.kernel || null;
 	const free = finite(hw.overlayFree) ? +hw.overlayFree : null;
 	const trend = tempTrend(opts.samples);
+	const live = opts.perf ? liveCharts(opts, mem) : null;
 	const rows = [];
 	if (typeof cpu == 'string' && cpu.trim())
 		rows.push([ _('Processor'), cpu.trim() ]);
-	else if (finite(cpu))
+	else if (finite(cpu) && !live)
 		rows.push([ _('CPU usage'), fmtPercent(cpu) ]);
-	rows.push([ _('Memory used'), mem ? `${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}` : '-' ]);
+	if (!live)
+		rows.push([ _('Memory used'), mem ? `${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}` : '-' ]);
 	rows.push([ _('Free space'), free != null ? fmtBytes(free) : '-' ]);
 	rows.push([ _('OpenWrt'), release || '-' ]);
 	rows.push([ _('Kernel'), kernel || '-' ]);
@@ -342,6 +346,8 @@ function specsCard(opts) {
 	return E('section', { 'class': 'u-hw-card u-hw-specs' }, [
 		E('div', { 'class': 'u-hw-card-h' }, [ E('h2', {}, [ model ]) ]),
 		E('div', { 'class': 'u-hw-div' }),
+		live || '',
+		live ? E('div', { 'class': 'u-hw-div' }) : '',
 		E('div', { 'class': 'u-hw-temp' }, [
 			E('div', { 'class': 'u-hw-temp-l' }, [ _('CPU temperature') ]),
 			E('div', { 'class': 'u-hw-temp-v' }, [ fmtTemp(temp) ]),
@@ -353,6 +359,53 @@ function specsCard(opts) {
 			E('strong', {}, [ v ])
 		]))),
 		missing ? E('p', { 'class': 'u-hw-note' }, [ _('Detailed hardware readings are not reported by this access point.') ]) : ''
+	]);
+}
+
+/* Main router only: processor and memory use over the last minutes. */
+function liveCharts(opts, mem) {
+	const proc = opts.processes || {};
+	const cpu = finite(proc.cpu) ? +proc.cpu : finite(opts.hardware?.cpu) ? +opts.hardware.cpu : null;
+	if (finite(proc.memoryUsed) && finite(proc.memoryTotal) && +proc.memoryTotal > 0)
+		mem = { used: +proc.memoryUsed, total: +proc.memoryTotal };
+	const load = Array.isArray(proc.load) && proc.load.length == 3 && proc.load.every(finite) ? proc.load : null;
+	const cpuNote = [
+		load ? _('Load average %s').format(load.map((v) => (+v).toFixed(2)).join(', ')) : null,
+		finite(proc.cores) && +proc.cores > 0 ? (+proc.cores == 1 ? _('1 core') : _('%d cores').format(+proc.cores)) : null
+	].filter(Boolean).join(' · ');
+	const block = (label, value, samples, note) => E('div', { 'class': 'u-hw-live-c' }, [
+		E('div', { 'class': 'u-hw-temp-l' }, [ label ]),
+		E('div', { 'class': 'u-hw-temp-v' }, [ value ]),
+		tempTrend(samples, [ 0, 100 ]) || '',
+		note ? E('div', { 'class': 'u-hw-live-n' }, [ note ]) : ''
+	]);
+	return E('div', { 'class': 'u-hw-live' }, [
+		block(_('Processor'), fmtPercent(cpu), opts.perf.cpu, cpuNote),
+		block(_('Memory'), mem ? fmtPercent(mem.used / mem.total * 100) : '-', opts.perf.mem,
+			mem ? `${fmtBytes(mem.used)} of ${fmtBytes(mem.total)}` : '')
+	]);
+}
+
+function perfCard(opts) {
+	const list = Array.isArray(opts.processes?.processes) ? opts.processes.processes.filter((p) => p && p.name) : null;
+	if (opts.remote || !list) return null;
+	const measured = list.some((p) => finite(p.cpu));
+	const byCpu = measured ? list.filter((p) => finite(p.cpu)).sort((a, b) => b.cpu - a.cpu).slice(0, 6) : [];
+	const byMem = list.filter((p) => finite(p.memory)).sort((a, b) => b.memory - a.memory).slice(0, 6);
+	const column = (title, rows, value, empty) => E('div', { 'class': 'u-hw-perf-col' }, [
+		E('h3', {}, [ title ]),
+		rows.length ? E('div', { 'class': 'u-hw-connlist' }, rows.map((p) => E('div', { 'class': 'u-hw-connrow' }, [
+			E('span', { 'class': 'u-hw-connname' }, [ String(p.name) ]),
+			E('span', { 'class': 'u-hw-conndetail' }, [ value(p) ])
+		]))) : E('p', { 'class': 'u-hw-note' }, [ empty ])
+	]);
+	return E('section', { 'class': 'u-hw-card u-hw-perf' }, [
+		E('div', { 'class': 'u-hw-card-h' }, [ E('h2', {}, [ _('What uses the processor and memory') ]) ]),
+		E('div', { 'class': 'u-hw-div' }),
+		E('div', { 'class': 'u-hw-perf-cols' }, [
+			column(_('Processor'), byCpu, (p) => `${(+p.cpu).toFixed(1)}%`, _('Measuring…')),
+			column(_('Memory'), byMem, (p) => fmtBytes(p.memory), _('No programs reported.'))
+		])
 	]);
 }
 
@@ -380,7 +433,10 @@ function radiosCard(opts) {
 	return E('section', { 'class': 'u-hw-card u-hw-radios' }, [
 		E('div', { 'class': 'u-hw-card-h' }, [
 			E('h2', {}, [ _('Wi-Fi radios') ]),
-			opts.chanaiHref ? E('a', { 'class': 'u-hw-link', 'href': opts.chanaiHref }, [ _('Channel AI') ]) : ''
+			E('span', { 'class': 'u-hw-links' }, [
+				opts.channelsHref ? E('a', { 'class': 'u-hw-link', 'href': opts.channelsHref }, [ _('Nearby networks') ]) : '',
+				opts.chanaiHref ? E('a', { 'class': 'u-hw-link', 'href': opts.chanaiHref }, [ _('Channel AI') ]) : ''
+			])
 		]),
 		E('div', { 'class': 'u-hw-div' }),
 		table
@@ -444,6 +500,12 @@ return baseclass.extend({
 		});
 	},
 
+	loadProcesses() {
+		return Promise.resolve().then(() => callProcesses())
+			.then((v) => v && typeof v == 'object' && !Array.isArray(v) ? v : null)
+			.catch(() => null);
+	},
+
 	loadStorage() {
 		return cachedLoad(cache.storage, async () => {
 			const st = await callStorage();
@@ -454,9 +516,11 @@ return baseclass.extend({
 	render(opts) {
 		opts = opts || {};
 		const usb = usbCard(opts);
+		const perf = perfCard(opts);
 		const cards = [ ethernetCard(opts), specsCard(opts), radiosCard(opts), connectionsCard(opts) ];
 		if (usb) cards.push(usb);
-		return E('div', { 'class': `u-hw-cards${usb ? '' : ' no-usb'}` }, cards);
+		if (perf) cards.push(perf);
+		return E('div', { 'class': `u-hw-cards${usb ? '' : ' no-usb'}${perf ? ' has-perf' : ''}` }, cards);
 	},
 
 	/* exported for tests and AP details reuse */

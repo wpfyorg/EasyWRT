@@ -5,7 +5,6 @@
 'require ui';
 'require cortex.data as data';
 'require cortex.ui as cui';
-'require cortex.chart as chart';
 'require cortex.connections as liveView';
 'require cortex.insightstats as stats';
 // Modified by EasyWRT on 2026-12-25; based on luci-cortex by dtechterminal.
@@ -61,6 +60,12 @@ function flowKey(c) {
 const lookup = rpc.declare({ object: 'easywrt.analytics', method: 'lookup', params: [ 'ips' ], reject: true });
 const connections = rpc.declare({ object: 'luci', method: 'getConntrackList', reject: true });
 
+function destinationScope(ip) {
+	if (/^(ff[0-9a-f]{2}:|2(?:2[4-9]|3[0-9])\.)/i.test(ip)) return _('Multicast');
+	if (ip === '::1' || data.isLinkLocal(ip) || data.isULA(ip) || data.isPrivate4(ip)) return _('Private network');
+	return null;
+}
+
 function endpoint(ip, port) {
 	return port == null ? ip : (ip.includes(':') ? '[' + ip + ']' : ip) + ':' + port;
 }
@@ -93,19 +98,18 @@ function reviewPackages(review, fallback) {
 
 return view.extend({
 	async load() {
-		const nlbwMod = await optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null);
+		const [ nlbwMod, regions ] = await Promise.all([
+			optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null),
+			optionalModule('cortex.regions', m => typeof m.create == 'function'),
+			data.useStyles()
+		]);
 		const L = getLoader();
-		const historyMod = L
-			? await optionalModule('cortex.history', (m) => !!m)
-			: (typeof chart != 'undefined' && chart && typeof chart.rrd == 'function' ? chart : null);
 		this.nlbw = nlbwMod;
-		this.history = historyMod;
 		this.traffic = !!nlbwMod;
-		this.hasHistory = !!historyMod;
-		const regions = await optionalModule('cortex.regions', m => typeof m.create == 'function');
+		this.regionModule = regions;
 
 		const jobs = [
-			data.useStyles(),
+			regions ? L.resolveDefault(analyticsStatus(), null) : null,
 			data.load(false, { bandwidth: this.traffic && !!regions }),
 			Promise.resolve(null),
 			Promise.resolve({}),
@@ -118,19 +122,33 @@ return view.extend({
 			jobs[4] = typeof nlbwMod.dependencies == 'function' ? nlbwMod.dependencies() : Promise.resolve({ ok: true, missing: {} });
 			jobs[5] = routeWritable([ 'admin', 'settings', 'management' ]);
 		}
-		const [ , snap, periods, protos, deps, writable ] = await Promise.all(jobs);
-		this.regionModule = regions;
-		this.analytics = regions ? await L.resolveDefault(analyticsStatus(), null) : null;
-		return [ , snap, periods, protos, deps, writable, nlbwMod, historyMod ];
+		const ready = Promise.all(jobs);
+		return regions ? { ready } : { values: await ready };
 	},
 
-	render([ , snap, periods, protos, deps, writable, nlbwMod, historyMod ]) {
+	render({ ready, values }) {
+		const page = E('div', { class: 'u-list u-ins-page' });
+		if (!ready) return this.renderTables(page, values);
+
+		// Show the map without waiting for device discovery and accounting.
+		this.regional = this.regionModule.create();
+		this.regionBox = E('div', { class: 'u-ins-reg' }, [ this.regional.node ]);
+		const status = E('p', { class: 'u-note', role: 'status' }, [ _('Loading clients…') ]);
+		page.append(this.regionBox, status);
+		ready.then(result => this.renderTables(page, result)).catch(err => {
+			status.textContent = _('Could not load clients. Refresh the page to try again.');
+			console.error(err);
+		});
+		return page;
+	},
+
+	renderTables(page, [ analytics, snap, periods, protos, deps, writable ]) {
+		this.analytics = analytics;
+		const nlbwMod = this.nlbw;
 		this.snap = snap;
 		this.snapAt = Date.now();
 		this.nlbw = nlbwMod || (typeof nlbw != 'undefined' ? nlbw : null);
-		this.history = historyMod || null;
 		this.traffic = !!this.nlbw;
-		this.hasHistory = !!this.history;
 		this.deps = deps || { ok: true, missing: {} };
 		this.nlbwMissing = missingActivity(this.deps);
 		this.featureWritable = writable !== false;
@@ -140,8 +158,6 @@ return view.extend({
 		this.raw = null;
 		this.period = '';
 		this.mode = cui.store('cortex.ins.mode') == 'clients' ? 'clients' : 'apps';
-		this.stats = this.hasHistory && (cui.store('cortex.ins.stats') ?? true);
-		this.range = cui.store('cortex.ins.range') || '1h';
 		this.query = '';
 		this.filters = {};
 		this.names = protos;
@@ -155,22 +171,21 @@ return view.extend({
 		const phonebar = cui.side([ this.sideBox ]);
 
 		this.table = new cui.Table([], { id: 'ins' });
-		this.chartBox = E('div', { 'class': 'u-ins-chart' });
-		this.flowTable = liveView.create();
+		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph'));
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
-		this.body = E('section', { 'class': 'u-ins u-card u-ins-act' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
+		const combined = this.traffic && this.regionModule;
+		this.body = E('section', { 'class': combined ? 'u-ins-act' : 'u-ins u-card u-ins-act' }, [ combined ? '' : E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
 			this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 		this.body.hidden = !this.traffic;
-		this.chartCard = E('section', { 'class': 'u-ins u-card u-ins-tp' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Throughput') ]), this.chartBox ]);
-		let top = this.hasHistory ? this.chartCard : '';
 		let lists = '';
-		this.regionBox = '';
 		if (this.regionModule) {
-			this.regional = this.regionModule.create();
-			this.rankings = stats.create(this.snap, !this.hasHistory);
-			this.regionBox = E('div', { 'class': 'u-ins-reg' }, [ this.regional.node ]);
-			if (!this.hasHistory) top = this.rankings.chart;
+			this.rankings = stats.create(this.snap, false, combined ? this.body : null);
+			if (combined) {
+				const showActivity = () => this.rankings.showActivity();
+				this.sideBox.addEventListener('input', showActivity);
+				this.sideBox.addEventListener('change', showActivity);
+			}
 			lists = this.rankings.lists;
 		}
 
@@ -191,12 +206,13 @@ return view.extend({
 			data.poll(() => actSeen() && !this.period ? this.fetchActivity() : Promise.resolve(), 30);
 		data.poll(() => flowSeen() ? this.fetchFlows() : Promise.resolve(), 10);
 		if (this.regionModule) {
-			const regSeen = seen(this.regionBox), topSeen = seen(this.rankings.chart), listSeen = seen(lists);
+			const regSeen = seen(this.regionBox), listSeen = seen(lists);
 			data.poll(() => regSeen() ? this.regional.refresh() : Promise.resolve(), 30);
-			data.poll(() => (!this.hasHistory && topSeen()) || listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
+			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
 		}
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, top, this.regionBox, lists, this.body, this.flows ]);
+		dom.content(page, [ phonebar, this.headBox, this.regionBox || '', lists, combined ? '' : this.body, this.flows ]);
+		return page;
 	},
 
 	/* Collection settings live behind one button; the page only says when
@@ -224,37 +240,14 @@ return view.extend({
 			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => ui.hideModal() }, [ _('Close') ]) ]) ]);
 	},
 
-	/*
-	 * The side column: filters for the Throughput chart (Stats with the
-	 * Internet Activity metric, the 30m..1M range) and for the Activity
-	 * table (Anchor by, the anchor's filter list, the nlbwmon accounting
-	 * period, search and Clear Filters). Live connections and regions
-	 * keep their own controls in their sections.
-	 */
 	drawSide() {
 		if (!this.traffic) {
 			dom.content(this.sideBox, []);
-			return this.drawChart();
+			return;
 		}
 		const sel = E('select', { 'aria-label': _('Accounting period'), 'change': (ev) => { this.period = ev.target.value; this.fetchActivity(); } },
 			[ E('option', { 'value': '' }, [ _('Current period') ]) ].concat(this.periods.map((p) => E('option', { 'value': p, 'selected': p == this.period ? '' : null }, [ `${_('Period from')} ${p}` ]))));
-		this.metric = E('span', { 'class': 'u-ins-metric-v' });
-		const stats = this.hasHistory ? [
-			E('h3', { 'class': 'u-card-t' }, [ _('Throughput') ]),
-			E('div', { 'class': 'u-ins-stats' }, [
-				cui.toggle(_('Stats'), this.stats, (on) => { this.stats = on; cui.store('cortex.ins.stats', on); this.drawChart(); }),
-				E('div', { 'class': 'u-ins-metric' }, [ E('i', { 'class': 'u-ins-sw' }), E('span', {}, [ _('Internet Activity') ]), this.metric ])
-			]),
-			E('div', { 'class': 'u-ins-ranges' }, [ cui.cap([ [ '1h', '30m' ], [ '1h', '1h' ], [ '1d', '1D' ], [ '1w', '1W' ], [ '1m', '1M' ] ]
-				.map(([ id, label ], i) => ({ id: i ? id : '30m', label })), this.range, (id) => {
-					this.range = id == '30m' ? '1h' : id;
-					cui.store('cortex.ins.range', this.range);
-					this.drawChart(id == '30m');
-				}, 'u-cap-sm') ])
-		] : [];
-
 		dom.content(this.sideBox, [
-			...stats,
 			E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
 			cui.group('ins.anchor', _('Anchor by'), [ E('div', { 'class': 'u-fradios' }, [ [ 'apps', _('Applications') ], [ 'clients', _('Clients') ] ].map(([ id, label ]) =>
 				E('label', { 'class': 'u-fcheck' }, [ E('input', { 'type': 'radio', 'name': 'ins-anchor', 'checked': this.mode == id ? '' : null, 'change': () => {
@@ -264,78 +257,15 @@ return view.extend({
 					this.draw();
 				} }), E('span', {}, [ label ]) ]))) ]),
 			this.groupsBox,
-			cui.group('ins.period', _('Accounting Period'), [ E('div', { 'class': 'u-fgrp-sel' }, [ sel ]),
-				E('p', { 'class': 'u-muted u-ins-pnote' }, [ _('Totals cover the bandwidth monitor accounting period, not the chart range.') ]) ]),
+			cui.group('ins.period', _('Accounting Period'), [ E('div', { 'class': 'u-fgrp-sel' }, [ sel ]) ]),
 			this.search,
 			cui.links([
 				[ _('Clear Filters'), () => { this.filters = {}; this.search.querySelector('input').value = ''; this.query = ''; this.draw(); } ],
-				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('Customize Columns'), () => { this.rankings?.showActivity(); this.table.customize(); } ],
 				[ _('Download activity CSV'), () => this.download() ],
 				[ _('Feature dependencies'), () => location.href = L.url('admin/settings/management') ]
 			])
 		]);
-		this.drawChart();
-	},
-
-	/* Internet Activity chart: the uplink's collectd history (WAN when there
-	   is one, else the LAN bridge, labelled), the reference empty state
-	   when there is too little. */
-	drawChart(half) {
-		if (!this.hasHistory) {
-			dom.content(this.chartBox, '');
-			return;
-		}
-		const host = this.snap.board?.hostname;
-		const wan = (this.snap.wans || []).filter((w) => w.up)[0];
-		const dev = wan ? (wan.l3_device || wan.device) : (this.snap.lan?.l3_device || this.snap.lan?.device);
-		const R = chart.RANGES[this.range];
-
-		this.chartCard.hidden = !this.stats;
-		if (!this.stats) {
-			dom.content(this.chartBox, '');
-			return;
-		}
-
-		this.chart ??= chart.create({ title: _('Internet Activity'), height: 280, fmt: (v) => data.fmtRate(v),
-			series: [ { label: _('Download'), cls: 'down', arrow: '↓' }, { label: _('Upload'), cls: 'up', arrow: '↑' } ] });
-
-		const req = this.chartReq = (this.chartReq || 0) + 1;
-
-		if (!host || !dev) {
-			dom.content(this.chartBox, E('p', { 'class': 'u-muted' }, [ _('The router has no interface with traffic counters.') ]));
-			return;
-		}
-
-		chart.rrd(data.rrdPath(host, dev), this.range).then((d) => {
-			if (req != this.chartReq)
-				return;
-
-			let times = d?.times || [];
-			let cols = d?.cols || [];
-
-			if (half && times.length) {
-				const cut = times.findIndex((t) => t >= Date.now() - 1800000);
-
-				times = times.slice(Math.max(0, cut));
-				cols = cols.map((c) => c.slice(Math.max(0, cut)));
-			}
-
-			const bits = (a) => (a || []).map((v) => v == null ? null : v * 8);
-			const values = wan ? [ bits(cols[0]), bits(cols[1]) ] : [ bits(cols[1]), bits(cols[0]) ];
-			const total = (a) => a.reduce((n, v, i) => n + (v || 0) / 8 * (i ? (times[i] - times[i - 1]) / 1000 : 0), 0);
-
-			if (this.metric)
-				this.metric.textContent = data.fmtBytes(total(values[0]) + total(values[1]));
-
-			if (values[0].filter((v) => v != null).length < 3) {
-				dom.content(this.chartBox, E('p', { 'class': 'u-muted' }, [
-					_('Not enough data yet. Select a shorter range or wait for three samples.') ]));
-				return;
-			}
-
-			this.chart.update({ times, values, labels: chart.labels(times, R.every, new Intl.DateTimeFormat(undefined, R.axis)) });
-			dom.content(this.chartBox, [ wan ? '' : E('p', { 'class': 'u-muted u-ins-src' }, [ _('No Internet connection is configured; showing the LAN bridge.') ]), this.chart.node ]);
-		});
 	},
 
 	fetch() {
@@ -371,16 +301,21 @@ return view.extend({
 					if (!offline || !clients.has(key)) clients.set(key, c);
 				}
 			}
+			const scopes = new Map();
+			for (const c of list || []) {
+				if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
+			}
 			const routes = new Map();
-			let countries = {};
+			let countries = {}, providers = {};
 			if (list?.length && this.analytics) {
-				const ips = Array.from(new Set(list.map(c => c.dst).filter(Boolean))).slice(0, 256);
+				const ips = Array.from(scopes.keys()).filter(ip => !scopes.get(ip)).slice(0, 256);
 				const [ geo, exits ] = await Promise.all([
-					this.analytics.geoip ? L.resolveDefault(lookup(ips), null) : null,
+					(this.analytics.geoip || this.analytics.providers) && ips.length ? L.resolveDefault(lookup(ips), null) : null,
 					L.resolveDefault(liveRoutes(), null)
 				]);
 				if (request !== this.flowReq) return;
 				countries = geo?.countries || {};
+				providers = geo?.providers || {};
 				for (const r of exits?.routes || []) {
 					const key = flowKey(r);
 					routes.set(key, routes.has(key) ? null : { route: r.route, exit: r.exit });
@@ -388,15 +323,18 @@ return view.extend({
 			}
 			this.live = list && list.map(c => {
 				const client = clients.get(ipKey(c.src));
+				const code = countries[c.dst];
 				return {
 					...routes.get(flowKey(c)), src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
 					source: client?.display || endpoint(c.src || '', c.sport),
-					mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
-					country: countries[c.dst], protocol: String(c.layer4 || '').toUpperCase(),
+					client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
+					provider: providers[c.dst], countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
+					protocol: String(c.layer4 || '').toUpperCase(),
 					bytes: c.bytes ?? null, packets: c.packets ?? null
 				};
 			});
 			this.flowTable.update(this.live);
+			this.rankings?.updateNetworks(this.live);
 		});
 	},
 
@@ -676,7 +614,7 @@ return view.extend({
 			const k = this.mode == 'clients' ? r.mac : app;
 			const e = by[k] ??= this.mode == 'clients' ?
 				{ id: k, mac: r.mac, name: c ? c.display : (r.mac == '00:00:00:00:00:00' ? _('Unattributed') : r.mac), kind: c ? c.kind : 'generic', dev: c?.dev,
-				  ip: c?.ip, vendor: c?.vendor || data.vendorHint(r.mac), apps: {}, conns: 0, rx: 0, tx: 0 } :
+				  ip: c?.ip, vendor: c?.vendor, apps: {}, conns: 0, rx: 0, tx: 0 } :
 				{ id: k, name: app, proto: String(r.proto), port: r.port, apps: {}, conns: 0, rx: 0, tx: 0 };
 
 			e.conns += r.conns;
@@ -701,8 +639,8 @@ return view.extend({
 				{ key: 'name', title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (r) => E('span', { 'class': 'u-name' }, [ cui.client(r, 20),
 					E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ r.name ]), E('span', { 'class': 'u-sub' }, [ r.ip || r.mac ]) ]) ]) },
 			{ key: 'total', title: _('Total Data (Traffic %)'), render: (r) => `${data.fmtBytes(r.total)} (${pct(r).toFixed(pct(r) < 10 ? 1 : 0)}%)` },
-			{ key: 'rx', title: _('Download'), phone: true, render: (r) => data.fmtBytes(r.rx) },
-			{ key: 'tx', title: _('Upload'), render: (r) => data.fmtBytes(r.tx) },
+			{ key: 'rx', title: _('Download'), cls: 'u-down', phone: true, render: (r) => data.fmtBytes(r.rx) },
+			{ key: 'tx', title: _('Upload'), cls: 'u-up', render: (r) => data.fmtBytes(r.tx) },
 			{ key: 'topname', title: apps ? _('Top Client') : _('Top Application'), value: (r) => this.top(r) },
 			{ key: 'n', title: apps ? _('Clients') : _('Applications') },
 			{ key: 'share', title: _('Share'), hidden: true, value: (r) => r.total, render: (r) => share(r.total, total) },

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'overlay/usr/share/rpcd/ucode/cortex-hw.uc'
 NETDEV = ROOT / 'overlay/usr/share/ucode/cortex/netdev.uc'
 ACL = ROOT / 'overlay/usr/share/rpcd/acl.d/luci-app-cortex.json'
-BINS = [p for p in sorted((ROOT / '.work').glob('ctest*/ucode'), reverse=True)
+BINS = [p for p in sorted((ROOT / '.work').glob('ctest*/ucode'), reverse=True) + [ROOT / '.work/geoip/ucode/ucode']
         if p.is_file() and (p.parent / 'fs.so').is_file()]
 
 UBUS = {
@@ -128,6 +129,8 @@ def plugin_source(tmp):
         "'/proc/device-tree/model'": repr(str(tmp / 'dtmodel')),
         "'/proc/stat'": repr(str(tmp / 'stat')),
         "'/proc/meminfo'": repr(str(tmp / 'meminfo')),
+        "'/proc/loadavg'": repr(str(tmp / 'loadavg')),
+        "'/proc'": repr(str(tmp / 'proc')),
         "'/etc/openwrt_release'": repr(str(tmp / 'openwrt_release')),
         "'/etc/os-release'": repr(str(tmp / 'osrelease')),
         "'/proc/sys/kernel/osrelease'": repr(str(tmp / 'osrelease')),
@@ -321,9 +324,104 @@ class CortexHwHardwareTest(unittest.TestCase):
                 self.assertNotIn('width', radios['radio2'])
                 self.assertEqual(radios['radio3'], {'device': 'radio3', 'band': '2.4 GHz', 'disabled': True})
 
+    def test_processes_groups_by_name_and_measures_cpu_between_calls(self):
+        def write_procs(proc, rows):
+            for pid, (comm, ticks, start, rss) in rows.items():
+                d = proc / str(pid)
+                d.mkdir(parents=True, exist_ok=True)
+                rest = ['S', '1'] + ['0'] * 9 + [str(ticks), '0'] + ['0'] * 6 + [str(start), '0']
+                (d / 'stat').write_text(f'{pid} ({comm}) ' + ' '.join(rest) + '\n')
+                status = f'Name:\t{comm}\nState:\tS\n'
+                if rss is not None:
+                    status += f'VmRSS:\t   {rss} kB\n'
+                (d / 'status').write_text(status)
+
+        first = {
+            1: ('procd', 10, 1, 1000),
+            2: ('kthreadd', 0, 1, None),
+            100: ('dnsmasq', 50, 5, 2000),
+            101: ('dnsmasq', 20, 6, 1000),
+            200: ('AdGuardHome', 100, 7, 30000),
+            300: ('odd) name', 5, 8, 100),
+        }
+        second = dict(first)
+        second[100] = ('dnsmasq', 71, 5, 2000)    # +21 ticks
+        second[101] = ('dnsmasq', 30, 6, 1000)    # +10 ticks
+        second[200] = ('AdGuardHome', 150, 7, 30000)  # +50 ticks
+        second[300] = ('odd) name', 999, 99, 100)  # pid reused: not counted
+        for exe in BINS:
+            with self.subTest(binary=exe), tempfile.TemporaryDirectory() as tmp:
+                base, mod, bin_dir = make_fixture(tmp)
+                proc = base / 'proc'
+                write_procs(proc, first)
+                (proc / 'self').mkdir()
+                (base / 'stat').write_text('cpu  100 0 50 850 0 0 0 0 0 0\ncpu0 50 0 25 425 0 0 0 0\ncpu1 50 0 25 425 0 0 0 0\n')
+                (base / 'loadavg').write_text('0.42 0.30 0.25 1/80 1234\n')
+                src = plugin_source(base).rsplit('\nlet request', 1)[0]
+                src += (
+                    "\nlet a = obj['cortex.hw'].processes.call({});\n"
+                    "system(ARGV[0]);\n"
+                    "let b = obj['cortex.hw'].processes.call({});\n"
+                    "print(sprintf('%J', [a, b]));\n")
+                script = base / 'run.uc'
+                script.write_text(src)
+                swap = base / 'swap.py'
+                swap.write_text(
+                    'import pathlib, sys\n'
+                    f'base = pathlib.Path({str(base)!r})\n'
+                    "(base / 'stat').write_text('cpu  200 0 100 900 0 0 0 0 0 0\\ncpu0 100 0 50 450 0 0 0 0\\ncpu1 100 0 50 450 0 0 0 0\\n')\n")
+                write_procs(base / 'next', second)
+                cmd = ' && '.join(shlex.join(args) for args in [
+                    [sys.executable, str(swap)], ['rm', '-rf', str(proc)], ['mv', str(base / 'next'), str(proc)]
+                ])
+                result = subprocess.run(
+                    [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(mod / '*.uc'), str(script), cmd],
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                a, b = json.loads(result.stdout)
+
+                # First call: memory only, no CPU figures.
+                self.assertNotIn('cpu', a)
+                self.assertEqual(a['cores'], 2)
+                self.assertEqual(a['load'], [0.42, 0.30, 0.25])
+                self.assertEqual(a['memoryTotal'], 102400 * 1024)
+                names = {g['name']: g for g in a['processes']}
+                self.assertNotIn('kthreadd', names)
+                self.assertEqual(names['dnsmasq'], {'name': 'dnsmasq', 'memory': 3000 * 1024})
+                self.assertIn('odd) name', names)
+                self.assertTrue(all('cpu' not in g for g in a['processes']))
+
+                # Second call: 200 ticks passed, 50 idle.
+                self.assertEqual(b['cpu'], 75)
+                names = {g['name']: g for g in b['processes']}
+                self.assertEqual(names['dnsmasq']['cpu'], 15.5)
+                self.assertEqual(names['AdGuardHome']['cpu'], 25)
+                self.assertEqual(names['odd) name']['cpu'], 0)
+                self.assertEqual(names['procd']['cpu'], 0)
+
+    def test_processes_caps_pids_and_returns_six_per_list(self):
+        for exe in BINS:
+            with self.subTest(binary=exe), tempfile.TemporaryDirectory() as tmp:
+                base, mod, bin_dir = make_fixture(tmp)
+                proc = base / 'proc'
+                rest = ' '.join(['S', '1'] + ['0'] * 9 + ['1', '0'] + ['0'] * 6 + ['1', '0'])
+                for pid in range(1, 451):
+                    comm = f'p{pid}' if pid <= 10 else 'shared'
+                    d = proc / str(pid)
+                    d.mkdir(parents=True)
+                    (d / 'stat').write_text(f'{pid} ({comm}) {rest}\n')
+                    (d / 'status').write_text(f'Name:\t{comm}\nVmRSS:\t1 kB\n')
+                data = self.run_plugin(exe, base, mod, bin_dir, method='processes')
+                self.assertEqual(len(data['processes']), 6)
+                total = sum(g['memory'] for g in data['processes'])
+                shared = next(g for g in data['processes'] if g['name'] == 'shared')
+                self.assertLessEqual(total, 400 * 1024)
+                self.assertGreaterEqual(shared['memory'], 390 * 1024)
+                self.assertNotIn('load', data)
+
     def test_acl_grants_only_the_read_method(self):
         acl = json.loads(ACL.read_text())['luci-app-cortex']
-        self.assertEqual(acl['read']['ubus']['cortex.hw'], ['offload', 'hardware'])
+        self.assertEqual(acl['read']['ubus']['cortex.hw'], ['offload', 'hardware', 'processes'])
         self.assertNotIn('cortex.hw', acl.get('write', {}).get('ubus', {}))
 
 

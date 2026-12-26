@@ -142,15 +142,52 @@ test('the new default columns join a saved column list once', async () => {
 	assert.deepEqual(store['cortex.cols.clients'], ['vendor']);
 });
 
-test('live rates keep the last 30 polled samples per client', async () => {
-	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [ { mac: 'A', activity: 0 } ] } });
-	for (let i = 1; i <= 40; i++) {
-		view.snap = { clients: [ { mac: 'A', activity: i }, { mac: 'B', activity: null } ] };
+test('live rates keep the last 40 polled samples per client, from WiFi counters when they advance', async () => {
+	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [ { mac: 'A', up: 0, down: 0 } ] } });
+	const now = Date.now;
+	let t = 0;
+	Date.now = () => t;
+	try {
+		for (let i = 1; i <= 50; i++) {
+			view.snap = { clients: [ { mac: 'A', up: i, down: 2 * i }, { mac: 'B', up: null, down: null } ] };
+			view.sample();
+		}
+		assert.equal(view.rates.A.length, 40);
+		assert.deepEqual(view.rates.A[39], [ 50, 100 ]);
+		assert.equal(view.rates.B, undefined);
+
+		const wifi = (rx, tx, ifname = 'wlan0') => ({ wireless: { iface: { ifname } }, mac: 'W', up: 7, down: 7, rxbytes: rx, txbytes: tx });
+		view.snap = { clients: [ wifi(1000, 5000) ] };
 		view.sample();
+		t += 10000;
+		view.snap = { clients: [ wifi(2250, 30000) ] };
+		view.sample();
+		t += 10000;
+		view.snap = { clients: [ wifi(0, 0) ] };
+		view.sample();
+		t += 10000;
+		view.snap = { clients: [ wifi(50000, 60000, 'wlan1') ] };
+		view.sample();
+		assert.deepEqual(view.rates.W, [ [ 7, 7 ], [ 1000, 20000 ], [ 7, 7 ], [ 7, 7 ] ]);
 	}
-	assert.equal(view.rates.A.length, 30);
-	assert.equal(view.rates.A[29], 40);
-	assert.equal(view.rates.B, undefined);
+	finally { Date.now = now; }
+});
+
+test('the Live Rate cell draws mirrored bars and compact rates, and sorts by the newest sample', async () => {
+	const svg = [];
+	const svgEl = (tag, attrs) => { const n = { tag, attrs, kids: [], appendChild: k => n.kids.push(k) }; if (tag == 'svg') svg.push(n); return n; };
+	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [] }, data: { svgEl }, nlbw: { dependencies: async () => ({ ok: true, missing: {} }) } });
+	view.rates = { A: [ [ 0, 0 ], [ 3.7e6, 445e3 ] ] };
+	const cell = view.liveCell({ mac: 'A' });
+	const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('');
+	assert.equal(text(cell.children[1]), '↑3.7M↓445K');
+	const [ mid, up, down ] = svg[0].kids;
+	assert.equal(svg[0].attrs.viewBox, '0 0 110 26');
+	assert.equal(mid.attrs.d, 'M0 13H110');
+	assert.equal(up.attrs.d, 'M105.88 13v-1.0M108.63 13v-12.0');
+	assert.equal(down.attrs.d, 'M105.88 13v1.0M108.63 13v1.4');
+	assert.equal(view.liveCell({ mac: 'B' }), null);
+	assert.equal(view.table.cols.find(c => c.key == 'live').value({ mac: 'A' }), 3.7e6 + 445e3);
 });
 
 test('the client panel shows a head with live facts, the connection path and folded logs', async () => {

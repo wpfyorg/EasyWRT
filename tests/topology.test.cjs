@@ -3,12 +3,13 @@ const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(require('node:path').join(__dirname,
 	'../overlay/www/luci-static/resources/view/cortex/topology.js'), 'utf8');
 
-async function topology(snapshot, rpc) {
+async function topology(snapshot, rpc, more = []) {
 	const radio = { name: 'local', band: '5 GHz' };
 	const clients = [
 		{ mac: 'A', port: 'lan1', online: true },
 		{ mac: 'B', port: 'lan1', ip: '192.168.1.2', online: false },
-		{ mac: 'C', wireless: { iface: { radio } }, online: true }
+		{ mac: 'C', wireless: { iface: { radio } }, online: true },
+		...more
 	];
 	const data = {
 		load: () => ({ clients, ports: [ { device: 'lan1', up: true, clients } ], radios: [ radio ] }),
@@ -104,12 +105,12 @@ test('unavailable AP telemetry leaves local topology intact', async () => {
 	}
 });
 
-function timelineRpc(state, first = 1000) {
+function timelineRpc(state, first = 1000, items = []) {
 	const calls = [];
 	return { calls, declare: (spec) => async (...args) => {
 		calls.push([ spec.method, ...args ]);
 		if (spec.object !== 'easywrt.timeline') return null;
-		if (spec.method === 'changes') return { first, last: first + 100, items: [] };
+		if (spec.method === 'changes') return { first, last: first + 100, items };
 		return typeof state === 'function' ? state(...args) : state;
 	} };
 }
@@ -169,4 +170,107 @@ test('no recorded history leaves the scrubber off', async () => {
 	await view.setTime(1500);
 	assert.equal(view.pastTime, null);
 	assert.equal((await topology()).first, null);
+});
+
+test('the time bar marks recorded events only when there are some', async () => {
+	const now = Math.floor(Date.now() / 1000);
+	const first = now - 1000;
+	const view = await topology(undefined, timelineRpc({}, first, [ { time: now - 500 }, { time: now - 499 }, { time: first - 10 }, { time: now } ]));
+	assert.equal(view.first, first);
+	assert.deepEqual(view.ticks(), [ 50, 100 ]);
+	const items = [ { time: first + 10 } ];
+	const rpc = timelineRpc({}, first, items);
+	const live = await topology(undefined, rpc);
+	items.push({ time: now });
+	await live.refreshEvents();
+	assert.deepEqual(live.events, [ first + 10, now ]);
+	assert.equal(rpc.calls.at(-1)[1], 0);
+	assert.equal(rpc.calls.at(-1)[3], 1);
+	const quiet = await topology(undefined, timelineRpc({}, first));
+	assert.deepEqual(quiet.ticks(), []);
+	assert.deepEqual((await topology(undefined, timelineRpc({}, null, [ { time: now } ]))).events, []);
+	assert.match(source, /this\.timeBox\.hidden = this\.first == null/);
+	assert.doesNotMatch(source, /cui\.Timeline/);
+});
+
+test('links with traffic animate faster for higher rates and idle links stay still', async () => {
+	const view = await topology(undefined, undefined, [ { mac: 'F', port: 'lan1', online: true, down: 4e6, up: 1e6 } ]);
+	assert.equal(view.flow(0), null);
+	assert.equal(view.flow(undefined), null);
+	assert.equal(view.flow(7999), null);
+	assert.ok(view.flow(1e8) < view.flow(1e6));
+	assert.ok(view.flow(1e10) >= 0.4);
+	const lan1 = branches(view)['port:lan1'];
+	assert.equal(lan1.children.find((c) => c.id === 'F').rate, 5e6);
+	// No port counter yet: the port carries what its devices do.
+	assert.equal(lan1.rate, 5e6);
+	// A past time has no live rates.
+	view.pastSnap = { ...view.snap, rates: new Map() };
+	assert.equal(branches(view)['port:lan1'].children.find((c) => c.id === 'F').rate, undefined);
+});
+
+const GARAGE = 'AA:00:00:00:00:02', GARAGE2 = 'AA:00:00:00:00:04', ROUTER = 'AA:00:00:00:00:01';
+const garage = (extra) => ({ id: 'g1', mac: GARAGE, name: 'Garage', address: '10.1.1.2', online: true, clients: [],
+	uplink: { device: 'wan', kind: 'ethernet', peer: ROUTER, confirmed: true }, ...extra });
+const apIds = (node) => ids(node).filter((id) => id.startsWith('ap:'));
+
+test('an AP reporting another AP as its uplink peer hangs under it', async () => {
+	const view = await topology(() => ({ aps: [ garage(), { id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [ { mac: 'S' } ],
+		uplink: { device: 'wan', kind: 'ethernet', peer: GARAGE.toLowerCase(), confirmed: true } } ] }), undefined,
+		[ { mac: GARAGE, port: 'lan1', online: true } ]);
+	const tree = branches(view);
+	assert.equal(tree['ap:g2'], undefined);
+	const g = tree['port:lan1'].children.find((c) => c.id === 'ap:g1');
+	assert.deepEqual(apIds(g), [ 'ap:g2' ]);
+	const g2 = g.children.find((c) => c.id === 'ap:g2');
+	assert.equal(g2.logical, false);
+	assert.equal(g2.link, 'Bridge path');
+	assert.deepEqual(ids(g2), [ 'S' ]);
+});
+
+test('an AP heard by exactly one other AP as a station or mesh peer hangs under it', async () => {
+	for (const extra of [ { clients: [ { mac: GARAGE2 } ] }, { hardware: { mesh: [ { device: 'mesh0', peer: GARAGE2, signal: -60 } ] } } ]) {
+		const view = await topology(() => ({ aps: [ garage(extra), { id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [], hardware: { mesh: [ { peer: GARAGE } ] } } ] }));
+		const g = branches(view)['ap:g1'];
+		assert.deepEqual(ids(g), [ 'ap:g2' ]);
+		assert.equal(g.children[0].link, 'Mesh');
+	}
+	// Heard by two APs: not proof of either.
+	const view = await topology(() => ({ aps: [ garage({ clients: [ { mac: GARAGE2 } ] }),
+		{ id: 'g3', mac: 'AA:00:00:00:00:06', online: true, clients: [ { mac: GARAGE2 } ] },
+		{ id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [] } ] }));
+	assert.equal(branches(view)['ap:g2'].link, 'Controller (logical)');
+});
+
+test('a silent AP learned on the port of exactly one other AP hangs under it as Not reporting', async () => {
+	const g2 = { id: 'g2', mac: GARAGE2, name: 'Garage-2', address: '10.1.1.4', online: false, error: 'ssh', clients: [] };
+	const view = await topology(() => ({ aps: [ garage(), g2 ] }), undefined, [
+		{ mac: GARAGE, port: 'lan1', online: true }, { mac: GARAGE2, port: 'lan1', online: true, seen: true } ]);
+	let tree = branches(view);
+	assert.equal(tree['ap:g2'], undefined);
+	const g = tree['port:lan1'].children.find((c) => c.id === 'ap:g1');
+	const node = g.children.find((c) => c.id === 'ap:g2');
+	assert.equal(node.sub, 'Not reporting');
+	assert.equal(node.off, true);
+	assert.equal(node.link, 'Bridge path');
+
+	// Not answering on the LAN either: plain Offline.
+	view.snap.local.get(GARAGE2).seen = false;
+	tree = branches(view);
+	assert.equal(tree['port:lan1'].children.find((c) => c.id === 'ap:g1').children[0].sub, 'Offline');
+});
+
+test('chaining keeps current placement when no rule applies or the rules loop', async () => {
+	// Neither AP reports an uplink and both share lan1: they would point at each other.
+	const view = await topology(() => ({ aps: [ garage({ uplink: undefined }),
+		{ id: 'g2', mac: GARAGE2, name: 'Garage-2', online: true, clients: [] } ] }), undefined,
+		[ { mac: GARAGE, port: 'lan1', online: true }, { mac: GARAGE2, port: 'lan1', online: true } ]);
+	assert.deepEqual(apIds(branches(view)['port:lan1']), [ 'ap:g1', 'ap:g2' ]);
+	// Uplink peers naming each other.
+	const loop = await topology(() => ({ aps: [ garage({ uplink: { kind: 'ethernet', peer: GARAGE2, confirmed: true } }),
+		{ id: 'g2', mac: GARAGE2, online: true, clients: [], uplink: { kind: 'ethernet', peer: GARAGE, confirmed: true } } ] }));
+	assert.deepEqual(Object.keys(branches(loop)).filter((k) => k.startsWith('ap:')), [ 'ap:g1', 'ap:g2' ]);
+	// An AP on a port by itself stays on the port.
+	const alone = await topology(() => ({ aps: [ garage() ] }), undefined, [ { mac: GARAGE, port: 'lan1', online: true } ]);
+	assert.deepEqual(apIds(branches(alone)['port:lan1']), [ 'ap:g1' ]);
 });

@@ -16,6 +16,7 @@ import * as fs from 'fs';
 
 const DIR = '/etc/easywrt-analytics';
 const FILE = DIR + '/geoip.bin';
+const PROVIDERS = DIR + '/providers.bin';
 const MAGIC = 'EWGEO2' + chr(0, 0);
 const HEADER = 17;
 const URL = 'https://raw.githubusercontent.com/wpfyorg/EasyWRT/main/packages/geoip/geoip.bin.gz';
@@ -49,6 +50,19 @@ function openIndex(path) {
 
 	if (!f)
 		return null;
+
+	// The provider file uses full IPv6 addresses and four-byte label offsets.
+	if (path == PROVIDERS) {
+		let h = f.read(16);
+		if (length(h) == 16 && substr(h, 0, 8) == 'EWNET001') {
+			let n4 = u32(h, 8), n6 = u32(h, 12);
+			let base6 = 16 + n4 * 8, labels = base6 + n6 * 20;
+			if (labels < st.size)
+				return { f, labels, v4: [ 16, n4, 4 ], v6: [ base6, n6, 16 ] };
+		}
+		f.close();
+		return null;
+	}
 
 	let hdr = f.read(HEADER);
 
@@ -175,8 +189,8 @@ function parse6(s) {
 	return out;
 };
 
-function search(target, v6) {
-	let idx = openIndex();
+function search(target, v6, path) {
+	let idx = openIndex(path);
 
 	if (!idx)
 		return null;
@@ -185,8 +199,7 @@ function search(target, v6) {
 	let base = spec[0], count = spec[1], width = spec[2];
 	let lo = 0, hi = count - 1, found = -1, code = null;
 
-	if (v6)
-		target = substr(target, 0, 8);
+	target = substr(target, 0, width);
 
 	// Last start <= target.
 	while (lo <= hi) {
@@ -206,7 +219,17 @@ function search(target, v6) {
 		}
 	}
 
-	if (found >= 0 && idx.f.seek(base + count * width + found, 0)) {
+	if (found >= 0 && idx.labels) {
+		let b = idx.f.seek(base + count * width + found * 4, 0) ? idx.f.read(4) : null;
+		let off = length(b) == 4 ? u32(b, 0) : 0;
+		if (off && idx.f.seek(idx.labels + off, 0)) {
+			let size = idx.f.read(1);
+			let n = length(size) ? ord(size, 0) : 0;
+			let name = n ? idx.f.read(n) : null;
+			if (n && length(name) == n) code = name;
+		}
+	}
+	else if (found >= 0 && idx.f.seek(base + count * width + found, 0)) {
 		let b = idx.f.read(1);
 		let i = length(b) == 1 ? ord(b, 0) : 0;
 		let c = i > 0 ? substr(idx.codes, (i - 1) * 2, 2) : null;
@@ -225,11 +248,25 @@ export function lookup(ip) {
 	let v4 = parse4(ip);
 
 	if (v4)
-		return search(v4, false);
+		return ord(v4, 0) >= 224 ? null : search(v4, false);
 
 	let v6 = parse6(ip);
 
-	return v6 ? search(v6, true) : null;
+	// Multicast ranges can have a registry country but no destination country.
+	return v6 && ord(v6, 0) != 255 ? search(v6, true) : null;
+};
+
+export function provider(ip) {
+	let a = iptoarr(ip);
+	if (!a || (length(a) == 4 ? a[0] >= 224 : a[0] == 255)) return null;
+	return search(chr(...a), length(a) == 16, PROVIDERS);
+};
+
+export function providersAvailable() {
+	let idx = openIndex(PROVIDERS);
+	if (!idx) return false;
+	idx.f.close();
+	return true;
 };
 
 // True when the index file is present and valid.

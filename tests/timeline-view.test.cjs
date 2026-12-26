@@ -125,7 +125,8 @@ async function setup(opts = {}) {
 	const L = { url: (p) => '/cgi-bin/luci/' + p };
 	const view = window.Function('view', 'rpc', 'dom', 'ui', 'data', 'cui', 'E', 'L', '_', 'window', source)(
 		{ extend: (x) => x }, rpc, { content }, {}, data,
-		{ side: (nodes) => E('div', { class: 'side-host' }, nodes) },
+		{ side: (nodes) => E('div', { class: 'side-host' }, nodes),
+			client: (c, px, cls) => E('img', { class: `pic ${cls}`, 'data-mac': c.mac, width: String(px) }) },
 		E, L, (s) => s, window);
 	const loaded = await view.load();
 	const root = view.render(loaded);
@@ -280,8 +281,18 @@ test('date selector and previous day filter by local day', async () => {
 	view.dateInput.dispatchEvent(new ctx.window.Event('change'));
 	assert.equal(rows(root).length, 6);
 
-	root.querySelector('.ew-tl-more').click();
-	assert.equal(rows(root).length, 1);
+	// The day before continues in the same list under its own header.
+	const more = root.querySelector('.ew-tl-more');
+	assert.match(more.textContent, /^Show Yesterday \d\d-\d\d$/);
+	more.click();
+	for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+	assert.equal(rows(root).length, 7);
+	assert.equal(view.days.length, 2);
+	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 1 event$/);
+	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h').length, 2);
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 events');
+	// Nothing older is known, so the list ends there.
+	assert.equal(root.querySelector('.ew-tl-more'), null);
 });
 
 test('device search works on the selected day without undefined events', async () => {
@@ -376,7 +387,8 @@ test('empty port filter, equivalent IPv6 addresses and failed client refresh', a
 test('timeline css keeps the desktop rail and mobile vertical list', () => {
 	assert.match(css, /\.ew-tl-body\s*\{[^}]*grid-template-columns:\s*190px minmax\(0, 1fr\)/);
 	assert.match(css, /@media \(max-width: 768px\)/);
-	assert.match(css, /\.ew-tl-rail\s*\{\s*display:\s*none;/);
+	assert.match(css, /\.ew-tl-railcol\s*\{\s*display:\s*none;/);
+	assert.match(css, /\.ew-tl-scroll\s*\{\s*overflow:\s*visible;/);
 	assert.match(css, /\.ew-tl-mobile\s*\{[^}]*display:\s*block;[^}]*padding-left:\s*16px/);
 	assert.match(css, /grid-template-areas:\s*"time icon dev act" "time icon detail signal"/);
 	assert.match(css, /\.ew-tl-ev > \*\s*\{[^}]*min-width:\s*0/);
@@ -446,6 +458,14 @@ test('keyboard focus stays on the equivalent control after redraws', async () =>
 	assert.equal(doc.activeElement.getAttribute('aria-pressed'), 'true');
 });
 
+function pointer(win, el, type, opts = {}) {
+	const ev = new win.MouseEvent(type, { bubbles: true, cancelable: true, clientY: opts.clientY || 0 });
+	Object.defineProperty(ev, 'pointerType', { value: opts.pointerType || 'mouse' });
+	Object.defineProperty(ev, 'pointerId', { value: 1 });
+	el.dispatchEvent(ev);
+	return ev;
+}
+
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); };
 
 function historyFixture() {
@@ -463,7 +483,7 @@ function historyFixture() {
 	const first = at(0, 10, -1);
 	return {
 		items, first,
-		changes: (from, to) => ({ first, last: at(19, 16), items: items.filter((i) => i.time >= from && i.time < from + 86400).sort((a, b) => b.time - a.time) }),
+		changes: (from, to) => ({ first, last: at(19, 16), items: items.filter((i) => i.time >= from && (from === at(0, 0) || i.time <= to)).sort((a, b) => b.time - a.time) }),
 		state: (time) => ({ time, first, last: at(19, 16), aps: [], clients: [
 			{ mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', online: true, ip: '192.168.1.51', uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' },
 				band: '5 GHz', ssid: 'HomeLab', signal: -60, since: time - 60 },
@@ -481,13 +501,24 @@ test('without recorded history the ruler is today only and points to the collect
 	assert.match(note.textContent, /Keep timeline events/);
 	assert.equal(note.querySelector('a').getAttribute('href'), '/cgi-bin/luci/admin/insights');
 	assert.equal(root.querySelectorAll('.ew-tl-day-h').length, 1);
-	assert.equal(view.rail.getAttribute('role'), null);
-	assert.equal(root.querySelector('button.ew-tl-chip'), null);
-	assert.equal(view.mTime.hidden, true);
-	root.querySelector('.ew-tl-rail-row').click();
+	assert.equal(view.rail.getAttribute('role'), 'slider');
+	assert.equal(view.atBtn.hidden, true);
+	assert.equal(view.mAtBtn.hidden, true);
+
+	// The ruler still moves through the list: a chip scrolls to its event.
+	root.querySelector('.ew-tl-more').click();
 	await settle();
-	assert.equal(view.at, null);
+	const chip = root.querySelector(`.ew-tl-chip[data-time="${at(12, 0, -1)}"]`);
+	pointer(ctx.window, chip, 'pointerdown');
+	pointer(ctx.window, view.rail, 'pointerup');
+	assert.equal(view.at, at(12, 0, -1));
+	const hl = root.querySelectorAll('.ew-tl-ev.at');
+	assert.equal(hl.length, 1);
+	assert.equal(hl[0].getAttribute('aria-current'), 'true');
+	assert.equal(hl[0].getAttribute('data-time'), String(at(12, 0, -1)));
+	await settle();
 	assert.equal(ctx.stateCalls.length, 0);
+	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
 
 	// An empty reply with no first timestamp is also no history.
 	const empty = await setup({ changes: { first: null, last: null, items: [] } });
@@ -527,44 +558,74 @@ test('recorded changes become readable rows and replace duplicate log lines', as
 	assert.equal(band.querySelector('.ew-tl-detail span').textContent, 'HomeLab 5 GHz');
 	assert.equal(band.querySelector('.ew-tl-signal').className, 'ew-tl-signal fair');
 
+	// Devices show their picture, also when no longer known; ports keep a line icon.
+	assert.equal(roam.querySelector('.ew-tl-icon img.pic').getAttribute('data-mac'), 'AA:BB:CC:DD:EE:02');
+	assert.equal(roam.querySelector('.ew-tl-icon img.pic').getAttribute('width'), '28');
+	assert.equal(band.querySelector('.ew-tl-icon img.pic').getAttribute('data-mac'), 'AA:BB:CC:DD:EE:03');
+	assert.ok(list.find((r) => r.textContent.includes('LAN 1')).querySelector('.ew-tl-icon i.icon.ethernet-port'));
+	assert.ok(root.querySelector('.ew-tl-device img[data-mac="AA:BB:CC:DD:EE:02"]'));
+	assert.equal(root.querySelector('.ew-tl-device:first-child img'), null);
+	assert.match(css, /\.ew-tl-chips\s*\{[^}]*flex-wrap: wrap/);
+
 	// Changes count in the filters: online/offline are devices, roams Wi-Fi.
 	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
 	assert.equal(filters[1], 'Devices1');
 	assert.equal(filters[2], 'Wi-Fi & mesh3');
 });
 
-test('the ruler covers every recorded day and choosing a time lists devices then', async () => {
+test('the ruler marker scrolls the list, and the device list at a time opens from a button', async () => {
 	const fx = historyFixture();
 	const ctx = await setup({ changes: fx.changes, state: fx.state });
 	const { root, view, window } = ctx;
 
-	const days = texts(root.querySelectorAll('.ew-tl-day-h'));
-	assert.equal(days.length, 2);
-	assert.match(days[0], /^Today /);
-	assert.match(days[1], /^Yesterday /);
+	// Today only at first, one evenly spaced row per hour, every hour labelled.
+	assert.equal(texts(root.querySelectorAll('.ew-tl-day-h')).length, 1);
 	assert.equal(view.rail.getAttribute('role'), 'slider');
 	assert.equal(view.rail.getAttribute('tabindex'), '0');
-	assert.equal(root.querySelectorAll('.ew-tl-day-h ~ .ew-tl-rail-row').length >= 24, true);
+	const hours = root.querySelectorAll('.ew-tl-rail-row');
+	assert.equal(hours.length, Math.floor((Date.now() / 1000 - at(0, 0)) / 3600) + 1);
+	assert.equal(Array.from(hours).every((r) => /^\d\d:00$/.test(r.querySelector('.ew-tl-hour').textContent)), true);
+	assert.equal(view.atBtn.hidden, false);
+	assert.match(view.atBtn.textContent, /^Show devices at \d\d:\d\d$/);
+	assert.equal(view.nowBtn.hidden, true);
 
-	// Yesterday's changes load when that day is chosen; its chip then selects that time.
-	view.setDate(new Date(fx.items[3].time * 1000).toLocaleDateString('en-CA'));
+	// Scrolling to the end adds yesterday under its header.
+	root.querySelector('.ew-tl-more').click();
 	await settle();
-	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0, -1) + 86399 ]);
-	const chip = root.querySelector(`button.ew-tl-chip[data-time="${fx.items[3].time}"]`);
+	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0) - 1 ]);
+	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h').length, 2);
+	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 2 events$/);
+	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h ~ .ew-tl-rail-row').length >= 24, true);
+	assert.equal(root.querySelector('.ew-tl-more'), null);
+
+	// A chip moves the marker and highlights its event; no device list yet.
+	const chip = root.querySelector(`.ew-tl-chip[data-time="${fx.items[3].time}"]`);
 	assert.ok(chip);
 	assert.equal(chip.className, 'ew-tl-chip ok');
 	assert.equal(chip.textContent, '1');
-	chip.click();
+	pointer(window, chip, 'pointerdown');
+	pointer(window, view.rail, 'pointerup');
 	await settle();
 	assert.equal(view.at, fx.items[3].time);
-	assert.deepEqual(ctx.stateCalls, [ fx.items[3].time ]);
 	assert.equal(root.querySelector('.ew-tl-pill').textContent, '06:29:00');
+	assert.equal(root.querySelector('.ew-tl-ev.at .ew-tl-act').textContent, 'Online');
+	assert.deepEqual(ctx.stateCalls, []);
+	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
+	assert.equal(rows(root).length > 1, true);
+	assert.equal(view.nowBtn.hidden, false);
+	assert.equal(view.atBtn.textContent, 'Show devices at 06:29');
 
+	// The button lists the devices at that time, with their pictures.
+	view.atBtn.click();
+	await settle();
+	assert.deepEqual(ctx.stateCalls, [ fx.items[3].time ]);
+	assert.equal(view.atBtn.hidden, true);
 	const box = root.querySelector('.ew-tl-at');
 	assert.equal(box.hidden, false);
 	assert.equal(box.querySelector('h2').textContent, 'Devices at 06:29');
 	const at6 = Array.from(box.querySelectorAll('.ew-tl-atrow'));
 	assert.equal(at6.length, 2);
+	assert.equal(at6[0].querySelector('.ew-tl-aticon img.pic').getAttribute('data-mac'), 'AA:BB:CC:DD:EE:02');
 	assert.equal(at6[0].querySelector('.ew-tl-dev').textContent, 'Phone');
 	assert.equal(at6[0].querySelector('.ew-tl-act').textContent, 'Online');
 	assert.equal(at6[0].querySelector('.ew-tl-detail span').textContent, 'Bedroom AP · HomeLab 5 GHz');
@@ -572,31 +633,86 @@ test('the ruler covers every recorded day and choosing a time lists devices then
 	assert.equal(at6[0].querySelector('.ew-tl-signal').textContent, '−60 dBm');
 	assert.equal(at6[1].className, 'ew-tl-atrow off');
 	assert.equal(at6[1].querySelector('.ew-tl-act').textContent, 'Offline');
+	assert.ok(rows(root).length > 1);
 
-	// Arrow keys move the marker by a minute; Now returns to live.
+	// Arrow keys move the marker by a minute and the open list follows.
 	view.rail.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
 	await settle();
 	assert.equal(view.at, fx.items[3].time - 60);
 	assert.equal(ctx.stateCalls.at(-1), fx.items[3].time - 60);
 	assert.equal(root.querySelector('.ew-tl-pill').textContent, '06:28:00');
 
-	box.querySelector('.ew-tl-now').click();
-	await settle();
-	assert.equal(view.at, null);
-	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
-	assert.equal(root.querySelector('.ew-tl-marker'), null);
-
-	// Clicking a ruler row picks a time in that hour (no layout in jsdom: the hour start).
-	const row = root.querySelector(`.ew-tl-rail-row[data-start="${at(6, 0, -1)}"]`);
-	row.click();
-	await settle();
+	// Dragging fetches once, when the pointer is released.
+	const calls = ctx.stateCalls.length;
+	pointer(window, root.querySelector(`.ew-tl-rail-row[data-start="${at(6, 0, -1)}"]`), 'pointerdown');
 	assert.equal(view.at, at(6, 0, -1));
+	pointer(window, view.rail, 'pointermove', { clientY: 5 });
+	assert.equal(view.at, at(0, 0, -1));
+	await settle();
+	assert.equal(ctx.stateCalls.length, calls);
+	pointer(window, view.rail, 'pointerup');
+	await settle();
+	assert.equal(ctx.stateCalls.length, calls + 1);
+	assert.equal(ctx.stateCalls.at(-1), at(0, 0, -1));
 
-	// The phone time picker selects a time on the chosen day.
+	// A touch away from the marker picks a time on release, not on touch.
+	pointer(window, root.querySelector(`.ew-tl-rail-row[data-start="${at(6, 0, -1)}"]`), 'pointerdown', { pointerType: 'touch' });
+	assert.equal(view.at, at(0, 0, -1));
+	pointer(window, view.rail, 'pointercancel', { pointerType: 'touch' });
+	assert.equal(view.at, at(0, 0, -1));
+
+	// Scrolling the list moves the marker to the top visible event.
+	view.syncUntil = 0;
+	const listed = rows(root);
+	listed.forEach((r, i) => {
+		Object.defineProperty(r, 'offsetTop', { value: i * 50 });
+		Object.defineProperty(r, 'offsetHeight', { value: 50 });
+	});
+	view.scroller.scrollTop = 120;
+	view.scroller.dispatchEvent(new window.Event('scroll'));
+	assert.equal(view.at, Number(listed[2].getAttribute('data-time')));
+	assert.equal(root.querySelector('.ew-tl-ev.at'), listed[2]);
+	view.scroller.scrollTop = 0;
+	view.scroller.dispatchEvent(new window.Event('scroll'));
+	assert.equal(view.at, null);
+	assert.equal(root.querySelector('.ew-tl-ev.at'), null);
+	view.scroller.style.overflowY = 'visible';
+	view.scroller.getBoundingClientRect = () => ({ top: -20 });
+	listed.forEach((r, i) => { r.getBoundingClientRect = () => ({ bottom: i * 50 - 20 }); });
+	window.dispatchEvent(new window.Event('scroll'));
+	assert.equal(root.querySelector('.ew-tl-ev.at'), listed[1]);
+
+	// Hide closes the device list; Now returns the marker to now.
+	box.querySelector('.ew-tl-close').click();
+	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
+	assert.equal(view.atBtn.hidden, false);
+	view.setAt(at(0, 30, -1));
+	let pagePosition;
+	window.scrollTo = (x, y) => { pagePosition = [x, y]; };
+	view.nowBtn.click();
+	assert.deepEqual(pagePosition, [0, 0]);
+	assert.equal(view.at, null);
+	assert.equal(root.querySelector('.ew-tl-marker'), null);
+	assert.equal(root.querySelector('.ew-tl-ev.at'), null);
+
+	// The phone time picker moves the marker on the chosen day.
+	view.setAt(at(6, 28, -1));
+	await settle();
 	view.mTime.value = '06:29:00';
 	view.mTime.dispatchEvent(new window.Event('change'));
 	await settle();
 	assert.equal(view.at, fx.items[3].time);
+	view.syncUntil = 0;
+	view.atBox.scrollIntoView = () => window.dispatchEvent(new window.Event('scroll'));
+	view.mAtBtn.click();
+	await settle();
+	assert.equal(view.at, fx.items[3].time);
+	assert.equal(root.querySelector('.ew-tl-at').hidden, false);
+	view.setDate(new Date(fx.items[3].time * 1000).toLocaleDateString('en-CA'));
+	assert.equal(view.atBox.hidden, true);
+	view.setAt(at(0, 0) - 5);
+	view.railKey({ key: 'PageUp', preventDefault() {} });
+	assert.equal(view.at, at(0, 0) - 1);
 });
 
 test('raw radio interface names give way to the network name', async () => {
@@ -614,4 +730,17 @@ test('timeline css styles the ruler chips and marker without decoration', () => 
 	assert.match(css, /\.ew-tl-marker\s*\{[^}]*border-top:\s*2px solid var\(--u-blue\)/);
 	assert.match(css, /\.ew-tl-chip\.warn\s*\{[^}]*color:\s*var\(--u-orange\)/);
 	assert.match(css, /\.ew-tl-device\s*\{\s*justify-content:\s*flex-start;/);
+	assert.match(css, /\.ew-tl-pill\s*\{[^}]*touch-action:\s*none/);
+	assert.match(css, /\.ew-tl-scroll\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('day requests stop at the next local midnight across clock changes', async () => {
+	const ctx = await setup({ changes: historyFixture().changes });
+	for (const day of [ '2026-03-08', '2026-11-01' ]) {
+		const start = new Date(day + 'T00:00:00');
+		const end = new Date(start);
+		end.setDate(end.getDate() + 1);
+		await ctx.view.loadDay(day);
+		assert.deepEqual(ctx.changeCalls.at(-1), [ start / 1000, end / 1000 - 1 ]);
+	}
 });

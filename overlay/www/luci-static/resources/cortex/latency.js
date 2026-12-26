@@ -100,7 +100,7 @@ function learn(st) {
 const methodLong = (m) => m == 'tcp' ? _('TCP handshake to port %d (the host does not answer ping)').format(known.tcp_port) :
 	m == 'icmp' ? _('ICMP echo (ping)') : m;
 /* the letter avatars' colours: the theme's */
-const PALETTE = [ 'var(--u-blue)', 'var(--u-green)', 'var(--u-orange)', 'var(--u-up)', 'var(--u-down)', 'var(--u-red)' ];
+const PALETTE = [ 'var(--u-blue)', 'var(--u-green)', 'var(--u-orange)', '#a354e3', '#44c6fd', 'var(--u-red)' ];
 /* favicons being fetched: look again every ms, at most tries times */
 const ICON_POLL = { ms: 2000, tries: 20 };
 

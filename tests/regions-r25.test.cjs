@@ -62,7 +62,8 @@ const rpc = {
 const _ = (s) => s;
 
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
-const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', src)({ extend: x => x }, rpc, data, regionmap, E, _);
+const icons = Function('baseclass', 'E', fs.readFileSync('overlay/www/luci-static/resources/cortex/serviceicons.js', 'utf8'))({ extend: x => x }, E);
+const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons);
 
 const saveButton = (root) => [ ...root.querySelectorAll('button') ].find((b) => b.textContent === 'Save settings');
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -79,11 +80,11 @@ const SAMPLE = {
 	since: 1766700000,
 	truncated: false,
 	regions: [
-		{ code: 'IN', direct: 36e9, vpn: 4e9, unknown: 0, connections: 326, devices: [
+		{ code: 'IN', providers: { Cloudflare: 12e9, Google: 8e9 }, direct: 36e9, vpn: 4e9, unknown: 0, connections: 326, devices: [
 			{ device: '192.168.1.20', direct: 2e9, vpn: 12e9, unknown: 0, connections: 89 },
 			{ device: '192.168.1.30', direct: 0, vpn: 6e9, unknown: 0, connections: 53 }
 		] },
-		{ code: 'US', direct: 6e9, vpn: 20e9, unknown: 0, connections: 214, devices: [] },
+		{ code: 'US', providers: { Amazon: 26e9 }, direct: 6e9, vpn: 20e9, unknown: 0, connections: 214, devices: [] },
 		{ code: 'ZZ', direct: 0, vpn: 0, unknown: 2e9, connections: 11, devices: [] }
 	]
 };
@@ -104,18 +105,23 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.match(text(r.node), regionRe('US'));
 	assert.match(text(r.node), /Unknown/);
 	assert.match(text(r.node), /59%/);
+	assert.deepEqual([...r.node.querySelectorAll('.u-reg-body th')].map(text).filter(Boolean), ['Country', 'Share', 'Total', 'Connections']);
+	assert.equal(text(r.node.querySelector('[data-code="IN"] .u-reg-col-total')), '40.0 GB');
 	assert.match(text(r.node), /326/);
-	assert.match(text(r.node), /sampled traffic/);
-	assert.match(text(r.node), /Locations are estimated/);
+	assert.doesNotMatch(text(r.node), /sampled traffic|Partial history/);
 	assert.match(text(r.node), /Unknown includes 2\.0 GB without a verified route or location/);
 	assert.strictEqual(r.node.querySelectorAll('.u-reg-tbl tbody tr').length, 3);
-	assert.strictEqual(r.node.querySelector('.u-reg-flag'), null);
-	assert.ok(!/[\u{1F1E6}-\u{1F1FF}]/u.test(text(r.node)));
-	assert.strictEqual(r.node.querySelector('.u-reg-tbl .u-reg-code').textContent, 'IN');
+	assert.equal(regionButton(r.node, 'IN').querySelector('.u-country-flag').textContent, '🇮🇳');
+	assert.equal(regionButton(r.node, 'ZZ').querySelector('.u-country-flag'), null);
+	assert.deepEqual([...regionButton(r.node, 'IN').querySelectorAll('.u-service')].map(i => i.title), ['Cloudflare', 'Google']);
 
 	// Region drill-down shows the LAN IP devices, totals and connections, then back.
 	regionButton(r.node, 'IN').click();
 	assert.match(text(r.node), /All regions/);
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Cloudflare12\.0 GB30%Google8\.0 GB20%Unattributed20\.0 GB50%/);
+	r.node.querySelectorAll('.u-net-select')[1].click();
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Amazon26\.0 GB100%/);
+	r.node.querySelector('.u-net-select').click();
 	assert.match(text(r.node), regionRe('IN'));
 	assert.match(text(r.node), /Last 24 hours/);
 	assert.match(text(r.node), /192\.168\.1\.20/);
@@ -155,10 +161,14 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.doesNotMatch(text(r.node), regionRe('US'));
 	assert.strictEqual(r.node.querySelector('.u-reg-range button.active').textContent, '7 days');
 
-	// Partial history label includes the since date.
+	// No partial history note.
 	responder = () => Promise.resolve({ ...SAMPLE, truncated: true });
 	await r.refresh();
-	assert.match(text(r.node), /Partial history: totals include only data since date\(1766700000\)/);
+	assert.doesNotMatch(text(r.node), /Partial history/);
+
+	responder = () => Promise.resolve({ ...SAMPLE, regions: [...SAMPLE.regions, { code: 'JP', direct: 10 }] });
+	await r.refresh();
+	assert.equal(r.node.querySelector('[data-code="JP"] .u-reg-share').textContent, '<0.1%');
 
 	// Map missing/throwing degrades to the table without an empty map box.
 	mapMode = 'null';
@@ -232,7 +242,6 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	const css = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.css', 'utf8');
 	assert.match(css, /\.u-reg-tbl-wrap\s*\{[^}]*overflow-x:\s*auto/);
 	assert.match(css, /@media \(max-width: 640px\)[\s\S]*\.u-reg-tbl\s*\{[^}]*width:\s*max-content/);
-	assert.ok(!/\.u-reg-flag\b/.test(css));
 
 	console.log('cortex-regions-r25: ok');
 	const off = { events: false, regions: false, usb: false, geoip: false, running: false };
@@ -323,4 +332,15 @@ test('regions r25: country data download and attribution', { timeout: 10000 }, a
 	await tick();
 	assert.match(text(box), /Not enough free storage. Country data needs 5.0 MB, 1.0 MB is free./);
 	assert.equal(dl.disabled, false);
+});
+
+test('regional routes require a known origin and exclude domestic and unknown destinations', () => {
+	const source = fs.readFileSync('overlay/www/luci-static/resources/cortex/regionmap.js', 'utf8');
+	const map = new Function('baseclass', 'document', '_', source)({ extend: x => x }, document, _);
+	const rows = ['IN', 'US', 'ZZ'].map(code => ({ code, total: 100, direct: 100, vpn: 0, unknown: 0 }));
+	assert.equal(map.render(rows, () => {}).querySelectorAll('g path').length, 0);
+	const svg = map.render(rows, () => {}, 'IN');
+	assert.equal(svg.querySelectorAll('g path').length, 1);
+	assert.equal(svg.querySelectorAll('g circle').length, 2);
+	assert.doesNotMatch(svg.outerHTML, /NaN|undefined/);
 });

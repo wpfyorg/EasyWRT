@@ -3,6 +3,7 @@
 'require rpc';
 'require cortex.data as data';
 'require cortex.regionmap as regionmap';
+'require cortex.serviceicons as icons';
 
 /*
  * Traffic by region for Insights: route totals (direct, VPN, unknown) from
@@ -14,7 +15,7 @@
  */
 
 const callSummary = rpc.declare({
-	object: 'easywrt.analytics', method: 'summary', params: [ 'days' ], reject: true
+	object: 'easywrt.analytics', method: 'summary', params: [ 'days' ], nobatch: true, reject: true
 });
 
 const RANGES = [
@@ -38,6 +39,8 @@ const routeText = (v) => v > 0 ? data.fmtBytes(v) : '—';
 function pctText(n, total) {
 	if (!(total > 0) || !(n > 0)) return '0%';
 	const p = n / total * 100;
+	if (p < 0.1) return '<0.1%';
+	if (n < total && p >= 99.5) return '>99%';
 	return `${p >= 10 ? Math.round(p) : p.toFixed(1).replace(/\.0$/, '')}%`;
 }
 
@@ -74,7 +77,7 @@ function cleanRegions(reply) {
 		const devices = (Array.isArray(r.devices) ? r.devices : []).map(cleanDevice).filter(Boolean)
 			.sort((a, b) => b.total - a.total || a.device.localeCompare(b.device));
 		rows.push({
-			code, direct, vpn, unknown, connections: count(r.connections), devices,
+			code, direct, vpn, unknown, connections: count(r.connections), devices, providers: r.providers,
 			total: direct + vpn + unknown
 		});
 	});
@@ -175,6 +178,7 @@ function collectionSettings(status, refresh) {
 }
 
 function create() {
+	let origin;
 	let days = 1;
 	let selected = null;
 	let lastRegion = null;
@@ -215,7 +219,7 @@ function create() {
 			[ 'direct', _('Direct') ],
 			[ 'vpn', _('VPN') ],
 			[ 'unknown', _('Unknown') ]
-		].map(([ key, label ]) => E('span', { 'class': 'u-reg-key' }, [
+		].filter(([ key ]) => totals[key] > 0).map(([ key, label ]) => E('span', { 'class': 'u-reg-key' }, [
 			E('i', { 'class': `u-reg-dot ${key}`, 'aria-hidden': 'true' }),
 			E('span', {}, [ label ]),
 			E('span', { 'class': `u-reg-val ${key}` }, [ data.fmtBytes(totals[key] || 0) ])
@@ -224,21 +228,11 @@ function create() {
 
 	function notes(d) {
 		const out = [];
-		if (d.truncated) {
-			const since = d.since ? data.fmtDateTime(d.since) : null;
-			out.push(E('p', { 'class': 'u-reg-note u-reg-partial', role: 'status' }, [
-				since ? _('Partial history: totals include only data since %s.').format(since)
-					: _('Partial history: older traffic is not included.')
-			]));
-		}
 		const unknown = sumBy(d.regions, 'unknown');
 		if (unknown > 0)
 			out.push(E('p', { 'class': 'u-reg-note' }, [
 				_('Unknown includes %s without a verified route or location.').format(data.fmtBytes(unknown))
 			]));
-		out.push(E('p', { 'class': 'u-reg-note' }, [
-			_('Totals are based on sampled traffic. Locations are estimated from destination IP addresses.')
-		]));
 		out.push(E('p', { 'class': 'u-reg-note' }, [
 			E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ])
 		]));
@@ -255,18 +249,15 @@ function create() {
 
 	function regionLabel(region) {
 		return [
-			E('span', {}, [ regionName(region.code) ]),
-			region.code !== 'ZZ' ? E('span', { 'class': 'u-reg-code' }, [ region.code ]) : ''
+			icons.flag(region.code), E('span', {}, [ regionName(region.code) ])
 		];
 	}
 
 	function regionTable(d, grand) {
 		const head = E('tr', {}, [
-			E('th', {}, [ _('Region') ]),
-			E('th', {}, [ _('Direct') ]),
-			E('th', {}, [ _('VPN') ]),
-			E('th', { 'class': 'u-reg-col-total' }, [ _('Total') ]),
-			E('th', {}, [ _('Share') ]),
+			E('th', {}, [ _('Country') ]),
+			E('th', { class: 'u-reg-share' }, [ _('Share') ]),
+			E('th', { class: 'u-reg-col-total' }, [ _('Total') ]),
 			E('th', { 'class': 'u-reg-dev-conns' }, [ _('Connections') ]),
 			E('th', { 'class': 'u-reg-chev', 'aria-hidden': 'true' }, [ '' ])
 		]);
@@ -275,12 +266,13 @@ function create() {
 				type: 'button', 'class': 'u-reg-link',
 				'aria-label': _('View traffic for %s').format(regionName(r.code)),
 				click: () => select(r.code)
-			}, regionLabel(r)) ]),
-			E('td', { 'class': r.direct > 0 ? 'u-reg-val direct' : 'u-reg-zero' }, [ routeText(r.direct) ]),
-			E('td', { 'class': r.vpn > 0 ? 'u-reg-val vpn' : 'u-reg-zero' }, [ routeText(r.vpn) ]),
-			E('td', { 'class': 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
-			E('td', {}, [ pctText(r.total, grand) ]),
-			E('td', { 'class': 'u-reg-dev-conns' }, [ String(r.connections) ]),
+			}, [ ...regionLabel(r), icons.group(r.providers) ]) ]),
+			E('td', { class: 'u-reg-share' }, [ E('span', { class: 'u-rank-share' }, [
+				E('span', { class: 'u-share-track' }, [ E('i', { style: 'width:' + (grand ? r.total * 100 / grand : 0) + '%' }) ]),
+				pctText(r.total, grand)
+			]) ]),
+			E('td', { class: 'u-reg-col-total' }, [ data.fmtBytes(r.total) ]),
+			E('td', { 'class': 'u-reg-dev-conns' }, [ r.connections.toLocaleString() ]),
 			E('td', { 'class': 'u-reg-chev' }, [ data.icon('chevron-right') ])
 		]));
 		return E('table', { 'class': 'u-reg-tbl' }, [ E('thead', {}, [ head ]), E('tbody', {}, rows) ]);
@@ -330,8 +322,12 @@ function create() {
 	function mapView(d) {
 		if (typeof regionmap === 'undefined' || !regionmap || typeof regionmap.render !== 'function') return null;
 		let map = null;
-		try { map = regionmap.render(d.regions, select); } catch (e) { map = null; }
-		return map ? E('div', { 'class': 'u-reg-map' }, [ map ]) : null;
+		try { map = regionmap.render(d.regions, select, origin); } catch (e) { map = null; }
+		return map ? E('div', { 'class': 'u-reg-map' }, [
+			map, origin && map.querySelector('g path') ? E('span', { class: 'u-reg-meta' }, [
+				_('ISP country: %s').format(regionName(origin))
+			]) : ''
+		]) : null;
 	}
 
 	function listView(d) {
@@ -344,10 +340,10 @@ function create() {
 		const kids = [
 			E('div', { 'class': 'u-reg-head' }, [
 				E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]),
-				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ])
+				E('span', { 'class': 'u-reg-total' }, [ data.fmtBytes(grand) ]),
+				rangeBar()
 			]),
-			rangeBar(),
-			legend(totals)
+			totals.vpn || totals.unknown ? legend(totals) : ''
 		];
 		if (!d.regions.length) {
 			kids.push(E('p', { 'class': 'u-reg-line', role: 'status' }, [ _('No regional traffic recorded for this period.') ]));
@@ -360,6 +356,36 @@ function create() {
 		}
 		kids.push(notes(d));
 		return kids;
+	}
+
+	function networkBreakdown(d, region, grand) {
+		const providers = Object.entries(region.providers || {})
+			.map(([name, n]) => ({ name, total: bytes(n) }))
+			.filter(p => p.total).sort((a, b) => b.total - a.total);
+		const rest = region.total - sumBy(providers, 'total');
+		if (rest > 0) providers.push({ name: _('Unattributed'), total: rest, muted: true });
+		const row = (label, amount, total, cls) => E('div', { class: 'u-net-row ' + cls }, [
+			label, E('span', { class: 'u-share-track' }, [
+				E('i', { style: 'width:' + (total ? Math.min(100, amount * 100 / total) : 0) + '%' })
+			]), E('span', {}, [ pctText(amount, total) ])
+		]);
+		return E('div', { class: 'u-net-grid' }, [
+			E('div', { class: 'u-net-countries' }, [
+				E('h4', { class: 'u-reg-sub' }, [ _('Countries'), E('span', {}, [ data.fmtBytes(grand) ]) ]),
+				...d.regions.map(r => row(E('button', {
+					type: 'button', class: 'u-net-select', 'aria-pressed': r.code === region.code ? 'true' : 'false',
+					click: () => { selected = r.code; draw(); }
+				}, regionLabel(r)), r.total, grand, r.code === region.code ? 'active' : ''))
+			]),
+			E('div', { class: 'u-net-providers' }, [
+				E('h4', { class: 'u-reg-sub' }, [
+					region.code === 'ZZ' ? _('Network providers') : _('Networks in %s').format(regionName(region.code)),
+					E('span', {}, [ data.fmtBytes(region.total) ])
+				]),
+				...providers.map(p => row(E('span', {}, [ icons.provider(p.name), p.name, E('small', {}, [ data.fmtBytes(p.total) ]) ]),
+					p.total, region.total, p.muted ? 'muted' : ''))
+			])
+		]);
 	}
 
 	function detailView(d, region) {
@@ -382,6 +408,7 @@ function create() {
 					_('%s of traffic').format(share), ' · ', _('%s connections').format(region.connections)
 				])
 			]),
+			region.providers ? networkBreakdown(d, region, grand) : '',
 			routeBar(region),
 			legend(region),
 			E('h4', { 'class': 'u-reg-sub' }, [ _('Devices') ]),
@@ -420,6 +447,7 @@ function create() {
 	}
 
 	function draw() {
+		const scroll = node.querySelector('.u-net-countries')?.scrollTop || 0;
 		const active = node.ownerDocument && node.ownerDocument.activeElement;
 		const activeInNode = active && node.contains(active);
 		let restore = null;
@@ -429,6 +457,8 @@ function create() {
 				restore = { range: RANGES[buttons.indexOf(active)]?.days };
 			} else if (active.matches('.u-reg-link')) {
 				restore = { region: active.closest('[data-code]')?.getAttribute('data-code') };
+			} else if (active.matches('.u-net-select')) {
+				restore = { network: true };
 			} else if (active.matches('.u-reg-back')) {
 				restore = { back: true };
 			} else if (active.matches('.u-reg-retry')) {
@@ -448,6 +478,8 @@ function create() {
 		while (node.firstChild) node.removeChild(node.firstChild);
 		kids.forEach((k) => { if (k) node.appendChild(k); });
 
+		const countries = node.querySelector('.u-net-countries');
+		if (countries) countries.scrollTop = scroll;
 		const back = node.querySelector('.u-reg-back');
 		const regionButton = (code) => {
 			if (!code) return null;
@@ -458,8 +490,9 @@ function create() {
 		if (focusBack && back) target = back;
 		else if (restore?.range != null)
 			target = Array.from(node.querySelectorAll('.u-reg-range button'))
-				.find((b, i) => RANGES[i]?.days === restore.range) || back;
+				.find((_, i) => RANGES[i]?.days === restore.range) || back;
 		else if (restore?.region) target = back || regionButton(restore.region);
+		else if (restore?.network) target = node.querySelector('.u-net-select[aria-pressed="true"]') || back;
 		else if (restore?.back) target = back || regionButton(lastRegion);
 		else if (restore?.retry) target = node.querySelector('.u-reg-retry')
 			|| Array.from(node.querySelectorAll('.u-reg-range button')).find((b) => b.classList.contains('active'));
@@ -512,8 +545,13 @@ function create() {
 		});
 	}
 
+	if (data.isp) data.isp(null).then(isp => {
+		if (!/^[A-Z]{2}$/.test(isp?.country)) return;
+		origin = isp.country;
+		if (state.data && !selected) draw();
+	});
 	load();
 	return { node, refresh: load };
 }
 
-return baseclass.extend({ create, collectionSettings });
+return baseclass.extend({ create, collectionSettings, regionName });

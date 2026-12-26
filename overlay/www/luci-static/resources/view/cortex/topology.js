@@ -76,7 +76,7 @@ function sprite(name) {
 
 const liveSample = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
 const callState = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
-const callChanges = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to' ], expect: { '': {} } });
+const callChanges = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'ticks' ], expect: { '': {} } });
 
 /* The network as the timeline recorded it at one time, drawn on today's
    ports, radios and APs. The upstream gateway and the APs themselves stay
@@ -106,7 +106,67 @@ function pastSnap(s, st) {
 			.map((c) => ({ mac: c.mac, name: c.display, signal: c.signal, ssid: (st.clients.find((p) => up(p.mac) === up(c.mac)) || {}).ssid })) : [] };
 	});
 	const managed = new Set([ ...s.aps.map((ap) => ap.mac).filter(Boolean), ...aps.flatMap((ap) => ap.clients.map((c) => c.mac)) ]);
-	return { ...s, clients, ports, aps, managed, local: new Map(clients.map((c) => [ c.mac, c ])) };
+	return { ...s, clients, ports, aps, managed, local: new Map(clients.map((c) => [ c.mac, c ])), rates: new Map() };
+}
+
+const upper = (mac) => String(mac || '').toUpperCase();
+let counters = null;
+
+/* Link rates in bit/s since the last snapshot: router ports, the uplink and
+   local Wi-Fi clients from byte counters; other clients from their rates. */
+function linkRates(s) {
+	const now = Date.now();
+	const bytes = new Map();
+	const add = (k, st) => {
+		const v = (st?.rx_bytes ?? NaN) + (st?.tx_bytes ?? NaN);
+		if (Number.isFinite(v)) bytes.set(k, v);
+	};
+	for (const p of s.ports) add(`port:${p.device}`, p.stats);
+	const gw = s.clients.find((c) => c.gateway);
+	const dev = gw ? gw.port : s.uplink?.device;
+	if (dev) add('up', s.devices?.[dev]?.stats || s.ports.find((p) => p.device == dev || p.device == s.uplink?.port)?.stats);
+	for (const c of s.clients) if (c.wireless) add(c.mac, { rx_bytes: c.rxbytes, tx_bytes: c.txbytes });
+	const out = new Map();
+	const dt = counters ? now - counters.t : 0;
+	if (dt > 0 && dt < 60000) for (const [ k, v ] of bytes) {
+		const was = counters.bytes.get(k);
+		if (was != null && v >= was) out.set(k, (v - was) * 8000 / dt);
+	}
+	for (const c of s.clients) if (c.down != null) out.set(c.mac, c.down + (c.up || 0));
+	counters = { t: now, bytes };
+	return out;
+}
+
+/* The AP another AP connects through: the uplink peer it reports, else the
+   one AP that hears it as a Wi-Fi station or mesh peer, else the one other
+   AP on the router port its MAC was learned on, when it reports no uplink
+   of its own. Loops are dropped. Returns Map ap -> { ap, link }. */
+function apChain(aps, ports) {
+	const byMac = new Map(aps.filter((ap) => ap.mac).map((ap) => [ upper(ap.mac), ap ]));
+	const onPort = (p, ap) => p.clients.some((c) => upper(c.mac) == upper(ap.mac) && !c.wireless);
+	const links = new Map();
+	for (const ap of aps) {
+		const mac = upper(ap.mac);
+		if (!mac) continue;
+		const peer = byMac.get(upper(ap.uplink?.peer));
+		const heard = aps.filter((o) => o !== ap && o.online && [ ...(o.clients || []), ...(o.hardware?.mesh || []) ]
+			.some((c) => upper(c.mac || c.peer) == mac));
+		const port = !ap.uplink && ports.find((p) => onPort(p, ap));
+		const shared = port ? aps.filter((o) => o !== ap && o.mac && onPort(port, o)) : [];
+		if (peer && peer !== ap) links.set(ap, { ap: peer, link: ap.uplink.kind == 'ethernet' ? _('Bridge path') : _('Mesh') });
+		else if (!ap.uplink?.confirmed && heard.length == 1) links.set(ap, { ap: heard[0], link: _('Mesh') });
+		else if (shared.length == 1) links.set(ap, { ap: shared[0], link: _('Bridge path') });
+	}
+	const loop = (ap) => {
+		const seen = new Set();
+		for (let p = links.get(ap)?.ap; p && !seen.has(p); p = links.get(p)?.ap) {
+			if (p === ap) return true;
+			seen.add(p);
+		}
+		return false;
+	};
+	aps.filter(loop).forEach((ap) => links.delete(ap));
+	return links;
 }
 
 async function snapshot(refresh) {
@@ -118,7 +178,9 @@ async function snapshot(refresh) {
 	const local = new Map(s.clients.map((c) => [ c.mac, c ]));
 	const managed = new Set(aps.map((ap) => ap.mac).filter(Boolean));
 	const owners = new Map();
-	const groups = new Map(aps.map((ap) => [ ap, { ...ap, clients: [] } ]));
+	const chain = apChain(aps, s.ports);
+	const groups = new Map(aps.map((ap) => [ ap, { ...ap, clients: [],
+		parent: chain.has(ap) ? String(chain.get(ap).ap.id) : null, via: chain.get(ap)?.link } ]));
 
 	/* A bridge entry tells us where traffic arrived, not which AP a
 	   station joined. Prefer local associations and omit conflicting reports. */
@@ -137,7 +199,7 @@ async function snapshot(refresh) {
 		managed.add(station.mac);
 		groups.get(ap).clients.push(station);
 	}
-	return { ...s, aps: Array.from(groups.values()), managed, local };
+	return { ...s, aps: Array.from(groups.values()), managed, local, rates: linkRates(s) };
 }
 
 return view.extend({
@@ -145,15 +207,22 @@ return view.extend({
 		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
 		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
 		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
+		this.first = null;
+		this.events = [];
+		const [ , snap, isp ] = await Promise.all([ data.useStyles(), snapshot(false), data.isp(null), this.refreshEvents() ]);
+		this.isp = isp;
+		return snap;
+	},
+
+	async refreshEvents() {
+		if (!callChanges) return;
 		const now = Math.floor(Date.now() / 1000);
-		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null),
-			callChanges ? Promise.resolve().then(() => callChanges(now, now)).catch(() => null) : null ])
-			.then((r) => {
-				this.isp = r[2];
-				const first = r[3]?.first == null ? NaN : Number(r[3].first);
-				this.first = Number.isFinite(first) && first > 0 ? first : null;
-				return r[1];
-			});
+		const reply = await Promise.resolve().then(() => callChanges(0, now, 1)).catch(() => null);
+		if (!Array.isArray(reply?.items)) return;
+		const first = Number(reply.first);
+		this.first = Number.isFinite(first) && first > 0 ? first : null;
+		const times = reply.items.map((e) => Number(e?.time));
+		this.events = this.first == null ? [] : [ ...new Set(times.filter((t) => t >= first && t <= now)) ].sort((a, b) => a - b);
 	},
 
 	render(snap) {
@@ -171,13 +240,6 @@ return view.extend({
 		this.svg.appendChild(this.layer);
 
 		this.sideBox = E('div', { 'class': 'u-topo-side' });
-		this.timeline = new cui.Timeline({
-			label: _('Device events, last 24 hours'),
-			devices: () => this.snap.ports.map((p) => p.device),
-			name: (dev) => this.snap.ports.filter((p) => p.device == dev)[0]?.label,
-			uptime: () => this.snap?.info?.uptime,
-			open: (dev) => { location.href = L.url('admin/ports') + `#port=${dev}`; }
-		});
 
 		/* TO01: Topology | Infrastructure, then the view's own controls */
 		const phonebar = cui.side([
@@ -208,13 +270,15 @@ return view.extend({
 		this.timeRange = E('input', { 'type': 'range', 'step': '60', 'aria-label': _('Time'),
 			'input': (ev) => { this.timeText.textContent = this.timeLabel(+ev.target.value); },
 			'change': (ev) => this.setTime(+ev.target.value) });
+		this.timeTicks = E('div', { 'class': 'u-topo-ticks', 'aria-hidden': 'true' });
 		this.timeText = E('span', { 'class': 'u-topo-time-t', 'aria-live': 'polite' });
 		this.timeNow = E('button', { 'type': 'button', 'class': 'u-topo-now', 'click': () => this.setTime(null) }, [ _('Now') ]);
-		this.timeBox = E('div', { 'class': 'u-topo-time' }, [ this.timeRange, this.timeText, this.timeNow ]);
+		this.timeBox = E('div', { 'class': 'u-topo-time' }, [
+			E('div', { 'class': 'u-topo-track' }, [ this.timeRange, this.timeTicks ]), this.timeText, this.timeNow ]);
 		this.canvas.appendChild(this.timeBox);
 		this.drawTime();
 
-		const root = E('div', { 'class': 'u-topo-page' }, [ phonebar, this.timeline.node, this.canvas ]);
+		const root = E('div', { 'class': 'u-topo-page' }, [ phonebar, this.canvas ]);
 
 		this.drawSide();
 		this.draw();
@@ -223,10 +287,9 @@ return view.extend({
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
 		/* live polling waits while a past time is shown */
-		data.poll(() => this.pastTime ? null : snapshot(true).then((s) => {
+		data.poll(() => this.pastTime ? null : Promise.all([ snapshot(true), this.refreshEvents() ]).then(([ s ]) => {
 			if (this.pastTime) return;
 			this.snap = s; this.draw(); this.drawSide(); this.drawTime();
-			if (this.mode == 'infra') this.timeline.load();
 		}), 15);
 
 		data.poll(async () => {
@@ -258,6 +321,21 @@ return view.extend({
 		this.timeRange.value = String(this.pastTime ?? now);
 		this.timeText.textContent = this.timeLabel(this.pastTime);
 		this.timeNow.hidden = this.pastTime == null;
+		dom.content(this.timeTicks, this.ticks().map((x) => E('i', { 'style': `left:${x}%` })));
+	},
+
+	/* Recorded events as positions on the time bar, in percent. */
+	ticks() {
+		const now = Math.floor(Date.now() / 1000);
+		const span = now - (this.first ?? now);
+		if (span <= 0) return [];
+		return [ ...new Set((this.events || []).map((t) => Math.round((t - this.first) / span * 200) / 2)) ];
+	},
+
+	/* Seconds per dash cycle for a link's rate: faster for more traffic,
+	   none below 1 kB/s so idle links stay still. */
+	flow(rate) {
+		return rate >= 8000 ? +Math.max(0.4, 3.2 - 0.6 * Math.log10(rate / 8000)).toFixed(2) : null;
 	},
 
 	/* Draw the network as recorded at time t; null (or now) is live. */
@@ -321,11 +399,9 @@ return view.extend({
 		const navRow = E('div', { 'class': 'u-tgl-row u-navrow' }, [ E('span', {}, [ _('Navigation Mode') ]), nav ]);
 
 		this.canvas.classList.toggle('u-pointer', o.mode == 'pointer');
-		this.timeline.node.hidden = this.mode != 'infra';
 		document.body.classList.toggle('u-topo-infra', this.mode == 'infra');
 
 		if (this.mode == 'infra') {
-			this.timeline.load();
 			dom.content(this.sideBox, [
 				cui.toggle(_('Additional Labels'), o.extra, set('extra')),
 				cui.toggle(_('Router and ports'), o.twin, (v) => { this.setOpt('twin', v); this.drawSide(); }),
@@ -398,6 +474,7 @@ return view.extend({
 			return parts.filter(Boolean).join(' · ');
 		};
 		const activeIPs = new Set(s.clients.filter(c => c.online && !c.stale).map(c => c.ip));
+		const rates = s.rates || new Map();
 		const client = (c, unplaced = false) => {
 			const { label, detail, host, kind } = clientText(c);
 			const brand = recognition.mark(c);
@@ -410,7 +487,7 @@ return view.extend({
 				mark: (!art || art == 'unknown') && (c.model || c.vendor) && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
 				artMark: art && brand ? data.artMark(art, brand) : null,
 				sub: rows.join(' · '), info: [host !== label && host, c.mac].filter(Boolean).join(' · '),
-				href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
+				href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online, rate: rates.get(c.mac)
 			};
 		};
 		/* Device Status › Offline keeps only what is offline */
@@ -427,7 +504,7 @@ return view.extend({
 
 		const ports = s.ports.filter((p) => !isUplink(p)).filter((p) => (o.idle || infra || offline || p.up) && (!offline || !p.up || p.clients.some(keep))).map((p) => ({
 			id: `port:${p.device}`, glyph: 'i-ethernet-port', label: p.label, sub: o.speed ? sp(p) : '', small: true,
-			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up,
+			href: L.url('admin/ports') + `#port=${p.device}`, off: !p.up, rate: rates.get(`port:${p.device}`),
 			children: showClients ? p.clients.filter((c) => !c.gateway && !c.wireless && keep(c)).map(c => client(c)) : []
 		}));
 
@@ -445,6 +522,7 @@ return view.extend({
 		/* Only a unique local bridge observation identifies a router port.
 		   An AP's own uplink device is not a port on this router. */
 		const aps = [];
+		const apNodes = new Map();
 		for (const ap of s.aps) {
 			if ((offline && ap.online) || (pending && !ap.pending)) continue;
 			const paths = ap.online && ap.mac ? s.ports.filter((p) => p.up && !isUplink(p) &&
@@ -456,9 +534,11 @@ return view.extend({
 			const radio = mesh && radios.find(r => r.id === `radio:${mesh.radio.name}`);
 			const path = port || radio;
 			const peer = ap.uplink?.confirmed ? ap.uplink.device : null;
-			(path ? path.children : aps).push({
+			/* the controller cannot reach it, but it still answers on the LAN */
+			const quiet = !ap.online && !ap.pending && ap.error && (local?.seen || local?.wireless);
+			const node = {
 				id: `ap:${ap.id}`, glyph: 'd-ap', label: ap.name || ap.mac || ap.id,
-				sub: ap.pending ? _('Pending adoption') : ap.online ? (peer ? `${_('Uplink')}: ${peer}` : _('Access Point')) : _('Offline'), off: !ap.online,
+				sub: ap.pending ? _('Pending adoption') : ap.online ? (peer ? `${_('Uplink')}: ${peer}` : _('Access Point')) : quiet ? _('Not reporting') : _('Offline'), off: !ap.online,
 				logical: !path, link: port ? _('Bridge path') : radio ? `${_('Mesh')} · ${mesh.ifname}` : _('Controller (logical)'),
 				href: L.url('admin/settings/accesspoints'),
 				children: showClients ? ap.clients.map((station) => {
@@ -472,21 +552,40 @@ return view.extend({
 					if (!c) node.href = L.url('admin/settings/accesspoints');
 					return node;
 				}) : []
-			});
+			};
+			apNodes.set(String(ap.id), { node, home: path ? path.children : aps, parent: ap.parent, via: ap.via });
+		}
+		/* an AP that connects through another AP hangs under it */
+		for (const r of apNodes.values()) {
+			const parent = r.parent != null && apNodes.get(r.parent);
+			if (parent) {
+				Object.assign(r.node, { logical: false, link: r.via });
+				parent.node.children.push(r.node);
+			}
+			else r.home.push(r.node);
 		}
 
 		const self = {
 			id: 'self', glyph: 'd-gateway', label: b.hostname || '?', sub: o.ip ? (lanIp || '') : '', big: true,
 			href: L.url('admin/devices') + '#device=self',
-			children: ports.concat(radios, loose, aps)
+			children: ports.concat(radios, loose, aps), rate: rates.get('up')
 		};
+		/* a port with one device carries that device's traffic; a branch
+		   without its own counter carries what its children do */
+		ports.forEach((p) => { if (p.children.length == 1) p.children[0].rate ??= p.rate; });
+		const sum = (n) => {
+			const kids = (n.children || []).map(sum);
+			if (n.rate == null && kids.some((v) => v > 0)) n.rate = kids.reduce((a, v) => a + v, 0);
+			return n.rate || 0;
+		};
+		self.children.forEach(sum);
 
 		const u = s.uplink;
 		const up = gw ? {
 			id: 'gw', glyph: 'd-router', label: gw.display, sub: _('Upstream gateway'),
 			href: L.url('admin/clients') + `#client=${gw.mac}`,
 			link: [ o.speed ? gw.via : '', o.speed ? gw.tech : '', o.traffic ? this.uplinkRate(gw) : '' ].filter(Boolean).join(' · '),
-			children: [ self ]
+			children: [ self ], rate: self.rate
 		} : null;
 
 		/* a WAN uplink: the router hangs straight off the Internet, over the active uplink */
@@ -615,11 +714,19 @@ return view.extend({
 			const jy = y + G + 48;
 			const by = (n.depth + 1) * LEVEL_H - 8;
 
-			links.appendChild(el('path', { 'd': `M${n.x},${y + G + (n.sub ? 36 : 22)}V${jy}` }));
+			/* moving dashes show traffic on a link; their speed follows its rate */
+			const flow = (p, rate) => {
+				const d = this.flow(rate);
+				if (d) { p.classList.add('u-flow'); p.style.animationDuration = `${d}s`; }
+				return p;
+			};
+			links.appendChild(flow(el('path', { 'd': `M${n.x},${y + G + (n.sub ? 36 : 22)}V${jy}` }),
+				n.shown.reduce((sum, k) => sum + (k.logical ? 0 : k.rate || 0), 0)));
 
 			n.shown.forEach((k) => {
 				const path = el('path', { 'd': `M${n.x},${jy}H${k.x}V${by}` });
 				if (k.logical) path.setAttribute('stroke-dasharray', '2 5');
+				else flow(path, k.rate);
 				links.appendChild(path);
 
 				if (k.link) {

@@ -26,17 +26,21 @@
 .u-hw-updated { color: var(--u-t3); font-size: 12px; white-space: nowrap; }
 .u-hw-link { padding: 0; border: 0; background: none; color: var(--u-blue); font-size: 13px; font-weight: 400; text-decoration: none; cursor: pointer; white-space: nowrap; }
 .u-hw-link:hover { color: var(--u-blue-2); }
+.u-hw-links { display: inline-flex; gap: 16px; margin-left: auto; }
 
 .u-hw-cards {
 	display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(0, 1fr); gap: 16px;
 	grid-template-areas: "eth specs" "radios radios" "conn usb";
 }
 .u-hw-cards.no-usb { grid-template-areas: "eth specs" "radios radios" "conn conn"; }
+.u-hw-cards.has-perf { grid-template-areas: "eth specs" "perf perf" "radios radios" "conn usb"; }
+.u-hw-cards.has-perf.no-usb { grid-template-areas: "eth specs" "perf perf" "radios radios" "conn conn"; }
 .u-hw-eth { grid-area: eth; }
 .u-hw-specs { grid-area: specs; }
 .u-hw-radios { grid-area: radios; }
 .u-hw-conn { grid-area: conn; }
 .u-hw-usb { grid-area: usb; }
+.u-hw-perf { grid-area: perf; }
 .u-hw-card {
 	min-width: 0; padding: 16px; border: 1px solid var(--u-div); border-radius: 6px;
 	background: var(--u-card);
@@ -102,6 +106,10 @@
 .u-hw-trend { margin-top: 8px; color: var(--u-blue); }
 .u-hw-trendline { display: block; width: 100%; height: 32px; }
 .u-hw-trend-l { display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; color: var(--u-t3); font-size: 11px; line-height: 16px; }
+/* Main router: processor and memory charts side by side */
+.u-hw-live { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.u-hw-live-c { min-width: 0; }
+.u-hw-live-n { margin-top: 2px; color: var(--u-t2); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
 .u-hw-kv { display: flex; flex-direction: column; }
 .u-hw-kv-r { display: grid; grid-template-columns: minmax(96px, 42%) minmax(0, 1fr); align-items: baseline; gap: 12px; min-height: 28px; padding: 4px 0; }
 .u-hw-kv-r > span { color: var(--u-t2); font-size: 13px; line-height: 18px; }
@@ -129,6 +137,12 @@
 .u-hw-usb-h > strong { color: var(--u-t1); font-size: 15px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
 .u-hw-usb .u-hw-note + .u-hw-note { margin-top: 4px; }
 
+/* What uses the processor and memory */
+.u-hw-perf-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 32px; }
+.u-hw-perf-col { min-width: 0; }
+.u-hw-perf-col h3 { margin: 0 0 4px; color: var(--u-t2); font-size: 13px; font-weight: 400; line-height: 18px; }
+.u-hw-perf .u-hw-conndetail { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* All ports keeps the existing table, filters and side panel. */
 .u-hw .u-hw-all { width: 100%; padding: 0; min-width: 0; max-width: 100%; }
 .u-hw-all .u-tbl-wrap { min-width: 0; max-width: 100%; }
@@ -148,7 +162,7 @@
 
 @media (max-width: 768px) {
 	body.u-hw-allports { width: 100%; }
-	body.u-hw-allports #u-main { min-width: 0; width: calc(100% - var(--u-side-w)); }
+	body.u-hw-allports #u-main { min-width: 0; width: 100%; }
 	.u-hw { padding: 12px 12px 24px; }
 	.u-hw-head { align-items: flex-start; margin-bottom: 12px; }
 	.u-hw-title { flex: 1 1 auto; }
@@ -156,6 +170,9 @@
 	.u-hw-updated { order: 1; }
 	.u-hw-cards, .u-hw-cards.no-usb { grid-template-columns: minmax(0, 1fr); grid-template-areas: "eth" "specs" "radios" "conn" "usb"; gap: 16px; }
 	.u-hw-cards.no-usb { grid-template-areas: "eth" "specs" "radios" "conn"; }
+	.u-hw-cards.has-perf { grid-template-areas: "eth" "specs" "perf" "radios" "conn" "usb"; }
+	.u-hw-cards.has-perf.no-usb { grid-template-areas: "eth" "specs" "perf" "radios" "conn"; }
+	.u-hw-perf-cols { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 	.u-hw-sock { padding: 8px 2px; }
 	.u-hw-sock-label { font-size: 12px; }
 	.u-hw-sock-rate { font-size: 11px; }

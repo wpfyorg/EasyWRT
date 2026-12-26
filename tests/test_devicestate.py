@@ -161,6 +161,14 @@ class DeviceStateTest(unittest.TestCase):
         self.assertEqual(len(stored['d']), 1)
         self.assertEqual(stored['d'][0]['t'], t0 + 60)
 
+        rpc = (ROOT / 'overlay/usr/share/rpcd/ucode/easywrt-timeline.uc').read_text()
+        rpc = rpc.split("return { 'easywrt.timeline':")[0].replace("import { snapshot } from 'cortex.timeline';", "function snapshot() {}")
+        result = self.fx.run_expr(rpc + f"""
+print([methods.state.call({{ args: {{ time: {t0} }} }}).time,
+       methods.changes.call({{ args: {{ to: {t0} }} }}).items,
+       methods.changes.call({{ args: {{ ticks: 1 }} }}).items]);
+""")
+        self.assertEqual(result, [t0, [], [{'time': t0 + 60}]])
         res = self.fx.changes(t0, t0 + 60)
         self.assertEqual(res['first'], t0)
         self.assertEqual(res['last'], t0 + 60)
@@ -250,12 +258,15 @@ for (let i = 1; i <= 550; i++) {{
   d.capture(t);
 }}
 let r = d.changes({{ from: {t0}, to: {t0 + 550} }});
+r.ticks = d.changes({{ from: 0, to: {t0 + 550}, ticks: 1 }}).items;
 print(sprintf('%J', r));
 '''
         res = self.fx.run_expr(code)
         self.assertEqual(res['first'], t0)
         self.assertEqual(res['last'], t0 + 550)
         self.assertEqual(len(res['items']), 500)
+        self.assertEqual(res['ticks'][0]['time'], t0 + 1)
+        self.assertEqual(len(res['ticks']), 201)
         times = [i['time'] for i in res['items']]
         self.assertEqual(times, sorted(times, reverse=True))
         self.assertEqual(times[0], t0 + 550)

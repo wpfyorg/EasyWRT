@@ -19,7 +19,7 @@
 //     Duplicate lines for one tuple in a sample are counted once. ICMP type/code/id
 //     and GRE srckey/dstkey are part of the original tuple identity.
 //   - Previous tuples and destination addresses are RAM-only. Stored buckets contain
-//     only region codes, LAN client addresses and aggregate counters; destination IPs
+//     only region codes, provider names, LAN client addresses and aggregate counters; destination IPs
 //     are never written.
 //   - Conntrack marks are used by other policies and are not path evidence. A flow
 //     is Direct or VPN only when its reply destination matches one unique active
@@ -47,6 +47,7 @@ const SYS_NET = '/sys/class/net';
 const HOUR = 3600;
 const DAY = 86400;
 const HOURS = 24;
+const MAX_PROVIDERS = 24;
 const DAYS = 90;
 const MAX_LINES = 65536;
 const MAX_PREV = 2048;
@@ -529,6 +530,15 @@ function cleanBucket(raw) {
 				};
 			}
 		}
+		if (type(r.providers) == 'object') {
+			o.providers = {};
+			let count = 0;
+			for (let name, value in r.providers) {
+				if (!length(name) || length(name) > 240 || !num(value)) continue;
+				if (count++ >= MAX_PROVIDERS) break;
+				o.providers[name] = num(value);
+			}
+		}
 		out[code] = o;
 	}
 	return out;
@@ -576,7 +586,7 @@ function cleanState(raw, now) {
 	return { state: state, dropped: dropped };
 }
 
-function addBucket(state, name, start, code, device, cat, bytes, connection) {
+function addBucket(state, name, start, code, device, cat, bytes, connection, provider) {
 	let buckets = state[name];
 	if (type(buckets) != 'object' || !buckets) {
 		buckets = {};
@@ -594,6 +604,11 @@ function addBucket(state, name, start, code, device, cat, bytes, connection) {
 		b[code] = r;
 	}
 	if (bytes > 0) r[cat] = addNum(r[cat], bytes);
+	if (provider && bytes > 0) {
+		r.providers ??= {};
+		if (exists(r.providers, provider) || length(keys(r.providers)) < MAX_PROVIDERS)
+			r.providers[provider] = addNum(r.providers[provider], bytes);
+	}
 	if (connection) r.connections = addNum(r.connections, 1);
 	let devs = r.devices;
 	if (type(devs) != 'object' || !devs) {
@@ -668,6 +683,7 @@ export function sample() {
 
 	let hourStart = int(now / HOUR) * HOUR;
 	let dayStart = int(now / DAY) * DAY;
+	let names = curCount && geoip.providersAvailable() ? {} : null;
 	let geoCache = curCount && geoAvailable() ? {} : null;
 	let routes = curCount ? routeMap() : null;
 	for (let key, e in cur) {
@@ -691,8 +707,11 @@ export function sample() {
 		let code = geoCache ? geoCode(e.dst, geoCache) : 'ZZ';
 		let info = classify(routes, e.rdst);
 		let cat = info ? (info.route == 'VPN' ? 'vpn' : 'direct') : 'unknown';
-		addBucket(state, 'hourly', hourStart, code, e.src, cat, delta, isNew);
-		addBucket(state, 'daily', dayStart, code, e.src, cat, delta, isNew);
+		if (names && delta > 0 && !exists(names, e.dst))
+			names[e.dst] = geoip.provider(e.dst);
+		let provider = names ? names[e.dst] : null;
+		addBucket(state, 'hourly', hourStart, code, e.src, cat, delta, isNew, provider);
+		addBucket(state, 'daily', dayStart, code, e.src, cat, delta, isNew, provider);
 	}
 	prunePrev(prev, now, cur);
 	compactState(state, hourStart, dayStart);
@@ -737,13 +756,17 @@ export function liveRoutes() {
 function addAgg(map, code, r) {
 	let a = map[code];
 	if (!a) {
-		a = { code: code, direct: 0, vpn: 0, unknown: 0, connections: 0, devices: {} };
+		a = { code: code, providers: {}, direct: 0, vpn: 0, unknown: 0, connections: 0, devices: {} };
 		map[code] = a;
 	}
 	a.direct = addNum(a.direct, r.direct);
 	a.vpn = addNum(a.vpn, r.vpn);
 	a.unknown = addNum(a.unknown, r.unknown);
 	a.connections = addNum(a.connections, r.connections);
+	if (r.providers) {
+		for (let name, value in r.providers)
+			a.providers[name] = addNum(a.providers[name], value);
+	}
 	if (type(r.devices) == 'object' && r.devices) {
 		for (let ip, d in r.devices) {
 			let da = a.devices[ip];
@@ -798,7 +821,7 @@ export function summary(days) {
 		});
 		push(regions, {
 			code: a.code, direct: a.direct, vpn: a.vpn, unknown: a.unknown,
-			connections: a.connections, devices: devices
+			connections: a.connections, devices: devices, providers: a.providers
 		});
 	}
 	sort(regions, (x, y) => {

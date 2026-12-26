@@ -4,6 +4,8 @@
 'require dom';
 'require cortex.data as data';
 'require cortex.chart as chart';
+'require cortex.ui as cui';
+'require cortex.serviceicons as icons';
 
 /*
  * Insights summary below Regions: live upload/download throughput from
@@ -133,7 +135,7 @@ function domainRows(snapshot) {
 		const name = typeof d.name === 'string' ? d.name.trim() : '';
 		const queries = number(d.queries);
 		if (!name || queries == null || queries <= 0) return;
-		rows.push({ name, queries: Math.round(queries) });
+		rows.push({ name, app: typeof d.app === 'string' ? d.app : '', queries: Math.round(queries) });
 	});
 	rows.sort((a, b) => b.queries - a.queries || a.name.localeCompare(b.name));
 	return rows.slice(0, 8);
@@ -151,33 +153,33 @@ function clientRows(snap) {
 		const rx = number(c.rx_bytes), tx = number(c.tx_bytes);
 		const totalBytes = (rx || 0) + (tx || 0);
 		if ((rx != null || tx != null) && totalBytes > 0) {
-			bytes.push({ name: String(name), value: totalBytes });
+			bytes.push({ client: c, name: String(name), value: totalBytes });
 			return;
 		}
 
 		const down = number(c.down), up = number(c.up), activity = number(c.activity);
 		const rate = (down != null || up != null) ? (down || 0) + (up || 0) : activity;
-		if (rate != null && rate > 0) rates.push({ name: String(name), value: rate });
+		if (rate != null && rate > 0) rates.push({ client: c, name: String(name), value: rate });
 	});
 
 	if (bytes.length) {
 		bytes.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
-		return { bytes: true, rows: bytes.slice(0, 8) };
+		return { bytes: true, rows: bytes };
 	}
 	rates.sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
-	return { bytes: false, rows: rates.slice(0, 8) };
+	return { bytes: false, rows: rates };
 }
 
 function table(headers, rows) {
 	return E('div', { class: 'u-tbl-viewport', style: 'overflow-x:auto' }, [
 		E('table', { class: 'u-tbl' }, [
 			E('thead', {}, [ E('tr', {}, headers.map((h) => E('th', {}, [ h ]))) ]),
-			E('tbody', {}, rows.map((cells) => E('tr', {}, cells.map((cell) => E('td', {}, [ cell ])))))
+			E('tbody', {}, rows.map((cells) => E('tr', {}, cells.map((cell, i) => E('td', { 'data-label': headers[i] }, [ cell ])))))
 		])
 	]);
 }
 
-function create(snap, liveChart = true) {
+function create(snap, liveChart = true, activity) {
 	let currentSnap = snap || {};
 	let domains = null;
 	let historyId = 0, activityId = 0;
@@ -239,26 +241,56 @@ function create(snap, liveChart = true) {
 		});
 	}
 
+	let ranking = 'clients';
+	let networks = new Map();
+	const slots = new Map();
+	function updateNetworks(flows) {
+		networks = new Map();
+		for (const { mac, provider, bytes } of flows || []) {
+			if (!mac || !provider) continue;
+			if (!networks.has(mac)) networks.set(mac, Object.create(null));
+			const totals = networks.get(mac);
+			totals[provider] = (totals[provider] || 0) + (Number(bytes) || 0);
+		}
+		for (const [mac, slot] of slots) dom.content(slot, [ icons.group(networks.get(mac)) ]);
+	}
 	function drawRankings() {
-		const kids = [];
-		if (domains && domains.length) {
-			kids.push(E('section', { class: 'u-ins u-card' }, [
-				E('h3', { class: 'u-card-t' }, [ _('Top domains') ]),
-				table([ _('Domain'), _('DNS queries') ], domains.map((d) => [
-					d.name, d.queries.toLocaleString()
-				]))
-			]));
-		}
+		slots.clear();
 		const clients = clientRows(currentSnap);
-		if (clients.rows.length) {
-			kids.push(E('section', { class: 'u-ins u-card' }, [
-				E('h3', { class: 'u-card-t' }, [ _('Active clients') ]),
-				table([ _('Client'), clients.bytes ? _('Traffic') : _('Current rate') ], clients.rows.map((c) => [
-					c.name, clients.bytes ? fmtBytes(c.value) : fmtRate(c.value)
-				]))
-			]));
-		}
-		dom.content(rankingsHost, kids);
+		const options = [];
+		if (clients.rows.length) options.push({ id: 'clients', label: _('Active clients') });
+		if (domains?.length) options.push({ id: 'domains', label: _('Top domains') });
+		if (activity) options.push({ id: 'activity', label: _('Activity') });
+		if (!options.length) return dom.content(rankingsHost, []);
+		const selected = options.find(o => o.id === ranking) || options[0];
+		const heading = options.length > 1 ? cui.cap(options, selected.id, id => {
+			ranking = id;
+			drawRankings();
+		}, 'u-cap-sm') : E('h3', { class: 'u-card-t' }, [ selected.label ]);
+		const total = clients.rows.reduce((sum, c) => sum + c.value, 0);
+		const fmt = clients.bytes ? fmtBytes : fmtRate;
+		const rows = selected.id === 'activity' ? activity : selected.id === 'domains' ?
+			table([ _('Domain'), _('DNS queries') ], domains.map(d => [
+				E('span', { class: 'u-rank-client' }, [ icons.domain(d.name, d.app), d.name ]), d.queries.toLocaleString()
+			])) :
+			table([ _('Client'), _('Traffic share'), _('Download'), _('Upload'), clients.bytes ? _('Period total') : _('Current rate') ],
+				clients.rows.slice(0, 8).map(({ client, name, value }) => {
+					const share = value * 100 / total;
+					const down = number(clients.bytes ? client.rx_bytes : client.down);
+					const up = number(clients.bytes ? client.tx_bytes : client.up);
+					const slot = E('span', { role: 'group', 'aria-label': _('Live networks') }, [ icons.group(networks.get(client.mac)) ]);
+					if (client.mac) slots.set(client.mac, slot);
+					return [
+						E('span', { class: 'u-rank-client' }, [ cui.client(client, 24, 'u-glyph'), E('span', {}, [ name ]), slot ]),
+						E('span', { class: 'u-rank-share' }, [
+							E('span', { class: 'u-share-track' }, [ E('i', { style: 'width:' + share + '%' }) ]),
+							share < 0.1 ? '<0.1%' : share.toFixed(1) + '%'
+						]),
+						E('span', { class: 'u-down' }, [ down == null ? '—' : fmt(down) ]),
+						E('span', { class: 'u-up' }, [ up == null ? '—' : fmt(up) ]), fmt(value)
+					];
+				}));
+		dom.content(rankingsHost, [ E('section', { class: 'u-ins u-card' }, [ heading, rows ]) ]);
 	}
 
 	function loadHistory() {
@@ -343,7 +375,13 @@ function create(snap, liveChart = true) {
 
 	drawRankings();
 	refresh();
-	return { node: root, chart: throughputCard, lists: rankingsHost, refresh };
+	return { node: root, chart: throughputCard, lists: rankingsHost, refresh, loadHistory, updateNetworks,
+		showActivity() {
+			if (!activity || ranking === 'activity') return;
+			ranking = 'activity';
+			drawRankings();
+		}
+	};
 }
 
 return baseclass.extend({ create });
