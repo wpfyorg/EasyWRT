@@ -125,7 +125,7 @@ function spark(values) {
 	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 58 16', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
 
 	svg.appendChild(data.svgEl('polyline', {
-		'points': values.map((v, i) => `${(58 - (values.length - 1 - i) * 2).toFixed(0)},${(15 - v / top * 14).toFixed(1)}`).join(' '),
+		'points': values.map((v, i) => `${(i * 58 / (values.length - 1)).toFixed(1)},${(15 - v / top * 14).toFixed(1)}`).join(' '),
 		'fill': 'none', 'stroke': 'currentColor', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'
 	}));
 

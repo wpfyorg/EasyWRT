@@ -513,15 +513,18 @@ return baseclass.extend({
 		if (!document.querySelector('.u-fold-btn')) {
 			const fold = (on) => {
 				document.body.classList.toggle('u-fold', on);
-				store('cortex.fold', on);
+				if (!window.matchMedia?.('(max-width: 768px)').matches)
+					store('cortex.fold', on);
 			};
 
 			/* phones keep the column (G11), but a 277 px column leaves a
-			   390 px screen about 110 px of table: until the user picks,
-			   start folded there (one tap on the handle opens it) */
+			   390 px screen about 110 px of table: phones always start
+			   folded (one tap on the handle opens it); the saved choice
+			   only applies to wider screens */
 			const saved = store('cortex.fold');
+			const phone = !!window.matchMedia?.('(max-width: 768px)').matches;
 
-			document.body.classList.toggle('u-fold', saved == null ? !!window.matchMedia?.('(max-width: 768px)').matches : !!saved);
+			document.body.classList.toggle('u-fold', phone || !!saved);
 			document.body.appendChild(E('button', {
 				'class': 'u-fold-btn',
 				'type': 'button',
