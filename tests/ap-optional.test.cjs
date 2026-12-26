@@ -255,7 +255,8 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
     danger: items => E('div', {}, items.filter(Boolean).map(([label, click, disabled, why]) => E('button', { disabled: disabled ? '' : null, 'data-tip': why || null, click }, [label]))),
     note: text => E('p', {}, [text]),
     ident: o => E('div', {}, [o.glyph, o.title, o.sub, o.link, o.when, o.action]),
-    cardAction: (icon, label, click) => E('button', { click }, [label])
+    cardAction: (icon, label, click) => E('button', { click }, [label]),
+    store: () => null
   };
   const tree = routeTree(permission === undefined ? { satisfied: true } : permission);
   const admin = tree.children.admin.children;
@@ -417,7 +418,7 @@ function topologyEnv(copy, modules, permission, stored = {}) {
   };
   const data = {
     load: async () => snap, useStyles: async () => {}, isp: async () => null, poll: fn => pollers.push(fn),
-    kindName: k => k, devImage: () => null, ispLogo: () => null, fmtRate: String, fmtDuration: String,
+    kindName: k => k, artName: () => null, devImage: () => null, ispLogo: () => null, fmtRate: String, fmtDuration: String,
     fmtBytes: String, linkSpeed: s => `${s} Mbps`, bridgeText: () => '', icon: () => E('span'), signalLevel: () => ({ tone: 'ok', word: 'Good' })
   };
   const svgEl = (tag, attrs) => {
@@ -443,7 +444,7 @@ function topologyEnv(copy, modules, permission, stored = {}) {
     view: { extend: o => o }, rpc: { declare: () => async () => null },
     ui: { menu: { load: async () => routeTree(permission === undefined ? { satisfied: true } : permission) } },
     dom: { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter(x => x != null && x !== false)) },
-    data, recognition: { glyph: c => c.kind || 'generic', device: () => null },
+    data, recognition: { glyph: c => c.kind || 'generic', device: () => null, mark: () => null },
     cui, vui: { fromSnap: () => ({ bridge: { ports: [] } }) },
     L, E, _: s => s, window, document, location: window.location,
     pollers

@@ -9,11 +9,24 @@
 /*
  * Cortex timeline: one day of device, Wi-Fi, Internet, VPN, system and
  * port events. The side column filters by event type and device; the
- * main column shows the day on an hour rail and the event list.
- * Licensed to the public under the Apache License 2.0.
+ * main column shows a time ruler back to the oldest recorded state and
+ * the event list. Choosing a time on the ruler lists the devices as they
+ * were then. Licensed to the public under the Apache License 2.0.
  */
 
 const callEvents = rpc.declare({ object: 'easywrt.timeline', method: 'events', expect: { '': {} } });
+const callState = rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
+const callChanges = rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to' ], expect: { '': {} } });
+
+/* Recorded device changes: label, tone, chip icon, category. */
+const CHANGE = {
+	online: [ _('Online'), 'ok', 'power', 'device' ],
+	offline: [ _('Offline'), 'warn', 'power', 'device' ],
+	roamed: [ _('Roamed'), 'info', 'wifi', 'wifi' ],
+	band: [ _('Band changed'), 'info', 'wifi', 'wifi' ],
+	ip: [ _('IP changed'), 'muted', 'network', 'device' ]
+};
+const TONE_RANK = { warn: 0, info: 1, ok: 2, muted: 3 };
 
 const CATS = [
 	[ 'device', _('Devices') ],
@@ -57,6 +70,14 @@ const timeOf = (sec) => {
 	}
 };
 const eventDay = (sec) => dateKey(new Date(sec * 1000));
+const dayStart = (key) => Math.floor((parseDateKey(key) || new Date()).getTime() / 1000);
+const nowSec = () => Math.floor(Date.now() / 1000);
+const clockOf = (sec) => {
+	const d = new Date(sec * 1000);
+	return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+const bandOf = (v) => /^wired$/i.test(cleanText(v)) ? '' : cleanText(v);
+const nameOf = (v) => cleanText(v && typeof v === 'object' ? v.name || v.id : v);
 
 function cleanText(v) {
 	return v == null ? '' : String(v).trim();
@@ -91,6 +112,42 @@ function sanitize(reply) {
 	return { events, persistent: reply?.persistent === true, truncated: reply?.truncated === true };
 }
 
+/* Recorded changes as timeline events, so filters and device lists apply. */
+function changeEvents(reply) {
+	const items = Array.isArray(reply?.items) ? reply.items : [];
+	const events = [];
+
+	for (const raw of items) {
+		const spec = raw && CHANGE[raw.kind];
+		const time = Number(raw?.time);
+		const mac = cleanText(raw?.mac).toUpperCase();
+		if (!spec || !Number.isFinite(time) || time <= 0 || !mac) continue;
+		const where = [ cleanText(raw.ssid), bandOf(raw.band) ].filter(Boolean).join(' ');
+		const uplink = nameOf(raw.uplink);
+		let detail = where || uplink;
+		if (raw.kind === 'roamed' && nameOf(raw.from) && nameOf(raw.to)) detail = `${nameOf(raw.from)} → ${nameOf(raw.to)}`;
+		if (raw.kind === 'ip') detail = nameOf(raw.from) && nameOf(raw.to) ? `${nameOf(raw.from)} → ${nameOf(raw.to)}` : cleanText(raw.ip);
+		const session = Number(raw.session);
+		const meta = [
+			detail.indexOf(uplink) < 0 ? uplink : '',
+			raw.kind === 'offline' && session > 0 ? _('Online for %s').format(data.fmtDuration(session)) : '',
+			raw.kind !== 'ip' ? cleanText(raw.ip) : ''
+		].filter(Boolean).join(' · ');
+		events.push({
+			time, category: spec[3], device: mac, name: cleanText(raw.name), action: spec[0], tone: spec[1], chip: spec[2],
+			detail, meta, signal: raw.signal == null ? '' : cleanText(raw.signal), source: '', change: true
+		});
+	}
+
+	return events;
+}
+
+function signalTone(value) {
+	const n = Number(cleanText(value));
+	if (!cleanText(value) || !Number.isFinite(n)) return '';
+	return n >= -65 ? 'good' : n >= -75 ? 'fair' : 'weak';
+}
+
 function fmtSignal(value) {
 	const s = cleanText(value);
 	if (!s) return '';
@@ -99,6 +156,7 @@ function fmtSignal(value) {
 }
 
 function toneOf(event) {
+	if (event.tone) return event.tone;
 	const action = String(event.action || '').toLowerCase();
 	if (/disconnect|\bdown\b|no response|fail|lost|error|offline|unreachable|unavailable/.test(action)) return 'warn';
 	if (/roam|switch|handover|moved/.test(action)) return 'info';
@@ -112,22 +170,30 @@ function countLabel(n) {
 
 return view.extend({
 	async load() {
-		const [ , , snap, reply ] = await Promise.all([
+		const today = dateKey(new Date());
+		const [ , , snap, reply, changes ] = await Promise.all([
 			data.useStyles(),
 			data.loadCss('timeline'),
 			data.load(false, { bandwidth: false }).catch(() => null),
-			callEvents().catch(() => null)
+			callEvents().catch(() => null),
+			Promise.resolve().then(() => callChanges(dayStart(today), nowSec())).catch(() => null)
 		]);
-		return { snap, reply };
+		return { snap, reply, changes, today };
 	},
 
 	render(loaded) {
 		const snap = loaded?.snap || {};
 		this.clients = Array.isArray(snap.clients) ? snap.clients : [];
 		this.ports = Array.isArray(snap.ports) ? snap.ports : [];
+		this.wifaces = Array.isArray(snap.wifaces) ? snap.wifaces : [];
 		this.hostname = snap.board?.hostname || '';
 		this.snapAt = Date.now();
 		this.events = [];
+		this.changes = new Map();
+		this.first = null;
+		this.at = null;
+		this.atState = null;
+		this.atSeq = 0;
 		this.truncated = false;
 		this.persistent = false;
 		this.error = false;
@@ -141,6 +207,7 @@ return view.extend({
 
 		if (loaded?.reply && Array.isArray(loaded.reply.events)) this.applyReply(loaded.reply);
 		else this.error = true;
+		this.applyChanges(loaded?.today, loaded?.changes);
 
 		this.build(loaded?.reply);
 		this.readHash();
@@ -163,6 +230,46 @@ return view.extend({
 		this.error = false;
 	},
 
+	/* A missing method or a failed call keeps what is known; no first
+	   timestamp means nothing is recorded. */
+	applyChanges(day, reply) {
+		if (!reply || !Array.isArray(reply.items)) return;
+		const first = reply.first == null ? NaN : Number(reply.first);
+		this.first = Number.isFinite(first) && first > 0 ? first : null;
+		if (day) this.changes.set(day, changeEvents(reply));
+	},
+
+	async loadDay(day) {
+		if (this.first == null || (this.changes.has(day) && day !== dateKey(new Date()))) return;
+		const from = dayStart(day);
+		const reply = await Promise.resolve().then(() => callChanges(from, Math.min(nowSec(), from + 86399))).catch(() => null);
+		this.applyChanges(day, reply);
+		this.draw();
+	},
+
+	/* Devices as recorded at one time; null returns to live. */
+	async setAt(time) {
+		if (time == null || this.first == null) {
+			this.at = null;
+			this.atState = null;
+			this.draw();
+			return;
+		}
+		const t = Math.round(Math.max(this.first, Math.min(nowSec(), time)));
+		const seq = ++this.atSeq;
+		const day = eventDay(t);
+		this.at = t;
+		if (day !== this.date) {
+			this.date = day;
+			this.loadDay(day);
+		}
+		this.draw();
+		const reply = await Promise.resolve().then(() => callState(t)).catch(() => null);
+		if (seq !== this.atSeq) return;
+		this.atState = reply && Array.isArray(reply.clients) ? reply : { clients: [] };
+		this.drawAt();
+	},
+
 	async refresh() {
 		if (this.refreshing) return;
 		this.refreshing = true;
@@ -170,12 +277,17 @@ return view.extend({
 		let snap = null;
 
 		try {
-			const jobs = [ Promise.resolve().then(() => callEvents()).catch(() => null) ];
+			const today = dateKey(new Date());
+			const jobs = [
+				Promise.resolve().then(() => callEvents()).catch(() => null),
+				Promise.resolve().then(() => callChanges(dayStart(today), nowSec())).catch(() => null)
+			];
 			if (Date.now() - this.snapAt > 60000) jobs.push(data.load(true, { bandwidth: false }).catch(() => null));
 			const result = await Promise.all(jobs);
 			reply = result[0];
-			snap = result[1] || null;
-			if (jobs.length > 1 && !Array.isArray(snap?.clients)) this.clients = [];
+			this.applyChanges(today, result[1]);
+			snap = result[2] || null;
+			if (jobs.length > 2 && !Array.isArray(snap?.clients)) this.clients = [];
 		} finally {
 			this.refreshing = false;
 		}
@@ -183,6 +295,7 @@ return view.extend({
 		if (snap) {
 			this.clients = Array.isArray(snap.clients) ? snap.clients : this.clients;
 			this.ports = Array.isArray(snap.ports) ? snap.ports : this.ports;
+			this.wifaces = Array.isArray(snap.wifaces) ? snap.wifaces : this.wifaces;
 			this.hostname = snap.board?.hostname || this.hostname;
 			this.snapAt = Date.now();
 			if (this.deviceKey?.startsWith('ip:')) {
@@ -285,7 +398,32 @@ return view.extend({
 	},
 
 	infoForEvent(event) {
-		return this.infoForRaw(event.device, event.category);
+		const info = this.infoForRaw(event.device, event.category);
+		if (event.name && !info.client && !info.port) info.label = event.name;
+		return info;
+	},
+
+	/* One day of log events and recorded changes. A log line that repeats a
+	   recorded change for the same device within a minute is dropped. */
+	dayEvents(day = this.date) {
+		const logs = this.events.filter((e) => eventDay(e.time) === day);
+		const changes = this.changes.get(day) || [];
+		if (!changes.length) return logs;
+		const kept = logs.filter((e) => {
+			const key = this.eventKey(e);
+			const tone = toneOf(e);
+			return !key.startsWith('mac:') || !changes.some((c) => 'mac:' + c.device === key && c.tone === tone && Math.abs(c.time - e.time) <= 60);
+		});
+		return changes.concat(kept).sort((a, b) => b.time - a.time);
+	},
+
+	/* hostapd names a radio interface (phy1-ap0); show its network instead. */
+	eventDetail(event) {
+		const detail = event.detail || '';
+		return detail.replace(/\bphy\d+-[a-z]+\d+\b/g, (ifname) => {
+			const w = this.wifaces.find((x) => x.ifname === ifname);
+			return w?.ssid ? [ w.ssid, w.radio?.band ].filter(Boolean).join(' ') : ifname;
+		});
 	},
 
 	readHash() {
@@ -358,6 +496,8 @@ return view.extend({
 		if (!d) return;
 		this.date = dateKey(d);
 		this.draw();
+		this.loadDay(this.date);
+		this.rail.querySelector(`[data-day="${this.date}"]`)?.scrollIntoView?.({ block: 'nearest' });
 	},
 
 	build() {
@@ -416,6 +556,16 @@ return view.extend({
 			change: (ev) => this.setDate(ev.target.value)
 		});
 		this.mCount = E('span', { class: 'ew-tl-count' });
+		this.mTime = E('input', {
+			type: 'time',
+			step: '1',
+			class: 'ew-tl-mtime',
+			'aria-label': _('Time'),
+			change: (ev) => {
+				const [ h, m, s ] = String(ev.target.value).split(':').map(Number);
+				if (Number.isFinite(h)) this.setAt(dayStart(this.date) + h * 3600 + (m || 0) * 60 + (s || 0));
+			}
+		});
 
 		const mobile = E('div', { class: 'ew-tl-mobile' }, [
 			E('div', { class: 'ew-tl-mobile-head' }, [
@@ -425,6 +575,7 @@ return view.extend({
 			E('div', { class: 'ew-tl-mfilters' }, [ this.mCat, this.mDev ]),
 			E('div', { class: 'ew-tl-mdate' }, [
 				E('label', { class: 'ew-tl-mdate-pick' }, [ data.icon('calendar-days'), this.mDateLabel, this.mDateInput ]),
+				this.mTime,
 				this.mCount
 			])
 		]);
@@ -454,18 +605,29 @@ return view.extend({
 			dateControl
 		]);
 
-		this.rail = E('aside', { class: 'ew-tl-rail', 'aria-label': _('Events by hour') });
+		this.rail = E('aside', {
+			class: 'ew-tl-rail',
+			'aria-label': _('Events by hour'),
+			click: (ev) => this.railClick(ev),
+			keydown: (ev) => this.railKey(ev)
+		});
+		this.atBox = E('section', { class: 'ew-tl-at', hidden: '' });
+		this.noHistory = E('p', { class: 'ew-tl-nohistory', hidden: '' }, [
+			_('To see past device states, turn on Keep timeline events in '),
+			E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]), '.'
+		]);
 		this.eventsBox = E('div', { class: 'ew-tl-events', role: 'list' });
 		this.stateBox = E('div', { class: 'ew-tl-state', hidden: '' });
 		this.foot = E('div', { class: 'ew-tl-foot' });
 		const cols = E('div', { class: 'ew-tl-cols', 'aria-hidden': 'true' }, [
 			E('span', {}, [ _('Time') ]),
+			E('span'),
 			E('span', {}, [ _('Device or service') ]),
 			E('span', {}, [ _('Event') ]),
 			E('span', {}, [ _('Connection') ]),
 			E('span', {}, [ _('Signal or router') ])
 		]);
-		const list = E('div', { class: 'ew-tl-list' }, [ cols, this.eventsBox, this.stateBox, this.foot ]);
+		const list = E('div', { class: 'ew-tl-list' }, [ this.noHistory, this.atBox, cols, this.eventsBox, this.stateBox, this.foot ]);
 		const body = E('div', { class: 'ew-tl-body' }, [ this.rail, list ]);
 		const main = E('section', { class: 'ew-tl-main' }, [ head, body ]);
 
@@ -485,7 +647,7 @@ return view.extend({
 
 	draw() {
 		const today = dateKey(new Date());
-		const dateEvents = this.events.filter((e) => eventDay(e.time) === this.date);
+		const dateEvents = this.dayEvents();
 		const devFiltered = this.deviceKey ? dateEvents.filter((e) => this.eventKey(e) === this.deviceKey) : dateEvents;
 		const shown = this.category ? devFiltered.filter((e) => e.category === this.category) : devFiltered;
 		const counts = { all: devFiltered.length };
@@ -510,10 +672,14 @@ return view.extend({
 		this.dateInput.max = today;
 		this.mDateInput.max = today;
 		this.mCat.value = this.category || '';
+		this.noHistory.hidden = this.first != null;
+		this.mTime.hidden = this.first == null;
+		this.mTime.value = this.at ? clockOf(this.at) : '';
 
 		this.drawFilters(counts);
 		this.drawDevices(dateEvents);
-		this.drawRail(shown);
+		this.drawRail();
+		this.drawAt();
 		this.drawEvents(shown, dateEvents);
 		this.drawState();
 		this.drawFoot();
@@ -535,7 +701,7 @@ return view.extend({
 	},
 
 	drawDevices(dateEvents) {
-		if (!Array.isArray(dateEvents)) dateEvents = this.events.filter((e) => eventDay(e.time) === this.date);
+		if (!Array.isArray(dateEvents)) dateEvents = this.dayEvents();
 		const map = new Map();
 		for (const event of dateEvents) {
 			if (this.category && event.category !== this.category) continue;
@@ -575,21 +741,139 @@ return view.extend({
 		this.mDev.value = this.deviceKey || '';
 	},
 
-	drawRail(shown) {
-		const byHour = Array.from({ length: 24 }, () => []);
-		shown.forEach((event) => byHour[new Date(event.time * 1000).getHours()].push(event));
-		const rows = [];
-		for (let h = 23; h >= 0; h--) {
-			const list = byHour[h];
-			rows.push(E('div', { class: 'ew-tl-rail-row' }, [
-				E('span', { class: 'ew-tl-hour' }, [ (h % 2 === 0 || h === 23) ? `${pad(h)}:00` : '' ]),
-				E('span', { class: 'ew-tl-rmark', 'aria-hidden': 'true' }),
-				E('span', { class: 'ew-tl-dots', 'aria-hidden': 'true' },
-					list.slice(0, 6).map((event) => E('i', { class: `ew-tl-dot ${toneOf(event)}` }))),
-				E('span', { class: 'ew-tl-rcount' }, [ list.length ? String(list.length) : '' ])
-			]));
+	/* The time ruler: every recorded day, newest first, one row per hour
+	   with its events grouped by icon and tone. With history, a click or
+	   the arrow keys choose a time. */
+	drawRail() {
+		const history = this.first != null;
+		const now = nowSec();
+		const today = dateKey(new Date());
+		const days = [];
+		if (history) {
+			for (let key = today, oldest = eventDay(Math.min(this.first, dayStart(this.date))); days.length < 3660; key = shiftDate(key, -1)) {
+				days.push(key);
+				if (key <= oldest) break;
+			}
+		} else {
+			days.push(this.date);
 		}
-		dom.content(this.rail, [ E('div', { class: 'ew-tl-rail-h' }, [ _('Time') ]), ...rows ]);
+
+		const nodes = [ E('div', { class: 'ew-tl-rail-h' }, [ _('Time') ]) ];
+		for (const day of days) {
+			let list = this.dayEvents(day);
+			if (this.deviceKey) list = list.filter((e) => this.eventKey(e) === this.deviceKey);
+			if (this.category) list = list.filter((e) => e.category === this.category);
+			const d = parseDateKey(day);
+			const prefix = day === today ? _('Today') : day === shiftDate(today, -1) ? _('Yesterday') :
+				d.toLocaleDateString(undefined, { weekday: 'short' });
+			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ `${prefix} ${pad(d.getMonth() + 1)}-${pad(d.getDate())}` ]));
+
+			for (let h = day === today ? new Date().getHours() : 23, top = h; h >= 0; h--) {
+				const start = Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime() / 1000);
+				const groups = new Map();
+				for (const e of list) {
+					if (e.time < start || e.time >= start + 3600) continue;
+					const tone = toneOf(e);
+					const icon = e.chip || CAT_ICON[e.category] || 'settings';
+					const g = groups.get(icon + '|' + tone) || { icon, tone, n: 0, time: e.time };
+					g.n++;
+					g.time = Math.max(g.time, e.time);
+					groups.set(icon + '|' + tone, g);
+				}
+				const chips = Array.from(groups.values()).sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone]).map((g) =>
+					E(history ? 'button' : 'span', {
+						class: `ew-tl-chip ${g.tone}`, type: history ? 'button' : null, tabindex: history ? '-1' : null,
+						'data-time': String(g.time), title: countLabel(g.n)
+					}, [ data.icon(g.icon), String(g.n) ]));
+				const marker = this.at != null && this.at >= start && this.at < start + 3600 ?
+					E('div', { class: 'ew-tl-marker', style: `top:${((1 - (this.at - start) / 3600) * 100).toFixed(1)}%` },
+						[ E('span', { class: 'ew-tl-pill' }, [ clockOf(this.at) ]) ]) : '';
+				nodes.push(E('div', { class: 'ew-tl-rail-row', 'data-start': String(start) }, [
+					E('span', { class: 'ew-tl-hour' }, [ (h % 2 === 0 || h === top) ? `${pad(h)}:00` : '' ]),
+					E('span', { class: 'ew-tl-rmark', 'aria-hidden': 'true' }),
+					E('span', { class: 'ew-tl-chips' }, chips),
+					marker
+				]));
+			}
+		}
+		dom.content(this.rail, nodes);
+
+		const at = this.at ?? now;
+		const attrs = history ? {
+			role: 'slider', tabindex: '0', 'aria-orientation': 'vertical', 'aria-valuemin': String(this.first),
+			'aria-valuemax': String(now), 'aria-valuenow': String(at),
+			'aria-valuetext': this.at == null ? _('Now') : `${dateShort(eventDay(at))} ${clockOf(at)}`
+		} : { role: null, tabindex: null, 'aria-orientation': null, 'aria-valuemin': null, 'aria-valuemax': null, 'aria-valuenow': null, 'aria-valuetext': null };
+		for (const [ k, v ] of Object.entries(attrs)) v == null ? this.rail.removeAttribute(k) : this.rail.setAttribute(k, v);
+		this.rail.classList.toggle('pick', history);
+	},
+
+	railClick(ev) {
+		if (this.first == null) return;
+		const chip = ev.target.closest('.ew-tl-chip');
+		if (chip) return this.setAt(Number(chip.getAttribute('data-time')));
+		const row = ev.target.closest('.ew-tl-rail-row');
+		if (!row) return;
+		const start = Number(row.getAttribute('data-start'));
+		const r = row.getBoundingClientRect();
+		const frac = r.height ? Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)) : 1;
+		this.setAt(start + Math.min(3599, Math.round((1 - frac) * 3600)));
+	},
+
+	railKey(ev) {
+		if (this.first == null) return;
+		const step = { ArrowUp: 60, ArrowRight: 60, ArrowDown: -60, ArrowLeft: -60, PageUp: 3600, PageDown: -3600 }[ev.key];
+		if (ev.key === 'Escape' || ev.key === 'End') {
+			ev.preventDefault();
+			return this.setAt(null);
+		}
+		if (!step) return;
+		ev.preventDefault();
+		const next = (this.at ?? nowSec()) + step;
+		if (step > 0 && next >= nowSec()) return this.setAt(null);
+		this.setAt(next);
+	},
+
+	/* Devices at the chosen time, from the recorded state. */
+	drawAt() {
+		if (this.at == null) {
+			this.atBox.hidden = true;
+			this.replaceContent(this.atBox, []);
+			return;
+		}
+		const state = this.atState;
+		let clients = state && Array.isArray(state.clients) ? state.clients.filter((c) => c && c.mac) : [];
+		if (this.deviceKey?.startsWith('mac:')) clients = clients.filter((c) => String(c.mac).toUpperCase() === this.deviceKey.slice(4));
+		clients = clients.slice().sort((a, b) => (b.online === true) - (a.online === true) ||
+			String(a.name || a.mac).localeCompare(String(b.name || b.mac), undefined, { numeric: true }));
+
+		const rows = clients.map((c) => {
+			const mac = String(c.mac).toUpperCase();
+			const live = this.clients.find((x) => String(x.mac || '').toUpperCase() === mac);
+			const img = data.devImage?.(live?.dev, 32)?.src;
+			const sig = c.online ? fmtSignal(c.signal) : '';
+			return E('div', { class: 'ew-tl-atrow' + (c.online ? '' : ' off'), role: 'listitem' }, [
+				E('span', { class: 'ew-tl-aticon', 'aria-hidden': 'true' }, [ img ? E('img', { src: img, alt: '' }) : data.icon('d-' + (live?.kind || 'generic')) ]),
+				E('span', { class: 'ew-tl-dev' }, [ E('a', { href: L.url('admin/clients') + '#client=' + encodeURIComponent(mac), 'data-focus-id': 'at:' + mac },
+					[ live?.display || cleanText(c.name) || mac ]) ]),
+				E('span', { class: 'ew-tl-act ' + (c.online ? 'ok' : 'warn') }, [ c.online ? _('Online') : _('Offline') ]),
+				E('span', { class: 'ew-tl-detail' }, [
+					E('span', {}, [ c.online ? [ nameOf(c.uplink), [ cleanText(c.ssid), bandOf(c.band) ].filter(Boolean).join(' ') ].filter(Boolean).join(' · ') : '' ]),
+					E('span', { class: 'ew-tl-meta' }, [ cleanText(c.ip) ])
+				]),
+				E('span', { class: 'ew-tl-signal ' + (sig ? signalTone(c.signal) : '') }, [ sig ])
+			]);
+		});
+
+		this.atBox.hidden = false;
+		this.replaceContent(this.atBox, [
+			E('div', { class: 'ew-tl-at-head' }, [
+				E('h2', {}, [ _('Devices at %s').format(timeOf(this.at)) ]),
+				E('button', { type: 'button', class: 'ew-tl-now', 'data-focus-id': 'at:now', click: () => this.setAt(null) }, [ _('Now') ])
+			]),
+			!state ? E('p', { class: 'ew-tl-note' }, [ _('Loading…') ]) :
+				rows.length ? E('div', { role: 'list' }, rows) : E('p', { class: 'ew-tl-note' }, [ _('No devices recorded at this time.') ])
+		]);
 	},
 
 	drawEvents(shown, dateEvents) {
@@ -607,7 +891,10 @@ return view.extend({
 		const rows = shown.map((event) => {
 			const info = this.infoForEvent(event);
 			const tone = toneOf(event);
-			const signal = fmtSignal(event.signal) || event.source || this.hostname || '';
+			const source = /^hostapd$/i.test(event.source) ? '' : event.source;
+			const sig = fmtSignal(event.signal);
+			const signal = sig || source || this.hostname || '';
+			const detail = this.eventDetail(event);
 			const focusId = 'event:' + [ event.time, event.category, info.key, event.action, event.detail ].join('|');
 			const label = info.href ? E('a', { href: info.href, 'data-focus-id': focusId }, [ info.label ]) : info.label;
 			return E('div', { class: 'ew-tl-ev', role: 'listitem', 'data-category': event.category }, [
@@ -615,8 +902,9 @@ return view.extend({
 				E('span', { class: 'ew-tl-icon', 'aria-hidden': 'true' }, [ data.icon(info.icon) ]),
 				E('span', { class: 'ew-tl-dev' }, [ label ]),
 				E('span', { class: `ew-tl-act ${tone}` }, [ event.action || '-' ]),
-				E('span', { class: 'ew-tl-detail' }, [ event.detail || '' ]),
-				E('span', { class: 'ew-tl-signal' }, [ signal ])
+				E('span', { class: 'ew-tl-detail' }, event.meta ?
+					[ E('span', {}, [ detail ]), E('span', { class: 'ew-tl-meta' }, [ event.meta ]) ] : [ detail ]),
+				E('span', { class: 'ew-tl-signal' + (sig ? ' ' + signalTone(event.signal) : '') }, [ signal ])
 			]);
 		});
 		this.replaceContent(this.eventsBox, rows);

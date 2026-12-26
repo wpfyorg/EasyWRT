@@ -64,6 +64,7 @@ const _ = (s) => s;
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
 const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', src)({ extend: x => x }, rpc, data, regionmap, E, _);
 
+const saveButton = (root) => [ ...root.querySelectorAll('button') ].find((b) => b.textContent === 'Save settings');
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const regionName = (code) => code === 'ZZ' ? 'Unknown'
@@ -185,16 +186,13 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 
 	responder = () => Promise.resolve({ available: false });
 	await r.refresh();
-	assert.match(text(r.node), /Regional traffic unavailable/);
-	assert.match(text(r.node), /Country index missing/);
-	assert.match(text(r.node), /geoip4\.bin/);
-	assert.match(text(r.node), /\/etc\/easywrt-analytics/);
+	assert.match(text(r.node), /Country data is not installed/);
+	assert.match(text(r.node), /Download country data/);
 	assert.strictEqual(r.node.querySelector('table'), null);
 	assert.match(text(r.node), /Try again/);
 
 	responder = () => Promise.resolve({ error: 'unavailable' });
 	await r.refresh();
-	assert.match(text(r.node), /Regional traffic unavailable/);
 	assert.match(text(r.node), /Regional traffic collection is not available/);
 	assert.doesNotMatch(text(r.node), /unavailable on this router\s*$/);
 	assert.strictEqual(r.node.querySelector('table'), null);
@@ -205,7 +203,6 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 
 	responder = () => Promise.reject(new Error('Access denied'));
 	await r.refresh();
-	assert.match(text(r.node), /Regional traffic unavailable/);
 	assert.match(text(r.node), /This account cannot read regional traffic/);
 	assert.strictEqual(r.node.querySelector('table'), null);
 
@@ -243,18 +240,18 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	const denied = mod.collectionSettings(off);
 	await tick();
 	assert.equal(denied.querySelector('button'), null);
-	assert.match(text(denied), /Country index missing/);
-	assert.match(text(denied), /\/etc\/easywrt-analytics/);
+	assert.match(text(denied), /Country data is not installed/);
 	responder = async () => ({ access: true });
 	let refreshed = null;
 	const settings = mod.collectionSettings(off, (result) => { refreshed = result; });
 	await tick();
 	assert.equal(settings.querySelectorAll('input:checked').length, 0);
-	assert.match(text(settings), /Country index missing/);
+	assert.match(text(settings), /Country data is not installed/);
+	assert.match(text(settings), /Download country data/);
 	settings.querySelector('input').checked = true;
 	const saved = { ...off, events: true, running: true };
 	responder = async () => saved;
-	settings.querySelector('button').click();
+	saveButton(settings).click();
 	await tick();
 	assert.deepEqual(calls.at(-1).args, [ true, false, false ]);
 	assert.equal(calls.at(-1).opts.method, 'configure');
@@ -270,7 +267,7 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	const boxes = [...settings2.querySelectorAll('input')];
 	boxes[0].checked = false;
 	boxes[1].checked = true;
-	const saveBtn = settings2.querySelector('button');
+	const saveBtn = saveButton(settings2);
 	saveBtn.click();
 	assert.equal(saveBtn.disabled, true);
 	assert.ok(boxes.every((b) => b.disabled));
@@ -287,4 +284,43 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	await tick();
 	assert.equal(boxes[2].checked, false);
 	assert.match(text(settings2), /different history/);
+});
+
+test('regions r25: country data download and attribution', { timeout: 10000 }, async () => {
+	let status = { download: 2100000, job: null, present: false };
+	responder = async (...args) => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'geoip_status') return status;
+		if (method === 'geoip_download') { status = { ...status, job: { state: 'running' } }; return { ok: true }; }
+		if (method === 'summary') return status.present ? SAMPLE : { available: false };
+		return { access: true };
+	};
+	const r = mod.create();
+	await tick(); await tick();
+	const btn = [ ...r.node.querySelectorAll('button') ].find((b) => /Download country data/.test(b.textContent));
+	assert.equal(btn.textContent, 'Download country data (2.1 MB)');
+	btn.click();
+	await tick();
+	assert.equal(btn.disabled, true);
+	assert.match(text(r.node), /Downloading country data/);
+	status = { ...status, present: true, job: { state: 'done' } };
+	await new Promise((res) => setTimeout(res, 2100));
+	await tick(); await tick();
+	assert.ok(r.node.querySelector('table'));
+	const link = r.node.querySelector('a[href="https://db-ip.com"]');
+	assert.equal(link.textContent, 'IP Geolocation by DB-IP');
+
+	status = { download: 2100000, job: { state: 'error', error: 'space', need: 5000000, free: 1000000 }, present: false };
+	const box = mod.collectionSettings({ events: false, regions: false, usb: false, geoip: false, running: false });
+	await tick(); await tick();
+	const dl = [ ...box.querySelectorAll('button') ].find((b) => /Download country data/.test(b.textContent));
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		return method === 'geoip_download' ? { ok: true } : status;
+	};
+	dl.click();
+	await new Promise((res) => setTimeout(res, 2100));
+	await tick();
+	assert.match(text(box), /Not enough free storage. Country data needs 5.0 MB, 1.0 MB is free./);
+	assert.equal(dl.disabled, false);
 });

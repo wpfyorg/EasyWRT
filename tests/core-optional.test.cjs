@@ -291,7 +291,7 @@ function clientsView(copy, modules, snap) {
     links: items => E('div', {}, items.filter(Boolean).map(([label, click]) => E('button', { click }, [label]))),
     side: items => E('div', {}, items), ticks() {}, toggle: () => E('div'),
     cap: (items) => E('div', {}, items.map(i => E('button', {}, [i.label]))),
-    client: (c) => E('span', {}, [c.display || c.mac]), dot: () => E('span'), quick: () => E('div'),
+    client: (c) => E('span', {}, [c.display || c.mac]), dot: () => E('span'), quick: () => E('div'), store: () => null,
     section: (title, body) => E('section', {}, [title, body]), kv: rows => rows.map(([k, v]) => E('div', {}, [k, v])),
     danger: () => E('div'), note: text => E('p', {}, [text]), ident: o => E('div', {}, [o.title]),
     cardAction: () => E('button')
@@ -359,7 +359,7 @@ test('clients hides traffic and clientid features when absent and makes no their
     env.document.body.append(root);
     await tick();
     assert.equal(view.table.rows.length, 1);
-    assert.equal(view.table.cols.some(c => [ 'activity', 'down', 'up', 'usage' ].includes(c.key)), false);
+    assert.equal(view.table.cols.some(c => [ 'live', 'total', 'activity', 'down', 'up', 'usage' ].includes(c.key)), false);
     assert.equal(calls.some(c => c[0] === 'rpc' && c[1] === 'cortex.clientid'), false);
     assert.equal(calls.some(c => c[1] === 'cortex.clientid'), false);
     const identity = env.document.createElement('div');
@@ -384,6 +384,8 @@ test('clients keeps traffic and clientid features when present', async () => {
     view.render(loaded);
     assert.ok(view.table.cols.some(c => c.key === 'usage'));
     assert.ok(view.table.cols.some(c => c.key === 'activity'));
+    assert.ok(view.table.cols.some(c => c.key === 'live'));
+    assert.ok(view.table.cols.some(c => c.key === 'total'));
     const identity = env.document.createElement('div');
     identity.append(...view.identity(snap.clients[0]));
     assert.ok(identity.querySelector('input'));

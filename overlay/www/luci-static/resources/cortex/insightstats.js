@@ -177,7 +177,7 @@ function table(headers, rows) {
 	]);
 }
 
-function create(snap) {
+function create(snap, liveChart = true) {
 	let currentSnap = snap || {};
 	let domains = null;
 	let historyId = 0, activityId = 0;
@@ -194,7 +194,7 @@ function create(snap) {
 	]);
 	const throughputCard = E('section', { class: 'u-ins u-card' }, [ chartBar, chartHost, chartNote ]);
 	const rankingsHost = E('div');
-	root.appendChild(throughputCard);
+	if (liveChart) root.appendChild(throughputCard);
 	root.appendChild(rankingsHost);
 
 	function setNote(text) {
@@ -338,12 +338,12 @@ function create(snap) {
 			currentSnap = nextSnap || {};
 			drawRankings();
 		}
-		return Promise.all([ loadHistory(), loadActivity() ]);
+		return Promise.all([ liveChart ? loadHistory() : null, loadActivity() ]);
 	}
 
 	drawRankings();
 	refresh();
-	return { node: root, refresh };
+	return { node: root, chart: throughputCard, lists: rankingsHost, refresh };
 }
 
 return baseclass.extend({ create });

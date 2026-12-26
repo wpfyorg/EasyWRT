@@ -86,9 +86,22 @@ async function setup(opts = {}) {
 	let fail = opts.fail === true;
 	let snap = opts.snap || sampleSnap();
 
+	const stateCalls = [];
+	const changeCalls = [];
+	let changes = opts.changes;
 	const rpc = {
 		declare: (spec) => {
 			assert.equal(spec.object, 'easywrt.timeline');
+			if (spec.method === 'state') return async (time) => {
+				stateCalls.push(time);
+				if (!opts.state) throw new Error('Method not found');
+				return opts.state(time);
+			};
+			if (spec.method === 'changes') return async (from, to) => {
+				changeCalls.push([ from, to ]);
+				if (!changes) throw new Error('Method not found');
+				return typeof changes === 'function' ? changes(from, to) : changes;
+			};
 			assert.equal(spec.method, 'events');
 			return async (...args) => {
 				calls.push(args);
@@ -106,7 +119,8 @@ async function setup(opts = {}) {
 		poll: (fn, interval) => polls.push({ fn, interval }),
 		icon: (name) => E('i', { class: `icon ${name}` }),
 		portLabel: (dev) => /^lan(\d+)$/.test(String(dev)) ? 'LAN ' + String(dev).slice(3) : String(dev),
-		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`
+		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`,
+		fmtDuration: (s) => `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
 	};
 	const L = { url: (p) => '/cgi-bin/luci/' + p };
 	const view = window.Function('view', 'rpc', 'dom', 'ui', 'data', 'cui', 'E', 'L', '_', 'window', source)(
@@ -117,7 +131,8 @@ async function setup(opts = {}) {
 	const root = view.render(loaded);
 	window.document.body.appendChild(root);
 	return {
-		window, root, view, polls, calls,
+		window, root, view, polls, calls, stateCalls, changeCalls,
+		setChanges: (v) => { changes = v; },
 		setEvents: (v) => { eventsReply = v; },
 		setFail: (v) => { fail = v; },
 		setSnap: (v) => { snap = v; }
@@ -148,7 +163,9 @@ test('timeline renders filters with counts, resolved device names, hour rail and
 	assert.equal(rows(root)[0].querySelector('.ew-tl-act').textContent, 'Roamed');
 	assert.equal(rows(root)[0].querySelector('.ew-tl-act').className, 'ew-tl-act info');
 	assert.equal(rows(root)[0].querySelector('.ew-tl-signal').textContent, '−54 dBm');
-	assert.equal(root.querySelector('.ew-tl-rail .ew-tl-rail-row').textContent.includes('23:00'), true);
+	const hour = String(new Date().getHours()).padStart(2, '0');
+	assert.equal(root.querySelector('.ew-tl-rail .ew-tl-rail-row .ew-tl-hour').textContent, hour + ':00');
+	assert.match(root.querySelector('.ew-tl-rail .ew-tl-day-h').textContent, /^Today \d\d-\d\d$/);
 
 	const solar = rows(root).find((r) => r.textContent.includes('Solar inverter'));
 	assert.equal(solar.querySelector('.ew-tl-act').textContent, 'Connected');
@@ -427,4 +444,174 @@ test('keyboard focus stays on the equivalent control after redraws', async () =>
 	view.drawDevices();
 	assert.equal(doc.activeElement.classList.contains('ew-tl-device'), true);
 	assert.equal(doc.activeElement.getAttribute('aria-pressed'), 'true');
+});
+
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); };
+
+function historyFixture() {
+	const items = [
+		{ time: at(18, 41) + 20, mac: 'aa:bb:cc:dd:ee:01', name: 'inverter', kind: 'offline', from: true, to: false,
+			uplink: { id: 'ap1', name: 'Garage AP', kind: 'ap' }, band: '2.4 GHz', ssid: 'Garage-2', signal: -78, ip: '192.168.1.50', session: 17100 },
+		{ time: at(19, 16), mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', kind: 'roamed',
+			from: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' }, to: { id: 'ap3', name: 'Living Room AP', kind: 'ap' },
+			uplink: { id: 'ap3', name: 'Living Room AP', kind: 'ap' }, band: '5 GHz', ssid: 'HomeLab', signal: -54, ip: '192.168.1.51' },
+		{ time: at(9, 30), mac: 'AA:BB:CC:DD:EE:03', name: 'Tablet', kind: 'band', from: '2.4 GHz', to: '5 GHz',
+			uplink: { id: 'router', name: 'Router', kind: 'router' }, band: '5 GHz', ssid: 'HomeLab', signal: -70, ip: '192.168.1.60' },
+		{ time: at(6, 29, -1), mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', kind: 'online', from: false, to: true,
+			uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' }, band: '5 GHz', ssid: 'HomeLab', signal: -60, ip: '192.168.1.51' }
+	];
+	const first = at(0, 10, -1);
+	return {
+		items, first,
+		changes: (from, to) => ({ first, last: at(19, 16), items: items.filter((i) => i.time >= from && i.time < from + 86400).sort((a, b) => b.time - a.time) }),
+		state: (time) => ({ time, first, last: at(19, 16), aps: [], clients: [
+			{ mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', online: true, ip: '192.168.1.51', uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' },
+				band: '5 GHz', ssid: 'HomeLab', signal: -60, since: time - 60 },
+			{ mac: 'AA:BB:CC:DD:EE:01', name: 'inverter', online: false, ip: '192.168.1.50', uplink: null, band: null, ssid: null, signal: null, since: null }
+		] })
+	};
+}
+
+test('without recorded history the ruler is today only and points to the collection setting', async () => {
+	const ctx = await setup();
+	const { root, view } = ctx;
+	assert.equal(view.first, null);
+	const note = root.querySelector('.ew-tl-nohistory');
+	assert.equal(note.hidden, false);
+	assert.match(note.textContent, /Keep timeline events/);
+	assert.equal(note.querySelector('a').getAttribute('href'), '/cgi-bin/luci/admin/insights');
+	assert.equal(root.querySelectorAll('.ew-tl-day-h').length, 1);
+	assert.equal(view.rail.getAttribute('role'), null);
+	assert.equal(root.querySelector('button.ew-tl-chip'), null);
+	assert.equal(view.mTime.hidden, true);
+	root.querySelector('.ew-tl-rail-row').click();
+	await settle();
+	assert.equal(view.at, null);
+	assert.equal(ctx.stateCalls.length, 0);
+
+	// An empty reply with no first timestamp is also no history.
+	const empty = await setup({ changes: { first: null, last: null, items: [] } });
+	assert.equal(empty.view.first, null);
+	assert.equal(empty.root.querySelector('.ew-tl-nohistory').hidden, false);
+});
+
+test('recorded changes become readable rows and replace duplicate log lines', async () => {
+	const fx = historyFixture();
+	const ctx = await setup({ changes: fx.changes, state: fx.state });
+	const { root, view } = ctx;
+	assert.equal(view.first, fx.first);
+	assert.equal(root.querySelector('.ew-tl-nohistory').hidden, true);
+
+	const list = rows(root);
+	// 6 log events + 3 changes today, minus the Disconnected and the Roamed log lines they repeat.
+	assert.equal(list.length, 7);
+	assert.equal(list.filter((r) => r.textContent.includes('Disconnected')).length, 0);
+	assert.equal(list.filter((r) => r.querySelector('.ew-tl-act').textContent === 'Roamed').length, 1);
+
+	const roam = list.find((r) => r.querySelector('.ew-tl-act').textContent === 'Roamed');
+	assert.equal(roam.querySelector('.ew-tl-dev').textContent, 'Phone');
+	assert.equal(roam.querySelector('.ew-tl-detail span').textContent, 'Bedroom AP → Living Room AP');
+	assert.equal(roam.querySelector('.ew-tl-meta').textContent, '192.168.1.51');
+	assert.equal(roam.querySelector('.ew-tl-signal').className, 'ew-tl-signal good');
+
+	const off = list.find((r) => r.querySelector('.ew-tl-act').textContent === 'Offline');
+	assert.equal(off.querySelector('.ew-tl-act').className, 'ew-tl-act warn');
+	assert.equal(off.querySelector('.ew-tl-dev').textContent, 'Solar inverter');
+	assert.equal(off.querySelector('.ew-tl-detail span').textContent, 'Garage-2 2.4 GHz');
+	assert.equal(off.querySelector('.ew-tl-meta').textContent, 'Garage AP · Online for 4h 45m · 192.168.1.50');
+	assert.equal(off.querySelector('.ew-tl-signal').textContent, '−78 dBm');
+	assert.equal(off.querySelector('.ew-tl-signal').className, 'ew-tl-signal weak');
+
+	const band = list.find((r) => r.querySelector('.ew-tl-act').textContent === 'Band changed');
+	assert.equal(band.querySelector('.ew-tl-dev').textContent, 'Tablet');
+	assert.equal(band.querySelector('.ew-tl-detail span').textContent, 'HomeLab 5 GHz');
+	assert.equal(band.querySelector('.ew-tl-signal').className, 'ew-tl-signal fair');
+
+	// Changes count in the filters: online/offline are devices, roams Wi-Fi.
+	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
+	assert.equal(filters[1], 'Devices1');
+	assert.equal(filters[2], 'Wi-Fi & mesh3');
+});
+
+test('the ruler covers every recorded day and choosing a time lists devices then', async () => {
+	const fx = historyFixture();
+	const ctx = await setup({ changes: fx.changes, state: fx.state });
+	const { root, view, window } = ctx;
+
+	const days = texts(root.querySelectorAll('.ew-tl-day-h'));
+	assert.equal(days.length, 2);
+	assert.match(days[0], /^Today /);
+	assert.match(days[1], /^Yesterday /);
+	assert.equal(view.rail.getAttribute('role'), 'slider');
+	assert.equal(view.rail.getAttribute('tabindex'), '0');
+	assert.equal(root.querySelectorAll('.ew-tl-day-h ~ .ew-tl-rail-row').length >= 24, true);
+
+	// Yesterday's changes load when that day is chosen; its chip then selects that time.
+	view.setDate(new Date(fx.items[3].time * 1000).toLocaleDateString('en-CA'));
+	await settle();
+	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0, -1) + 86399 ]);
+	const chip = root.querySelector(`button.ew-tl-chip[data-time="${fx.items[3].time}"]`);
+	assert.ok(chip);
+	assert.equal(chip.className, 'ew-tl-chip ok');
+	assert.equal(chip.textContent, '1');
+	chip.click();
+	await settle();
+	assert.equal(view.at, fx.items[3].time);
+	assert.deepEqual(ctx.stateCalls, [ fx.items[3].time ]);
+	assert.equal(root.querySelector('.ew-tl-pill').textContent, '06:29:00');
+
+	const box = root.querySelector('.ew-tl-at');
+	assert.equal(box.hidden, false);
+	assert.equal(box.querySelector('h2').textContent, 'Devices at 06:29');
+	const at6 = Array.from(box.querySelectorAll('.ew-tl-atrow'));
+	assert.equal(at6.length, 2);
+	assert.equal(at6[0].querySelector('.ew-tl-dev').textContent, 'Phone');
+	assert.equal(at6[0].querySelector('.ew-tl-act').textContent, 'Online');
+	assert.equal(at6[0].querySelector('.ew-tl-detail span').textContent, 'Bedroom AP · HomeLab 5 GHz');
+	assert.equal(at6[0].querySelector('.ew-tl-meta').textContent, '192.168.1.51');
+	assert.equal(at6[0].querySelector('.ew-tl-signal').textContent, '−60 dBm');
+	assert.equal(at6[1].className, 'ew-tl-atrow off');
+	assert.equal(at6[1].querySelector('.ew-tl-act').textContent, 'Offline');
+
+	// Arrow keys move the marker by a minute; Now returns to live.
+	view.rail.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+	await settle();
+	assert.equal(view.at, fx.items[3].time - 60);
+	assert.equal(ctx.stateCalls.at(-1), fx.items[3].time - 60);
+	assert.equal(root.querySelector('.ew-tl-pill').textContent, '06:28:00');
+
+	box.querySelector('.ew-tl-now').click();
+	await settle();
+	assert.equal(view.at, null);
+	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
+	assert.equal(root.querySelector('.ew-tl-marker'), null);
+
+	// Clicking a ruler row picks a time in that hour (no layout in jsdom: the hour start).
+	const row = root.querySelector(`.ew-tl-rail-row[data-start="${at(6, 0, -1)}"]`);
+	row.click();
+	await settle();
+	assert.equal(view.at, at(6, 0, -1));
+
+	// The phone time picker selects a time on the chosen day.
+	view.mTime.value = '06:29:00';
+	view.mTime.dispatchEvent(new window.Event('change'));
+	await settle();
+	assert.equal(view.at, fx.items[3].time);
+});
+
+test('raw radio interface names give way to the network name', async () => {
+	const snap = sampleSnap();
+	snap.wifaces = [ { ifname: 'phy1-ap0', ssid: 'HomeLab', radio: { band: '5 GHz' } } ];
+	const events = [ { time: at(10, 0), category: 'wifi', device: 'AA:BB:CC:DD:EE:02', action: 'Connected', detail: 'phy1-ap0', signal: '', source: 'hostapd' } ];
+	const ctx = await setup({ snap, events: { events } });
+	const row = rows(ctx.root)[0];
+	assert.equal(row.querySelector('.ew-tl-detail').textContent, 'HomeLab 5 GHz');
+	assert.equal(row.querySelector('.ew-tl-signal').textContent, 'Main');
+});
+
+test('timeline css styles the ruler chips and marker without decoration', () => {
+	assert.match(css, /\.ew-tl-rail\s*\{[^}]*overflow-y:\s*auto/);
+	assert.match(css, /\.ew-tl-marker\s*\{[^}]*border-top:\s*2px solid var\(--u-blue\)/);
+	assert.match(css, /\.ew-tl-chip\.warn\s*\{[^}]*color:\s*var\(--u-orange\)/);
+	assert.match(css, /\.ew-tl-device\s*\{\s*justify-content:\s*flex-start;/);
 });

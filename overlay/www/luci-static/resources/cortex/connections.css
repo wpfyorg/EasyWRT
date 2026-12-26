@@ -105,7 +105,7 @@
 .ew-conn-timeline .cx-icon { width: 17px; height: 17px; }
 .ew-conn-timeline:hover { text-decoration: underline; }
 
-.ew-conn-empty { padding: 24px 16px; }
+.ew-conn-card.ew-conn-empty { padding: 4px 0; border: 0; background: none; }
 .ew-conn-state { display: flex; flex-direction: column; gap: 4px; color: var(--u-t2); font-size: 13px; line-height: 20px; }
 .ew-conn-state strong { color: var(--u-t1); font-weight: 600; }
 .ew-conn-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 4px 0; color: var(--u-t3); font-size: 13px; line-height: 20px; }

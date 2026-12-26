@@ -71,10 +71,43 @@ function clientText(c) {
 }
 
 function sprite(name) {
-	return `${L.env.resource.replace(/\/resources\/?$/, '/easywrt')}/icons.svg?v=${L.env.resource_version}#${name}`;
+	return `${L.env.resource.replace(/\/resources\/?$/, '/easywrt')}/${/^p-/.test(name) ? 'devices' : 'icons'}.svg?v=${L.env.resource_version}#${name}`;
 }
 
 const liveSample = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
+const callState = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
+const callChanges = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to' ], expect: { '': {} } });
+
+/* The network as the timeline recorded it at one time, drawn on today's
+   ports, radios and APs. The upstream gateway and the APs themselves stay
+   where they are now. */
+function pastSnap(s, st) {
+	const up = (mac) => String(mac || '').toUpperCase();
+	const apMacs = new Set(s.aps.map((ap) => up(ap.mac)).filter(Boolean));
+	const fixed = s.clients.filter((c) => c.gateway || apMacs.has(up(c.mac)));
+	const fixedMacs = new Set(fixed.map((c) => up(c.mac)));
+	const live = new Map(s.clients.map((c) => [ up(c.mac), c ]));
+	const was = new Map((st.aps || []).filter(Boolean).map((ap) => [ String(ap.id), ap ]));
+	const past = (st.clients || []).filter((p) => p?.mac && !fixedMacs.has(up(p.mac))).map((p) => {
+		const c = live.get(up(p.mac)) || { kind: 'generic', mac: p.mac };
+		const link = p.uplink || {};
+		const radio = p.online && link.kind === 'router' && s.radios.find((r) => r.band === p.band);
+		const port = link.kind === 'wired' && s.ports.find((x) => x.device === (link.port || link.name));
+		return { ...c, name: c.name || p.name, display: c.display || p.name, online: !!p.online, stale: false,
+			ip: p.ip || '', signal: p.signal ?? null, port: port ? port.device : null,
+			wireless: radio ? { iface: { ssid: p.ssid, radio } } : null,
+			apId: p.online && link.kind === 'ap' ? String(link.id) : null };
+	});
+	const clients = fixed.concat(past);
+	const ports = s.ports.map((p) => ({ ...p, clients: p.clients.filter((c) => fixedMacs.has(up(c.mac))).concat(past.filter((c) => c.port === p.device)) }));
+	const aps = s.aps.map((ap) => {
+		const online = was.has(String(ap.id)) ? !!was.get(String(ap.id)).online : ap.online;
+		return { ...ap, online, clients: online ? past.filter((c) => c.apId === String(ap.id))
+			.map((c) => ({ mac: c.mac, name: c.display, signal: c.signal, ssid: (st.clients.find((p) => up(p.mac) === up(c.mac)) || {}).ssid })) : [] };
+	});
+	const managed = new Set([ ...s.aps.map((ap) => ap.mac).filter(Boolean), ...aps.flatMap((ap) => ap.clients.map((c) => c.mac)) ]);
+	return { ...s, clients, ports, aps, managed, local: new Map(clients.map((c) => [ c.mac, c ])) };
+}
 
 async function snapshot(refresh) {
 	const [ s, remote ] = await Promise.all([
@@ -112,8 +145,15 @@ return view.extend({
 		apModule = await optionalModule('cortex.accesspoints', (m) => typeof m.snapshot == 'function');
 		if (!apModule && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') apModule = accesspoints;
 		if (apModule && !(await routeAllowed([ 'admin', 'settings', 'accesspoints' ]))) apModule = null;
-		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null) ])
-			.then((r) => { this.isp = r[2]; return r[1]; });
+		const now = Math.floor(Date.now() / 1000);
+		return Promise.all([ data.useStyles(), snapshot(false), data.isp(null),
+			callChanges ? Promise.resolve().then(() => callChanges(now, now)).catch(() => null) : null ])
+			.then((r) => {
+				this.isp = r[2];
+				const first = r[3]?.first == null ? NaN : Number(r[3].first);
+				this.first = Number.isFinite(first) && first > 0 ? first : null;
+				return r[1];
+			});
 	},
 
 	render(snap) {
@@ -164,6 +204,16 @@ return view.extend({
 
 		this.bindPan();
 
+		/* Time scrubber: shown once device states are recorded. */
+		this.timeRange = E('input', { 'type': 'range', 'step': '60', 'aria-label': _('Time'),
+			'input': (ev) => { this.timeText.textContent = this.timeLabel(+ev.target.value); },
+			'change': (ev) => this.setTime(+ev.target.value) });
+		this.timeText = E('span', { 'class': 'u-topo-time-t', 'aria-live': 'polite' });
+		this.timeNow = E('button', { 'type': 'button', 'class': 'u-topo-now', 'click': () => this.setTime(null) }, [ _('Now') ]);
+		this.timeBox = E('div', { 'class': 'u-topo-time' }, [ this.timeRange, this.timeText, this.timeNow ]);
+		this.canvas.appendChild(this.timeBox);
+		this.drawTime();
+
 		const root = E('div', { 'class': 'u-topo-page' }, [ phonebar, this.timeline.node, this.canvas ]);
 
 		this.drawSide();
@@ -172,7 +222,12 @@ return view.extend({
 		window.addEventListener('resize', () => this.size_());
 
 		/* no per-client rates here: skip nlbwmon, reuse the board and port caches */
-		data.poll(() => snapshot(true).then((s) => { this.snap = s; this.draw(); this.drawSide(); if (this.mode == 'infra') this.timeline.load(); }), 15);
+		/* live polling waits while a past time is shown */
+		data.poll(() => this.pastTime ? null : snapshot(true).then((s) => {
+			if (this.pastTime) return;
+			this.snap = s; this.draw(); this.drawSide(); this.drawTime();
+			if (this.mode == 'infra') this.timeline.load();
+		}), 15);
 
 		data.poll(async () => {
 			if (!this.opts.traffic || !root.isConnected || document.hidden) return;
@@ -181,6 +236,57 @@ return view.extend({
 			this.draw();
 		}, 2);
 		return root;
+	},
+
+	timeLabel(t) {
+		const now = Math.floor(Date.now() / 1000);
+		if (t == null || t >= now - 59) return _('Now');
+		const d = new Date(t * 1000);
+		try {
+			return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+		} catch (e) {
+			return d.toLocaleString();
+		}
+	},
+
+	drawTime() {
+		if (!this.timeBox) return;
+		const now = Math.floor(Date.now() / 1000);
+		this.timeBox.hidden = this.first == null;
+		this.timeRange.min = String(this.first ?? now);
+		this.timeRange.max = String(now);
+		this.timeRange.value = String(this.pastTime ?? now);
+		this.timeText.textContent = this.timeLabel(this.pastTime);
+		this.timeNow.hidden = this.pastTime == null;
+	},
+
+	/* Draw the network as recorded at time t; null (or now) is live. */
+	async setTime(t) {
+		const now = Math.floor(Date.now() / 1000);
+		const seq = this.timeSeq = (this.timeSeq || 0) + 1;
+		if (t == null || t >= now - 59 || this.first == null || !callState) {
+			const back = this.pastTime != null;
+			this.pastTime = null;
+			this.pastSnap = null;
+			this.drawTime();
+			this.draw();
+			if (back) {
+				const s = await snapshot(true).catch(() => null);
+				if (seq !== this.timeSeq || this.pastTime != null || !s) return;
+				this.snap = s;
+				this.draw();
+				this.drawSide();
+			}
+			return;
+		}
+		const time = Math.max(this.first, Math.round(t));
+		const st = await Promise.resolve().then(() => callState(time)).catch(() => null);
+		if (seq !== this.timeSeq) return;
+		if (!st || !Array.isArray(st.clients) || !st.clients.length) return this.setTime(null);
+		this.pastTime = time;
+		this.pastSnap = pastSnap(this.snap, st);
+		this.drawTime();
+		this.draw();
 	},
 
 	setOpt(k, v) {
@@ -264,7 +370,7 @@ return view.extend({
 
 	/* Tree model: { id, kind, glyph, label, sub, href, link, children } */
 	tree() {
-		const s = this.snap;
+		const s = this.pastSnap || this.snap;
 		const b = s.board || {};
 		const gw = s.clients.filter((c) => c.gateway)[0];
 		const lanIp = s.lan ? (s.lan['ipv4-address'] || [])[0]?.address : null;
@@ -294,12 +400,15 @@ return view.extend({
 		const activeIPs = new Set(s.clients.filter(c => c.online && !c.stale).map(c => c.ip));
 		const client = (c, unplaced = false) => {
 			const { label, detail, host, kind } = clientText(c);
+			const brand = recognition.mark(c);
+			const art = data.artName(kind, c, brand?.key);
 			const ip = o.ip && c.ip && !label.includes(c.ip) && (c.online || !activeIPs.has(c.ip)) ? c.ip : '';
 			const status = c.stale ? _('Offline · Saved device') : !c.online ? _('Offline') : unplaced ? _('Location unknown') : '';
 			const rows = [ detail, ip && !c.online ? `${_('Last IP')}: ${ip}` : ip, status || csub(c) ].filter(Boolean);
 			return {
-				id: c.mac, glyph: `d-${kind}`, img: data.devImage(c.dev, G * 2)?.src, label, rows,
-				mark: (c.model || c.vendor) && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
+				id: c.mac, glyph: art ? `p-${art}` : `d-${kind}`, img: data.devImage(c.dev, G * 2)?.src, label, rows,
+				mark: (!art || art == 'unknown') && (c.model || c.vendor) && !c.ident?.identity_conflict ? recognition.device(c, null, G) : null,
+				artMark: art && brand ? data.artMark(art, brand) : null,
 				sub: rows.join(' · '), info: [host !== label && host, c.mac].filter(Boolean).join(' · '),
 				href: L.url('admin/clients') + `#client=${c.mac}`, off: !c.online
 			};
@@ -459,6 +568,7 @@ return view.extend({
 			const icon = el('svg', { 'class': 'cx-icon u-tnode-g', 'x': n.x - gs / 2, 'y': y + (G - gs) / 2, 'width': gs, 'height': gs, 'viewBox': '0 0 24 24' });
 
 			icon.appendChild(el('use', { 'href': sprite(n.glyph) }));
+			if (n.artMark) icon.appendChild(n.artMark);
 			a.appendChild(el('rect', { 'class': 'u-tnode-hit', 'x': n.x - LEAF_W / 2 + 8, 'y': y - 4, 'width': LEAF_W - 16, 'height': G + (n.rows ? 68 : 40), 'rx': 6 }));
 			a.appendChild(icon);
 

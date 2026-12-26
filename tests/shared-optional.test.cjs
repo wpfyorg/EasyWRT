@@ -141,14 +141,14 @@ test('Insights without traffic or history keeps core Flows and makes no nlbw or 
   const ctx = await insights({});
   assert.equal(ctx.view.traffic, false);
   assert.equal(ctx.view.hasHistory, false);
-  assert.equal(ctx.view.view, 'flows');
+  assert.equal(ctx.view.body.hidden, true, 'Activity section hidden when traffic module is absent');
   assert.equal(ctx.calls.cap, 0, 'no Activity tab when traffic module is absent');
   assert.equal(ctx.calls.toggle, 0);
   assert.equal(ctx.calls.rrd, 0);
   assert.deepEqual(ctx.calls.nlbw, []);
   assert.ok(ctx.calls.rpc.some(c => c[0] === 'luci' && c[1] === 'getConntrackList'));
   assert.match(ctx.root.textContent, /1\.2\.3\.4/);
-  assert.equal(ctx.root.textContent.includes('Activity'), false);
+  assert.equal(ctx.view.sideBox.textContent, '');
 });
 
 test('Insights traffic present and history absent/present follow module presence', async () => {
@@ -595,8 +595,8 @@ async function topology(modules = {}, routeSatisfied = true) {
     ui: { menu: { load: async () => ({ children: { admin: { children: { settings: { children: {
       accesspoints: { satisfied: routeSatisfied }
     } } } } } }) } },
-    data: { load: async () => snap, kindName: k => k, isp: async () => null, useStyles: async () => {}, devImage: () => null, ispLogo: () => null, fmtRate: String, signalLevel: () => null },
-    recognition: { glyph: c => c.kind || 'generic', device: () => null },
+    data: { load: async () => snap, kindName: k => k, artName: () => null, isp: async () => null, useStyles: async () => {}, devImage: () => null, ispLogo: () => null, fmtRate: String, signalLevel: () => null },
+    recognition: { glyph: c => c.kind || 'generic', device: () => null, mark: () => null },
     vui: { fromSnap: () => ({ bridge: { ports: [] } }) },
     cui: { store: () => null, svgEl: (name, attrs) => E(name, attrs || {}), icon: () => E('span'), links: () => E('div'), check: () => E('label', {}, [E('input')]), toggle: () => E('label'), group: (i, t, b) => E('section', {}, [t, b]), side: x => E('div', {}, x), cap: () => E('div'), Timeline: function () { this.node = E('div'); this.load = () => {}; } }
   };
@@ -607,7 +607,7 @@ async function topology(modules = {}, routeSatisfied = true) {
 
 test('Topology keeps local tree working without Multi AP or Channel AI and skips their modules', async () => {
   const ctx = await topology({});
-  assert.deepEqual(ctx.calls, { aps: 0, chanai: 0 });
+  assert.deepEqual(ctx.calls, { aps: 0, chanai: 0, 'easywrt.timeline.changes': 1 });
   assert.equal(ctx.L.required.includes('cortex.accesspoints'), true);
   ctx.view.snap = ctx.snap;
   ctx.view.opts = { clients: true, ip: true, signal: true, ssid: true, channel: true, pending: false };

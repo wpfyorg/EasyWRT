@@ -38,7 +38,7 @@ body.u-fallback {
 /* device images from ui.com take the glyph's box (cui.client) */
 img.u-dimg { flex: none; object-fit: contain; }
 .u-tile img.u-dimg-l { width: 64px; height: 64px; }
-.u-tile.off img.u-dimg { opacity: .5; }
+.u-tile.off img.u-dimg, .u-tile.off .u-art { opacity: .5; }
 
 /* side filter panel */
 .u-sidep-in { display: flex; flex-direction: column; min-height: 100%; padding: 12px 18px 16px 12px; }
@@ -178,6 +178,31 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-down { color: var(--u-down); }
 .u-up { color: var(--u-up); }
 .u-arrow { margin-right: 3px; }
+
+/* Client Devices: the bar above the table and its two-line cells */
+.u-cl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 10px; }
+.u-cl-bar > .u-search { flex: 1 1 200px; max-width: 320px; }
+.u-cl-quick { max-width: 100%; }
+.u-cl-quick .u-cap { flex-wrap: wrap; }
+.u-cl-totals { display: flex; gap: 16px; margin-left: auto; color: var(--u-t2); font-variant-numeric: tabular-nums; }
+.u-cl-two { display: inline-flex; flex-direction: column; min-width: 0; vertical-align: middle; line-height: 16px; }
+.u-cl-two > * { overflow: hidden; text-overflow: ellipsis; }
+.u-cl-sub { color: var(--u-t3); font-size: 11px; }
+.u-cl-live { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.u-cl-live .u-cl-sub { font-size: inherit; }
+.u-cl-spark { flex: none; width: 58px; height: 16px; color: var(--u-down); }
+.u-cl-sig { display: inline-flex; align-items: center; gap: 6px; }
+.u-cl-sig .cx-bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 10px; }
+.u-cl-sig .cx-bars i { width: 3px; border-radius: 1px; background: var(--u-n04); }
+.u-cl-sig .cx-bars i:nth-child(1) { height: 3px; }
+.u-cl-sig .cx-bars i:nth-child(2) { height: 5px; }
+.u-cl-sig .cx-bars i:nth-child(3) { height: 8px; }
+.u-cl-sig .cx-bars i:nth-child(4) { height: 10px; }
+.u-cl-sig .q1 i:nth-child(-n+1), .u-cl-sig .q2 i:nth-child(-n+2), .u-cl-sig .q3 i:nth-child(-n+3), .u-cl-sig .q4 i { background: currentColor; }
+@media (max-width: 768px) {
+	.u-cl-bar > .u-search { flex-basis: 100%; max-width: none; }
+	.u-cl-totals { margin-left: 0; }
+}
 
 .u-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 12px 0 24px; font-size: 11px; line-height: 16px; }
 .u-tbl-foot { color: var(--u-t2); }
@@ -831,6 +856,14 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-topo-page > .u-tl { margin: 12px 0 0 16px; }
 .u-topo.u-pointer .u-topo-svg { cursor: default; }
 .u-topo-side { display: flex; flex-direction: column; }
+/* Topology time scrubber: the network as recorded at a past time. */
+.u-topo-time { position: absolute; left: 72px; bottom: 0; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 92px); padding: 4px 8px; border-radius: 4px; background: var(--u-card); box-shadow: var(--u-sh-low); color: var(--u-t1); font-size: 13px; }
+.u-topo-time[hidden], .u-topo-now[hidden] { display: none; }
+.u-topo-time input { width: 220px; min-width: 0; margin: 0; accent-color: var(--u-blue); }
+.u-topo-time-t { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.u-topo-now { min-height: 24px; padding: 0 8px; border: 1px solid var(--u-div); border-radius: 4px; background: none; color: var(--u-blue); font: inherit; cursor: pointer; }
+.u-topo-now:hover { background: var(--u-hover); }
+@media (max-width: 768px) { .u-topo-time { left: 64px; right: 8px; } .u-topo-time input { flex: 1; width: auto; } }
 .u-navrow { margin-top: 4px; border-top: 1px solid var(--u-div); }
 .u-navmode { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--u-div); border-radius: 6px; }
 .u-navmode > button { display: grid; place-items: center; width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t3); }
@@ -843,14 +876,18 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-twin-ports > a { text-decoration: none; }
 .u-tl[hidden] { display: none; }
 
-/* Insights (IN01-IN03): Flows | Activity. Activity has the Stats box
-   (toggle + Internet Activity metric), the range capsule and Anchor by;
-   chart and table share one bordered 8 px card. Flows shows the plain
-   left-aligned no-flows state (no pictogram, G07). */
+/* Insights (IN01-IN03): one scrolling page. Throughput, regions, top
+   domains, Activity, Live connections. The side column holds the Stats box
+   (toggle + Internet Activity metric), the range capsule and Anchor by; it
+   hides when the Activity section does. */
 .u-ins-page { display: flex; flex-direction: column; min-width: 0; }
-.u-ins-tabs { align-self: flex-start; margin-bottom: 12px; }
-body.u-k-side:has(.u-ins-page > .u-ins[hidden]) { --u-side-w: 0px; }
-body:has(.u-ins-page > .u-ins[hidden]) :is(#u-side, .u-fold-btn) { display: none; }
+.u-ins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; margin-bottom: 12px; }
+.u-ins-head:empty { display: none; }
+.u-ins-off { margin: 0 auto 0 0; color: var(--u-orange); }
+.u-ins-reg { margin: 4px 0 16px; }
+.u-ins-state p { margin: 0; }
+body.u-k-side:has(.u-ins-page > .u-ins-act[hidden]) { --u-side-w: 0px; }
+body:has(.u-ins-page > .u-ins-act[hidden]) :is(#u-side, .u-fold-btn) { display: none; }
 .u-ins.u-card { margin: 4px 0 16px; padding: 16px; border: 1px solid var(--u-div); }
 .u-ins[hidden], .u-ins-flows[hidden] { display: none; }
 .u-ins-chart { margin-bottom: 10px; }
@@ -874,9 +911,6 @@ body:has(.u-ins-page > .u-ins[hidden]) :is(#u-side, .u-fold-btn) { display: none
 .u-ins-side .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 @media (max-width: 768px) {
 	body.u-k-side:has(.u-ins-page) #u-main { width: calc(100% - var(--u-side-w)); }
-	.u-ins-tabs { flex-wrap: wrap; }
-	.u-ins-tabs > button { padding: 0 10px; }
-	.u-ins-tabs .cx-icon { display: none; }
 	.u-ins.u-card { padding: 12px; min-width: 0; }
 	.u-ins .u-tbl-viewport { overflow-x: auto; }
 	:is(.u-ins, .u-hw-all) .u-tbl-pagesize select { width: auto; }

@@ -341,25 +341,30 @@ test('Insights distinguishes permission denial from missing packages', async () 
 	assert.ok(button(ctx.root, 'Refresh'));
 });
 
-test('Regions refreshes settings on return and keeps the last status on RPC failure', async () => {
+test('Collection settings open in a modal with the latest status and keep the last status on RPC failure', async () => {
 	let current;
-	const { view, document } = await setupInsights({ analyticsStatus: async () => {
+	const { view, document, modal } = await setupInsights({ analyticsStatus: async () => {
 		if (current === null) throw new Error('offline');
 		return { events: current };
 	} });
 	view.regionModule = { collectionSettings: status => document.createTextNode(String(status.events)) };
-	view.regional = { node: document.createElement('div'), refresh() {} };
-	view.rankings = { node: document.createElement('div'), refresh() {} };
 	for (current of [true, false, null]) {
-		view.view = 'regions';
-		view.drawSide();
-		await view.fetch(true);
-		assert.equal(view.sideBox.textContent, '');
-		assert.equal(view.regionBox.textContent, String(current ?? false));
-		view.view = 'activity';
-		view.drawSide();
+		await view.openCollection();
+		assert.match(modal.textContent, new RegExp(`Collection settings${current ?? false}`));
 		assert.match(view.sideBox.textContent, /Customize Columns/);
 	}
+});
+
+test('Insights says plainly when storage is set but nothing is recorded', async () => {
+	const { view, document } = await setupInsights();
+	view.regionModule = { collectionSettings: () => document.createElement('div') };
+	view.analytics = { usb: true, events: false, regions: false };
+	view.drawHead();
+	assert.match(view.headBox.textContent, /Nothing is being recorded\. Turn on Keep timeline events/);
+	assert.ok(button(view.headBox, 'Collection settings'));
+	view.analytics = { usb: true, events: true, regions: false };
+	view.drawHead();
+	assert.doesNotMatch(view.headBox.textContent, /Nothing is being recorded/);
 });
 
 test('Insights renders valid zero totals as data, not unavailable', async () => {
@@ -381,7 +386,8 @@ test('Insights keeps Flows working when accounting packages are missing', async 
 		store: key => key === 'cortex.ins.view' ? 'flows' : null,
 		getConntrackList: async () => ({ result: [{ src: '1.2.3.4', dst: '5.6.7.8', sport: null, dport: null, layer4: 'tcp', bytes: 10, packets: 1 }] })
 	});
-	assert.equal(ctx.view.view, 'flows');
+	assert.match(ctx.root.textContent, /Live connections/);
+	assert.match(ctx.root.textContent, /Bandwidth monitor packages are not installed/);
 	assert.match(ctx.root.textContent, /1\.2\.3\.4/);
 	assert.match(ctx.root.textContent, /TCP/);
 	assert.equal(ctx.view.live.length, 1);

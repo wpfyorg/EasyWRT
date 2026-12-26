@@ -365,6 +365,7 @@ function clientsEnv({ modules = {}, wifiRoute = false, accesspointsRoute = true 
     kv: rows => rows.map(([k, v]) => E('div', {}, [k, v])),
     cardAction: () => E('div'),
     dot: () => E('span'),
+    store: () => null,
   };
   const env = {
     view: { extend: x => x }, data, rpc: { declare() {} }, cui, dom, E, _: x => x,

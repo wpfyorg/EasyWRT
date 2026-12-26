@@ -75,6 +75,63 @@ function rate(v, cls, arrow) {
 	return (v == null) ? null : E('span', { 'class': cls }, [ arrow ? E('span', { 'class': 'u-arrow' }, [ arrow ]) : '', data.fmtRate(v) ]);
 }
 
+function arrow(text, cls, a) {
+	return E('span', { 'class': cls }, [ E('span', { 'class': 'u-arrow' }, [ a ]), text ]);
+}
+
+/* a cell with a muted second line */
+function two(main, sub) {
+	return E('span', { 'class': 'u-cl-two' }, [ E('span', {}, [ main ]), sub ? E('span', { 'class': 'u-cl-sub' }, [ sub ]) : '' ]);
+}
+
+/* the rule of the Configuration filter: a lease that never expires */
+function staticIp(c) {
+	return !!c.lease && !(c.lease.expires > 0);
+}
+
+function bandOf(c) {
+	return c.wireless?.iface?.radio?.bandId || null;
+}
+
+/* [ router or AP name, 'Wired 1 GbE' or 'SSID (5 GHz)' ] */
+function uplink(c, snap) {
+	const name = c.ap || snap.board?.hostname || _('Router');
+	const w = c.wireless;
+
+	if (!w)
+		return [ name, [ _('Wired'), c.tech ].filter(Boolean).join(' ') ];
+
+	const band = w.iface?.radio?.band;
+	return [ name, [ w.iface?.ssid, band ? `(${band})` : '' ].filter(Boolean).join(' ') ];
+}
+
+function signalCell(c) {
+	if (!c.wireless)
+		return E('span', { 'class': 'u-muted' }, [ _('Wired') ]);
+
+	const level = data.signalLevel(c.signal);
+	if (!level)
+		return null;
+
+	return E('span', { 'class': `u-cl-sig u-${level.tone}`, 'title': level.word }, [ data.signalBars(c.signal), `${c.signal} dBm` ]);
+}
+
+/* recent rates as a small line, oldest left; nothing until two samples */
+function spark(values) {
+	if (values.length < 2)
+		return '';
+
+	const top = Math.max(...values, 1);
+	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 58 16', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
+
+	svg.appendChild(data.svgEl('polyline', {
+		'points': values.map((v, i) => `${(58 - (values.length - 1 - i) * 2).toFixed(0)},${(15 - v / top * 14).toFixed(1)}`).join(' '),
+		'fill': 'none', 'stroke': 'currentColor', 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke'
+	}));
+
+	return svg;
+}
+
 /* Filter groups, in the 10.6 order: [ id, title, value(client), fixed keys ]
    Fixed keys stay listed with a zero count (e.g. WiFi with radios off). */
 const GROUPS = [
@@ -205,28 +262,45 @@ return view.extend({
 		this.filters = {};
 		this.showLL = false;
 
+		this.rates = {};
+		this.sample();
+
 		const columns = [
 			{ key: 'online', title: '', cls: 'u-c-dot', fixed: true, phone: true, render: (c) => cui.dot(c.online ? 'ok' : '') },
-			{ key: 'display', w: 142, title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
-			{ key: 'vendor', w: 82, title: _('Vendor') },
-			{ key: 'via', w: 118, title: _('Connection') },
-			{ key: 'network', w: 88, title: _('Network') },
-			{ key: 'ssid', w: 88, title: _('WiFi'), value: (c) => c.wireless ? c.wireless.iface.ssid : null },
-			{ key: 'experience', w: 104, title: _('Experience'), tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
-			{ key: 'tech', w: 102, title: _('Technology'), render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
-			{ key: 'channel', w: 130, title: _('Channel'), value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
-			{ key: 'ip', w: 98, title: _('IPv4 Address'), value: (c) => ipKey(c.ipaddrs?.[0] || ''), render: (c) => c.ipaddrs?.[0] || null },
+			{ key: 'display', w: 200, title: _('Client'), fixed: true, phone: true, action: true, cls: 'u-c-name u-c-client-name', render: (c) => this.nameCell(c) },
+			{ key: 'ip', w: 110, title: _('IP Address'), value: (c) => ipKey(c.ipaddrs?.[0] || ''),
+				render: (c) => c.ipaddrs?.[0] ? two(c.ipaddrs[0], staticIp(c) ? _('Static IP') : '') : null },
+			{ key: 'uplink', w: 150, title: _('Uplink'), value: (c) => uplink(c, this.snap).join(' '), render: (c) => two(...uplink(c, this.snap)) },
+			{ key: 'signal', w: 96, title: _('Signal'), value: (c) => c.wireless ? c.signal : null, render: (c) => signalCell(c) },
+			{ key: 'live', w: 150, title: _('Live Rate'), phone: true, value: (c) => c.activity, render: (c) => this.liveCell(c) },
+			{ key: 'total', w: 110, title: _('Total Traffic'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
+				value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null,
+				render: (c) => c.rx_bytes != null ? two(arrow(data.fmtBytes(c.tx_bytes || 0), 'u-up', '↑'), arrow(data.fmtBytes(c.rx_bytes || 0), 'u-down', '↓')) : this.usageCell(c) },
+			{ key: 'vendor', w: 82, title: _('Vendor'), hidden: true },
+			{ key: 'via', w: 118, title: _('Connection'), hidden: true },
+			{ key: 'network', w: 88, title: _('Network'), hidden: true },
+			{ key: 'ssid', w: 88, title: _('WiFi'), hidden: true, value: (c) => c.wireless ? c.wireless.iface.ssid : null },
+			{ key: 'experience', w: 104, title: _('Experience'), hidden: true, tip: EXP_TIP, render: (c) => c.experience ? E('span', { 'class': expTone(c.experience) }, [ c.experience ]) : null },
+			{ key: 'tech', w: 102, title: _('Technology'), hidden: true, render: (c) => c.tech ? E('span', { 'class': c.wireless ? '' : 'u-ok' }, [ c.tech ]) : null },
+			{ key: 'channel', w: 130, title: _('Channel'), hidden: true, value: (c) => c.wireless ? c.wireless.iface.radio.channel : null },
 			/* the first global IPv6 address (ULA, then link-local, if none) */
 			{ key: 'ip6', w: 160, title: _('IPv6 Address'), hidden: true, cls: 'u-mono u-c-ip6',
 				value: (c) => ip6Of(c), render: (c) => ip6Of(c) ? E('span', { 'data-tip': (c.ip6addrs || []).join('\n') }, [ ip6Of(c) ]) : null },
 			{ key: 'mac', title: _('MAC Address'), hidden: true, cls: 'u-mono' },
-			{ key: 'activity', w: 98, title: _('Activity'), phone: true, render: (c) => rate(c.activity, '') },
-			{ key: 'down', w: 98, title: _('Download'), render: (c) => rate(c.down, 'u-down', '↓') },
-			{ key: 'up', w: 98, title: _('Upload'), render: (c) => rate(c.up, 'u-up', '↑') },
-			{ key: 'usage', w: 114, title: _('Data Usage'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null, render: (c) => this.usageCell(c) },
-			{ key: 'uptime', w: 134, title: _('Uptime'), render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
+			{ key: 'activity', w: 98, title: _('Activity'), hidden: true, render: (c) => rate(c.activity, '') },
+			{ key: 'down', w: 98, title: _('Download'), hidden: true, render: (c) => rate(c.down, 'u-down', '↓') },
+			{ key: 'up', w: 98, title: _('Upload'), hidden: true, render: (c) => rate(c.up, 'u-up', '↑') },
+			{ key: 'usage', w: 114, title: _('Data Usage'), hidden: true, tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'), value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null, render: (c) => this.usageCell(c) },
+			{ key: 'uptime', w: 134, title: _('Uptime'), hidden: true, render: (c) => c.uptime ? data.fmtDuration(c.uptime) : null }
 		];
-		this.table = new cui.Table(this.trafficAvailable ? columns : columns.filter((c) => ![ 'activity', 'down', 'up', 'usage' ].includes(c.key)), {
+
+		/* v2 made the columns above the defaults: saved lists gain them */
+		const saved = cui.store('cortex.cols.clients');
+		if (Array.isArray(saved) && !cui.store('cortex.cols.clients.v2'))
+			cui.store('cortex.cols.clients', saved.concat([ 'uplink', 'signal', 'live', 'total' ].filter((k) => !saved.includes(k))));
+		cui.store('cortex.cols.clients.v2', 1);
+
+		this.table = new cui.Table(this.trafficAvailable ? columns : columns.filter((c) => ![ 'live', 'total', 'activity', 'down', 'up', 'usage' ].includes(c.key)), {
 			id: 'clients',
 			rowKey: 'mac',
 			noun: _('Client Devices'),
@@ -236,7 +310,11 @@ return view.extend({
 
 		this.note = E('p', { 'class': 'u-tbl-note' });
 		this.panel = new cui.Panel({ onclose: () => this.closed() });
-		const search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });
+		const search = cui.search(_('Search name, IP or MAC'), (q) => { this.query = q; this.draw(); });
+
+		this.quick = 'all';
+		this.quickBox = E('div', { 'class': 'u-cl-quick' });
+		this.totals = E('div', { 'class': 'u-cl-totals' });
 
 		this.view = 'main';
 		this.viewBox = E('div');
@@ -247,12 +325,12 @@ return view.extend({
 
 		const phonebar = cui.side([
 			views,
-			search,
 			this.viewBox,
 			cui.links([
 				[ _('Clear Filters'), () => {
 					search.querySelector('input').value = '';
 					this.query = '';
+					this.quick = 'all';
 					this.showLL = false;
 					this.filters = {};
 					this.draw();
@@ -264,6 +342,7 @@ return view.extend({
 
 		const root = E('div', { 'class': 'u-list' }, [
 			phonebar,
+			E('div', { 'class': 'u-cl-bar' }, [ this.quickBox, search, this.totals ]),
 			this.table.node,
 			E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot, this.note ])
 		]);
@@ -282,6 +361,7 @@ return view.extend({
 
 		data.poll(() => snapshot(true).then((s) => {
 			this.snap = s;
+			this.sample();
 			this.draw();
 
 			/* The Settings tab holds inputs; do not redraw under the user. */
@@ -294,6 +374,27 @@ return view.extend({
 
 	all() {
 		return this.showLL ? this.snap.clients.concat(this.snap.llonly || []) : this.snap.clients;
+	},
+
+	/* the last 30 polled rates per client (about 5 minutes), for the Live Rate line */
+	sample() {
+		const rates = {};
+
+		for (const c of this.snap.clients.concat(this.snap.llonly || []))
+			if (c.activity != null)
+				rates[c.mac] = (this.rates[c.mac] || []).concat(c.activity).slice(-30);
+
+		this.rates = rates;
+	},
+
+	liveCell(c) {
+		if (c.activity == null)
+			return null;
+
+		return E('span', { 'class': 'u-cl-live' }, [
+			spark(this.rates[c.mac] || []),
+			two(rate(c.up, 'u-up', '↑'), rate(c.down, 'u-down', '↓'))
+		]);
 	},
 
 	usageCell(c) {
@@ -320,12 +421,10 @@ return view.extend({
 
 	nameCell(c) {
 		const detail = [ c.gateway ? _('Gateway') : '', c.llonly ? _('IPv6 link-local only') : '' ].filter(Boolean).join(' · ');
+		const sub = [ c.hostname != c.display ? c.hostname : '', c.model || c.dev?.name ].filter(Boolean).join(' · ');
 		return E('span', { 'class': 'u-name', 'title': detail || null }, [
 			cui.client(c, 20),
-			E('span', { 'class': 'u-name-t' }, [
-				E('span', {}, [ c.display ]),
-				E('span', { 'class': 'u-sub' }, [ [ c.via, c.ip ].filter(Boolean).join(' · ') ])
-			])
+			E('span', { 'class': 'u-name-t' }, [ two(c.display, sub) ])
 		]);
 	},
 
@@ -342,6 +441,29 @@ return view.extend({
 
 			return !f || !f.length || f.indexOf(fn(c)) >= 0;
 		}));
+
+		/* the buttons above the table: counts over the filtered rows */
+		const quick = [
+			[ 'all', _('All'), () => true ],
+			[ 'online', _('Online'), (c) => c.online ],
+			[ '5g', '5 GHz', (c) => bandOf(c) == '5g' ],
+			[ '2g', '2.4 GHz', (c) => bandOf(c) == '2g' ],
+			[ '6g', '6 GHz', (c) => bandOf(c) == '6g' ],
+			[ 'wired', _('Wired'), (c) => !c.wireless ]
+		].map(([ id, label, fn ]) => [ id, label, fn, rows.filter(fn).length ])
+			.filter(([ id, , , n ]) => id != '6g' || n || this.quick == id);
+		const pick = quick.find(([ id ]) => id == this.quick) || quick[0];
+		const shown = rows.filter(pick[2]);
+
+		dom.content(this.quickBox, cui.cap(quick.map(([ id, label, , n ]) => ({ id, label: `${label} ${n}` })), pick[0],
+			(id) => { this.quick = id; this.draw(); }));
+
+		const period = shown.filter((c) => c.rx_bytes != null);
+		const sum = (k) => period.reduce((n, c) => n + (c[k] || 0), 0);
+		dom.content(this.totals, period.length ? [
+			E('span', { 'data-tip': _('In the current bandwidth monitor period') }, [ _('Total upload'), ' ', arrow(data.fmtBytes(sum('tx_bytes')), 'u-up', '↑') ]),
+			E('span', { 'data-tip': _('In the current bandwidth monitor period') }, [ _('Total download'), ' ', arrow(data.fmtBytes(sum('rx_bytes')), 'u-down', '↓') ])
+		] : []);
 
 		const group = ([ id, title, fn, fixed ]) => {
 			const counts = Object.create(null);
@@ -383,7 +505,7 @@ return view.extend({
 			]);
 		}
 
-		this.table.update(rows, q || Object.keys(this.filters).length);
+		this.table.update(shown, q || Object.keys(this.filters).length || pick[0] != 'all');
 
 		const ll = (this.snap.llonly || []).length;
 

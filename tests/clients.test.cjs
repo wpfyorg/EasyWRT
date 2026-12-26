@@ -23,20 +23,23 @@ async function clients(snapshot, opts = {}) {
 		{ mac: 'C', online: true, port: 'lan2', via: 'LAN 2' }
 	];
 	const data = { CLASS_GROUP: {}, useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
-		fmtBytes: n => `${n} B`, load: () => opts.snap || ({ clients: native }) };
+		fmtBytes: n => `${n} B`, signalBars: () => null,
+		signalLevel: d => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Fair', tone: 'warn' }, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children });
 	const dom = { content(node, children) { node.children = children; } };
 	const cui = {
 		...new Function('E', 'dom', 'data', `return ({${cap}})`)(E, dom, data),
-		Table: class { update(rows) { this.rows = rows; } }, Panel: class {},
+		Table: class { constructor(cols) { this.cols = cols; } update(rows) { this.rows = rows; } }, Panel: class {},
 		group: (id, title, children) => ({ id, children }), check: (name, count, checked, click) => ({ name, count, checked, click }),
-		search: () => ({ querySelector: () => ({}) }), links: items => items, side: items => items, ticks() {}, toggle: (label, checked, click) => ({ label, checked, click })
+		search: () => ({ querySelector: () => ({}) }), links: items => items, side: items => items, ticks() {}, toggle: (label, checked, click) => ({ label, checked, click }),
+		store: (k, v) => v === undefined ? opts.store?.[k] : ((opts.store ??= {})[k] = v)
 	};
 	const view = new Function('view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', source)(
 		{ extend: x => x }, data, { snapshot }, { declare() {} }, cui, dom, E, x => x, { addEventListener() {}, setTimeout() {} }, opts.nlbw);
-	const [buttons, , box, links] = view.render(await view.load()).children[0];
+	const root = view.render(await view.load());
+	const [buttons, box, links] = root.children[0];
 	const option = (id, name) => box.children.find(g => g.id == `clients.${id}`).children.find(c => c.name == name);
-	return { view, native, buttons, option, clear: links[0][1] };
+	return { view, native, buttons, option, clear: links[0][1], quick: root.children[1].children[0] };
 }
 
 test('Visibility filters live AP associations; Filters preserves active filters and selection', async () => {
@@ -101,4 +104,49 @@ test('Data Usage column keeps valid zeroes and distinguishes missing, denied, un
 
 	ctx = await clients(() => ({ aps: [] }), { snap: { clients: [row()], nlbwState: { state: 'ok' } }, nlbw: { dependencies: async () => base } });
 	assert.match(ctx.view.usageCell(row()).attrs['data-tip'], /No traffic recorded/i);
+});
+
+test('quick filters count the listed clients and narrow the table', async () => {
+	const snap = { board: { hostname: 'Gate' }, clients: [
+		{ mac: 'A', display: 'Laptop', online: true, wireless: { iface: { ssid: 'Home', radio: { bandId: '5g', band: '5 GHz' } } }, signal: -58 },
+		{ mac: 'B', display: 'Phone', online: false, wireless: { iface: { ssid: 'Home', radio: { bandId: '2g', band: '2.4 GHz' } } }, signal: -75 },
+		{ mac: 'C', display: 'NAS', online: true, tech: '1 GbE', lease: { expires: false } }
+	] };
+	const { view, quick } = await clients(() => ({ aps: [] }), { snap });
+	const labels = () => quick.children.children.map(b => b.attrs['aria-label']);
+	assert.deepEqual(labels(), ['All 3', 'Online 2', '5 GHz 1', '2.4 GHz 1', 'Wired 1']);
+	quick.children.children[4].attrs.click();
+	assert.deepEqual(view.table.rows.map(c => c.mac), ['C']);
+	quick.children.children[1].attrs.click();
+	assert.deepEqual(view.table.rows.map(c => c.mac), ['A', 'C']);
+
+	const col = key => view.table.cols.find(c => c.key == key);
+	const text = n => n == null ? n : typeof n != 'object' ? String(n) : (n.children || []).map(text).join('');
+	assert.equal(text(col('uplink').render(snap.clients[0])), 'GateHome (5 GHz)');
+	assert.equal(text(col('uplink').render(snap.clients[2])), 'GateWired 1 GbE');
+	assert.equal(text(col('signal').render(snap.clients[2])), 'Wired');
+	assert.equal(col('signal').render(snap.clients[0]).attrs.class, 'u-cl-sig u-ok');
+	assert.equal(col('signal').render(snap.clients[1]).attrs.class, 'u-cl-sig u-warn');
+	assert.equal(text(col('ip').render({ ...snap.clients[2], ipaddrs: ['10.0.0.2'] })), '10.0.0.2Static IP');
+	assert.equal(text(col('ip').render({ ...snap.clients[0], ipaddrs: ['10.0.0.3'] })), '10.0.0.3');
+});
+
+test('the new default columns join a saved column list once', async () => {
+	const store = { 'cortex.cols.clients': ['vendor', 'ip'] };
+	await clients(() => ({ aps: [] }), { store });
+	assert.deepEqual(store['cortex.cols.clients'], ['vendor', 'ip', 'uplink', 'signal', 'live', 'total']);
+	store['cortex.cols.clients'] = ['vendor'];
+	await clients(() => ({ aps: [] }), { store });
+	assert.deepEqual(store['cortex.cols.clients'], ['vendor']);
+});
+
+test('live rates keep the last 30 polled samples per client', async () => {
+	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [ { mac: 'A', activity: 0 } ] } });
+	for (let i = 1; i <= 40; i++) {
+		view.snap = { clients: [ { mac: 'A', activity: i }, { mac: 'B', activity: null } ] };
+		view.sample();
+	}
+	assert.equal(view.rates.A.length, 30);
+	assert.equal(view.rates.A[29], 40);
+	assert.equal(view.rates.B, undefined);
 });

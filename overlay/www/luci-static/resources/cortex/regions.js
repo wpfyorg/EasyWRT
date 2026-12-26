@@ -84,23 +84,66 @@ function cleanRegions(reply) {
 
 const access = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], reject: true });
 const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb' ], reject: true });
+const geoStatus = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_status', reject: true });
+const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_download', reject: true });
+
+function geoError(job) {
+	const size = (n) => data.fmtBytes(Number(n) || 0);
+	if (job?.error === 'space') return _('Not enough free storage. Country data needs %s, %s is free.').format(size(job.need), size(job.free));
+	if (job?.error === 'memory') return _('Not enough free memory. The download needs %s, %s is free.').format(size(job.need), size(job.free));
+	if (job?.error === 'download') return _('Could not download country data. Check the internet connection and try again.');
+	if (job?.error === 'checksum' || job?.error === 'invalid') return _('The downloaded country data was damaged. Try again later.');
+	return _('Could not install country data.');
+}
+
+// Download button for the country data; calls done() once it is installed.
+function countryDownload(done) {
+	const msg = E('span', { role: 'status' });
+	const btn = E('button', { type: 'button', class: 'btn', click: () => {
+		btn.disabled = true;
+		msg.textContent = _('Downloading country data…');
+		geoDownload().then((r) => r?.ok || r?.error === 'running' ? poll() : fail(r))
+			.catch(() => fail({ error: 'denied' }));
+	} }, [ _('Download country data') ]);
+	function fail(job) {
+		btn.disabled = false;
+		msg.textContent = job?.error === 'denied' ? _('This account cannot download country data.') : geoError(job);
+	}
+	function poll() {
+		setTimeout(() => geoStatus().then((s) => {
+			if (s?.job?.state === 'running') return poll();
+			if (s?.present) { btn.remove(); msg.textContent = _('Country data installed.'); done(); }
+			else fail(s?.job);
+		}).catch(() => fail(null)), 2000);
+	}
+	geoStatus().then((s) => {
+		if (s?.download > 0) btn.textContent = _('Download country data (%s)').format(data.fmtBytes(s.download));
+		if (s?.job?.state === 'running') { btn.disabled = true; msg.textContent = _('Downloading country data…'); poll(); }
+	}).catch(() => {});
+	return E('span', {}, [ btn, ' ', msg ]);
+}
 
 function collectionSettings(status, refresh) {
 	const note = E('p', { class: 'u-reg-note', role: 'status' });
-	const box = E('div', { class: 'u-card' }, [ note ]);
+	const box = E('div', {}, [ note ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
 	}
 	function describe(s) {
 		note.textContent = [ s.usb && s.usbReady === false ? _('The approved drive is unavailable. History is not being saved.') : '',
-			!s.geoip ? _('Country index missing. Add geoip4.bin and geoip6.bin to /etc/easywrt-analytics, then refresh Insights.') : '',
-			s.events || s.regions ? (s.running ? _('Collection is running.') : _('Collection is starting or stopped.')) : _('Collection is off.')
+			!s.geoip ? _('Country data is not installed, so regions cannot be shown.') : '',
+			s.events || s.regions ? (s.running ? _('Collection is running.') : _('Collection is starting or stopped.')) : _('Nothing is being recorded. Turn on Keep timeline events or Sample regional traffic.')
 		].filter(Boolean).join(' ');
 	}
 	describe(status);
 	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
 		if (reply !== true && reply?.access !== true) return;
+		if (!status.geoip) note.after(E('p', {}, [ countryDownload(() => {
+			status = { ...status, geoip: true };
+			describe(status);
+			if (typeof refresh === 'function') refresh(status);
+		}) ]));
 		const fields = [ [ 'events', _('Keep timeline events') ], [ 'regions', _('Sample regional traffic') ], [ 'usb', _('Use the approved USB drive instead of router storage') ] ];
 		const saved = fields.map(([ key ]) => status[key] === true);
 		const inputs = fields.map(([ key ], i) => {
@@ -125,9 +168,8 @@ function collectionSettings(status, refresh) {
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }
 		} }, [ _('Save settings') ]);
-		box.appendChild(E('details', {}, [ E('summary', {}, [ _('Collection settings') ]),
-			E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
-			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save ]));
+		box.append(E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
+			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save);
 	}).catch(() => {});
 	return box;
 }
@@ -196,6 +238,9 @@ function create() {
 			]));
 		out.push(E('p', { 'class': 'u-reg-note' }, [
 			_('Totals are based on sampled traffic. Locations are estimated from destination IP addresses.')
+		]));
+		out.push(E('p', { 'class': 'u-reg-note' }, [
+			E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ])
 		]));
 		return E('div', { 'class': 'u-reg-notes' }, out);
 	}
@@ -305,10 +350,7 @@ function create() {
 			legend(totals)
 		];
 		if (!d.regions.length) {
-			kids.push(E('div', { 'class': 'u-reg-empty', role: 'status' }, [
-				E('strong', {}, [ _('No regional traffic recorded') ]),
-				E('span', {}, [ _('Traffic will appear here after the router records connections for this period.') ])
-			]));
+			kids.push(E('p', { 'class': 'u-reg-line', role: 'status' }, [ _('No regional traffic recorded for this period.') ]));
 		} else {
 			const map = mapView(d);
 			kids.push(E('div', { 'class': `u-reg-body${map ? '' : ' no-map'}` }, [
@@ -358,7 +400,7 @@ function create() {
 
 	function unavailableDetail(error) {
 		if (error === 'invalid') return _('This date range is not supported.');
-		if (error === 'geoip') return _('Country index missing. Add geoip4.bin and geoip6.bin to /etc/easywrt-analytics, then refresh Insights.');
+		if (error === 'geoip') return _('Country data is not installed, so regions cannot be shown.');
 		if (error === 'unavailable') return _('Regional traffic collection is not available on this router.');
 		if (error && /denied|permission|not authori[sz]ed|forbidden/i.test(error))
 			return _('This account cannot read regional traffic.');
@@ -368,10 +410,10 @@ function create() {
 	function unavailableView(error) {
 		return [
 			E('div', { 'class': 'u-reg-head' }, [ E('h3', { 'class': 'u-reg-title' }, [ _('Traffic by region') ]) ]),
-			rangeBar(),
-			E('div', { 'class': 'u-reg-empty', role: 'alert' }, [
-				E('strong', {}, [ _('Regional traffic unavailable') ]),
-				E('span', {}, [ unavailableDetail(error) ]),
+			error === 'invalid' ? rangeBar() : '',
+			E('p', { 'class': 'u-reg-line', role: 'alert' }, [
+				unavailableDetail(error), ' ',
+				error === 'geoip' ? countryDownload(() => load()) : '',
 				E('button', { type: 'button', 'class': 'u-reg-retry btn', click: () => load() }, [ _('Try again') ])
 			])
 		];

@@ -3,8 +3,8 @@ const assert = require('node:assert/strict');
 const source = require('node:fs').readFileSync(require('node:path').join(__dirname,
 	'../overlay/www/luci-static/resources/view/cortex/topology.js'), 'utf8');
 
-async function topology(snapshot) {
-	const radio = { name: 'local' };
+async function topology(snapshot, rpc) {
+	const radio = { name: 'local', band: '5 GHz' };
 	const clients = [
 		{ mac: 'A', port: 'lan1', online: true },
 		{ mac: 'B', port: 'lan1', ip: '192.168.1.2', online: false },
@@ -12,10 +12,10 @@ async function topology(snapshot) {
 	];
 	const data = {
 		load: () => ({ clients, ports: [ { device: 'lan1', up: true, clients } ], radios: [ radio ] }),
-		kindName: kind => kind, isp: () => null, useStyles() {}, devImage() {}, ispLogo() {}
+		kindName: kind => kind, artName: kind => ({ generic: 'unknown', iot: 'iot' })[kind] || null, isp: () => null, useStyles() {}, devImage() {}, ispLogo() {}
 	};
-	const view = new Function('view', 'data', 'accesspoints', 'vui', 'L', '_', 'recognition', source)(
-		{ extend: v => v }, data, { snapshot }, { fromSnap() {} }, { url: x => x }, x => x, { glyph: c => c.kind || 'generic', device: () => null });
+	const view = new Function('view', 'data', 'accesspoints', 'vui', 'L', '_', 'recognition', 'rpc', source)(
+		{ extend: v => v }, data, { snapshot }, { fromSnap() {} }, { url: x => x }, x => x, { glyph: c => c.kind || 'generic', device: () => null, mark: () => null }, rpc);
 	view.snap = await view.load();
 	view.opts = { clients: true, ip: true, signal: true, ssid: true, channel: true };
 	return view;
@@ -40,9 +40,9 @@ test('host hints preserve names, do not assign brands and keep IP separate from 
 		assert.deepEqual(node.rows, [hint, c.ip, 'Very long network name · -55 dBm · Ch. ?']);
 	}
 	Object.assign(c, { name: 'inverter', display: 'inverter' });
-	assert.equal(branches(view)['radio:local'].children[0].glyph, 'd-iot');
+	assert.equal(branches(view)['radio:local'].children[0].glyph, 'p-iot');
 	c.ident = { class_conflict: true };
-	assert.equal(branches(view)['radio:local'].children[0].glyph, 'd-generic');
+	assert.equal(branches(view)['radio:local'].children[0].glyph, 'p-unknown');
 });
 
 test('unknown placement is logical and a saved address cannot claim a live IP', async () => {
@@ -102,4 +102,71 @@ test('unavailable AP telemetry leaves local topology intact', async () => {
 		assert.deepEqual(ids(tree['port:lan1']), [ 'A', 'B' ]);
 		assert.deepEqual(ids(tree['radio:local']), [ 'C' ]);
 	}
+});
+
+function timelineRpc(state, first = 1000) {
+	const calls = [];
+	return { calls, declare: (spec) => async (...args) => {
+		calls.push([ spec.method, ...args ]);
+		if (spec.object !== 'easywrt.timeline') return null;
+		if (spec.method === 'changes') return { first, last: first + 100, items: [] };
+		return typeof state === 'function' ? state(...args) : state;
+	} };
+}
+
+test('a past time redraws clients on their uplink then, and Now returns to live', async () => {
+	const rpc = timelineRpc((time) => ({ time, first: 1000, last: 2000, aps: [ { id: 'one', online: false } ], clients: [
+		{ mac: 'a', online: true, uplink: { id: 'router', kind: 'router' }, band: '5 GHz', ssid: 'HomeLab', signal: -50, ip: '192.168.1.9' },
+		{ mac: 'C', online: false, uplink: { id: 'router', kind: 'router' }, band: '5 GHz' },
+		{ mac: 'D', online: true, uplink: { id: 'two', name: 'Hall AP', kind: 'ap' }, band: '5 GHz', ssid: 'HomeLab', signal: -61 },
+		{ mac: 'E', online: true, uplink: { id: 'wired', name: 'lan1', kind: 'wired', port: 'lan1' }, ip: '192.168.1.20' }
+	] }));
+	const view = await topology(() => ({ aps: [
+		{ id: 'one', mac: 'Z', online: true, clients: [ { mac: 'X' } ] },
+		{ id: 'two', online: true, clients: [] }
+	] }), rpc);
+	assert.equal(view.first, 1000);
+	view.draw = () => {};
+	view.drawSide = () => {};
+
+	await view.setTime(1500);
+	assert.equal(view.pastTime, 1500);
+	assert.deepEqual(rpc.calls.at(-1), [ 'state', 1500 ]);
+	let tree = branches(view);
+	// A was wired now, but on the 5 GHz radio then; C was offline and is hidden like live offline Wi-Fi clients.
+	assert.deepEqual(ids(tree['radio:local']), [ 'A' ]);
+	assert.equal(tree['radio:local'].children[0].sub, '192.168.1.9 · HomeLab · -50 dBm · Ch. ?');
+	assert.deepEqual(ids(tree['port:lan1']), [ 'E' ]);
+	assert.equal(tree['ap:one'].off, true);
+	assert.deepEqual(ids(tree['ap:one']), []);
+	assert.deepEqual(ids(tree['ap:two']), [ 'D' ]);
+	assert.equal(tree.C, undefined);
+	view.opts.offline = true;
+	assert.deepEqual(Object.keys(branches(view)).filter((k) => k === 'C'), [ 'C' ]);
+	assert.equal(branches(view).C.off, true);
+	view.opts.offline = false;
+
+	// The live snapshot is untouched and comes back on Now.
+	await view.setTime(null);
+	assert.equal(view.pastTime, null);
+	tree = branches(view);
+	assert.deepEqual(ids(tree['port:lan1']), [ 'A', 'B' ]);
+	assert.deepEqual(ids(tree['radio:local']), [ 'C' ]);
+
+	// A failed or empty state keeps the live view.
+	const empty = await topology(undefined, timelineRpc({ clients: [] }));
+	empty.draw = () => {};
+	empty.drawSide = () => {};
+	await empty.setTime(1500);
+	assert.equal(empty.pastTime, null);
+	assert.deepEqual(ids(branches(empty)['port:lan1']), [ 'A', 'B' ]);
+});
+
+test('no recorded history leaves the scrubber off', async () => {
+	const view = await topology(undefined, timelineRpc({}, null));
+	assert.equal(view.first, null);
+	view.draw = () => {};
+	await view.setTime(1500);
+	assert.equal(view.pastTime, null);
+	assert.equal((await topology()).first, null);
 });
