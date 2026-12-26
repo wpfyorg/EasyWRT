@@ -347,7 +347,8 @@ return view.extend({
 		this.syncUntil = Date.now() + 300;
 		if (t == null) {
 			this.markRow(null);
-			box.scrollTop = 0;
+			if (this.innerScroll()) box.scrollTop = 0;
+			else window.scrollTo(0, 0);
 			return;
 		}
 		let best = null;

@@ -687,7 +687,10 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	assert.equal(root.querySelector('.ew-tl-at').hidden, true);
 	assert.equal(view.atBtn.hidden, false);
 	view.setAt(at(0, 30, -1));
+	let pagePosition;
+	window.scrollTo = (x, y) => { pagePosition = [x, y]; };
 	view.nowBtn.click();
+	assert.deepEqual(pagePosition, [0, 0]);
 	assert.equal(view.at, null);
 	assert.equal(root.querySelector('.ew-tl-marker'), null);
 	assert.equal(root.querySelector('.ew-tl-ev.at'), null);
