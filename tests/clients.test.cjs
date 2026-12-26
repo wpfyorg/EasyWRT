@@ -189,7 +189,7 @@ test('the client panel shows a head with live facts, the connection path and fol
 		assert.equal(view.path({ ...wired, gateway: true }), '');
 
 		const insights = text({ children: view.insights(wifi) });
-		assert.match(insights, /42,318/);
+		assert.ok(insights.includes((42318).toLocaleString()));
 		assert.match(insights, /Since the counters last reset/);
 		assert.equal(sections.find(s => s.title == 'Connection Logs').o.open, false);
 	}
