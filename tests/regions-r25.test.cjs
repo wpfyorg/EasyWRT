@@ -79,11 +79,11 @@ const SAMPLE = {
 	since: 1766700000,
 	truncated: false,
 	regions: [
-		{ code: 'IN', direct: 36e9, vpn: 4e9, unknown: 0, connections: 326, devices: [
+		{ code: 'IN', providers: { Cloudflare: 12e9, Google: 8e9 }, direct: 36e9, vpn: 4e9, unknown: 0, connections: 326, devices: [
 			{ device: '192.168.1.20', direct: 2e9, vpn: 12e9, unknown: 0, connections: 89 },
 			{ device: '192.168.1.30', direct: 0, vpn: 6e9, unknown: 0, connections: 53 }
 		] },
-		{ code: 'US', direct: 6e9, vpn: 20e9, unknown: 0, connections: 214, devices: [] },
+		{ code: 'US', providers: { Amazon: 26e9 }, direct: 6e9, vpn: 20e9, unknown: 0, connections: 214, devices: [] },
 		{ code: 'ZZ', direct: 0, vpn: 0, unknown: 2e9, connections: 11, devices: [] }
 	]
 };
@@ -115,6 +115,10 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	// Region drill-down shows the LAN IP devices, totals and connections, then back.
 	regionButton(r.node, 'IN').click();
 	assert.match(text(r.node), /All regions/);
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Cloudflare30%Google20%Unattributed50%/);
+	r.node.querySelectorAll('.u-net-select')[1].click();
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Amazon100%/);
+	r.node.querySelector('.u-net-select').click();
 	assert.match(text(r.node), regionRe('IN'));
 	assert.match(text(r.node), /Last 24 hours/);
 	assert.match(text(r.node), /192\.168\.1\.20/);

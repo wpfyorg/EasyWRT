@@ -53,6 +53,8 @@ class RegionalTest(unittest.TestCase):
 
         (self.tmp / 'cortex/geoip.uc').write_text(f'''import * as fs from 'fs';
 const CC = {{ '8.8.8.8': 'US', '1.1.1.1': 'AU', '9.9.9.9': 'de' }};
+export function providersAvailable() {{ return true; }}
+export function provider(ip) {{ return ip == '8.8.8.8' ? 'Google' : null; }}
 export function lookup(ip) {{ return CC[ip] ?? null; }}
 export function available() {{ return trim(fs.readfile('{self.geo_available}', 16) ?? '1') != '0'; }}
 ''')
@@ -138,6 +140,10 @@ print(sprintf('%J', { a: a, b: b, c: c, d: d, s1: s1, s2: s2, s3: s3, s4: s4 }))
         # Duplicate line is one tuple; growth from 300+500 -> 300+500 is 0, then next growth counts.
         self.assertEqual(r['s4']['regions'][0]['unknown'], 1500)
         self.assertEqual(r['s4']['regions'][0]['connections'], 1)
+        self.assertEqual(r['s4']['regions'][0]['providers'], {'Google': 1500})
+        for days in (7, 30, 90):
+            summary = self.run_uc(f"print(sprintf('%J', summary({days})));")
+            self.assertEqual(summary['regions'][0]['providers'], {'Google': 1500})
         stored = self.store.read_text()
         self.assertNotIn('8.8.8.8', stored)
         self.assertIn('192.168.1.10', stored)

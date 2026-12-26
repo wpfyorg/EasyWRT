@@ -34,6 +34,8 @@ Live connections show the network advertising a destination IP. A hosting networ
 
 Download and decompress the [DB-IP IP to ASN Lite CSV](https://db-ip.com/db/download/ip-to-asn-lite) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Verify the uncompressed CSV against the publisher's checksum. Run `python3 tools/build-geoip.py --asn asn.csv output`. This converts the ranges to a searchable index and applies EasyWRT's short network names. Install `output/providers.bin` as `/etc/easywrt-analytics/providers.bin` with the same ownership and permissions as the country file. Rebuild with a new monthly CSV to update it. Reload Insights after replacing the index.
 
+Select a country to compare the networks serving its traffic. Each hourly and daily country record keeps byte counts for up to 24 providers. Earlier traffic, missing lookups and providers beyond the limit count toward **Unattributed**. The sampler keeps no destination IPs on disk. Percentages use the entire selected country’s traffic for the period.
+
 ## Coverage and retention
 
 The sampler compares conntrack counters about every 30 seconds for private IPv4 and unique-local IPv6 sources, excluding local router addresses. The first observation establishes a baseline. Short connections, hardware-offloaded traffic, missing accounting counters and globally addressed IPv6 clients can be missed. A sample tracks up to 2,048 tuples. These totals will not match billing or the separate Activity counters. DNS rankings count queries, not bytes.

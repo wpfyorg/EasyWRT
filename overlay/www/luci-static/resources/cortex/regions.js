@@ -75,7 +75,7 @@ function cleanRegions(reply) {
 		const devices = (Array.isArray(r.devices) ? r.devices : []).map(cleanDevice).filter(Boolean)
 			.sort((a, b) => b.total - a.total || a.device.localeCompare(b.device));
 		rows.push({
-			code, direct, vpn, unknown, connections: count(r.connections), devices,
+			code, direct, vpn, unknown, connections: count(r.connections), devices, providers: r.providers,
 			total: direct + vpn + unknown
 		});
 	});
@@ -361,6 +361,36 @@ function create() {
 		return kids;
 	}
 
+	function networkBreakdown(d, region, grand) {
+		const providers = Object.entries(region.providers || {})
+			.map(([name, n]) => ({ name, total: bytes(n) }))
+			.filter(p => p.total).sort((a, b) => b.total - a.total);
+		const rest = region.total - sumBy(providers, 'total');
+		if (rest > 0) providers.push({ name: _('Unattributed'), total: rest, muted: true });
+		const row = (label, amount, total, cls) => E('div', { class: 'u-net-row ' + cls }, [
+			label, E('span', { class: 'u-share-track' }, [
+				E('i', { style: 'width:' + (total ? Math.min(100, amount * 100 / total) : 0) + '%' })
+			]), E('span', {}, [ pctText(amount, total) ])
+		]);
+		return E('div', { class: 'u-net-grid' }, [
+			E('div', { class: 'u-net-countries' }, [
+				E('h4', { class: 'u-reg-sub' }, [ _('Countries'), E('span', {}, [ data.fmtBytes(grand) ]) ]),
+				...d.regions.map(r => row(E('button', {
+					type: 'button', class: 'u-net-select', 'aria-pressed': r.code === region.code ? 'true' : 'false',
+					click: () => { selected = r.code; draw(); }
+				}, regionLabel(r)), r.total, grand, r.code === region.code ? 'active' : ''))
+			]),
+			E('div', { class: 'u-net-providers' }, [
+				E('h4', { class: 'u-reg-sub' }, [
+					region.code === 'ZZ' ? _('Network providers') : _('Networks in %s').format(regionName(region.code)),
+					E('span', {}, [ data.fmtBytes(region.total) ])
+				]),
+				...providers.map(p => row(E('span', { title: data.fmtBytes(p.total) }, [ p.name ]),
+					p.total, region.total, p.muted ? 'muted' : ''))
+			])
+		]);
+	}
+
 	function detailView(d, region) {
 		const grand = sumBy(d.regions, 'total');
 		const share = pctText(region.total, grand);
@@ -381,6 +411,7 @@ function create() {
 					_('%s of traffic').format(share), ' · ', _('%s connections').format(region.connections)
 				])
 			]),
+			region.providers ? networkBreakdown(d, region, grand) : '',
 			routeBar(region),
 			legend(region),
 			E('h4', { 'class': 'u-reg-sub' }, [ _('Devices') ]),
@@ -428,6 +459,8 @@ function create() {
 				restore = { range: RANGES[buttons.indexOf(active)]?.days };
 			} else if (active.matches('.u-reg-link')) {
 				restore = { region: active.closest('[data-code]')?.getAttribute('data-code') };
+			} else if (active.matches('.u-net-select')) {
+				restore = { network: true };
 			} else if (active.matches('.u-reg-back')) {
 				restore = { back: true };
 			} else if (active.matches('.u-reg-retry')) {
@@ -459,6 +492,7 @@ function create() {
 			target = Array.from(node.querySelectorAll('.u-reg-range button'))
 				.find((b, i) => RANGES[i]?.days === restore.range) || back;
 		else if (restore?.region) target = back || regionButton(restore.region);
+		else if (restore?.network) target = node.querySelector('.u-net-select[aria-pressed="true"]') || back;
 		else if (restore?.back) target = back || regionButton(lastRegion);
 		else if (restore?.retry) target = node.querySelector('.u-reg-retry')
 			|| Array.from(node.querySelectorAll('.u-reg-range button')).find((b) => b.classList.contains('active'));

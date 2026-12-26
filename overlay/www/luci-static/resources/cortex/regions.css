@@ -125,3 +125,23 @@
 	.u-reg-head .u-reg-range { width: 100%; }
 	.u-reg-range > button { padding: 0 6px; }
 }
+
+.u-net-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.u-net-grid > div { max-height: 320px; overflow: auto; }
+.u-net-grid .u-reg-sub { display: flex; justify-content: space-between; gap: 8px; position: sticky; top: 0; padding: 10px; margin: 0; background: var(--u-card); }
+.u-net-row { display: grid; grid-template-columns: minmax(0, 1fr) 32% 52px; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: 6px; }
+.u-net-row > :first-child { overflow-wrap: anywhere; }
+.u-net-row > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.u-net-row .u-share-track { width: 100%; }
+.u-net-countries .u-share-track i { background: var(--u-blue); }
+.u-net-row.active { background: var(--u-blue-tint); color: var(--u-blue); }
+.u-net-row.muted, .u-net-grid h4 span { color: var(--u-t3); }
+.u-net-row.muted i { background: var(--u-t3); }
+.u-net-select { min-height: 44px; text-align: left; color: inherit; background: none; border: none; cursor: pointer; padding: 0; font: inherit; }
+.u-net-select:hover { text-decoration: underline; }
+.u-net-select .u-reg-code { margin-left: 6px; }
+@container (max-width: 720px) {
+	.u-net-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+	.u-net-grid .u-net-countries { max-height: 170px; }
+	.u-net-row { grid-template-columns: minmax(0, 1fr) 22% 46px; }
+}
