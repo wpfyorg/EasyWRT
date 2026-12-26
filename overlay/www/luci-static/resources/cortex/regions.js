@@ -224,21 +224,11 @@ function create() {
 
 	function notes(d) {
 		const out = [];
-		if (d.truncated) {
-			const since = d.since ? data.fmtDateTime(d.since) : null;
-			out.push(E('p', { 'class': 'u-reg-note u-reg-partial', role: 'status' }, [
-				since ? _('Partial history: totals include only data since %s.').format(since)
-					: _('Partial history: older traffic is not included.')
-			]));
-		}
 		const unknown = sumBy(d.regions, 'unknown');
 		if (unknown > 0)
 			out.push(E('p', { 'class': 'u-reg-note' }, [
 				_('Unknown includes %s without a verified route or location.').format(data.fmtBytes(unknown))
 			]));
-		out.push(E('p', { 'class': 'u-reg-note' }, [
-			_('Totals are based on sampled traffic. Locations are estimated from destination IP addresses.')
-		]));
 		out.push(E('p', { 'class': 'u-reg-note' }, [
 			E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ])
 		]));

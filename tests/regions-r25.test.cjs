@@ -105,8 +105,7 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.match(text(r.node), /Unknown/);
 	assert.match(text(r.node), /59%/);
 	assert.match(text(r.node), /326/);
-	assert.match(text(r.node), /sampled traffic/);
-	assert.match(text(r.node), /Locations are estimated/);
+	assert.doesNotMatch(text(r.node), /sampled traffic|Partial history/);
 	assert.match(text(r.node), /Unknown includes 2\.0 GB without a verified route or location/);
 	assert.strictEqual(r.node.querySelectorAll('.u-reg-tbl tbody tr').length, 3);
 	assert.strictEqual(r.node.querySelector('.u-reg-flag'), null);
@@ -155,10 +154,10 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	assert.doesNotMatch(text(r.node), regionRe('US'));
 	assert.strictEqual(r.node.querySelector('.u-reg-range button.active').textContent, '7 days');
 
-	// Partial history label includes the since date.
+	// No partial history note.
 	responder = () => Promise.resolve({ ...SAMPLE, truncated: true });
 	await r.refresh();
-	assert.match(text(r.node), /Partial history: totals include only data since date\(1766700000\)/);
+	assert.doesNotMatch(text(r.node), /Partial history/);
 
 	// Map missing/throwing degrades to the table without an empty map box.
 	mapMode = 'null';
