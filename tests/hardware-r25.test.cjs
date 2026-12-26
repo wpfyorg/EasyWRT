@@ -72,10 +72,10 @@ function dataMock(svgEl) {
   };
 }
 
-function loadHardwareModule(env, callHardware, callStorage) {
+function loadHardwareModule(env, callHardware, callStorage, callProcesses = async () => null) {
   const source = read('cortex/hardware.js');
   const rpc = {
-    declare: ({ method }) => method === 'hardware' ? callHardware : callStorage
+    declare: ({ method }) => method === 'hardware' ? callHardware : method === 'processes' ? callProcesses : callStorage
   };
   const baseclass = { extend: (o) => o };
   const names = ['baseclass', 'rpc', 'data', 'E', '_', 'L', 'window', 'document'];
@@ -171,12 +171,15 @@ async function mount(opts = {}) {
   let hw = opts.hardware === undefined ? null : opts.hardware;
   let storage = opts.storage === undefined ? null : opts.storage;
   let snap = opts.snap;
+  let processes = opts.processes === undefined ? null : opts.processes;
+  const procCalls = [];
   const hwCalls = [];
   const storageCalls = [];
   let loadCalls = 0;
   const hwMod = loadHardwareModule({ ...env, data },
     async () => { hwCalls.push(1); if (opts.hardwareDenied) throw new Error('Access denied'); return hw; },
-    async () => { storageCalls.push(1); if (opts.storageDenied) throw new Error('Access denied'); return storage; });
+    async () => { storageCalls.push(1); if (opts.storageDenied) throw new Error('Access denied'); return storage; },
+    async () => { procCalls.push(1); if (opts.processesDenied) throw new Error('Access denied'); return processes; });
   let hwModule = opts.missingHardware ? null : hwMod;
   const apModule = opts.apSnapshot ? { snapshot: async () => opts.apSnapshot } : null;
   const pollers = [];
@@ -199,11 +202,12 @@ async function mount(opts = {}) {
   document.body.append(root);
   await tick();
   return {
-    view, root, document, window, pollers, hwCalls, storageCalls, data,
+    view, root, document, window, pollers, hwCalls, storageCalls, procCalls, data,
     get loadCalls() { return loadCalls; },
     setHardware(next) { hw = next; },
     setStorage(next) { storage = next; },
     setSnap(next) { snap = next; },
+    setProcesses(next) { processes = next; },
     async poll() { for (const fn of pollers) await fn(); await tick(); }
   };
 }
@@ -432,7 +436,7 @@ test('Local hardware and USB loads are throttled to 20s while ports refresh ever
       hardware: localHardware({ temperature: 50 }),
       storage: storageStatus()
     });
-    assert.equal(ctx.root.querySelectorAll('.u-hw-trendline').length, 1);
+    assert.equal(ctx.root.querySelectorAll('.u-hw-temp .u-hw-trendline').length, 1);
     assert.equal(ctx.hwCalls.length, 1);
     assert.equal(ctx.storageCalls.length, 1);
     assert.match(ctx.root.textContent, /50 °C/);
@@ -632,4 +636,81 @@ test('Radio rows show Off for explicit disabled, keep missing distinct, and reje
   assert.equal(apRadios[0].disabled, false);
   assert.equal(apRadios[1].width, null);
   assert.equal(apRadios[1].disabled, true);
+});
+
+test('Main router shows live processor and memory charts and what uses them, every 5s', async () => {
+  const clock = freezeNow();
+  try {
+    const first = {
+      cores: 2, load: [0.42, 0.3, 0.25], memoryUsed: 200 * 1e6, memoryTotal: 500 * 1e6,
+      processes: [
+        { name: 'AdGuardHome', memory: 60e6 }, { name: 'dnsmasq', memory: 4e6 }, { name: 'uhttpd', memory: 2e6 }
+      ]
+    };
+    const ctx = await mount({ snap: localSnap(), hardware: localHardware(), processes: first });
+    const { root } = ctx;
+    const live = root.querySelector('.u-hw-specs .u-hw-live');
+    assert.ok(live, 'charts are in the router card');
+    assert.match(live.textContent, /Processor/);
+    assert.match(live.textContent, /Load average 0\.42, 0\.30, 0\.25 · 2 cores/);
+    assert.match(live.textContent, /Memory40%.*200 MB of 500 MB/);
+    assert.doesNotMatch(root.textContent, /CPU usage|Memory used/);
+    for (const label of ['Free space', 'OpenWrt', 'Kernel'])
+      assert.ok([...root.querySelectorAll('.u-hw-kv-r span')].some(s => s.textContent === label), label);
+
+    const perf = root.querySelector('.u-hw-perf');
+    assert.ok(perf);
+    assert.ok(root.querySelector('.u-hw-cards.has-perf'));
+    assert.match(perf.querySelector('h2').textContent, /What uses the processor and memory/);
+    const [cpuCol, memCol] = perf.querySelectorAll('.u-hw-perf-col');
+    assert.match(cpuCol.textContent, /Measuring…/, 'first call has no CPU figures yet');
+    assert.deepEqual([...memCol.querySelectorAll('.u-hw-connname')].map(n => n.textContent), ['AdGuardHome', 'dnsmasq', 'uhttpd']);
+    assert.match(memCol.textContent, /60\.0 MB/);
+
+    clock.advance(5000);
+    const many = Array.from({ length: 8 }, (_, i) => ({ name: `p${i}`, memory: (i + 1) * 1e6, cpu: i }));
+    ctx.setProcesses({ ...first, cpu: 37, memoryUsed: 250 * 1e6, processes: many });
+    await ctx.poll();
+    assert.equal(ctx.procCalls.length, 2, 'processes are read on every poll');
+    assert.equal(ctx.hwCalls.length, 1);
+    const live2 = root.querySelector('.u-hw-live');
+    assert.match(live2.textContent, /Processor37%/);
+    assert.match(live2.textContent, /Memory50%/);
+    assert.equal(live2.querySelectorAll('.u-hw-trendline polyline').length, 1, 'memory has two points, CPU one');
+    assert.equal(ctx.view.perf.cpu.length, 1);
+    assert.equal(ctx.view.perf.mem.length, 2);
+    const [cpu2, mem2] = root.querySelectorAll('.u-hw-perf-col');
+    assert.deepEqual([...cpu2.querySelectorAll('.u-hw-connname')].map(n => n.textContent), ['p7', 'p6', 'p5', 'p4', 'p3', 'p2']);
+    assert.match(cpu2.textContent, /7\.0%/);
+    assert.equal(mem2.querySelectorAll('.u-hw-connrow').length, 6);
+
+    // Samples older than 10 minutes drop out.
+    for (let i = 0; i < 130; i++) { clock.advance(5000); ctx.view.samplePerf(null, { cpu: 5, memoryUsed: 1, memoryTotal: 2 }); }
+    assert.equal(ctx.view.perf.cpu.length, 120);
+    assert.ok(ctx.view.perf.cpu[0].t >= Date.now() - 600000);
+  } finally {
+    clock.restore();
+  }
+});
+
+test('Paired AP scope and a denied processes call keep the plain rows', async () => {
+  const proc = { cpu: 10, memoryUsed: 1, memoryTotal: 2, processes: [{ name: 'dnsmasq', memory: 1e6, cpu: 1 }] };
+  const ap = {
+    id: 'ap1', name: 'Garage', online: true, pending: false, clients: [],
+    hardware: { model: 'AX3000', cpu: 12, memoryUsed: 100e6, memoryTotal: 200e6 }, ports: [],
+    uplink: { confirmed: true, kind: 'ethernet', device: 'lan1', peer: '02:AA:BB:CC:DD:EF' }
+  };
+  const ctx = await mount({
+    url: 'https://router.test/admin/ports#ap=ap1',
+    snap: localSnap({ aps: [ap] }), apSnapshot: { aps: [ap] },
+    hardware: localHardware(), processes: proc
+  });
+  assert.equal(ctx.root.querySelector('.u-hw-live'), null);
+  assert.equal(ctx.root.querySelector('.u-hw-perf'), null);
+  assert.match(ctx.root.textContent, /CPU usage12%/);
+  assert.match(ctx.root.textContent, /Memory used100 MB of 200 MB/);
+
+  const denied = await mount({ snap: localSnap(), hardware: localHardware({ cpu: 20 }), processesDenied: true });
+  assert.equal(denied.root.querySelector('.u-hw-perf'), null, 'no list without the processes method');
+  assert.match(denied.root.querySelector('.u-hw-live').textContent, /Processor20%/, 'charts fall back to the hardware reading');
 });

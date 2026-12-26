@@ -61,8 +61,9 @@ async function snapshot(refresh, withHardware = true, prev = null) {
 	else jobs.push(prev?.hardware ?? null);
 	if (withHardware && hwModule?.loadStorage) jobs.push(Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null));
 	else jobs.push(prev?.storage ?? null);
-	const [ snap, inventory, hardware, storage ] = await Promise.all(jobs);
-	return { ...snap, aps: inventory?.aps || [], hardware, storage };
+	jobs.push(withHardware && hwModule?.loadProcesses ? hwModule.loadProcesses() : null);
+	const [ snap, inventory, hardware, storage, processes ] = await Promise.all(jobs);
+	return { ...snap, aps: inventory?.aps || [], hardware, storage, processes };
 }
 
 return view.extend({
@@ -75,6 +76,7 @@ return view.extend({
 			await Promise.resolve().then(() => hwModule.styles()).catch(() => {});
 		this.routes = {
 			chanai: await routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]),
+			channels: await routeAllowed([ 'admin', 'status', 'channel_analysis' ]),
 			topology: await routeAllowed([ 'admin', 'topology' ]),
 			storage: await routeAllowed([ 'admin', 'settings', 'storage' ])
 		};
@@ -92,6 +94,7 @@ return view.extend({
 		this.filters = {};
 		this.selection = new Set();
 		this.samples = new Map();
+		this.perf = { cpu: [], mem: [] };
 		this.selectedPort = hash.get('port') || null;
 		this.updated = Date.now();
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
@@ -332,6 +335,9 @@ return view.extend({
 				samples.shift();
 			this.samples.set(key, samples);
 		}
+		const main = this.scope === null;
+		if (main)
+			this.samplePerf(hw, this.snap.processes);
 
 		const nodes = hwModule.render({
 			hardware: hw,
@@ -342,11 +348,14 @@ return view.extend({
 			rates: this.rates,
 			selected: this.selectedPort,
 			samples,
+			processes: main ? (this.snap.processes || null) : null,
+			perf: main ? this.perf : null,
 			storage: this.scope === null ? (this.snap.storage || null) : null,
 			onSelect: (dev) => this.selectPort(dev),
 			onOpenPort: (dev) => this.open(dev),
 			onAllPorts: () => this.showPorts(),
 			chanaiHref: this.routes?.chanai ? L.url('admin/settings/wifi/chanai') : null,
+			channelsHref: this.routes?.channels ? L.url('admin/status/channel_analysis') : null,
 			topologyHref: this.routes?.topology ? L.url('admin/topology') : null,
 			storageHref: this.routes?.storage ? L.url('admin/settings/storage') : null
 		});
@@ -355,6 +364,24 @@ return view.extend({
 			const s = Math.max(0, Math.round((Date.now() - this.updated) / 1000));
 			this.updatedEl.textContent = s < 60 ? _('Updated %d s ago').format(s) : _('Updated %s').format(data.ago(this.updated / 1000, ''));
 		}
+	},
+
+	/* processor and memory use for the main router, one point per poll, last 10 minutes */
+	samplePerf(hw, proc) {
+		const num = (v) => v != null && v !== '' && Number.isFinite(+v) ? +v : null;
+		const cpu = num(proc?.cpu) ?? num(hw?.cpu);
+		const used = num(proc?.memoryUsed) ?? num(hw?.memoryUsed);
+		const total = num(proc?.memoryTotal) ?? num(hw?.memoryTotal);
+		const now = Date.now();
+		const add = (list, v) => {
+			if (v == null || (list.length && now - list[list.length - 1].t < 4000))
+				return;
+			list.push({ t: now, v });
+			while (list.length > 120 || list[0].t < now - 600000)
+				list.shift();
+		};
+		add(this.perf.cpu, cpu);
+		add(this.perf.mem, used != null && total > 0 ? used / total * 100 : null);
 	},
 
 	selectPort(dev) {

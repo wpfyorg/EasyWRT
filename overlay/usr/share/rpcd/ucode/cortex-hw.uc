@@ -16,6 +16,13 @@ const THERMAL_PATH = '/sys/class/thermal';
 const HWMON_PATH = '/sys/class/hwmon';
 const NET_PATH = '/sys/class/net';
 const OVERLAY_PATH = '/overlay';
+const PROC_PATH = '/proc';
+const LOADAVG_PATH = '/proc/loadavg';
+const PROC_MAX = 400;
+const PROC_TOP = 6;
+
+// Previous processes sample, kept between calls so CPU use is a difference.
+let proc_prev = null;
 
 function unquote(s) {
 	s = trim(s ?? '');
@@ -374,6 +381,72 @@ function hardware_metrics() {
 	return out;
 }
 
+function load_average() {
+	const f = split(trim(readfile(LOADAVG_PATH, 256) ?? ''), ' ');
+	const out = [];
+	for (let i = 0; i < 3; i++) {
+		if (!match(f[i] ?? '', /^[0-9]+(\.[0-9]+)?$/)) return null;
+		push(out, +f[i]);
+	}
+	return out;
+}
+
+function pct1(part, whole) {
+	const v = int(part * 1000 / whole + 0.5) / 10;
+	return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+
+// Processor and memory use per program name, from /proc without a shell.
+function processes() {
+	const raw = readfile(STAT_PATH, 8192);
+	const ticks = cpu_ticks(raw);
+	let cores = 0;
+	for (let line in split(raw ?? '', '\n'))
+		if (match(line, /^cpu[0-9]+\s/)) cores++;
+
+	let names = [];
+	try { names = lsdir(PROC_PATH) ?? []; } catch (e) {}
+	names = slice(filter(names, (n) => match(n, /^[0-9]+$/)), 0, PROC_MAX);
+
+	const prev = proc_prev, seen = {}, groups = {};
+	const dt = ticks && prev && ticks.total > prev.total ? ticks.total - prev.total : 0;
+	for (let pid in names) {
+		const m = match(trim(readfile(`${PROC_PATH}/${pid}/stat`, 1024) ?? ''), /^[0-9]+ \((.*)\) (.*)$/);
+		if (!m) continue;
+		const rss = match(readfile(`${PROC_PATH}/${pid}/status`, 4096) ?? '', /\nVmRSS:\s+([0-9]+) kB/);
+		if (!rss) continue; // kernel threads have no memory of their own
+		const f = split(m[2], ' ');
+		const t = +f[11] + +f[12], start = f[19];
+		if (!(t >= 0)) continue;
+		seen[pid] = { t, start };
+		if (!groups[m[1]]) groups[m[1]] = { name: m[1], memory: 0, ticks: 0 };
+		const g = groups[m[1]];
+		g.memory += +rss[1] * 1024;
+		const was = prev?.procs[pid];
+		if (dt && was && was.start == start && t > was.t)
+			g.ticks += t - was.t;
+	}
+	proc_prev = ticks ? { total: ticks.total, idle: ticks.idle, procs: seen } : null;
+
+	const list = values(groups);
+	for (let g in list) {
+		if (dt) g.cpu = pct1(g.ticks, dt);
+		delete g.ticks;
+	}
+	const top = {};
+	for (let g in slice(sort([ ...list ], (a, b) => b.memory - a.memory), 0, PROC_TOP)) top[g.name] = g;
+	if (dt)
+		for (let g in slice(sort([ ...list ], (a, b) => b.cpu - a.cpu), 0, PROC_TOP)) top[g.name] = g;
+
+	const out = { processes: values(top) };
+	if (dt) out.cpu = int(pct1(dt - (ticks.idle - prev.idle), dt) + 0.5);
+	if (cores) out.cores = cores;
+	const load = load_average();
+	if (load) out.load = load;
+	for (let k, v in memory_info()) out[k] = v;
+	return out;
+}
+
 const methods = {
 	offload: {
 		call: function() {
@@ -404,6 +477,9 @@ const methods = {
 	},
 	hardware: {
 		call: hardware_metrics
+	},
+	processes: {
+		call: processes
 	}
 };
 
