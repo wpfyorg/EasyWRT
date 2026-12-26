@@ -156,7 +156,7 @@ test('live rates keep the last 40 polled samples per client, from WiFi counters 
 		assert.deepEqual(view.rates.A[39], [ 50, 100 ]);
 		assert.equal(view.rates.B, undefined);
 
-		const wifi = (rx, tx) => ({ mac: 'W', up: 7, down: 7, rxbytes: rx, txbytes: tx });
+		const wifi = (rx, tx, ifname = 'wlan0') => ({ wireless: { iface: { ifname } }, mac: 'W', up: 7, down: 7, rxbytes: rx, txbytes: tx });
 		view.snap = { clients: [ wifi(1000, 5000) ] };
 		view.sample();
 		t += 10000;
@@ -165,7 +165,10 @@ test('live rates keep the last 40 polled samples per client, from WiFi counters 
 		t += 10000;
 		view.snap = { clients: [ wifi(0, 0) ] };
 		view.sample();
-		assert.deepEqual(view.rates.W, [ [ 7, 7 ], [ 1000, 20000 ], [ 7, 7 ] ]);
+		t += 10000;
+		view.snap = { clients: [ wifi(50000, 60000, 'wlan1') ] };
+		view.sample();
+		assert.deepEqual(view.rates.W, [ [ 7, 7 ], [ 1000, 20000 ], [ 7, 7 ], [ 7, 7 ] ]);
 	}
 	finally { Date.now = now; }
 });

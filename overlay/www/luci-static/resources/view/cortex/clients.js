@@ -402,10 +402,11 @@ return view.extend({
 			let up = c.up, down = c.down;
 			const p = this.counters[c.mac];
 
-			if (c.rxbytes != null && c.txbytes != null) {
-				counters[c.mac] = { t: now, rx: c.rxbytes, tx: c.txbytes };
+			const iface = c.wireless?.iface?.ifname;
+			if (iface && c.rxbytes != null && c.txbytes != null) {
+				counters[c.mac] = { iface, t: now, rx: c.rxbytes, tx: c.txbytes };
 
-				if (p && now > p.t && c.rxbytes >= p.rx && c.txbytes >= p.tx) {
+				if (p && p.iface === iface && now > p.t && c.rxbytes >= p.rx && c.txbytes >= p.tx) {
 					up = (c.rxbytes - p.rx) * 8000 / (now - p.t);
 					down = (c.txbytes - p.tx) * 8000 / (now - p.t);
 				}
