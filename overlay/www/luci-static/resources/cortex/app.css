@@ -945,7 +945,7 @@ body:has(.u-ins-page > .u-ins-act[hidden]) :is(#u-side, .u-fold-btn) { display: 
 .u-cap-off { pointer-events: none; opacity: .5; }
 .u-ins-side .u-fradios { display: flex; flex-wrap: wrap; gap: 0 20px; }
 @media (max-width: 768px) {
-	body.u-k-side:has(.u-ins-page) #u-main { width: calc(100% - var(--u-side-w)); }
+	body.u-k-side:not(.u-fold) #u-side { box-shadow: var(--u-sh-panel); }
 	.u-ins.u-card { padding: 12px; min-width: 0; }
 	.u-ins .u-tbl-viewport { overflow-x: auto; }
 	:is(.u-ins, .u-hw-all) .u-tbl-pagesize select { width: auto; }

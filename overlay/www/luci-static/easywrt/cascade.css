@@ -2545,11 +2545,11 @@ body.cx-blank {
 
 	#u-main { margin-left: var(--u-side-w); padding-top: calc(var(--u-head-h) + var(--u-strip-h)); }
 	#maincontent { padding: 12px 12px 24px; }
-	body.u-k-side #u-main { min-width: 0; overflow-x: auto; }
+	body.u-k-side #u-main { margin-left: 0; min-width: 0; overflow-x: auto; }
 	/* keep the folded column's 18 px button off the page */
 	body.u-k-side.u-fold #maincontent { padding-left: 18px; }
 
-	/* filter pages: the column stays in place, as on the desktop web */
+	/* Overlay filters without shrinking the page behind them. */
 	body.u-k-side #u-side { top: calc(var(--u-head-h) + var(--u-strip-h)); left: 0; }
 
 	/* settings: the navigation opens over the page */

@@ -162,7 +162,7 @@
 
 @media (max-width: 768px) {
 	body.u-hw-allports { width: 100%; }
-	body.u-hw-allports #u-main { min-width: 0; width: calc(100% - var(--u-side-w)); }
+	body.u-hw-allports #u-main { min-width: 0; width: 100%; }
 	.u-hw { padding: 12px 12px 24px; }
 	.u-hw-head { align-items: flex-start; margin-bottom: 12px; }
 	.u-hw-title { flex: 1 1 auto; }
