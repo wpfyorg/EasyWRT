@@ -528,18 +528,28 @@ export function changes(args) {
 	if (to < from) return { first: doc.first, last: doc.last, items: [] };
 	let cur = copyState(doc.key);
 	let items = [];
+	// Topology has 201 tick positions. Keep one actual change per position.
+	let bucket = -1;
+	let span = max(1, to - doc.first);
 	for (let d in doc.d) {
 		if (d.t > to) break;
 		for (let mac, c in d.c || {}) {
 			let p = cur.clients[mac];
 			if (d.t >= from && (!fmac || mac == fmac)) {
 				let list = diff(mac, p, copyClient(c), d.t);
-				for (let item in list) push(items, item);
+				if (!a.ticks) {
+					for (let item in list) push(items, item);
+				} else if (length(list)) {
+					let pos = int((d.t - doc.first) * 200.0 / span + 0.5);
+					if (pos != bucket) push(items, { time: d.t });
+					bucket = pos;
+				}
 			}
 			cur.clients[mac] = copyClient(c);
 		}
 		for (let id, ap in d.a || {}) cur.aps[id] = { name: ap.name ?? id, online: !!ap.online };
 	}
+	if (a.ticks) return { first: doc.first, last: doc.last, items };
 	sort(items, (x, y) => {
 		if (x.time != y.time) return y.time - x.time;
 		if (x.mac != y.mac) return x.mac < y.mac ? -1 : 1;

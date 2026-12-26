@@ -184,7 +184,8 @@ test('the time bar marks recorded events only when there are some', async () => 
 	items.push({ time: now });
 	await live.refreshEvents();
 	assert.deepEqual(live.events, [ first + 10, now ]);
-	assert.equal(rpc.calls.at(-1)[1], first + 10);
+	assert.equal(rpc.calls.at(-1)[1], 0);
+	assert.equal(rpc.calls.at(-1)[3], 1);
 	const quiet = await topology(undefined, timelineRpc({}, first));
 	assert.deepEqual(quiet.ticks(), []);
 	assert.deepEqual((await topology(undefined, timelineRpc({}, null, [ { time: now } ]))).events, []);

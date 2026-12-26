@@ -76,7 +76,7 @@ function sprite(name) {
 
 const liveSample = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
 const callState = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
-const callChanges = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to' ], expect: { '': {} } });
+const callChanges = typeof rpc === 'undefined' ? null : rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'ticks' ], expect: { '': {} } });
 
 /* The network as the timeline recorded it at one time, drawn on today's
    ports, radios and APs. The upstream gateway and the APs themselves stay
@@ -217,12 +217,12 @@ return view.extend({
 	async refreshEvents() {
 		if (!callChanges) return;
 		const now = Math.floor(Date.now() / 1000);
-		const reply = await Promise.resolve().then(() => callChanges(this.events.at(-1) || 0, now)).catch(() => null);
+		const reply = await Promise.resolve().then(() => callChanges(0, now, 1)).catch(() => null);
 		if (!Array.isArray(reply?.items)) return;
 		const first = Number(reply.first);
 		this.first = Number.isFinite(first) && first > 0 ? first : null;
-		const times = reply.items.map((e) => Number(e?.time)).concat(this.events);
-		this.events = this.first == null ? [] : [ ...new Set(times.filter((t) => t >= first && t <= now)) ].sort((a, b) => a - b).slice(-500);
+		const times = reply.items.map((e) => Number(e?.time));
+		this.events = this.first == null ? [] : [ ...new Set(times.filter((t) => t >= first && t <= now)) ].sort((a, b) => a - b);
 	},
 
 	render(snap) {
