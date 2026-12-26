@@ -170,6 +170,7 @@ async function setupInsights(opts = {}) {
 		fmtRate: n => `${n} bit/s`,
 		icon: () => E('span'),
 		rrdPath: (host, dev) => `/rrd/${host}/${dev}`,
+		isPrivate4: ip => ip.startsWith('10.'), isLinkLocal: () => false, isULA: () => false,
 		isIp6: a => /^[0-9a-f:.]+$/i.test(a || '') && (a || '').includes(':'),
 		v6expand: a => {
 			const h = String(a || '').split('::');
@@ -862,4 +863,18 @@ test('Insights shows clients without vendor information and omits throughput', a
 	assert.equal(ctx.view.table.rows[0].name, 'Laptop');
 	assert.doesNotMatch(ctx.root.textContent, /Throughput|Internet Activity|chart range/);
 	assert.equal(ctx.chart.updates.length, 0);
+});
+
+test('Live connections render client art and country names and skip nonpublic lookups', async () => {
+	const ctx = await setupInsights({
+		getConntrackList: async () => ({ result: ['1.1.1.1', '10.1.1.1', 'ff02::4150', '239.1.2.3'].map(dst => ({ src: '192.168.1.5', dst })) }),
+		lookup: async () => ({ countries: { '1.1.1.1': 'AU' } })
+	});
+	ctx.view.analytics = { geoip: true };
+	ctx.view.regionModule = { regionName: code => code === 'AU' ? 'Australia' : code };
+	await ctx.view.fetchFlows();
+	assert.deepEqual(rpcCalls(ctx, 'lookup').at(-1).args[0], ['1.1.1.1']);
+	assert.deepEqual(ctx.view.live.map(r => r.country), ['Australia', 'Private network', 'Multicast', 'Multicast']);
+	assert.equal(ctx.root.querySelector('.ew-conn-art').textContent, 'Laptop');
+	assert.match(ctx.root.textContent, /Australia/);
 });

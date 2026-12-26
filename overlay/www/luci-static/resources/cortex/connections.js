@@ -109,7 +109,7 @@ function icon(name, cls) {
 
 function searchable(r) {
 	return [
-		r.source, r.destination, r.src, r.dst, r.sport, r.dport, r.country,
+		r.source, r.destination, r.src, r.dst, r.sport, r.dport, r.country, r.countryCode,
 		r.protocol, r.route, r.rule, r.exit, r.domain, sourceText(r), destinationText(r)
 	].filter((v) => v != null && v !== '').join(' ').toLowerCase();
 }
@@ -135,7 +135,7 @@ function timelineUrl(id) {
 }
 
 return baseclass.extend({
-	create() {
+	create(renderDevice) {
 		if (data && typeof data.loadCss === 'function') {
 			try { Promise.resolve(data.loadCss('connections')).catch(() => {}); } catch (e) {}
 		}
@@ -409,9 +409,12 @@ return baseclass.extend({
 					'aria-expanded': selected ? 'true' : 'false',
 					'click': () => toggle(item.key)
 				}, [
-					E('td', { class: 'ew-conn-c-device', 'data-proto': proto }, [ sourceText(r) ]),
+					E('td', { class: 'ew-conn-c-device', 'data-proto': proto, title: sourceText(r) }, [
+						renderDevice ? E('span', { class: 'ew-conn-art', 'aria-hidden': 'true' }, [ renderDevice(r.client) ]) : '',
+						sourceText(r)
+					]),
 					E('td', { class: 'ew-conn-c-dest', title: destinationText(r) }, [ destinationText(r) ]),
-					E('td', { class: 'ew-conn-c-country' }, [ known(r.country) ? text(r.country) : _('Unknown') ]),
+					E('td', { class: 'ew-conn-c-country', title: text(r.country) }, [ known(r.country) ? text(r.country) : _('Unknown') ]),
 					E('td', { class: 'ew-conn-c-proto' }, [ proto || _('Unknown') ]),
 					E('td', { class: 'ew-conn-c-route ew-conn-route-' + kind }, [ routeLabel(r) ]),
 					E('td', { class: 'ew-conn-c-bytes ew-conn-num' }, [ formatBytes(r.bytes) ]),

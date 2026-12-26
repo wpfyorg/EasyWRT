@@ -520,4 +520,4 @@ function create() {
 	return { node, refresh: load };
 }
 
-return baseclass.extend({ create, collectionSettings });
+return baseclass.extend({ create, collectionSettings, regionName });

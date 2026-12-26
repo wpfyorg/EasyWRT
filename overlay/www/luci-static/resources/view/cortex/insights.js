@@ -60,6 +60,12 @@ function flowKey(c) {
 const lookup = rpc.declare({ object: 'easywrt.analytics', method: 'lookup', params: [ 'ips' ], reject: true });
 const connections = rpc.declare({ object: 'luci', method: 'getConntrackList', reject: true });
 
+function destinationScope(ip) {
+	if (/^(ff[0-9a-f]{2}:|2(?:2[4-9]|3[0-9])\.)/i.test(ip)) return _('Multicast');
+	if (ip === '::1' || data.isLinkLocal(ip) || data.isULA(ip) || data.isPrivate4(ip)) return _('Private network');
+	return null;
+}
+
 function endpoint(ip, port) {
 	return port == null ? ip : (ip.includes(':') ? '[' + ip + ']' : ip) + ':' + port;
 }
@@ -145,7 +151,7 @@ return view.extend({
 		const phonebar = cui.side([ this.sideBox ]);
 
 		this.table = new cui.Table([], { id: 'ins' });
-		this.flowTable = liveView.create();
+		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph', this.snap));
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
 		this.body = E('section', { 'class': 'u-ins u-card u-ins-act' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
@@ -271,10 +277,14 @@ return view.extend({
 					if (!offline || !clients.has(key)) clients.set(key, c);
 				}
 			}
+			const scopes = new Map();
+			for (const c of list || []) {
+				if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
+			}
 			const routes = new Map();
 			let countries = {};
 			if (list?.length && this.analytics) {
-				const ips = Array.from(new Set(list.map(c => c.dst).filter(Boolean))).slice(0, 256);
+				const ips = Array.from(scopes.keys()).filter(ip => !scopes.get(ip)).slice(0, 256);
 				const [ geo, exits ] = await Promise.all([
 					this.analytics.geoip ? L.resolveDefault(lookup(ips), null) : null,
 					L.resolveDefault(liveRoutes(), null)
@@ -288,11 +298,13 @@ return view.extend({
 			}
 			this.live = list && list.map(c => {
 				const client = clients.get(ipKey(c.src));
+				const code = countries[c.dst];
 				return {
 					...routes.get(flowKey(c)), src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
 					source: client?.display || endpoint(c.src || '', c.sport),
-					mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
-					country: countries[c.dst], protocol: String(c.layer4 || '').toUpperCase(),
+					client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
+					countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
+					protocol: String(c.layer4 || '').toUpperCase(),
 					bytes: c.bytes ?? null, packets: c.packets ?? null
 				};
 			});
