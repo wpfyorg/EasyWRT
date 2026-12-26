@@ -154,14 +154,20 @@ return view.extend({
 		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph'));
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
-		this.body = E('section', { 'class': 'u-ins u-card u-ins-act' }, [ E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
+		const combined = this.traffic && this.regionModule;
+		this.body = E('section', { 'class': combined ? 'u-ins-act' : 'u-ins u-card u-ins-act' }, [ combined ? '' : E('h3', { 'class': 'u-card-t' }, [ _('Activity') ]),
 			this.table.node, E('div', { 'class': 'u-tbl-bar' }, [ this.table.foot ]) ]);
 		this.body.hidden = !this.traffic;
 		let lists = '';
 		this.regionBox = '';
 		if (this.regionModule) {
 			this.regional = this.regionModule.create();
-			this.rankings = stats.create(this.snap, false);
+			this.rankings = stats.create(this.snap, false, combined ? this.body : null);
+			if (combined) {
+				const showActivity = () => this.rankings.showActivity();
+				this.sideBox.addEventListener('input', showActivity);
+				this.sideBox.addEventListener('change', showActivity);
+			}
 			this.regionBox = E('div', { 'class': 'u-ins-reg' }, [ this.regional.node ]);
 			lists = this.rankings.lists;
 		}
@@ -188,7 +194,7 @@ return view.extend({
 			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
 		}
 
-		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, this.regionBox, lists, this.body, this.flows ]);
+		return E('div', { 'class': 'u-list u-ins-page' }, [ phonebar, this.headBox, this.regionBox, lists, combined ? '' : this.body, this.flows ]);
 	},
 
 	/* Collection settings live behind one button; the page only says when
@@ -237,7 +243,7 @@ return view.extend({
 			this.search,
 			cui.links([
 				[ _('Clear Filters'), () => { this.filters = {}; this.search.querySelector('input').value = ''; this.query = ''; this.draw(); } ],
-				[ _('Customize Columns'), () => this.table.customize() ],
+				[ _('Customize Columns'), () => { this.rankings?.showActivity(); this.table.customize(); } ],
 				[ _('Download activity CSV'), () => this.download() ],
 				[ _('Feature dependencies'), () => location.href = L.url('admin/settings/management') ]
 			])

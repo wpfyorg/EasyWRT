@@ -83,7 +83,7 @@ function setup(opts = {}) {
 		_: s => s, L: undefined, window, document
 	};
 	const mod = Function(...Object.keys(env), source)(...Object.values(env));
-	const inst = mod.create(opts.snap || {});
+	const inst = mod.create(opts.snap || {}, !opts.activity, opts.activity ? E('div', {}, 'Detailed activity') : null);
 	return { inst, node: inst.node, frames, created, calls, handlers, E, window, document };
 }
 
@@ -302,4 +302,19 @@ test('rankings switch between domains and clients and include traffic outside th
 	assert.match(text(ctx.node), /example.org/);
 	ctx.node.querySelector('button').click();
 	assert.ok(ctx.node.querySelector('.u-rank-share'));
+});
+
+test('Activity replaces the client ranking and stays selected on refresh', async () => {
+	const ctx = setup({ activity: true, snap: { clients: [ { display: 'Laptop', online: true, rx_bytes: 42 } ] } });
+	await tick();
+	assert.match(text(ctx.node), /Laptop/);
+	assert.doesNotMatch(text(ctx.node), /Detailed activity/);
+	[...ctx.node.querySelectorAll('button')].find(b => text(b) === 'Activity').click();
+	await ctx.inst.refresh();
+	assert.match(text(ctx.node), /Detailed activity/);
+	assert.doesNotMatch(text(ctx.node), /Laptop/);
+	ctx.node.querySelector('button').click();
+	assert.match(text(ctx.node), /Laptop/);
+	ctx.inst.showActivity();
+	assert.match(text(ctx.node), /Detailed activity/);
 });

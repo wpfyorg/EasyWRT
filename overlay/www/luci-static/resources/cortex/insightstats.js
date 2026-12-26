@@ -178,7 +178,7 @@ function table(headers, rows) {
 	]);
 }
 
-function create(snap, liveChart = true) {
+function create(snap, liveChart = true, activity) {
 	let currentSnap = snap || {};
 	let domains = null;
 	let historyId = 0, activityId = 0;
@@ -246,6 +246,7 @@ function create(snap, liveChart = true) {
 		const options = [];
 		if (clients.rows.length) options.push({ id: 'clients', label: _('Active clients') });
 		if (domains?.length) options.push({ id: 'domains', label: _('Top domains') });
+		if (activity) options.push({ id: 'activity', label: _('Activity') });
 		if (!options.length) return dom.content(rankingsHost, []);
 		const selected = options.find(o => o.id === ranking) || options[0];
 		const heading = options.length > 1 ? cui.cap(options, selected.id, id => {
@@ -254,7 +255,7 @@ function create(snap, liveChart = true) {
 		}, 'u-cap-sm') : E('h3', { class: 'u-card-t' }, [ selected.label ]);
 		const total = clients.rows.reduce((sum, c) => sum + c.value, 0);
 		const fmt = clients.bytes ? fmtBytes : fmtRate;
-		const rows = selected.id === 'domains' ?
+		const rows = selected.id === 'activity' ? activity : selected.id === 'domains' ?
 			table([ _('Domain'), _('DNS queries') ], domains.map(d => [ d.name, d.queries.toLocaleString() ])) :
 			table([ _('Client'), _('Traffic share'), _('Download'), _('Upload'), clients.bytes ? _('Period total') : _('Current rate') ],
 				clients.rows.slice(0, 8).map(({ client, name, value }) => {
@@ -356,7 +357,13 @@ function create(snap, liveChart = true) {
 
 	drawRankings();
 	refresh();
-	return { node: root, chart: throughputCard, lists: rankingsHost, refresh, loadHistory };
+	return { node: root, chart: throughputCard, lists: rankingsHost, refresh, loadHistory,
+		showActivity() {
+			if (!activity || ranking === 'activity') return;
+			ranking = 'activity';
+			drawRankings();
+		}
+	};
 }
 
 return baseclass.extend({ create });
