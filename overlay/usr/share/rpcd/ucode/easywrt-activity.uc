@@ -5,7 +5,7 @@ const marker = '/etc/easywrt-activity/enabled';
 const path = '/tmp/easywrt-activity/state.json';
 const database = '/usr/share/easywrt/activity.json';
 const agh = '/tmp/lib/adguardhome/data/querylog.json';
-let db, rules;
+let db, rules, ranked;
 
 function catalog() {
 	if (db) return;
@@ -76,13 +76,18 @@ function snapshot() {
 		if (source == 'adguard' && type(g?.queries) == 'int' && type(g.blocked) == 'int' && type(g.since) == 'int' &&
 		    g.queries >= g.blocked && g.blocked >= 0)
 			out.guard = { queries: g.queries, blocked: g.blocked, since: g.since };
-		return { ...out, ...rank(state), available: true, updated: state.updated, partial: state.partial || false, unavailable: state.unavailable || false };
+		/* ranking takes about 0.4 s on a router and the counts move
+		   slowly: reuse it for 30 s unless the counters were reset */
+		if (ranked?.since !== state.since || !(time() - ranked.at < 30 && time() >= ranked.at))
+			ranked = { at: time(), since: state.since, value: rank(state) };
+		return { ...out, ...ranked.value, available: true, updated: state.updated, partial: state.partial || false, unavailable: state.unavailable || false };
 	} catch (e) { out.error = 'database'; return out; }
 }
 function configure(req) {
 	const mode = req.args.source;
 	if (mode != 'adguard' && mode != 'dnsmasq' && mode != 'off' && mode != 'clear') return { error: 'invalid' };
 	if (mode == 'adguard' && fs.lstat(agh)?.type != 'file') return { error: 'missing' };
+	ranked = null;
 	return system(['/usr/libexec/easywrt-dns-control', mode]) == 0 ? { ok: true } : { error: 'configure' };
 }
 return { 'easywrt.activity': {

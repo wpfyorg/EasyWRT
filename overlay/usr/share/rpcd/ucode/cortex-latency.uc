@@ -31,6 +31,7 @@ const CONF = 'cortex-latency';
 const RUN = lat.RUN_DIR;
 const ICONS = lat.ICON_DIR;
 const BIN = '/usr/sbin/cortex-latency';
+const histCache = {};
 
 function readjson(path) {
 	try { return json(readfile(path) ?? 'null'); } catch (e) { return null; }
@@ -157,10 +158,21 @@ const methods = {
 				return { error: 'no such target' };
 
 			const span = range == '1h' ? 3600 : 86400;
+			/* 24 h is drawn in 5-minute points and takes about 0.4 s to
+			   build on a router: reuse it for one point's length (the
+			   Latency widget already refreshes it at most every 5 min) */
+			const hit = histCache[id];
+			if (range == '24h' && hit?.host == host && time() - hit.at < 300 && time() >= hit.at)
+				return hit.value;
+
 			const recs = lat.hist_read(`${RUN}/hist/${id}`, host, time() - span);
 			const step = range == '1h' ? 0 : 300;
+			const value = { target: id, range, step: step || 60, points: lat.series(recs, step), stats: lat.stats(recs) };
 
-			return { target: id, range, step: step || 60, points: lat.series(recs, step), stats: lat.stats(recs) };
+			if (range == '24h')
+				histCache[id] = { at: time(), host, value };
+
+			return value;
 		}
 	},
 

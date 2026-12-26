@@ -580,17 +580,31 @@ function lifecycle(method, action, choice, options) {
 function choiceArg(value) { return value == null || value === '' ? null : value; }
 function lifecycle_review(req) { return lifecycle('review', req.args.action, choiceArg(req.args.choice), req.args.options); }
 function lifecycle_apply(req) { return lifecycle('apply', req.args.action, choiceArg(req.args.choice), req.args.options); }
+/* AdGuard Home's API takes 0.3-0.6 s; pages asking within 30 s share
+   the answer. Any change made here clears it. */
+let engineCache = {};
+function engine(summary) {
+	let key = summary ? 'summary' : 'plain', hit = engineCache[key];
+	if (hit && time() - hit.at < 30 && time() >= hit.at) return hit.value;
+	let value = protection('engine', null, summary);
+	engineCache[key] = { at: time(), value };
+	return value;
+}
+function changed(value) {
+	engineCache = {};
+	return value;
+}
 return { 'easywrt.protection': {
-	engine: { args: { summary: false }, call: req => protection('engine', null, req.args.summary) },
-	toggle: { args: { enabled: false }, call: req => (type(req.args.enabled) == 'bool' || req.args.enabled === 0 || req.args.enabled === 1) ? protection('toggle', !!req.args.enabled) : { error: 'invalid' } },
-	pair: { args: { user: '', password: '' }, call: req => pair(req.args) },
-	unpair: { call: () => unpair() },
+	engine: { args: { summary: false }, call: req => engine(req.args.summary) },
+	toggle: { args: { enabled: false }, call: req => changed((type(req.args.enabled) == 'bool' || req.args.enabled === 0 || req.args.enabled === 1) ? protection('toggle', !!req.args.enabled) : { error: 'invalid' }) },
+	pair: { args: { user: '', password: '' }, call: req => changed(pair(req.args)) },
+	unpair: { call: () => changed(unpair()) },
 	snapshot: { args: { user: '', password: '' }, call: req => run(req.args, false) },
-	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => run(req.args, true) },
+	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => changed(run(req.args, true)) },
 	detect: { call: () => lifecycle('detect') },
 	review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
-	apply: { args: { action: '', choice: '', options: {} }, call: lifecycle_apply },
+	apply: { args: { action: '', choice: '', options: {} }, call: req => changed(lifecycle_apply(req)) },
 	lifecycle_detect: { call: () => lifecycle('detect') },
 	lifecycle_review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
-	lifecycle_apply: { args: { action: '', choice: '', options: {} }, call: lifecycle_apply }
+	lifecycle_apply: { args: { action: '', choice: '', options: {} }, call: req => changed(lifecycle_apply(req)) }
 } };

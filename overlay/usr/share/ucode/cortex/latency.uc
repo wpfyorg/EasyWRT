@@ -406,6 +406,10 @@ export function hist_read(path, host, since) {
 		if (substr(l, 0, 1) == '#' || l == '')
 			continue;
 
+		/* the leading timestamp decides first: parsing is the slow part */
+		if (since != null && int(substr(l, 0, index(l, ' '))) < since)
+			continue;
+
 		const r = parse_line(l);
 
 		if (r && (since == null || r.t >= since))
