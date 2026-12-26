@@ -120,6 +120,10 @@ function geoipAvailable() {
 	catch (e) { return false; }
 }
 
+function providersAvailable() {
+	return type(geoip.providersAvailable) == 'function' && geoip.providersAvailable();
+}
+
 function usbReady() {
 	let mod = optional('cortex.analyticsstore');
 	if (!mod || type(mod.usbReady) != 'function') return false;
@@ -135,6 +139,7 @@ function status() {
 		geoip: geoipAvailable(),
 		running: serviceRunning()
 	};
+	if (providersAvailable()) out.providers = true;
 	if (state.usb) out.usbReady = usbReady();
 	return out;
 }
@@ -221,15 +226,20 @@ function lookup(req) {
 	let ips = req?.args?.ips;
 	if (type(ips) != 'array') return { error: 'invalid' };
 	if (length(ips) > maxLookup) return { error: 'limit' };
-	let countries = {}, seen = {};
+	let countries = {}, providers = {}, seen = {};
+	let names = providersAvailable();
 	for (let ip in ips) {
 		if (type(ip) != 'string' || length(ip) > 64 || !iptoarr(ip) || seen[ip]) continue;
 		seen[ip] = true;
+		if (names) {
+			let name = geoip.provider(ip);
+			if (name) providers[ip] = name;
+		}
 		let code = null;
 		try { code = geoip.lookup(ip); } catch (e) { code = null; }
 		if (type(code) == 'string' && match(code, /^[A-Za-z]{2}$/)) countries[ip] = uc(code);
 	}
-	return { countries };
+	return names ? { countries, providers } : { countries };
 }
 
 function geoipStatus() {

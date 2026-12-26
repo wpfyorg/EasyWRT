@@ -160,6 +160,27 @@ class LookupTest(unittest.TestCase):
             [str(binary), '-L', str(binary.parent / '*.so'), '-L', str(Path(base) / '*.uc'), '-e', expr],
             timeout=5, text=True)
 
+    def test_providers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / 'asn.csv'
+            src.write_text('1.1.1.0,1.1.1.255,13335,"Cloudflare, Inc."\n'
+                           '2001:db8::1,2001:db8::f,64512,Example LLC\n')
+            subprocess.run([sys.executable, str(SCRIPT), '--asn', str(src), tmp], check=True)
+            for binary in BINS:
+                result = self.run_ucode(binary, tmp, """
+import * as g from 'geoip';
+print(sprintf('%J', [g.providersAvailable(), g.provider('1.1.1.0'), g.provider('1.1.1.255'),
+ g.provider('1.1.2.0'), g.provider('2001:db8::1'), g.provider('2001:db8::10'), g.provider('ff02::4150')]));
+""")
+                self.assertEqual(json.loads(result), [True, 'Cloudflare', 'Cloudflare', None, 'Example', None, None])
+            (Path(tmp) / 'providers.bin').write_bytes(b'broken')
+            for binary in BINS:
+                result = self.run_ucode(binary, tmp, """
+import * as g from 'geoip';
+print(sprintf('%J', [g.providersAvailable(), g.provider('1.1.1.1')]));
+""")
+                self.assertEqual(json.loads(result), [False, None])
+
     def test_lookup_boundaries_and_validation(self):
         for binary in BINS:
             with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:

@@ -180,6 +180,13 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
     assert.equal(fx.call('geoip_status').size, 29);
     assert.deepEqual(fx.call('lookup', { ips: [ '8.8.8.8', '8.8.8.8', 'not-an-ip' ] }),
       { countries: { '8.8.8.8': 'US' } });
+    const csv = path.join(fx.tmp, 'asn.csv');
+    fs.writeFileSync(csv, '8.8.8.0,8.8.8.255,15169,Google LLC\n');
+    const build = spawnSync('python3', [path.join(root, 'tools/build-geoip.py'), '--asn', csv, fx.dir]);
+    assert.equal(build.status, 0, String(build.stderr));
+    assert.equal(fx.call('status').providers, true);
+    assert.deepEqual(fx.call('lookup', { ips: [ '8.8.8.8', 'ff02::4150' ] }),
+      { countries: { '8.8.8.8': 'US' }, providers: { '8.8.8.8': 'Google' } });
 
     const now = Math.floor(Date.now() / 1000);
     const day = Math.floor((now - 86400) / 86400) * 86400;

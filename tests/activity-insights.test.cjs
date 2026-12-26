@@ -871,7 +871,7 @@ test('Insights shows clients without vendor information and omits throughput', a
 test('Live connections render client art and country names and skip nonpublic lookups', async () => {
 	const ctx = await setupInsights({
 		getConntrackList: async () => ({ result: ['1.1.1.1', '10.1.1.1', 'ff02::4150', '239.1.2.3'].map(dst => ({ src: '192.168.1.5', dst })) }),
-		lookup: async () => ({ countries: { '1.1.1.1': 'AU' } })
+		lookup: async () => ({ countries: { '1.1.1.1': 'AU' }, providers: { '1.1.1.1': 'Cloudflare' } })
 	});
 	ctx.view.analytics = { geoip: true };
 	ctx.view.regionModule = { regionName: code => code === 'AU' ? 'Australia' : code };
@@ -880,4 +880,6 @@ test('Live connections render client art and country names and skip nonpublic lo
 	assert.deepEqual(ctx.view.live.map(r => r.country), ['Australia', 'Private network', 'Multicast', 'Multicast']);
 	assert.equal(ctx.root.querySelector('.ew-conn-art').textContent, 'Laptop');
 	assert.match(ctx.root.textContent, /Australia/);
+	assert.equal(ctx.root.querySelector('.ew-conn-provider').textContent, 'Cloudflare');
+	assert.equal(ctx.root.querySelector('.ew-conn-ip').textContent, '1.1.1.1');
 });

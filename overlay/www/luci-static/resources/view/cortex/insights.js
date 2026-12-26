@@ -282,15 +282,16 @@ return view.extend({
 				if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
 			}
 			const routes = new Map();
-			let countries = {};
+			let countries = {}, providers = {};
 			if (list?.length && this.analytics) {
 				const ips = Array.from(scopes.keys()).filter(ip => !scopes.get(ip)).slice(0, 256);
 				const [ geo, exits ] = await Promise.all([
-					this.analytics.geoip ? L.resolveDefault(lookup(ips), null) : null,
+					(this.analytics.geoip || this.analytics.providers) && ips.length ? L.resolveDefault(lookup(ips), null) : null,
 					L.resolveDefault(liveRoutes(), null)
 				]);
 				if (request !== this.flowReq) return;
 				countries = geo?.countries || {};
+				providers = geo?.providers || {};
 				for (const r of exits?.routes || []) {
 					const key = flowKey(r);
 					routes.set(key, routes.has(key) ? null : { route: r.route, exit: r.exit });
@@ -303,7 +304,7 @@ return view.extend({
 					...routes.get(flowKey(c)), src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
 					source: client?.display || endpoint(c.src || '', c.sport),
 					client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
-					countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
+					provider: providers[c.dst], countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
 					protocol: String(c.layer4 || '').toUpperCase(),
 					bytes: c.bytes ?? null, packets: c.packets ?? null
 				};
