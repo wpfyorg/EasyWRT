@@ -369,12 +369,10 @@ return view.extend({
 		this.draw();
 		const afterLatency = () => {
 			if (this.latency?.st) this.latSt = this.latency.st;
-			this.history();
-			this.uptime();
 		};
-		const latLoad = this.latency?.load?.();
-		if (latLoad && typeof latLoad.then == 'function') latLoad.then(afterLatency, afterLatency);
-		else afterLatency();
+		this.latencyReady = Promise.resolve(this.latency?.load?.()).then(afterLatency, afterLatency);
+		this.history();
+		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
 		this.startLive();
 
@@ -896,8 +894,9 @@ return view.extend({
 	},
 
 	/* latency history of the enabled targets (cortex-latency keeps 24 h) */
-	latHist(range) {
-		if (!this.latencyMod) return Promise.resolve([]);
+	async latHist(range) {
+		if (!this.latencyMod) return [];
+		await this.latencyReady;
 		const ts = (this.latSt?.targets || []).filter((t) => t.enabled).slice(0, 3);
 
 		return Promise.all(ts.map((t) => L.resolveDefault(this.latencyMod.history(t.id, range), null)));
