@@ -460,7 +460,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .u-wiz-actions { order: 2; margin: 0; padding: 12px 0 24px; border-top: 0; }
 .u-wiz-actions .btn { flex: none; height: 36px; font-size: 14px; }
 .u-wiz-actions .u-ebar-msg:empty { display: none; }
-.u-wiz-actions .btn[disabled] { visibility: hidden; }
+.u-wiz-actions .btn[disabled] { opacity: .5; cursor: default; }
 .u-wiz-caps { margin: 0; padding-left: 18px; color: var(--u-t2); font-size: 12px; line-height: 18px; }
 .u-wiz-meter { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; align-items: center; padding-top: 6px; }
 .u-wiz-meter > span { height: 4px; border-radius: 2px; background: var(--u-n03); }
@@ -502,6 +502,13 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.u-wiz-rrow dd, .u-wiz-facts dd { margin-bottom: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .u-wiz-bar > i { transition: none; } }
+/* Guided setup on phones: the actions stay in reach at the bottom of the
+   screen, with 44 px touch targets */
+@media (max-width: 768px) {
+	.u-wiz-actions { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom, 0px)); background: var(--u-page); box-shadow: 0 -1px 0 var(--u-div); }
+	.u-wiz-actions > .u-ebar-msg, .u-wiz-actions > .u-muted { flex-basis: 100%; }
+	.u-wiz-actions .btn { flex: 1 1 auto; height: auto; min-height: 44px; margin: 0; }
+}
 
 .u-wiz-rrow dl { margin-left: 36px; }
 

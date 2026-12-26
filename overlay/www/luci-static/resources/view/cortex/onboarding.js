@@ -480,7 +480,7 @@ return view.extend({
 					if (seq !== this.reviewSeq) return;
 					if (!addonReview || typeof addonReview !== 'object') {
 						this.review = null;
-						this.reviewError = _('Could not check what will be installed.');
+						this.reviewError = _('Could not check what will be installed. Try again, or continue with what is already installed.');
 						this.focusAlert = true;
 						this.reviewLoading = false;
 						return;
@@ -517,7 +517,7 @@ return view.extend({
 			if (this.modeRemovesPackages() || missing.length === 0) {
 				this.review = null;
 				this.reviewError = noModeRpc ? _('Mode changes are not available on this router.')
-					: _('Could not check what will be installed.');
+					: _('Could not check what will be installed. Try again, or continue with what is already installed.');
 				this.focusAlert = true;
 				this.reviewLoading = false;
 				return;
@@ -529,11 +529,11 @@ return view.extend({
 			if (seq !== this.reviewSeq) return;
 			this.review = r && typeof r === 'object' ? r : null;
 			if (this.review) this.reviewOperation = this.review.operation || null;
-			if (!this.review) this.reviewError = _('Could not check what will be installed.');
+			if (!this.review) this.reviewError = _('Could not check what will be installed. Try again, or continue with what is already installed.');
 		} catch (e) {
 			if (seq !== this.reviewSeq) return;
 			this.review = null;
-			this.reviewError = _('Could not check what will be installed.');
+			this.reviewError = _('Could not check what will be installed. Try again, or continue with what is already installed.');
 		}
 		if (seq !== this.reviewSeq) return;
 		if (this.reviewError) this.focusAlert = true;
@@ -947,7 +947,7 @@ return view.extend({
 			pkgDetail = _('The router is marked offline. New features cannot be downloaded right now.');
 		} else if (caps.install === true) {
 			pkgTitle = _('Package downloads available');
-			pkgDetail = caps.manager ? _('Package manager: %s.').format(caps.manager) : _('Required files are verified before install.');
+			pkgDetail = _('New features can be added during setup.');
 		} else {
 			pkgTitle = _('Package installation is not available');
 			pkgDetail = text(caps.reason, _('You can finish setup with what is already installed.'));
@@ -965,7 +965,7 @@ return view.extend({
 		return {
 			title: _('Set up EasyWRT on this router'),
 			subtitle: _('Check what EasyWRT found on %s. Nothing has been changed yet.').format(model),
-			body: [ card, E('p', { class: 'u-muted' }, [ _('Nothing is installed until you confirm.') ]) ],
+			body: [ card ],
 			actions: this.actionBar([ this.button(_('Get started'), () => this.start(), true) ])
 		};
 	},
@@ -976,11 +976,11 @@ return view.extend({
 		const recommended = rstate === 'present' ? 'single' : 'router';
 		const singleDisabled = rstate !== 'present';
 		const options = [
-			{ value: 'single', title: _('Single AP'), desc: _('One router provides Wi-Fi for your home. Adds Wi-Fi settings; no access point management.'),
+			{ value: 'single', title: _('Single AP'), desc: _('This router provides Wi-Fi for your home. Adds Wi-Fi settings.'),
 				disabled: singleDisabled, tag: rstate === 'present' ? _('Recommended for this router') : (rstate === 'none' ? _('No local Wi-Fi radios were found') : _('Wi-Fi hardware could not be checked')) },
-			{ value: 'multiap', title: _('Multi AP'), desc: _('This router plus other access points. Adds Wi-Fi settings and a controller to pair and manage them.'),
+			{ value: 'multiap', title: _('Multi AP'), desc: _('This router plus other access points. Adds Wi-Fi settings and a page to pair and manage them.'),
 				disabled: false, tag: rstate === 'none' ? _('Controller only; local Wi-Fi controls stay hidden') : '' },
-			{ value: 'router', title: _('Router only'), desc: _('Core panel only, with no Wi-Fi settings. For a wired router, or when you manage Wi-Fi elsewhere.'),
+			{ value: 'router', title: _('Router only'), desc: _('No Wi-Fi settings. For a wired router, or when another device runs your Wi-Fi.'),
 				disabled: false, tag: recommended === 'router' ? _('Recommended for this router') : '' }
 		];
 		if (!['single', 'multiap', 'router'].includes(this.mode) || (this.mode === 'single' && singleDisabled))
@@ -1009,8 +1009,8 @@ return view.extend({
 		else if (rstate === 'unknown') banner = this.notice(_('Wi-Fi hardware could not be checked on this router. Router only is available; reload the page to check again before adding Wi-Fi controls.'), true);
 		return {
 			title: _('How will you use this router?'),
-			subtitle: _('Choose how you manage your network. This changes which tools appear in the panel, not your Wi-Fi or network now.'),
-			body: [ banner, cards, E('p', { class: 'u-muted' }, [ _('Mode changes the panel, not your network. Existing Wi-Fi and firewall settings are kept.') ]) ],
+			subtitle: _('This changes which tools appear in the panel. Your Wi-Fi and network settings stay as they are.'),
+			body: [ banner, cards ],
 			actions: this.actionBar([
 				this.button(_('Back'), () => this.back()),
 				this.button(_('Continue'), () => this.advance(), true)
@@ -1025,17 +1025,17 @@ return view.extend({
 		const tz = text(sys.zonename || sys.timezone, _('Not set'));
 		const wan = (typeof set.wans === 'function' ? set.wans() : [])[0] || null;
 		let wanText;
-		if (!wan) wanText = _('No WAN connection was found.');
+		if (!wan) wanText = _('No internet connection is set up.');
 		else {
 			const proto = set.PROTO_LABEL?.[wan.proto] || wan.proto || _('configured');
 			const iface = (this.ifaces || []).find((i) => i.interface === wan['.name'] || i.interface === 'wan');
-			wanText = iface ? (iface.up ? _('Connected via WAN (%s)').format(proto) : _('WAN (%s) is down').format(proto)) : _('WAN configured (%s)').format(proto);
+			wanText = iface ? (iface.up ? _('Connected (%s)').format(proto) : _('Not connected (%s)').format(proto)) : _('Set up (%s)').format(proto);
 		}
 		const rows = [
 			this.infoRow(_('Router name'), hostname),
 			this.infoRow(_('Time zone'), tz),
 			this.infoRow(_('Internet connection'), wanText),
-			this.infoRow(_('Administrator password'), _('Not shown or changed here. If you need a new password, use the secure change flow.'))
+			this.infoRow(_('Administrator password'), _('Not shown here.'))
 		];
 		return {
 			title: _('Check basic settings'),
@@ -1043,9 +1043,8 @@ return view.extend({
 			body: [
 				this.factCard(_('Router settings'), rows),
 				E('p', {}, [ this.link(_('Edit router settings'), 'admin/settings/management'), ' · ',
-					this.link(_('Change WAN settings in the network editor'), 'admin/settings/internet'), ' · ',
-					this.link(_('Change password'), 'admin/settings/management#password') ]),
-				E('p', { class: 'u-muted' }, [ _('Nothing on this step changes your router. Existing credentials are never displayed.') ])
+					this.link(_('Change internet settings'), 'admin/settings/internet'), ' · ',
+					this.link(_('Change password'), 'admin/settings/management#password') ])
 			],
 			actions: this.actionBar([
 				this.button(_('Back'), () => this.back()),
@@ -1121,7 +1120,7 @@ return view.extend({
 			title: _('Add optional features'),
 			subtitle: _('Choose only what you need now. You can add or remove these later in Settings → Add-ons.'),
 			body: [ banner, list,
-				E('p', { class: 'u-muted' }, [ [ summary, free, _('No connection? You can continue offline and add features later.') ].filter(Boolean).join(' ') ])
+				E('p', { class: 'u-muted' }, [ [ summary, free ].filter(Boolean).join(' ') ])
 			],
 			actions: this.actionBar(actions)
 		};
@@ -1193,6 +1192,7 @@ return view.extend({
 			body,
 			actions: this.actionBar([
 				this.button(_('Back'), () => this.back()),
+				this.reviewError ? this.button(_('Try again'), () => this.showStep(5)) : '',
 				primary
 			], loading || canApply || nothing ? '' : _('Installation is unavailable right now. Continue to see what happens next.'))
 		};
@@ -1220,7 +1220,7 @@ return view.extend({
 				status, installed ? 'ok' : (failed || broken || it?.action === 'unavailable' ? 'bad' : 'warn'));
 		});
 		const body = [];
-		if (this.applying) body.push(this.notice(this.jobProgress || _('Installing packages. Nothing has been reported as installed yet.'), false));
+		if (this.applying) body.push(this.notice(this.jobProgress || _('Installing packages. This can take a few minutes.'), false));
 		else if (applied && !applied.ok) {
 			body.push(this.notice(text(applied.reason, _('The packages could not be installed.')), true));
 			if (applied.partial && applied.notAttempted?.length)
@@ -1251,7 +1251,7 @@ return view.extend({
 		const anyInstalled = this.selectedIds().some((id) => this.isInstalled(id));
 		return {
 			title: this.applyResult && !this.applyResult.ok ? (anyInstalled ? _('Installation finished with a problem') : _('Installation did not start')) : _('Install packages'),
-			subtitle: _('Required packages install first, then optional add-ons. This page never reports a package as installed unless the router confirms it.'),
+			subtitle: _('Required packages install first, then optional add-ons.'),
 			body,
 			actions: this.actionBar(actions)
 		};

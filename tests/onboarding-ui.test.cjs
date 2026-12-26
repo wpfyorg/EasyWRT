@@ -232,8 +232,8 @@ test('fresh pending flow saves only non-secret progress, reviews, reports unavai
 	assert.match(h.document.body.textContent, /Check basic settings/);
 	assert.match(h.document.body.textContent, /OpenWrt/);
 	assert.match(h.document.body.textContent, /Asia\/Kolkata/);
-	assert.match(h.document.body.textContent, /Connected via WAN \(DHCP\)/);
-	assert.ok(h.link('Change WAN settings in the network editor').getAttribute('href') === '/admin/settings/internet');
+	assert.match(h.document.body.textContent, /Connected \(DHCP\)/);
+	assert.ok(h.link('Change internet settings').getAttribute('href') === '/admin/settings/internet');
 	assert.equal(h.nodes().some((n) => n.getAttribute && n.getAttribute('type') === 'password'), false);
 
 	await h.click('Continue');
@@ -489,6 +489,25 @@ test('review errors are announced, focused, and do not claim there is nothing to
 	assert.equal(h.byText('button', 'Install 1 item').length, 0);
 });
 
+test('a failed review check can be retried from the review step', async () => {
+	let fail = true;
+	const h = makeHarness({
+		onboarding: { state: 'in_progress', step: 5, mode: 'single', addons: [] },
+		reviewFn: (args) => {
+			if (fail) throw new Error('RPC failed');
+			return { ok: true, ids: args.ids, operation: 'install', items: args.ids.map((id) => ({ id, name: id, action: 'install', reason: null })),
+				blockers: [], warnings: [], can_apply: true, reason: null };
+		}
+	});
+	await h.run();
+	assert.match(h.document.body.textContent, /Could not check what will be installed\. Try again/);
+	fail = false;
+	await h.click('Try again');
+	assert.doesNotMatch(h.document.body.textContent, /Could not check what will be installed/);
+	assert.equal(h.byText('button', 'Try again').length, 0);
+	assert.equal(h.byText('button', 'Install 1 item').length, 1);
+});
+
 test('apply busy state disables navigation and reports nothing installed until the router answers', async () => {
 	let resolveApply;
 	const inv = defaultInventory();
@@ -499,7 +518,7 @@ test('apply busy state disables navigation and reports nothing installed until t
 	});
 	await h.run();
 	await h.click('Install 1 item');
-	assert.match(h.document.body.textContent, /Installing packages\. Nothing has been reported as installed yet/);
+	assert.match(h.document.body.textContent, /Installing packages\. This can take a few minutes/);
 	assert.equal(h.byText('button', 'Back')[0].disabled, true);
 	assert.equal(h.nodes().some((n) => n.matches('button') && /Install 1 item/.test(n.textContent)), false);
 	resolveApply({ ok: true, ids: [ 'wifi' ], operation: 'install', items: [ { id: 'wifi', action: 'install', status: 'installed' } ],
