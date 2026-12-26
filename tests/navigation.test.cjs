@@ -92,7 +92,7 @@ test('Devices filters by OpenWrt availability and submits just the confirmed APs
   const { $, window, ui, L, E } = await mount('admin/devices', true, tree);
   window.String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); };
   const dom = {content: (node, children) => node.replaceChildren(...[children].flat())};
-  const data = { icon: () => E('i'), store() {}, useStyles() {}, poll() {}, BAND: {}, load: async () => ({
+  const data = { icon: () => E('i'), deviceArt: () => E('i'), store() {}, useStyles() {}, poll() {}, BAND: {}, load: async () => ({
     board: {hostname:'Gateway', board_name:'vendor,ap', release:{distribution:'OpenWrt', version:'25.12.6', target:'mediatek/filogic'}},
     clients: [], radios: [] }) };
   const extend = obj => obj.__init__ ? class { constructor(...args) { Object.assign(this, obj); this.__init__(...args); } } : obj;
@@ -367,7 +367,7 @@ test('Devices only loads and calls Channel AI when the wifi/chanai routes are pe
     tree.children[0].children.push({ name: 'settings', satisfied: true, title: 'Settings', children: [ wifi ] });
     const { window, ui, L, E } = await mount('admin/devices', true, tree);
     const dom = { content: (node, children) => node.replaceChildren(...[children].flat()) };
-    const data = { icon: () => E('i'), store() {}, useStyles: async () => {}, poll() {}, BAND: {}, loadOpt: async () => [],
+    const data = { icon: () => E('i'), deviceArt: () => E('i'), store() {}, useStyles: async () => {}, poll() {}, BAND: {}, loadOpt: async () => [],
       load: async () => ({ board: { hostname: 'Gateway' }, clients: [], radios: [] }) };
     const set = { useStyles: async () => null, radios: async () => ({}) };
     const uci = { load: async () => null, sections: () => [], get: () => null };

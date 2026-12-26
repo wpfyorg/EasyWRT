@@ -2802,3 +2802,23 @@ body.cx-blank {
 /* text-only badges in table cells (nftables actions, set lists) wrap instead of widening the page */
 .td .ifacebadge:not(:has(img)) { flex-wrap: wrap; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ifacebadge .nft-set, .ifacebadge .nft-set-items { max-width: 100%; white-space: normal; }
+
+/* LuCI Channel Analysis: the graph sits in a themed frame instead of its
+   inline white box, and the signal reads as a value (every row has one) */
+body[data-page="admin-status-channel_analysis"] [data-tab] > br { display: none; }
+body[data-page="admin-status-channel_analysis"] #channel_graph {
+	margin: 0 0 16px;
+	border: 1px solid var(--cx-border) !important;
+	border-radius: var(--cx-radius-sm);
+	background: var(--cx-surface) !important;
+	overflow: hidden;
+}
+body[data-page="admin-status-channel_analysis"] .ifacebadge { padding: 0; border: 0; background: none; }
+
+@media (max-width: 768px) {
+	/* clear the settings menu button in the top-left corner */
+	body[data-page="admin-status-channel_analysis"] .cbi-title-section { padding-left: 40px; }
+	body[data-page="admin-status-channel_analysis"] .td[data-title="Signal"] { overflow: visible; }
+	/* the channel is what this page is for: keep it on phones */
+	body[data-page="admin-status-channel_analysis"] .td[data-title="Channel"].hide-xs { display: inline-block !important; }
+}

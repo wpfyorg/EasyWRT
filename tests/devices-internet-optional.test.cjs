@@ -372,3 +372,25 @@ test('Internet settings still use the WiFi editor and Channel AI when Wi-Fi help
   assert.equal(calls.drawer.length, 1);
   assert.equal(calls.drawer[0].title, 'wwan');
 });
+
+test('devices table shows AP channels, model, readable uplinks and named parents', async () => {
+  const ap = {
+    snapshot: async () => ({ inventory: true, ready: true, aps: [
+      { id: 'a', mac: '02:00:00:00:00:0A', name: 'Hall', source: 'native', online: true, clients: [], hardware: { model: 'AP One' },
+        radios: [{ band: '2g', channel: 6 }, { band: '5g', channel: 36, disabled: true }],
+        uplink: { kind: 'ethernet', peer: '02:00:00:00:00:01', confirmed: true } },
+      { id: 'b', mac: '02:00:00:00:00:0B', name: 'Study', source: 'native', online: true, clients: [], radios: [],
+        uplink: { kind: 'mesh', peer: '02:00:00:00:00:0a', confirmed: true } }
+    ] })
+  };
+  const { view, root } = await loadDevices({ modules: { 'cortex.accesspoints': ap, 'cortex.chanai': { status: async () => null } } });
+  view.snap.devices = { 'br-lan': { mac: '02:00:00:00:00:01' } };
+  const [gw, hall, study] = view.inventory();
+  assert.equal(gw.ch6, null);
+  assert.deepEqual([hall.model, hall.ch2, hall.ch5, hall.ch6], ['AP One', '6', 'Off', null]);
+  assert.deepEqual([hall.uplink, hall.parent], ['Ethernet', 'Gateway']);
+  assert.deepEqual([study.uplink, study.parent], ['Mesh', 'Hall']);
+  assert.equal(view.status(hall), 'Online', 'the default state is plain text');
+  assert.equal(view.table.cols.find(c => c.key === 'ch6').hidden, true, 'no 6 GHz radio: column hidden');
+  assert.doesNotMatch(root.textContent, /Install Date|PoE Recovery|Switch/);
+});

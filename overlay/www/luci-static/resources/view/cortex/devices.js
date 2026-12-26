@@ -84,6 +84,16 @@ function apEncName(enc) {
 	return ({ psk2: 'WPA2', 'psk-mixed': 'WPA/WPA2', sae: 'WPA3', 'sae-mixed': 'WPA2/WPA3', owe: _('Enhanced Open'), none: _('Open') })[enc] || enc;
 }
 
+/* An AP's channel on one band: null without a radio there, as for the router. */
+function apChannel(ap, band) {
+	const r = (ap.radios || []).find((x) => x.band == band);
+	return r ? (r.disabled ? _('Off') : String(r.channel || _('Auto'))) : null;
+}
+
+function apLink(kind) {
+	return ({ ethernet: _('Ethernet'), mesh: _('Mesh'), wifi: _('Wi-Fi') })[kind] || kind;
+}
+
 function apTime(ts) {
 	return ts ? new Date(ts * 1000).toLocaleString() : '-';
 }
@@ -159,6 +169,9 @@ return view.extend({
 			E('label', { class: 'u-check' }, [ this.selectAll, _('Select all updatable APs') ]), this.updateButton
 		]) ]);
 
+		/* most routers have no 6 GHz radio: show that column only where one exists */
+		const six = (snap.radios || []).some((r) => r.band == data.BAND['6g']) ||
+			(snap.aps || []).some((ap) => (ap.radios || []).some((r) => r.band == '6g'));
 		this.table = new cui.Table([
 			{ key: 'online', title: '', cls: 'u-c-select', fixed: true, phone: true, render: (d) => d.selectable ? E('input', {
 				type: 'checkbox', 'aria-label': _('Select %s').format(d.name), 'data-table-focus': `select:${d.id}`,
@@ -168,18 +181,19 @@ return view.extend({
 					this.updateSelection();
 				}
 			}) : cui.dot(d.online ? 'ok' : '') },
-			{ key: 'type', title: _('Type'), w: 70, cls: 'u-c-type', render: (d) => d.ap ? data.icon('wifi') : cui.glyph('gateway') },
 			{ key: 'name', title: _('Name'), fixed: true, phone: true, action: true, cls: 'u-c-name', render: (d) => E('span', { 'class': 'u-name' }, [
-				E('span', { 'class': 'u-name-t' }, [ E('span', {}, [ d.name ]), E('span', { 'class': 'u-sub' }, [ [ d.model, d.ip ].filter(Boolean).join(' · ') ]) ])
+				data.deviceArt(d.ap ? 'ap' : 'router'),
+				E('span', { 'class': 'u-name-t' }, [ d.name ])
 			]) },
+			{ key: 'type', title: _('Type'), hidden: true },
 			{ key: 'app', title: _('Application'), render: (d) => d.latest ? `${d.app} → ${d.latest}` : d.app },
 			{ key: 'status', title: _('Status'), phone: true, render: (d) => this.status(d) },
 			{ key: 'ip', title: _('IP Address') },
-			{ key: 'uplink', title: _('Uplink'), render: (d) => d.uplink ? E('span', { 'class': 'u-ok' }, [ d.uplink ]) : null },
+			{ key: 'uplink', title: _('Uplink') },
 			{ key: 'parent', title: _('Parent Device') },
 			{ key: 'ch2', title: _('Ch. 2.4 GHz') },
 			{ key: 'ch5', title: _('Ch. 5 GHz') },
-			{ key: 'ch6', title: _('Ch. 6 GHz') },
+			{ key: 'ch6', title: _('Ch. 6 GHz'), hidden: !six },
 			{ key: 'clients', title: _('Connected') },
 			{ key: 'model', title: _('Model'), hidden: true },
 			{ key: 'version', title: _('Firmware'), hidden: true },
@@ -196,9 +210,7 @@ return view.extend({
 			this.uptime = [ 0, UPTIME.length - 1 ];
 			dom.content(this.rangeBox, [
 				cui.group('devices.uptime', _('Uptime'), [ cui.ticks([ _('Min'), '1D', '3D', '1W', '1M', _('All') ], this.uptime,
-					(v) => { this.uptime = v; this.draw(); }, null, _('Uptime')) ]),
-				cui.group('devices.install', _('Install Date'), [ cui.ticks([ _('Min'), '3D', '1W', '1M', '6M', '1Y', _('All') ], [ 0, 6 ], null,
-					_('The router does not record an install date.'), _('Install Date')) ])
+					(v) => { this.uptime = v; this.draw(); }, null, _('Uptime')) ])
 			]);
 		};
 		ranges();
@@ -285,6 +297,7 @@ return view.extend({
 			parent: gw ? gw.display : null,
 			ch2: ch(band(data.BAND['2g'])),
 			ch5: ch(band(data.BAND['5g'])),
+			ch6: ch(band(data.BAND['6g'])),
 			clients: String(s.clients.filter((c) => c.online).length),
 			uptime: (s.info || {}).uptime
 		};
@@ -293,12 +306,13 @@ return view.extend({
 	inventory() {
 		const rows = [ this.row(), ...this.snap.aps.map((ap) => ({
 			id: 'ap:' + ap.id, ap, type: _('Access Point'), name: ap.name || ap.address || ap.mac || ap.id,
-			ip: ap.address, online: !this.stale && !ap.pending && ap.online,
+			model: ap.hardware?.model, ip: ap.address, online: !this.stale && !ap.pending && ap.online,
+			...(ap.online && !ap.pending ? { ch2: apChannel(ap, '2g'), ch5: apChannel(ap, '5g'), ch6: apChannel(ap, '6g') } : {}),
 			app: ap.source === 'native' ? [ 'OpenWrt', ap.version ].filter(Boolean).join(' ') : ap.source,
 			current: ap.source === 'native' ? ap.version : null, version: ap.version, target: ap.target, board: ap.board,
 			clients: ap.online && !ap.pending ? String(ap.clients.length) : null,
-			uplink: ap.uplink?.confirmed ? ap.uplink.kind : null,
-			parent: ap.uplink?.confirmed ? ap.uplink.peer : null
+			uplink: ap.uplink?.confirmed ? apLink(ap.uplink.kind) : null,
+			parent: ap.uplink?.confirmed ? this.peerName(ap.uplink.peer) : null
 		})) ];
 		for (const d of rows) {
 			const update = this.updates?.get(d.id);
@@ -312,12 +326,22 @@ return view.extend({
 	},
 
 	status(d) {
-		if (d.ap?.pending) return _('Pending Adoption');
+		if (d.ap?.pending) return E('span', { class: 'u-warn' }, [ _('Pending Adoption') ]);
 		if (d.running) return _('Updating…');
-		if (!d.online) return _('Offline');
-		if (d.ap?.upgrade === 'failed') return _('Update failed');
-		if (d.latest) return _('Update available');
-		return E('span', { class: 'u-ok' }, [ _('Online') ]);
+		if (!d.online) return E('span', { class: 'u-bad' }, [ _('Offline') ]);
+		if (d.ap?.upgrade === 'failed') return E('span', { class: 'u-bad' }, [ _('Update failed') ]);
+		if (d.latest) return E('span', { class: 'u-warn' }, [ _('Update available') ]);
+		return _('Online');
+	},
+
+	/* An uplink peer MAC as a name: this router, another AP or a client. */
+	peerName(mac) {
+		const m = String(mac || '').toUpperCase();
+		const s = this.snap;
+		if (!m) return null;
+		if (Object.values(s.devices || {}).some((x) => String(x?.mac || '').toUpperCase() == m)) return s.board?.hostname || m;
+		return s.aps.find((a) => String(a.mac || '').toUpperCase() == m)?.name ||
+			s.clients.find((c) => String(c.mac || '').toUpperCase() == m)?.display || m;
 	},
 
 	async checkOpenWrt() {
@@ -407,7 +431,7 @@ return view.extend({
 		const groups = [
 			[ 'updates', _('Updates'), (x) => x.latest ? available : null, [ available ] ],
 			[ 'status', _('Status'), status, [ ...(apModule ? [ _('Pending Adoption') ] : []), _('Online'), _('Offline') ] ],
-			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), _('Switch'), ...(apModule ? [ _('Access Point') ] : []) ] ],
+			[ 'type', _('Devices'), (x) => x.type, [ _('Gateway'), ...(apModule ? [ _('Access Point') ] : []) ] ],
 			[ 'model', _('Models'), (x) => x.model, null ]
 		];
 		const searched = this.inventory().filter((d) => !q || [ d.name, d.model, d.ip, d.app, d.ap?.mac, d.type ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
@@ -442,9 +466,7 @@ return view.extend({
 						checks.push(E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [ _('Set up AP updates') ]));
 				}
 				return checks.length ? cui.group(`devices.${id}`, title, checks) : '';
-			}),
-			cui.group('devices.recovery', _('Device Auto-Recovery'), [ E('label', { 'class': 'u-check u-fdis', 'data-tip': _('This router has no PoE ports.') }, [
-				E('input', { 'type': 'checkbox', 'disabled': '' }), E('span', {}, [ _('PoE Recovery') ]), E('span', { 'class': 'u-cnt' }, [ '(0)' ]) ]) ]),
+			})
 		]);
 
 		if (this.topo)

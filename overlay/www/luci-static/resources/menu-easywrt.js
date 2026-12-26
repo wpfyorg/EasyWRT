@@ -11,8 +11,8 @@
  */
 
 /* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
-   order: Dashboard, Topology, Devices, Client Devices, Timeline, AirView,
-   Insights, Hardware, Admins, then Settings and Logs below the divider. AirView and
+   order: Dashboard, Topology, Devices, Client Devices, Timeline, Channels,
+   Insights, Hardware, Admins, then Settings and Logs below the divider. Channels and
    Admins open the router's real counterparts (see RAIL_ALIAS). */
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status' });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
@@ -23,7 +23,7 @@ const RAIL = [
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'timeline', 'history', _('Timeline'), 0 ],
-	[ 'airview', 'radio-tower', _('AirView'), 0 ],
+	[ 'airview', 'radio-tower', _('Channels'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
 	[ 'ports', 'cpu', _('Hardware'), 0 ],
 	[ 'admins', 'users-round', _('Admins'), 0 ],
@@ -32,7 +32,7 @@ const RAIL = [
 ];
 
 /* Rail slots without a Cortex view of their own: the first installed page
-   wins. AirView is the radio spectrum view (LuCI's channel analysis, else
+   wins. Channels is the radio spectrum view (LuCI's channel analysis, else
    the WiFi settings); Admins is the local administrator account. */
 const RAIL_ALIAS = {
 	airview: [ 'status/channel_analysis', 'settings/wifi' ],
