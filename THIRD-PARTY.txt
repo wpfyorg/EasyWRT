@@ -11,6 +11,13 @@ EasyWRT uses its own activity collector and service catalog.
 See overlay/usr/share/easywrt/lookout-license.txt (MIT with Attribution).
 Brand marks belong to their respective owners; no endorsement implied.
 
+Country data (packages/geoip/geoip.bin.gz): IP Geolocation by DB-IP,
+https://db-ip.com. DB-IP IP to Country Lite, CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/. Changed for EasyWRT: converted
+by tools/build-geoip.py to a compact lookup file (unknown ZZ ranges dropped,
+IPv6 reduced to /64 prefixes). The file layout follows the boundary-list
+approach used by lookout (credited above).
+
 Public Suffix List: MPL-2.0, https://publicsuffix.org/list/public_suffix_list.dat
 See overlay/usr/share/easywrt/activity-notices.txt and catalog/README.md.
 

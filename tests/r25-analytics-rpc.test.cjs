@@ -83,8 +83,8 @@ function fixture() {
 
 test('analytics ACL keeps read and write methods separate', () => {
   const acl = JSON.parse(fs.readFileSync(aclPath, 'utf8'))['easywrt-analytics'];
-  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes' ] } });
-  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure' ] } });
+  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'geoip_status' ] } });
+  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'geoip_download' ] } });
 });
 
 test('analytics RPC argument declarations use typed defaults', () => {

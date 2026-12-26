@@ -232,10 +232,27 @@ function lookup(req) {
 	return { countries };
 }
 
+function geoipStatus() {
+	let st = geoipAvailable() ? fs.lstat(dir + '/geoip.bin') : null;
+	let job = null, size = null;
+	try { job = geoip.job(); size = geoip.SIZE.download; } catch (e) { job = null; }
+	return { present: !!st, size: st ? st.size : null, download: size, job };
+}
+
+function geoipDownload() {
+	try { if (geoip.running()) return { error: 'running' }; geoip.queued(); }
+	catch (e) { return { error: 'unavailable' }; }
+	let code = 'import { download } from "cortex.geoip"; download();';
+	system(`(/usr/bin/ucode -e '${code}' </dev/null >/dev/null 2>&1 &) >/dev/null 2>&1`);
+	return { ok: true };
+}
+
 return { 'easywrt.analytics': {
 	status: { call: status },
 	routes: { call: function() { return { routes: regional.liveRoutes() }; } },
 	configure: { args: { events: false, regions: false, usb: false }, call: configure },
 	summary: { args: { days: 0 }, call: summary },
-	lookup: { args: { ips: [] }, call: lookup }
+	lookup: { args: { ips: [] }, call: lookup },
+	geoip_status: { call: geoipStatus },
+	geoip_download: { call: geoipDownload }
 } };

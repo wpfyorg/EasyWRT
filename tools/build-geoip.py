@@ -3,11 +3,14 @@
 
   tools/build-geoip.py INPUT.csv OUTDIR
 
-Writes OUTDIR/geoip4.bin and OUTDIR/geoip6.bin. Copy both to
-/etc/easywrt-analytics/ on the router, owned by root, mode 0644, inside a
+Writes OUTDIR/geoip.bin. The router downloads the published copy
+(packages/geoip/geoip.bin.gz) on request, or copy it by hand to
+/etc/easywrt-analytics/geoip.bin, owned by root, mode 0600 or 0644, inside a
 root-owned directory that is not writable by group or others (0755/0700).
+To publish: gzip -9 -n geoip.bin, then sha256sum geoip.bin.gz > geoip.bin.gz.sha256.
 
-Input is a local CSV file you provide; nothing is downloaded. Accepted forms:
+Input is a local CSV file you provide, such as the DB-IP Country Lite CSV
+(https://db-ip.com/db/download/ip-to-country-lite, CC BY 4.0). Accepted forms:
 
   * Headerless three-column country CSV:
         start,end,code
@@ -23,16 +26,21 @@ Input is a local CSV file you provide; nothing is downloaded. Accepted forms:
 
 Rows may mix IPv4 and IPv6. start and end must be the same family and
 start <= end; code is a two-letter ISO 3166-1 alpha-2 code (upper- or
-lowercase, stored uppercase). Rows with an empty code are skipped. Ranges
+lowercase, stored uppercase). Rows with an empty code or ZZ (unknown) are skipped. Ranges
 must not overlap; adjacent ranges with the same code are merged. Invalid
 rows fail the build with their line number. An ambiguous or malformed first
 row is rejected rather than guessed. Empty lines and comment lines starting
 with '#' are ignored.
 
-Binary layout (big-endian):
-  header: magic "EWGEO1\\0\\0" (8 bytes) + record count (uint32)
-  IPv4 record: start(4) end(4) code(2)        = 10 bytes
-  IPv6 record: start(16) end(16) code(2)      = 34 bytes
+Binary layout (big-endian), a boundary list per family:
+  header: magic "EWGEO2\\0\\0" (8), IPv4 count n4 (u32), IPv6 count n6 (u32),
+          country count nc (u8)
+  country table: nc two-letter codes; index 1 is the first, 0 means unknown
+  IPv4: n4 sorted starts (4 bytes each), then n4 country indexes (1 byte each)
+  IPv6: n6 sorted starts of the top 64 bits (8 bytes each), then n6 indexes
+Each start begins a run that lasts until the next start. Gaps get index 0
+and adjacent runs with the same country are merged. IPv6 is keyed on /64
+prefixes: a /64 shared by several ranges takes the first range's country.
 """
 import csv
 import ipaddress
@@ -42,8 +50,8 @@ import struct
 import sys
 import tempfile
 
-MAGIC = b'EWGEO1\0\0'
-HEADER = struct.Struct('>8sI')
+MAGIC = b'EWGEO2\0\0'
+HEADER = struct.Struct('>8sIIB')
 CODE_RE = re.compile(r'^[A-Za-z]{2}$')
 START_NAMES = ('start', 'ip_start', 'ip_from')
 END_NAMES = ('end', 'ip_end', 'ip_to')
@@ -113,7 +121,7 @@ def load(path):
             if len(row) <= max(cols):
                 fail('%s:%d: expected start,end,code' % (path, lineno))
             raw_start, raw_end, raw_code = (row[cols[0]].strip(), row[cols[1]].strip(), row[cols[2]].strip())
-            if not raw_code:
+            if not raw_code or raw_code.upper() == 'ZZ':
                 continue
             if not CODE_RE.match(raw_code):
                 fail('%s:%d: invalid country code %r' % (path, lineno, raw_code))
@@ -148,11 +156,37 @@ def compact(rows):
     return out
 
 
-def encode(rows, width):
-    chunks = [HEADER.pack(MAGIC, len(rows))]
-    fmt = '>%ds%ds2s' % (width, width)
+def boundaries(rows, shift, bits):
+    """Turn sorted, merged ranges into [start, code] runs; None is unknown."""
+    out = []
+    def add(key, code):
+        # A later boundary inside an already used /64 does not split it.
+        while out and key <= out[-1][0] and out[-1][1] is None:
+            out.pop()
+        if (out and key <= out[-1][0]) or (not out and code is None):
+            return
+        if out and out[-1][1] == code:
+            return
+        out.append([key, code])
+    step = (1 << shift) - 1
     for start, end, code in rows:
-        chunks.append(struct.pack(fmt, start.to_bytes(width, 'big'), end.to_bytes(width, 'big'), code.encode('ascii')))
+        add(start >> shift, code)
+        after = (end + 1 + step) >> shift
+        if after < 1 << bits:
+            add(after, None)
+    return out
+
+
+def encode(v4, v6):
+    codes = sorted({c for _, c in v4 + v6 if c})
+    if len(codes) > 255:
+        fail('too many country codes')
+    index = {c: i + 1 for i, c in enumerate(codes)}
+    chunks = [HEADER.pack(MAGIC, len(v4), len(v6), len(codes))]
+    chunks += [c.encode('ascii') for c in codes]
+    for runs, width in ((v4, 4), (v6, 8)):
+        chunks += [k.to_bytes(width, 'big') for k, _ in runs]
+        chunks.append(bytes(index.get(c, 0) for _, c in runs))
     return b''.join(chunks)
 
 
@@ -178,15 +212,15 @@ def main(argv):
     src, outdir = argv[1], argv[2]
     try:
         v4, v6 = load(src)
-        v4 = compact(v4)
-        v6 = compact(v6)
+        v4 = boundaries(compact(v4), 0, 32)
+        v6 = boundaries(compact(v6), 64, 64)
+        data = encode(v4, v6)
         os.makedirs(outdir, exist_ok=True)
-        write_atomic(outdir, 'geoip4.bin', encode(v4, 4))
-        write_atomic(outdir, 'geoip6.bin', encode(v6, 16))
+        write_atomic(outdir, 'geoip.bin', data)
     except (OSError, ValueError) as exc:
         print('build-geoip: %s' % exc, file=sys.stderr)
         return 1
-    print('wrote %d IPv4 and %d IPv6 ranges to %s' % (len(v4), len(v6), outdir))
+    print('wrote %d IPv4 and %d IPv6 boundaries (%d bytes) to %s' % (len(v4), len(v6), len(data), os.path.join(outdir, 'geoip.bin')))
     return 0
 
 

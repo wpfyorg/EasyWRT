@@ -3,12 +3,12 @@
     "description": "Read optional network analytics and manage collection settings",
     "read": {
       "ubus": {
-        "easywrt.analytics": [ "status", "summary", "lookup", "routes" ]
+        "easywrt.analytics": [ "status", "summary", "lookup", "routes", "geoip_status" ]
       }
     },
     "write": {
       "ubus": {
-        "easywrt.analytics": [ "configure" ]
+        "easywrt.analytics": [ "configure", "geoip_download" ]
       }
     }
   }

@@ -24,17 +24,14 @@ function rewrite(src, mapping) {
 }
 
 function geoIndex(dir) {
-  const v4 = Buffer.alloc(12 + 10);
-  Buffer.from('EWGEO1').copy(v4, 0);
-  v4.writeUInt32BE(1, 8);
-  const ip = Buffer.from([ 8, 8, 8, 8 ]);
-  ip.copy(v4, 12);
-  ip.copy(v4, 16);
-  v4.write('US', 20, 'ascii');
-  const v6 = Buffer.alloc(12);
-  Buffer.from('EWGEO1').copy(v6, 0);
-  fs.writeFileSync(path.join(dir, 'geoip4.bin'), v4, { mode: 0o600 });
-  fs.writeFileSync(path.join(dir, 'geoip6.bin'), v6, { mode: 0o600 });
+  // EWGEO2 boundary list: 8.8.8.8 is US, everything else unknown.
+  const data = Buffer.alloc(17 + 2 + 8 + 2);
+  Buffer.from('EWGEO2').copy(data, 0);
+  data.writeUInt32BE(2, 8);
+  data.writeUInt8(1, 16);
+  data.write('US', 17, 'ascii');
+  Buffer.from([ 8, 8, 8, 8, 8, 8, 8, 9, 1, 0 ]).copy(data, 19);
+  fs.writeFileSync(path.join(dir, 'geoip.bin'), data, { mode: 0o600 });
 }
 
 function setup({ delay = 0, stopWait = null } = {}) {
@@ -69,7 +66,8 @@ function setup({ delay = 0, stopWait = null } = {}) {
   fs.chmodSync(init, 0o755);
 
   const geo = rewrite(fs.readFileSync(path.join(cortex, 'geoip.uc'), 'utf8'), {
-    "const DIR = '/etc/easywrt-analytics';": `const DIR = '${dir}';`
+    "const DIR = '/etc/easywrt-analytics';": `const DIR = '${dir}';`,
+    "const WORK = '/tmp/easywrt-geoip';": `const WORK = '${path.join(tmp, 'geoip-work')}';`
   }).replaceAll('st.uid == 0', `st.uid == ${uid}`).replaceAll('st.uid != 0', `st.uid != ${uid}`);
   fs.writeFileSync(path.join(mod, 'cortex/geoip.uc'), geo);
 
@@ -175,8 +173,11 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
   const fx = setup();
   try {
     assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false });
+    assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
+    assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);
     assert.equal(fx.call('status').geoip, true);
+    assert.equal(fx.call('geoip_status').size, 29);
     assert.deepEqual(fx.call('lookup', { ips: [ '8.8.8.8', '8.8.8.8', 'not-an-ip' ] }),
       { countries: { '8.8.8.8': 'US' } });
 
