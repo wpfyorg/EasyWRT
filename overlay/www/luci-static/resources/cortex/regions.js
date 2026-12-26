@@ -39,6 +39,7 @@ function pctText(n, total) {
 	if (!(total > 0) || !(n > 0)) return '0%';
 	const p = n / total * 100;
 	if (p < 0.1) return '<0.1%';
+	if (n < total && p >= 99.5) return '>99%';
 	return `${p >= 10 ? Math.round(p) : p.toFixed(1).replace(/\.0$/, '')}%`;
 }
 
@@ -385,7 +386,7 @@ function create() {
 					region.code === 'ZZ' ? _('Network providers') : _('Networks in %s').format(regionName(region.code)),
 					E('span', {}, [ data.fmtBytes(region.total) ])
 				]),
-				...providers.map(p => row(E('span', { title: data.fmtBytes(p.total) }, [ p.name ]),
+				...providers.map(p => row(E('span', {}, [ p.name, E('small', {}, [ data.fmtBytes(p.total) ]) ]),
 					p.total, region.total, p.muted ? 'muted' : ''))
 			])
 		]);
@@ -450,6 +451,7 @@ function create() {
 	}
 
 	function draw() {
+		const scroll = node.querySelector('.u-net-countries')?.scrollTop || 0;
 		const active = node.ownerDocument && node.ownerDocument.activeElement;
 		const activeInNode = active && node.contains(active);
 		let restore = null;
@@ -480,6 +482,8 @@ function create() {
 		while (node.firstChild) node.removeChild(node.firstChild);
 		kids.forEach((k) => { if (k) node.appendChild(k); });
 
+		const countries = node.querySelector('.u-net-countries');
+		if (countries) countries.scrollTop = scroll;
 		const back = node.querySelector('.u-reg-back');
 		const regionButton = (code) => {
 			if (!code) return null;

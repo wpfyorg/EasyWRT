@@ -137,7 +137,8 @@
 .u-net-row.active { background: var(--u-blue-tint); color: var(--u-blue); }
 .u-net-row.muted, .u-net-grid h4 span { color: var(--u-t3); }
 .u-net-row.muted i { background: var(--u-t3); }
-.u-net-select { min-height: 44px; text-align: left; color: inherit; background: none; border: none; cursor: pointer; padding: 0; font: inherit; }
+.u-net-row small { display: block; font-size: 12px; color: var(--u-t3); }
+.u-net-grid button.u-net-select { display: flex; align-items: center; justify-content: flex-start; white-space: normal; min-height: 44px; text-align: left; color: inherit; background: none; border: none; cursor: pointer; padding: 0; font: inherit; }
 .u-net-select:hover { text-decoration: underline; }
 .u-net-select .u-reg-code { margin-left: 6px; }
 @container (max-width: 720px) {

@@ -115,9 +115,9 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	// Region drill-down shows the LAN IP devices, totals and connections, then back.
 	regionButton(r.node, 'IN').click();
 	assert.match(text(r.node), /All regions/);
-	assert.match(text(r.node.querySelector('.u-net-providers')), /Cloudflare30%Google20%Unattributed50%/);
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Cloudflare12\.0 GB30%Google8\.0 GB20%Unattributed20\.0 GB50%/);
 	r.node.querySelectorAll('.u-net-select')[1].click();
-	assert.match(text(r.node.querySelector('.u-net-providers')), /Amazon100%/);
+	assert.match(text(r.node.querySelector('.u-net-providers')), /Amazon26\.0 GB100%/);
 	r.node.querySelector('.u-net-select').click();
 	assert.match(text(r.node), regionRe('IN'));
 	assert.match(text(r.node), /Last 24 hours/);
