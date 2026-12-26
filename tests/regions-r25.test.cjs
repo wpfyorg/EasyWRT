@@ -159,6 +159,10 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	await r.refresh();
 	assert.doesNotMatch(text(r.node), /Partial history/);
 
+	responder = () => Promise.resolve({ ...SAMPLE, regions: [...SAMPLE.regions, { code: 'JP', direct: 10 }] });
+	await r.refresh();
+	assert.equal(r.node.querySelector('[data-code="JP"] .u-reg-share').textContent, '<0.1%');
+
 	// Map missing/throwing degrades to the table without an empty map box.
 	mapMode = 'null';
 	responder = () => Promise.resolve(SAMPLE);

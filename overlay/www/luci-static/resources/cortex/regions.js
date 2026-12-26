@@ -38,6 +38,7 @@ const routeText = (v) => v > 0 ? data.fmtBytes(v) : '—';
 function pctText(n, total) {
 	if (!(total > 0) || !(n > 0)) return '0%';
 	const p = n / total * 100;
+	if (p < 0.1) return '<0.1%';
 	return `${p >= 10 ? Math.round(p) : p.toFixed(1).replace(/\.0$/, '')}%`;
 }
 

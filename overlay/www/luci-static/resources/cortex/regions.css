@@ -110,7 +110,12 @@
 
 @media (max-width: 640px) {
 	.u-reg { width: 100%; max-width: 100%; padding: 12px; gap: 10px; }
-	.u-reg-col-total, .u-reg-chev { display: none; }
+	.u-reg-chev, .u-reg-body tr > :is(:nth-child(2), :nth-child(3)), .u-reg-body .u-reg-code { display: none; }
+	.u-reg-body .u-reg-tbl { width: 100%; table-layout: fixed; }
+	.u-reg-body tr > :nth-child(4) { width: 74px; }
+	.u-reg-body .u-reg-share, .u-reg-body th:nth-child(5) { width: 88px; padding-right: 0; }
+	.u-reg-share .u-share-track { width: 28px; margin-right: 4px; }
+	.u-reg-body .u-reg-link { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 	.u-reg-tbl { width: max-content; min-width: 100%; }
 	.u-reg-tbl th, .u-reg-tbl td { padding-inline: 6px; }
 	.u-reg-tbl th:first-child, .u-reg-tbl td:first-child { padding-left: 0; }
