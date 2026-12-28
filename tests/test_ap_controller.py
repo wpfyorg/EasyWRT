@@ -201,7 +201,9 @@ class ControllerRpcTest(unittest.TestCase):
                                 known_hosts=f'easywrt-{ID} ssh-ed25519 AAAA').items():
             (ap / name).write_text(value + '\n')
         (ap / 'key.pub').write_text('ssh-ed25519 ' + 'A' * 68 + '\n')
-        (self.cache / (ID + '.json')).write_text(json.dumps(report()))
+        initial = report()
+        (self.cache / (ID + '.json')).write_text(json.dumps(initial))
+        self.report_ts = initial['ts']
         self.calls = self.tmp / 'calls'
         self.applied = self.tmp / 'applied'
         self.rolled = self.tmp / 'rolled'
@@ -286,7 +288,7 @@ esac
         self.assertTrue(ap['manage'])
         self.assertEqual(ap['radios'][0]['name'], 'radio0')
         self.assertEqual(ap['stats']['uptime'], 90061)
-        self.assertEqual(ap['updated'], report()['ts'])
+        self.assertEqual(ap['updated'], self.report_ts)
         ping = self.run_rpc('ping', mac=MAC)
         self.assertFalse(ping['ok'])
         self.assertEqual(self.run_rpc('log', mac=MAC)['log'], 'log line one\nlog line two\n')

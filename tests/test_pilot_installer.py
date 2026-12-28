@@ -62,6 +62,15 @@ elif isinstance(cur, (dict, list)):
 else:
     print(cur)
 '''
+# A full catalog check starts jsonfilter nearly 100 times. Avoid a Python startup per field.
+if shutil.which('jq'):
+    JSONFILTER = '''#!/bin/sh
+[ "$1" = -i ] && [ "$3" = -e ] || exit 1
+exec jq -r --arg expr "$4" '
+    getpath([$expr | scan("[A-Za-z0-9_-]+")]) |
+    if . == null then error("missing field") else . end
+' "$2"
+'''
 USIGN = '''#!/usr/bin/env python3
 import base64, pathlib, subprocess, sys, tempfile
 args = sys.argv[1:]

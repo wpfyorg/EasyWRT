@@ -82,9 +82,10 @@ class AdoptionTest(unittest.TestCase):
             lock.rmdir()
             self.assertFalse((tmp / 'called').exists())
             self.assertEqual(run(valid).stdout, 'STARTED\n')
-            for _ in range(100):
-                if not lock.exists():
-                    break
+            deadline = time.monotonic() + 5
+            while lock.exists():
+                if time.monotonic() >= deadline:
+                    self.fail('The upgrade worker did not release its lock')
                 time.sleep(0.01)
             self.assertEqual((tmp / 'called').read_text(), 'upgrade --version-to 25.12.7\n')
             self.assertIn('V 25.12.6 failed', run().stdout)

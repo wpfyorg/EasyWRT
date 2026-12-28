@@ -561,7 +561,7 @@ test('mode change with removals reviews removals and runs mode_apply without ins
 	assert.match(h.document.body.textContent, /Installation finished/);
 });
 
-test('job polling success, per-item failure isolation, retry only failed items, and timeout', async () => {
+test('job polling success, per-item failure isolation, retry only failed items, and timeout', { timeout: 5000 }, async () => {
 	const inv = installedInventory([ 'wifi' ], 'single');
 	let polls = 0;
 	let failSpeed = true;
@@ -615,7 +615,7 @@ test('job polling success, per-item failure isolation, retry only failed items, 
 	});
 	await timeout.run();
 	await timeout.click('Continue');
-	await timeout.click('Install 1 item');
+	await timeout.view.install();
 	assert.match(timeout.document.body.textContent, /Installation failed|Installation finished with a problem/);
 	assert.match(timeout.document.body.textContent, /still running|Reload this page/);
 });
