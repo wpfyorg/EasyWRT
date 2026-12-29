@@ -104,7 +104,7 @@ function rollback(p) {
 		E('p', {}, [_('Channel AI checks the connection after 1 and 5 minutes. If a check fails, it tries to return to channel %d as soon as it is safe.').format(p.current.channel)])]);
 }
 
-const inventory = rpc.declare({ object: 'easywrt.aps', method: 'list', reject: true });
+const inventory = rpc.declare({ object: 'easywrt.aps', method: 'list', params: ['light'], reject: true });
 const remoteRead = rpc.declare({ object: 'easywrt.aps', method: 'channel_read', params: ['mac', 'action'], reject: true });
 const remoteWrite = rpc.declare({ object: 'easywrt.aps', method: 'channel_write', params: ['mac', 'action', 'radio', 'plan_id'], reject: true });
 
@@ -119,7 +119,7 @@ async function routeAllowed(path) {
 
 const isObj = (v) => !!v && typeof v == 'object' && !Array.isArray(v);
 const paired = (allowed = false) => allowed
-	? inventory().then(x => (isObj(x) && Array.isArray(x.aps) ? x.aps : []).filter(a => isObj(a) && a.source === 'native' && !a.pending)).catch(() => [])
+	? inventory(true).then(x => (isObj(x) && Array.isArray(x.aps) ? x.aps : []).filter(a => isObj(a) && a.source === 'native' && !a.pending)).catch(() => [])
 	: Promise.resolve([]);
 const status = (ap, allowed = true) => ap
 	? (allowed ? remoteRead(ap.mac, 'status').then(s => isObj(s) && Array.isArray(s.radios) && s.radios.every(isObj) ? s : null).catch(() => null) : Promise.resolve(null))

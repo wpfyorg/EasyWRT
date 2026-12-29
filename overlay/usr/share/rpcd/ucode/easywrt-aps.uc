@@ -231,7 +231,8 @@ function staleAps(now) {
 	}
 	return false;
 }
-function list() {
+function list(req) {
+	let light = req?.args?.light === true;
 	let now = time();
 	touchActive();
 	// In the background: a hung AP must not hold rpcd for its 8 s timeout.
@@ -276,7 +277,9 @@ function list() {
 		}
 		push(aps, ap);
 	}
-	return { aps, ready: ready() };
+	if (light) aps = map(aps, ap => ({ id: ap.id, mac: ap.mac, name: ap.name, source: ap.source, pending: ap.pending,
+		online: ap.online, chanai: ap.chanai === true, channels: ap.channels ?? [] }));
+	return light ? { aps } : { aps, ready: ready() };
 }
 // Lookout is optional. Never send its full snapshot (DNS, flows, etc.) to LuCI.
 function roams() {
@@ -755,7 +758,7 @@ function remove(req) {
 	return { ok: true };
 }
 return { 'easywrt.aps': {
-	list: { call: list },
+	list: { args: { light: false }, call: list },
 	roams: { call: roams },
 	prepare: { args: { mac: '', name: '', address: '', port: 0, updates: false, chanai: false, manage: false }, call: prepare },
 	channel_read: { args: { mac: '', action: '' }, call: req => channel(req, false) },

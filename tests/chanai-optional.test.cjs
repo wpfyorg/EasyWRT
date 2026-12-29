@@ -29,7 +29,7 @@ function menuTree(settings = {}) {
   return { children: { admin: { children: { settings: { children: settings } } } } };
 }
 
-function chanaiEnv({ route = false, status, settings = null, menu = true } = {}) {
+function chanaiEnv({ route = false, status, settings = null, menu = true, listReply = null } = {}) {
   const { window, document, E } = makeDom();
   const calls = [];
   const localStatus = status === undefined
@@ -75,7 +75,7 @@ function chanaiEnv({ route = false, status, settings = null, menu = true } = {})
   const rpc = {
     declare: ({ object, method }) => async (...args) => {
       calls.push([object, method, ...args]);
-      if (object === 'easywrt.aps' && method === 'list') return { aps: [{ id: 'ap1', mac: '02:aa:bb:cc:dd:ee', name: 'Office', source: 'native', pending: false, online: true, chanai: true, clients: [] }] };
+      if (object === 'easywrt.aps' && method === 'list') return listReply || { aps: [{ id: 'ap1', mac: '02:aa:bb:cc:dd:ee', name: 'Office', source: 'native', pending: false, online: true, chanai: true, clients: [] }] };
       if (object === 'easywrt.aps' && method === 'channel_read') return { radios: [{ name: 'radio0', band: '5g', up: true, enabled_ai: true, channels: [] }] };
       if (object === 'easywrt.aps' && method === 'channel_write') return { queued: true, id: 'remote-1' };
       return {};
@@ -165,4 +165,16 @@ test('Channel AI keeps local status usable when settings are unavailable', async
   assert.ok(root.classList.contains('ew-ai'));
   assert.ok(root.textContent.includes('Channel AI is monitoring'));
   assert.equal(root.textContent.includes('Channel AI is not answering'), false);
+});
+
+test('Channel tab asks for the light AP reply and renders the same', async () => {
+  const full = { ready: true, aps: [{ id: 'ap1', mac: '02:aa:bb:cc:dd:ee', name: 'Office', address: '10.0.0.2', port: 22, source: 'native', pending: false, online: true, chanai: true, channels: [6, 36], clients: [{ mac: '02:00:00:00:00:01', channel: 6 }], ports: [{ device: 'lan1' }] }] };
+  const light = { aps: [{ id: 'ap1', mac: '02:aa:bb:cc:dd:ee', name: 'Office', source: 'native', pending: false, online: true, chanai: true, channels: [6, 36] }] };
+  const a = chanaiEnv({ route: true, listReply: full });
+  const b = chanaiEnv({ route: true, listReply: light });
+  const ha = a.view.render(await a.view.load()).outerHTML;
+  const hb = b.view.render(await b.view.load()).outerHTML;
+  assert.equal(hb, ha);
+  assert.deepEqual(a.calls.find(([object, method]) => object === 'easywrt.aps' && method === 'list'), ['easywrt.aps', 'list', true]);
+  assert.deepEqual(b.calls.find(([object, method]) => object === 'easywrt.aps' && method === 'list'), ['easywrt.aps', 'list', true]);
 });

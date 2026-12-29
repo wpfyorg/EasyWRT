@@ -311,6 +311,21 @@ esac
         (self.cache / (ID + '.json')).write_text(json.dumps(report(online=False)))
         self.assertEqual(self.run_rpc('log', mac=MAC), {'error': 'unavailable'})
 
+    def test_light_list_returns_only_channel_fields(self):
+        full = self.run_rpc('list')
+        light = self.run_rpc('list', light=True)
+        self.assertEqual(light['aps'][0], {
+            'id': ID, 'mac': MAC.upper(), 'name': 'Office', 'source': 'native', 'pending': False,
+            'online': True, 'chanai': True, 'channels': [6]})
+        self.assertEqual(set(light), {'aps'})
+        self.assertEqual(set(light['aps'][0]), {'id', 'mac', 'name', 'source', 'pending', 'online', 'chanai', 'channels'})
+        self.assertTrue(full['ready'])
+        self.assertIn('clients', full['aps'][0])
+        self.assertIn('ports', full['aps'][0])
+        (self.cache / (ID + '.json')).write_text(json.dumps(report(online=False)))
+        off = self.run_rpc('list', light=True)['aps'][0]
+        self.assertEqual((off['online'], off['chanai'], off['channels']), (False, False, []))
+
     def test_preview_apply_backup_and_rollback(self):
         self.run_rpc('wifi_save', name='Office Wi-Fi', ssid='Office', encryption='psk2', key='password1', network='lan', bands=['2g', '5g'])
         self.run_rpc('wifi_save', name='Guest', ssid='Guest', encryption='none', key='', network='guest', bands=['2g'])
