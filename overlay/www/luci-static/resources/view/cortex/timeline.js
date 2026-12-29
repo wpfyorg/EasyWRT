@@ -23,8 +23,8 @@ const callChanges = rpc.declare({ object: 'easywrt.timeline', method: 'changes',
 const CHANGE = {
 	online: [ _('Online'), 'ok', 'power', 'device' ],
 	offline: [ _('Offline'), 'warn', 'power', 'device' ],
-	roamed: [ _('Roamed'), 'info', 'wifi', 'wifi' ],
-	band: [ _('Band changed'), 'info', 'wifi', 'wifi' ],
+	roamed: [ _('Roamed'), 'info', 'arrow-down-up', 'wifi' ],
+	band: [ _('Band changed'), 'info', 'radio-tower', 'wifi' ],
 	ip: [ _('IP changed'), 'muted', 'network', 'device' ],
 	ap_offline: [ _('Stopped reporting'), 'warn', 'router', 'device' ],
 	ap_online: [ _('Reporting again'), 'ok', 'router', 'device' ]
@@ -173,17 +173,27 @@ function toneOf(event) {
 const STEP = { Disconnected: 1, Authenticated: 2, Associated: 3, Connected: 4, Roamed: 5,
 	'Address requested': 6, 'Address offered': 7, 'Address assigned': 8 };
 const STEP_ICON = {
+	'Authentication failed': 'circle-x',
 	Disconnected: 'wifi-off', Authenticated: 'key-round', Associated: 'plug', Connected: 'wifi', Roamed: 'arrow-down-up',
 	'Address requested': 'arrow-up', 'Address offered': 'arrow-down', 'Address assigned': 'circle-check'
 };
-const stepOf = e => e.change ? 9 : Object.hasOwn(STEP, e.action) ? STEP[e.action] : 0;
+// Match a roam to the previous disconnect before attaching its simultaneous band change.
+const stepOf = e => e.kind === 'band' ? 10 : e.change ? 9 : Object.hasOwn(STEP, e.action) ? STEP[e.action] : 0;
 const hasCategory = (e, id) => e.category === id || e.steps?.some(step => step.category === id);
 
 function connectionRows(events) {
 	const rows = [], pending = new Map();
 	function finish(group) {
 		const { steps, change, connected, roam, down } = group;
-		const anchor = change || roam || connected || down;
+		const last = steps[steps.length - 1];
+		if (group.failed && steps.length > 1) {
+			rows.push({ ...last, steps, meta: _('%d attempts').format(steps.length) });
+			return;
+		}
+		// A request and ACK without an offer may be an independent renewal.
+		const lease = group.lease && group.assigned && last.detail && steps.some(e => e.action === 'Address requested') &&
+			steps.some(e => e.action === 'Address offered' && e.detail === last.detail);
+		const anchor = change || roam || connected || down || (lease && last);
 		if (!anchor || steps.length === 1) return rows.push(...steps);
 		// An unsuccessful attempt is not part of the preceding disconnect.
 		if (anchor === down) {
@@ -208,22 +218,24 @@ function connectionRows(events) {
 		let group = pending.get(mac);
 		const dhcp = !e.change && stepOf(e) >= STEP['Address requested'];
 		const recorded = ['online', 'offline', 'roamed', 'band'].includes(e.kind);
-		const routine = e.change ? recorded : stepOf(e) > 0;
+		const failed = e.action === 'Authentication failed';
+		const routine = failed || (e.change ? recorded : stepOf(e) > 0);
 		if (group) {
 			const { steps, down, connected, roam, change, joining, assigned } = group;
 			// Keep the existing 60s tolerance only for delayed history samples.
 			const matches = recorded && !change && (e.kind === 'offline' ? down && !joining && !connected && !roam : connected || roam);
 			// One AP transition can produce both changes in the same snapshot.
-			if (change?.time === e.time && ((change.kind === 'roamed' && e.kind === 'band') ||
-				(change.kind === 'band' && e.kind === 'roamed'))) {
+			if (change?.kind === 'roamed' && change.time === e.time && e.kind === 'band') {
 				steps.push(e);
-				if (e.kind === 'roamed') group.change = e;
 				continue;
 			}
+			const leaving = down && !change && e.kind === 'roamed';
 			const boundary = !routine || e.time - steps[0].time > (matches ? 60 : 10) ||
-				(recorded && !matches && !(joining && !change && e.kind !== 'offline')) ||
+				(failed !== group.failed || (failed && steps[0].detail !== e.detail)) ||
+				(group.lease && (!dhcp || (e.detail && group.address && group.address !== e.detail))) ||
+				(recorded && !matches && !leaving && !(joining && !change && e.kind !== 'offline')) ||
 				(change?.kind === 'offline' && e.action !== 'Disconnected') ||
-				(dhcp && (assigned || (!connected && !roam && !joining))) ||
+				(dhcp && (assigned || (!group.lease && !connected && !roam && !joining))) ||
 				(!recorded && !dhcp && group.dhcp) ||
 				(e.action === 'Disconnected' && (joining || connected || roam || (change && change.kind !== 'offline'))) ||
 				(e.action === 'Connected' && connected) || (!recorded && e.action === 'Roamed' && roam);
@@ -233,18 +245,20 @@ function connectionRows(events) {
 				group = null;
 			}
 		}
-		if (!routine || (dhcp && !group)) {
+		if (!routine || (dhcp && !group && e.action === 'Address assigned')) {
 			rows.push(e);
 			continue;
 		}
-		if (!group) pending.set(mac, group = { steps: [] });
+		if (!group) pending.set(mac, group = { steps: [], failed, lease: dhcp });
 		group.steps.push(e);
+		if (failed) continue;
 		if (recorded) group.change = e;
 		else if (e.action === 'Disconnected') group.down = e;
 		else if (e.action === 'Connected') group.connected = e;
 		else if (e.action === 'Roamed') group.roam = e;
 		else if (dhcp) {
 			group.dhcp = true;
+			group.address ||= e.detail;
 			group.assigned = e.action === 'Address assigned';
 		} else group.joining = true;
 	}
