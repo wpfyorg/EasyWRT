@@ -92,14 +92,16 @@ button.ew-tl-chip { cursor: pointer; }
 .ew-tl-toggle[aria-expanded=true] .cx-icon { transform: rotate(180deg); }
 .ew-tl-steps { grid-column: 2 / -1; font-size: 13px; overflow-wrap: anywhere; }
 .ew-tl-steps > div { display: grid; grid-template-columns: 74px 150px 1fr; padding: 4px 0; gap: 0 8px; }
+.ew-tl-step-action { display: flex; align-items: center; gap: 6px; }
+.ew-tl-step-action .cx-icon { width: 14px; height: 14px; flex: none; }
 .ew-tl-steps > div > :first-child { color: var(--u-t3); font-variant-numeric: tabular-nums; }
 .ew-tl-dev { overflow: hidden; color: var(--u-t1); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .ew-tl-dev a { color: inherit; text-decoration: none; }
 .ew-tl-dev a:hover { color: var(--u-blue); }
 .ew-tl-act { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ew-tl-act.ok { color: var(--u-green); }
-.ew-tl-act.warn { color: var(--u-orange); }
-.ew-tl-act.info { color: var(--u-blue); }
+.ew-tl-act.ok, .ew-tl-step-action .ok { color: var(--u-green); }
+.ew-tl-act.warn, .ew-tl-step-action .warn { color: var(--u-orange); }
+.ew-tl-act.info, .ew-tl-step-action .info { color: var(--u-blue); }
 .ew-tl-act.muted { color: var(--u-t3); }
 .ew-tl-detail { overflow: hidden; color: var(--u-t1); white-space: nowrap; text-overflow: ellipsis; }
 .ew-tl-detail > span { display: block; overflow: hidden; text-overflow: ellipsis; }

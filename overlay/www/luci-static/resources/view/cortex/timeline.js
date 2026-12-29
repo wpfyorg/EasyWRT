@@ -172,6 +172,10 @@ function toneOf(event) {
 // The log RPC sorts equal timestamps alphabetically, not in handshake order.
 const STEP = { Disconnected: 1, Authenticated: 2, Associated: 3, Connected: 4, Roamed: 5,
 	'Address requested': 6, 'Address offered': 7, 'Address assigned': 8 };
+const STEP_ICON = {
+	Disconnected: 'wifi-off', Authenticated: 'key-round', Associated: 'plug', Connected: 'wifi', Roamed: 'arrow-down-up',
+	'Address requested': 'arrow-up', 'Address offered': 'arrow-down', 'Address assigned': 'circle-check'
+};
 const stepOf = e => e.change ? 9 : Object.hasOwn(STEP, e.action) ? STEP[e.action] : 0;
 const hasCategory = (e, id) => e.category === id || e.steps?.some(step => step.category === id);
 
@@ -1227,7 +1231,8 @@ return view.extend({
 					toggle.setAttribute('aria-expanded', String(open));
 					details.hidden = !open;
 					if (open && !details.childNodes.length) dom.content(details, event.steps.map(step =>
-						E('div', { role: 'listitem' }, [ E('span', {}, [ clockOf(step.time) ]), E('span', {}, [ step.action ]),
+						E('div', { role: 'listitem' }, [ E('span', {}, [ clockOf(step.time) ]),
+							E('span', { class: 'ew-tl-step-action' }, [ data.icon(step.chip || STEP_ICON[step.action], 'cx-icon ' + toneOf(step)), step.action ]),
 							E('span', {}, [ [ this.eventDetail(step), step.meta, fmtSignal(step.signal), step.source ].filter(Boolean).join(' · ') ]) ])));
 				};
 				toggle = E('button', { type: 'button', class: 'ew-tl-toggle', 'data-focus-id': id, 'aria-controls': detailId,

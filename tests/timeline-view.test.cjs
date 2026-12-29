@@ -558,6 +558,8 @@ test('one reconnect keeps all nine steps, both filters, links and expansion on r
 	assert.equal(root.ownerDocument.activeElement, current);
 	const steps = root.querySelectorAll('.ew-tl-steps > div');
 	assert.deepEqual(Array.from(steps, s => s.children[1].textContent), reconnect);
+	assert.deepEqual(Array.from(steps, s => s.querySelector('.ew-tl-step-action i').classList[1]),
+		['wifi-off', 'wifi-off', 'wifi', 'key-round', 'plug', 'arrow-up', 'arrow-up', 'arrow-down', 'circle-check']);
 	assert.match(steps[8].textContent, /10:00:08.*192.168.1.50 on br-lan/);
 	current.click();
 	assert.equal(root.querySelector('.ew-tl-steps').hidden, true);
@@ -599,6 +601,7 @@ test('earlier offline history preserves expansion and focus on duplicate disconn
 	assert.equal(current.getAttribute('aria-expanded'), 'true');
 	assert.equal(ctx.root.ownerDocument.activeElement, current);
 	assert.equal(ctx.root.querySelectorAll('.ew-tl-steps > div').length, 3);
+	assert.ok(ctx.root.querySelector('.ew-tl-step-action i.power'));
 });
 
 test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
