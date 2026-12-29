@@ -503,6 +503,72 @@ print(sprintf('%J', {{
         self.assertEqual(auth['signal'], -55)
         self.assertEqual(auth['band'], '5')
 
+    def test_changes_version_token(self):
+        self.fx.marker()
+        t0 = 1767261600
+        self.fx.write_clients({MAC: {'name': 'Phone', 'ipaddr': '192.168.1.10', 'last_seen': t0}})
+        self.assertTrue(self.fx.capture(t0))
+        self.fx.write_clients({MAC: {'name': 'Phone', 'ipaddr': '192.168.1.11', 'last_seen': t0 + 60}})
+        self.assertTrue(self.fx.capture(t0 + 60))
+
+        def changes(**kw):
+            args = {'from': t0, 'to': t0 + 1000}
+            args.update(kw)
+            return self.fx.run_expr(
+                "import * as d from 'cortex.devicestate'; "
+                f"print(sprintf('%J', d.changes({json.dumps(args)})));")
+
+        # No version argument: exactly today's reply.
+        base = changes()
+        self.assertEqual(set(base), {'first', 'last', 'items'})
+        self.assertEqual(len(base['items']), 1)
+        # First versioned call returns the full reply with a token.
+        first = changes(version='')
+        self.assertEqual(set(first), {'first', 'last', 'items', 'version'})
+        self.assertEqual(first['items'], base['items'])
+        ver = first['version']
+        # Same version and unchanged store: short same reply.
+        self.assertEqual(changes(version=ver), {'same': True, 'version': ver})
+        # A new capture rewrites the store: new version and full list.
+        self.fx.write_clients({MAC: {'name': 'Phone', 'ipaddr': '192.168.1.12', 'last_seen': t0 + 120}})
+        self.assertTrue(self.fx.capture(t0 + 120))
+        changed = changes(version=ver)
+        self.assertNotIn('same', changed)
+        self.assertNotEqual(changed['version'], ver)
+        self.assertEqual(len(changed['items']), 2)
+        self.assertEqual(changed['items'][0]['ip'], '192.168.1.12')
+        # Different range or device filter gets its own full reply and token.
+        other_range = changes(version=changed['version'], to=t0 + 61)
+        self.assertNotIn('same', other_range)
+        self.assertEqual(len(other_range['items']), 1)
+        self.assertNotEqual(other_range['version'], changed['version'])
+        other_mac = changes(version=changed['version'], mac=MAC2)
+        self.assertNotIn('same', other_mac)
+        self.assertEqual(other_mac['items'], [])
+        self.assertNotEqual(other_mac['version'], changed['version'])
+        # Corrupt store: empty full reply, then same until the file changes.
+        (self.fx.ram_dir / 'states.json').write_text('{bad')
+        corrupt = changes(version=changed['version'])
+        self.assertNotIn('same', corrupt)
+        self.assertEqual(corrupt['items'], [])
+        self.assertIsNone(corrupt['first'])
+        self.assertEqual(changes(version=corrupt['version']),
+                         {'same': True, 'version': corrupt['version']})
+        # Removed store and marker toggle change the token.
+        (self.fx.ram_dir / 'states.json').unlink()
+        missing = changes(version=corrupt['version'])
+        self.assertNotIn('same', missing)
+        self.assertEqual(missing['items'], [])
+        self.assertIsNone(missing['first'])
+        self.fx.marker(False)
+        off = changes(version=missing['version'])
+        self.assertNotIn('same', off)
+        self.assertEqual(off['items'], [])
+        self.fx.marker()
+        on = changes(version=off['version'])
+        self.assertNotIn('same', on)
+        self.assertEqual(on['items'], [])
+
     def test_typical_home_size_estimate(self):
         self.fx.marker()
         t0 = 1767261600

@@ -17,7 +17,7 @@
 
 const callEvents = rpc.declare({ object: 'easywrt.timeline', method: 'events', expect: { '': {} } });
 const callState = rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
-const callChanges = rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to' ], expect: { '': {} } });
+const callChanges = rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'version' ], expect: { '': {} } });
 
 /* Recorded device changes: label, tone, chip icon, category. */
 const CHANGE = {
@@ -191,7 +191,7 @@ return view.extend({
 			data.loadCss('timeline'),
 			data.load(false, { bandwidth: false }).catch(() => null),
 			callEvents().catch(() => null),
-			Promise.resolve().then(() => callChanges(dayStart(today), nowSec())).catch(() => null)
+			Promise.resolve().then(() => callChanges(dayStart(today), dayEnd(today), '')).catch(() => null)
 		]);
 		return { snap, reply, changes, today };
 	},
@@ -205,6 +205,7 @@ return view.extend({
 		this.snapAt = Date.now();
 		this.events = [];
 		this.changes = new Map();
+		this.changesVersion = '';
 		this.first = null;
 		this.at = null;
 		this.atState = null;
@@ -230,6 +231,7 @@ return view.extend({
 		if (loaded?.reply && Array.isArray(loaded.reply.events)) this.applyReply(loaded.reply);
 		else this.error = true;
 		this.applyChanges(loaded?.today, loaded?.changes);
+		if (loaded?.changes?.version) this.changesVersion = loaded.changes.version;
 
 		this.build(loaded?.reply);
 		this.readHash();
@@ -255,7 +257,7 @@ return view.extend({
 	/* A missing method or a failed call keeps what is known; no first
 	   timestamp means nothing is recorded. */
 	applyChanges(day, reply) {
-		if (!reply || !Array.isArray(reply.items)) return;
+		if (!reply || reply.same === true || !Array.isArray(reply.items)) return;
 		const first = reply.first == null ? NaN : Number(reply.first);
 		this.first = Number.isFinite(first) && first > 0 ? first : null;
 		if (day) this.changes.set(day, changeEvents(reply));
@@ -417,12 +419,16 @@ return view.extend({
 			const today = dateKey(new Date());
 			const jobs = [
 				Promise.resolve().then(() => callEvents()).catch(() => null),
-				Promise.resolve().then(() => callChanges(dayStart(today), nowSec())).catch(() => null)
+				Promise.resolve().then(() => callChanges(dayStart(today), dayEnd(today), this.changesVersion || '')).catch(() => null)
 			];
 			if (Date.now() - this.snapAt > 60000) jobs.push(data.load(true, { bandwidth: false }).catch(() => null));
 			const result = await Promise.all(jobs);
 			reply = result[0];
-			this.applyChanges(today, result[1]);
+			const changesReply = result[1];
+			if (changesReply && changesReply.same !== true) {
+				this.applyChanges(today, changesReply);
+				this.changesVersion = changesReply.version || '';
+			}
 			snap = result[2] || null;
 			if (jobs.length > 2 && !Array.isArray(snap?.clients)) this.clients = [];
 		} finally {

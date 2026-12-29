@@ -7,6 +7,8 @@ import * as fs from 'fs';
 import * as store from 'cortex.analyticsstore';
 
 const MARKER = '/etc/easywrt-analytics/events.enabled';
+const RAM_DIR = '/tmp/easywrt-analytics';
+const STATES = RAM_DIR + '/states.json';
 const CLIENTID = '/tmp/cortex-clientid/clients.json';
 const APS_BASE = '/etc/easywrt-aps';
 const APS_CACHE = '/tmp/easywrt-aps';
@@ -16,6 +18,16 @@ const RECENT = 300;
 
 function on() {
 	try { return fs.lstat(MARKER)?.type == 'file'; } catch (e) { return false; }
+}
+
+function statSig(path, dir) {
+	try {
+		let st = fs.lstat(path);
+		if (!st) return 'x';
+		if (dir) return sprintf('%s:%d:%d:%d', st.type, st.inode, st.mode, st.uid);
+		return sprintf('%s:%d:%d:%d:%d:%d:%d:%d', st.type, st.inode, st.size,
+			st.mtime, st.ctime, st.mode, st.uid, st.nlink);
+	} catch (e) { return null; }
 }
 
 function clean(v, max) {
@@ -541,17 +553,45 @@ export function state(args) {
 export function changes(args) {
 	let a = type(args) == 'object' && args ? args : {};
 	let now = time();
-	if (!on()) return { first: null, last: null, items: [] };
-	let doc = readDoc();
-	if (!doc) return { first: null, last: null, items: [] };
 	let from = (type(a.from) == 'int' || type(a.from) == 'double') ? int(a.from) : 0;
 	let to = (type(a.to) == 'int' || type(a.to) == 'double') && a.to > 0 ? int(a.to) : now;
-	let fmac = null;
+	let fmac = null, macKey = '';
 	if (type(a.mac) == 'string' && a.mac != '') {
 		fmac = normMac(a.mac);
-		if (!fmac) return { first: doc.first, last: doc.last, items: [] };
+		macKey = fmac || '!';
 	}
-	if (to < from) return { first: doc.first, last: doc.last, items: [] };
+	// Version covers every file and argument the reply depends on, so an
+	// unchanged poll returns before parsing the store.
+	let token = null;
+	if (type(a.version) == 'string' && !a.ticks) {
+		let sig = [ statSig(MARKER), statSig(RAM_DIR, true), statSig(STATES) ];
+		if (sig[0] != null && sig[1] != null && sig[2] != null)
+			token = sprintf('%s|%s|%s|%d|%d|%s|%s', sig[0], sig[1], sig[2],
+				from, to, macKey, type(a.known) == 'string' ? a.known : '');
+	}
+	if (token != null && a.version != '' && a.version == token)
+		return { same: true, version: token };
+	if (!on()) {
+		let empty = { first: null, last: null, items: [] };
+		if (token != null) empty.version = token;
+		return empty;
+	}
+	let doc = readDoc();
+	if (!doc) {
+		let empty = { first: null, last: null, items: [] };
+		if (token != null) empty.version = token;
+		return empty;
+	}
+	if (type(a.mac) == 'string' && a.mac != '' && !fmac) {
+		let out = { first: doc.first, last: doc.last, items: [] };
+		if (token != null) out.version = token;
+		return out;
+	}
+	if (to < from) {
+		let out = { first: doc.first, last: doc.last, items: [] };
+		if (token != null) out.version = token;
+		return out;
+	}
 	let version = null, end = doc.last;
 	// A clock correction can leave earlier captures ahead of the latest one.
 	if (a.ticks) for (let d in doc.d) end = max(end, d.t);
@@ -600,7 +640,9 @@ export function changes(args) {
 		return 0;
 	});
 	if (length(items) > MAX_ITEMS) items = slice(items, 0, MAX_ITEMS);
-	return { first: doc.first, last: doc.last, items };
+	let out = { first: doc.first, last: doc.last, items };
+	if (token != null) out.version = token;
+	return out;
 }
 
 // Add recorded context to Wi-Fi events without changing existing fields.

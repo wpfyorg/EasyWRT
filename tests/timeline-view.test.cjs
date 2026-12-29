@@ -97,10 +97,10 @@ async function setup(opts = {}) {
 				if (!opts.state) throw new Error('Method not found');
 				return opts.state(time);
 			};
-			if (spec.method === 'changes') return async (from, to) => {
-				changeCalls.push([ from, to ]);
+			if (spec.method === 'changes') return async (from, to, version) => {
+				changeCalls.push(version === undefined ? [ from, to ] : [ from, to, version ]);
 				if (!changes) throw new Error('Method not found');
-				return typeof changes === 'function' ? changes(from, to) : changes;
+				return typeof changes === 'function' ? changes(from, to, version) : changes;
 			};
 			assert.equal(spec.method, 'events');
 			return async (...args) => {
@@ -828,6 +828,39 @@ test('timeline css styles the ruler chips and marker without decoration', () => 
 	assert.match(css, /\.ew-tl-device\s*\{\s*justify-content:\s*flex-start;/);
 	assert.match(css, /\.ew-tl-pill\s*\{[^}]*touch-action:\s*none/);
 	assert.match(css, /\.ew-tl-scroll\s*\{[^}]*overflow-y:\s*auto/);
+});
+
+test('an unchanged version keeps the current change list and a new version refreshes it', async () => {
+	const fx = historyFixture();
+	const seen = [];
+	let reply = { ...fx.changes(at(0, 0, -1), at(0, 0) - 1), version: 'v1' };
+	const ctx = await setup({
+		changes: (from, to, version) => { seen.push(version); return reply; },
+		state: fx.state
+	});
+	const before = rows(ctx.root).map((r) => r.textContent);
+	assert.ok(before.length > 1);
+	assert.equal(seen.at(-1), '');
+	reply = { same: true, version: 'v1' };
+	await ctx.polls[0].fn();
+	assert.equal(seen.at(-1), 'v1');
+	assert.deepEqual(rows(ctx.root).map((r) => r.textContent), before);
+	assert.equal(ctx.view.changesVersion, 'v1');
+	const next = fx.changes(at(0, 0, -1), at(0, 0) - 1);
+	next.items = [
+		{ time: at(19, 30), mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', kind: 'ip', from: '192.168.1.51', to: '192.168.1.52',
+			uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' }, band: '5 GHz', ssid: 'HomeLab', signal: -54, ip: '192.168.1.52' },
+		...next.items
+	];
+	reply = { ...next, version: 'v2' };
+	await ctx.polls[0].fn();
+	assert.equal(seen.at(-1), 'v1');
+	assert.equal(ctx.view.changesVersion, 'v2');
+	assert.equal(rows(ctx.root).length, before.length + 1);
+	// A full reply without a token (e.g. a recovered RPC wrapper) clears the token.
+	reply = { first: next.first, last: next.last, items: next.items };
+	await ctx.polls[0].fn();
+	assert.equal(ctx.view.changesVersion, '');
 });
 
 test('day requests stop at the next local midnight across clock changes', async () => {
