@@ -117,7 +117,7 @@ async function setup(opts = {}) {
 		v6expand: s => s.replace('::', ':0:0:0:0:0:'),
 		load: async () => snap,
 		poll: (fn, interval) => polls.push({ fn, interval }),
-		icon: (name) => E('i', { class: `icon ${name}` }),
+		icon: (name, cls = '') => E('i', { class: `icon ${name} ${cls}`.trim() }),
 		portLabel: (dev) => /^lan(\d+)$/.test(String(dev)) ? 'LAN ' + String(dev).slice(3) : String(dev),
 		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`,
 		fmtDuration: (s) => `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
@@ -560,6 +560,8 @@ test('one reconnect keeps all nine steps, both filters, links and expansion on r
 	assert.deepEqual(Array.from(steps, s => s.children[1].textContent), reconnect);
 	assert.deepEqual(Array.from(steps, s => s.querySelector('.ew-tl-step-action i').classList[1]),
 		['wifi-off', 'wifi-off', 'wifi', 'key-round', 'plug', 'arrow-up', 'arrow-up', 'arrow-down', 'circle-check']);
+	assert.ok(steps[0].querySelector('i.wifi-off.warn'));
+	assert.ok(steps[8].querySelector('i.circle-check.ok'));
 	assert.match(steps[8].textContent, /10:00:08.*192.168.1.50 on br-lan/);
 	current.click();
 	assert.equal(root.querySelector('.ew-tl-steps').hidden, true);
@@ -601,7 +603,7 @@ test('earlier offline history preserves expansion and focus on duplicate disconn
 	assert.equal(current.getAttribute('aria-expanded'), 'true');
 	assert.equal(ctx.root.ownerDocument.activeElement, current);
 	assert.equal(ctx.root.querySelectorAll('.ew-tl-steps > div').length, 3);
-	assert.ok(ctx.root.querySelector('.ew-tl-step-action i.power'));
+	assert.ok(ctx.root.querySelector('.ew-tl-step-action i.power.warn'));
 });
 
 test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
@@ -638,8 +640,8 @@ test('a confirmed move to another AP includes recent disconnects and a simultane
 		assert.deepEqual(view.dayEvents().map(e => e.action), ['Roamed']);
 		root.querySelector('.ew-tl-toggle').click();
 		assert.equal(root.querySelectorAll('.ew-tl-steps > div').length, 4);
-		assert.ok(root.querySelector('.ew-tl-step-action i.arrow-down-up'));
-		assert.ok(root.querySelector('.ew-tl-step-action i.radio-tower'));
+		assert.ok(root.querySelector('.ew-tl-step-action i.arrow-down-up.info'));
+		assert.ok(root.querySelector('.ew-tl-step-action i.radio-tower.info'));
 	}
 	const { view } = await setup({ events: { events }, changes: { items: [{ ...roam, time: time + 6 }] } });
 	assert.deepEqual(view.dayEvents().map(e => e.action), ['Roamed', 'Disconnected']);
@@ -668,7 +670,7 @@ test('authentication bursts keep the warning and count without crossing radios o
 	assert.equal(burst.querySelector('.ew-tl-act.warn').textContent, failed);
 	assert.match(burst.textContent, /4 attempts/);
 	burst.querySelector('button').click();
-	assert.equal(burst.querySelectorAll('.ew-tl-steps i.circle-x').length, 4);
+	assert.equal(burst.querySelectorAll('.ew-tl-steps i.circle-x.warn').length, 4);
 });
 
 test('failures, incomplete joins, unkeyed devices and expired attempts remain visible', async () => {
