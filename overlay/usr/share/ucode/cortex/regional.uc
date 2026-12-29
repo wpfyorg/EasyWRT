@@ -119,6 +119,20 @@ function ipKey(s) {
 	return (length(a) == 4 ? '4:' : '6:') + arrtoip(a);
 }
 
+// Fast check for dotted IPv4 strings whose arrtoip(iptoarr(s)) round trip is a no-op.
+function canonV4(s) {
+	if (substr(s, 0, 1) == '0' && substr(s, 1, 1) != '.') return false;
+	let tail = s;
+	let p = index(tail, '.0');
+	while (p >= 0) {
+		let c = substr(tail, p + 2, 1);
+		if (c >= '0' && c <= '9') return false;
+		tail = substr(tail, p + 2);
+		p = index(tail, '.0');
+	}
+	return true;
+}
+
 function mapped4(a) {
 	if (length(a) != 16) return null;
 	for (let i = 0; i < 10; i++) if (a[i] != 0) return null;
@@ -159,10 +173,10 @@ function public6(a) {
 }
 
 function isLanSource(s, locals) {
-	let k = ipKey(s);
-	if (!k || exists(locals, k)) return false;
+	if (type(s) != 'string') return false;
 	let a = iptoarr(s);
 	if (!a) return false;
+	if (exists(locals, (length(a) == 4 ? '4:' : '6:') + arrtoip(a))) return false;
 	if (length(a) == 4) return private4(a);
 	let v4 = mapped4(a);
 	if (v4) return private4(v4);
@@ -170,10 +184,10 @@ function isLanSource(s, locals) {
 }
 
 function isPublicDst(s, locals) {
-	let k = ipKey(s);
-	if (!k || exists(locals, k)) return false;
+	if (type(s) != 'string') return false;
 	let a = iptoarr(s);
 	if (!a) return false;
+	if (exists(locals, (length(a) == 4 ? '4:' : '6:') + arrtoip(a))) return false;
 	if (length(a) == 4) return public4(a);
 	return public6(a);
 }
@@ -213,7 +227,8 @@ function localAddresses() {
 	return set;
 }
 
-function parseLine(line) {
+// Exact parser for non-canonical spacing, duplicate fields or malformed lines.
+function parseLineSlow(line) {
 	let toks = split(trim(line), /\s+/);
 	if (length(toks) < 5) return null;
 	let proto = toks[2];
@@ -284,10 +299,109 @@ function parseLine(line) {
 	};
 }
 
+function cutToken(s, pos) {
+	let t = substr(s, pos);
+	let e = index(t, ' ');
+	return e < 0 ? t : substr(t, 0, e);
+}
+
+// Canonical kernel lines avoid split()/regex tokenisation and round-trip every token.
+function parseLine(line) {
+	let s = trim(line);
+	let m = match(s, /^([^= \t]+)[ \t]+([^= \t]+)[ \t]+([^= \t]+)[ \t]+(.*)$/);
+	if (!m) return parseLineSlow(line);
+	let rest = m[4];
+	if (index(rest, '  ') >= 0 || index(rest, '\t') >= 0 || index(rest, '\n') >= 0 ||
+	    index(rest, '\r') >= 0 || index(rest, '\v') >= 0 || index(rest, '\f') >= 0)
+		return parseLineSlow(line);
+	let proto = m[3];
+	let p = lc(proto || '');
+	let icmp = (p == 'icmp' || p == 'icmpv6' || p == 'ipv6-icmp');
+	let gre = p == 'gre';
+	let body = ' ' + rest;
+	let sp = index(body, ' src=');
+	let src = sp >= 0 ? cutToken(body, sp + 5) : null;
+	let dp = index(body, ' dst=');
+	let dst = null, rdst = '';
+	if (dp >= 0) {
+		dst = cutToken(body, dp + 5);
+		let tail = substr(body, dp + 5);
+		let dp2 = index(tail, ' dst=');
+		if (dp2 >= 0) rdst = cutToken(tail, dp2 + 5);
+	}
+	let q = index(body, ' sport=');
+	let sport = q >= 0 ? cutToken(body, q + 7) : '';
+	q = index(body, ' dport=');
+	let dport = q >= 0 ? cutToken(body, q + 7) : '';
+	let zone = '';
+	let tail = body;
+	q = index(tail, ' zone=');
+	while (q >= 0) {
+		tail = substr(tail, q + 6);
+		let e = index(tail, ' ');
+		zone = e < 0 ? tail : substr(tail, 0, e);
+		q = index(tail, ' zone=');
+	}
+	let bytes = 0;
+	tail = body;
+	q = index(tail, ' bytes=');
+	while (q >= 0) {
+		tail = substr(tail, q + 7);
+		let e = index(tail, ' ');
+		let n = +(e < 0 ? tail : substr(tail, 0, e));
+		if (n == n && n >= 0) bytes = addNum(bytes, n);
+		q = index(tail, ' bytes=');
+	}
+	let itype = null, icode = null, iid = null, srckey = null, dstkey = null;
+	if (icmp) {
+		let sp2 = -1;
+		if (sp >= 0) {
+			let st = substr(body, sp + 5);
+			let p2 = index(st, ' src=');
+			if (p2 >= 0) sp2 = sp + 5 + p2;
+		}
+		q = index(body, ' type=');
+		if (q >= 0 && (sp2 < 0 || q < sp2)) itype = cutToken(body, q + 6);
+		q = index(body, ' code=');
+		if (q >= 0 && (sp2 < 0 || q < sp2)) icode = cutToken(body, q + 6);
+		q = index(body, ' id=');
+		if (q >= 0 && (sp2 < 0 || q < sp2)) iid = cutToken(body, q + 4);
+	}
+	else if (gre) {
+		let sp2 = -1;
+		if (sp >= 0) {
+			let st = substr(body, sp + 5);
+			let p2 = index(st, ' src=');
+			if (p2 >= 0) sp2 = sp + 5 + p2;
+		}
+		q = index(body, ' srckey=');
+		if (q >= 0 && (sp2 < 0 || q < sp2)) srckey = cutToken(body, q + 8);
+		q = index(body, ' dstkey=');
+		if (q >= 0 && (sp2 < 0 || q < sp2)) dstkey = cutToken(body, q + 8);
+	}
+	if (!src || !dst) return null;
+	if (index(src, ':') >= 0 || index(dst, ':') >= 0) {
+		let a = iptoarr(src), b = iptoarr(dst);
+		if (!a || !b) return null;
+		src = arrtoip(a);
+		dst = arrtoip(b);
+	}
+	return {
+		proto: proto || '', src: src, dst: dst, rdst: rdst || '',
+		sport: sport || '', dport: dport || '',
+		itype: itype == null ? '' : itype,
+		icode: icode == null ? '' : icode,
+		iid: iid == null ? '' : iid,
+		srckey: srckey == null ? '' : srckey,
+		dstkey: dstkey == null ? '' : dstkey,
+		zone: zone || '', bytes: num(bytes)
+	};
+}
+
 function tupleKey(e) {
 	let key = e.proto + '|' + e.src + '|' + e.sport + '|' + e.dst + '|' + e.dport + '|' + e.zone;
 	let p = lc(e.proto || '');
-	if (match(p, /^(icmp|icmpv6|ipv6-icmp)$/))
+	if (p == 'icmp' || p == 'icmpv6' || p == 'ipv6-icmp')
 		return key + '|icmp|' + e.itype + '|' + e.icode + '|' + e.iid;
 	if (p == 'gre')
 		return key + '|gre|' + e.srckey + '|' + e.dstkey;
@@ -413,7 +527,7 @@ function routeMap() {
 
 function classify(routes, rdst) {
 	if (!routes || type(rdst) != 'string' || !length(rdst)) return null;
-	let key = ipKey(rdst);
+	let key = index(rdst, ':') < 0 && canonV4(rdst) ? '4:' + rdst : ipKey(rdst);
 	if (!key || !exists(routes, key)) return null;
 	let r = routes[key];
 	return type(r) == 'object' ? r : null;
@@ -662,7 +776,9 @@ function recentApps() {
 }
 
 function appFor(apps, e) {
-	return apps[arrtoip(iptoarr(e.src)) + '|' + arrtoip(iptoarr(e.dst))];
+	let src = index(e.src, ':') >= 0 || canonV4(e.src) ? e.src : arrtoip(iptoarr(e.src));
+	let dst = index(e.dst, ':') >= 0 || canonV4(e.dst) ? e.dst : arrtoip(iptoarr(e.dst));
+	return apps[src + '|' + dst];
 }
 
 function addBucket(state, name, start, code, device, cat, bytes, connection, provider, app) {
