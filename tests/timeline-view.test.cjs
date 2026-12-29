@@ -616,7 +616,7 @@ test('history updates preserve expanded details and standalone leases end discon
 	const mac = events[0].device, time = events[0].time;
 	const items = [{ kind: 'offline', mac, time: time - 1 }];
 	const ctx = await setup({ events: { events }, changes: { items } });
-	assert.deepEqual(ctx.view.dayEvents().map(e => e.action), ['Reconnected', 'Address assigned', 'Address requested', 'Offline']);
+	assert.deepEqual(ctx.view.dayEvents().map(e => e.action), ['Reconnected', 'Address renewed', 'Offline']);
 	const button = ctx.root.querySelector('.ew-tl-toggle');
 	button.focus();
 	button.click();
@@ -664,8 +664,8 @@ test('same-second RPC ordering, band changes and independent lease renewals', as
 	events.push(...handshake(['Address requested', 'Address assigned'], t + 3));
 	const changes = { items: [{ kind: 'band', mac: events[0].device, time: t + 1, ssid: 'Home', band: '5 GHz' }] };
 	const { view } = await setup({ events: { events }, changes });
-	assert.deepEqual(view.dayEvents().map(e => e.action), ['Address assigned', 'Address requested', 'Band changed']);
-	assert.equal(view.dayEvents()[2].steps.length, 10);
+	assert.deepEqual(view.dayEvents().map(e => e.action), ['Address renewed', 'Band changed']);
+	assert.equal(view.dayEvents()[1].steps.length, 10);
 });
 
 test('a confirmed move to another AP includes recent disconnects and a simultaneous band change', async () => {
@@ -685,17 +685,78 @@ test('a confirmed move to another AP includes recent disconnects and a simultane
 	assert.deepEqual(view.dayEvents().map(e => e.action), ['Roamed', 'Disconnected']);
 });
 
-test('only complete DHCP handshakes with matching addresses compact, not renewals', async () => {
+test('matching DHCP handshakes and renewals compact separately', async () => {
 	const lease = ['Address requested', 'Address offered', 'Address requested', 'Address assigned'];
 	const events = handshake([...lease, 'Address requested', 'Address assigned', ...lease]);
 	events[0].detail = '';
 	events[9].detail = '192.168.1.99 on br-lan';
 	const { view } = await setup({ events: { events } });
 	const list = view.dayEvents();
-	assert.equal(list.length, 7);
-	assert.equal(list[6].action, 'Address assigned');
-	assert.deepEqual(list[6].steps.map(e => e.action), lease);
-	assert.ok(list.slice(0, 6).every(e => !e.steps));
+	assert.equal(list.length, 6);
+	assert.equal(list[5].action, 'Address assigned');
+	assert.deepEqual(list[5].steps.map(e => e.action), lease);
+	assert.equal(list[4].action, 'Address renewed');
+	assert.ok(list.slice(0, 4).every(e => !e.steps));
+});
+
+function dhcpAttempt(time, device) {
+	const pair = handshake(['Address requested', 'Address offered'], time, device);
+	pair[0].detail = '';
+	pair[1].time = time;
+	return pair;
+}
+
+test('DHCP retries span backoff gaps without hiding disconnects or absorbing later sessions', async () => {
+	const t = at(19, 5) + 51;
+	const events = [0, 1, 3, 8, 16, 33, 64, 123].flatMap(offset => dhcpAttempt(t + offset));
+	events.push(...handshake(['Disconnected', 'Disconnected'], t + 74));
+	events.push(...dhcpAttempt(t + 30, 'AA:BB:CC:DD:EE:02'));
+	const renewal = handshake(['Address requested', 'Address assigned'], at(20, 40));
+	renewal[1].time = renewal[0].time;
+	events.push(...renewal, ...handshake(['Associated', 'Connected'], at(20, 43)));
+	const dora = handshake(['Address requested', 'Address offered', 'Address requested', 'Address assigned'], at(20, 50));
+	dora[0].detail = '';
+	events.push(...dora);
+	const { view, root } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.deepEqual(list.map(e => e.action),
+		['Address assigned', 'Connected', 'Address renewed', 'DHCP retries', 'Disconnected', 'Address requested', 'Address offered']);
+	assert.deepEqual(list.map(e => e.steps?.length), [4, 2, 2, 16, 2, undefined, undefined]);
+	const retries = list[3];
+	assert.equal(retries.tone, 'warn');
+	assert.match(retries.meta, /8 attempts.*19:05–19:07/);
+	assert.deepEqual(retries.steps.map(e => e.time - t), [0, 1, 3, 8, 16, 33, 64, 123].flatMap(n => [n, n]));
+	assert.ok(retries.steps.every(e => e.device === 'AA:BB:CC:DD:EE:01'));
+	rows(root)[3].querySelector('button').click();
+	assert.equal(root.querySelectorAll('.ew-tl-steps > div').length, 16);
+});
+
+test('a single DHCP attempt keeps its rows and a retry gap counts from the next discover', async () => {
+	const t = at(9, 0);
+	const events = [...dhcpAttempt(t), ...dhcpAttempt(t + 60), ...dhcpAttempt(t + 68), ...dhcpAttempt(t + 400)];
+	const { view } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.deepEqual(list.map(e => e.action), ['Address requested', 'Address offered', 'DHCP retries']);
+	assert.ok(list.slice(0, 2).every(e => !e.steps && !e.meta && !('attempts' in e)));
+	assert.match(list[2].meta, /^3 attempts/);
+});
+
+test('VPN down repeats need the same tunnel and source and stop at recovery, restart or the time limit', async () => {
+	const event = (offset, action = 'VPN down', device = 'wg0', source = 'wg-check') =>
+		({ time: at(10, 0) + offset, category: 'vpn', device, action, source });
+	const events = [event(0), event(300, 'VPN down', 'wg1'), event(600), event(610, 'VPN down', 'wg0', 'netifd'),
+		event(1200), event(1201, 'VPN up'), event(1202), event(1800), event(1900, 'VPN restarted'), event(2000),
+		event(2600), event(3200), event(3800), event(4400)];
+	const { view, root } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.deepEqual(list.map(e => [e.time - at(10, 0), e.action, e.steps?.length]), [
+		[4400, 'VPN down', undefined], [3800, 'VPN down', 4], [1900, 'VPN restarted', undefined], [1800, 'VPN down', 2],
+		[1201, 'VPN up', undefined], [1200, 'VPN down', 3], [610, 'VPN down', undefined], [300, 'VPN down', undefined]]);
+	assert.deepEqual(list[5].steps.map(e => e.time - at(10, 0)), [0, 600, 1200]);
+	assert.match(list[5].meta, /^3 occurrences · 10:00–10:20$/);
+	assert.ok(list.every(e => e.category === 'vpn' && !('attempts' in e) === !e.steps));
+	root.querySelectorAll('.ew-tl-toggle')[2].click();
+	assert.equal(root.querySelectorAll('.ew-tl-steps i.lock.warn').length, 3);
 });
 
 test('authentication bursts keep the warning and count without crossing radios or successes', async () => {

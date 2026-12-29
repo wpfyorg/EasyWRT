@@ -60,7 +60,7 @@ const dateShort = (key) => {
 	if (!d) return key;
 	try {
 		return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(d);
-	} catch (e) {
+	} catch {
 		return key;
 	}
 };
@@ -68,7 +68,7 @@ const timeOf = (sec) => {
 	const d = new Date(sec * 1000);
 	try {
 		return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
-	} catch (e) {
+	} catch {
 		return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 	}
 };
@@ -173,7 +173,7 @@ function toneOf(event) {
 const STEP = { Disconnected: 1, Authenticated: 2, Associated: 3, Connected: 4, Roamed: 5,
 	'Address requested': 6, 'Address offered': 7, 'Address assigned': 8 };
 const STEP_ICON = {
-	'Authentication failed': 'circle-x',
+	'Authentication failed': 'circle-x', 'VPN down': 'lock',
 	Disconnected: 'wifi-off', Authenticated: 'key-round', Associated: 'plug', Connected: 'wifi', Roamed: 'arrow-down-up',
 	'Address requested': 'arrow-up', 'Address offered': 'arrow-down', 'Address assigned': 'circle-check'
 };
@@ -182,7 +182,25 @@ const stepOf = e => e.kind === 'band' ? 10 : e.change ? 9 : Object.hasOwn(STEP, 
 const hasCategory = (e, id) => e.category === id || e.steps?.some(step => step.category === id);
 
 function connectionRows(events) {
-	const rows = [], pending = new Map();
+	const rows = [], pending = new Map(), retries = new Map(), outages = new Map();
+	// DHCP and VPN retries back off far past the short Wi-Fi handshake window.
+	function repeat(repeats, key, steps) {
+		const last = steps[steps.length - 1];
+		const vpn = last.category === 'vpn';
+		let row = repeats.get(key);
+		if (!row || row.detail !== last.detail || last.time - row.steps[0].time > (vpn ? 1800 : 180) ||
+			steps[0].time - row.time > (vpn ? 660 : 65)) {
+			repeats.set(key, row = { ...last, steps: [], attempts: 0 });
+			rows.push(row);
+		}
+		row.steps.push(...steps);
+		row.time = last.time;
+		row.attempts += vpn ? 1 : steps.filter(e => e.action === 'Address offered').length;
+		if (row.attempts < 2) return;
+		const start = timeOf(row.steps[0].time), end = timeOf(row.time);
+		row.meta = (vpn ? _('%d occurrences') : _('%d attempts')).format(row.attempts) + (start !== end ? ` · ${start}–${end}` : '');
+		if (!vpn) Object.assign(row, { action: _('DHCP retries'), tone: 'warn' });
+	}
 	function finish(group) {
 		const { steps, change, connected, roam, down } = group;
 		const last = steps[steps.length - 1];
@@ -190,10 +208,20 @@ function connectionRows(events) {
 			rows.push({ ...last, steps, meta: _('%d attempts').format(steps.length) });
 			return;
 		}
-		// A request and ACK without an offer may be an independent renewal.
-		const lease = group.lease && group.assigned && last.detail && steps.some(e => e.action === 'Address requested') &&
-			steps.some(e => e.action === 'Address offered' && e.detail === last.detail);
-		const anchor = change || roam || connected || down || (lease && last);
+		if (group.lease) {
+			const mac = last.device.toUpperCase();
+			const requested = steps.some(e => e.action === 'Address requested');
+			const offered = steps.some(e => e.action === 'Address offered' && e.detail === last.detail);
+			if (requested && last.detail && last.action === 'Address offered') return repeat(retries, mac, steps);
+			retries.delete(mac);
+			if (requested && group.assigned && last.detail) {
+				if (offered) return rows.push({ ...last, steps });
+				if (steps.length === 2 && steps[0].detail === last.detail)
+					return rows.push({ ...last, steps, action: _('Address renewed'), tone: 'ok' });
+			}
+			return rows.push(...steps);
+		}
+		const anchor = change || roam || connected || down;
 		if (!anchor || steps.length === 1) return rows.push(...steps);
 		// An unsuccessful attempt is not part of the preceding disconnect.
 		if (anchor === down) {
@@ -210,6 +238,17 @@ function connectionRows(events) {
 	}
 
 	for (const e of events.sort((a, b) => a.time - b.time || stepOf(a) - stepOf(b))) {
+		if (e.category === 'vpn' && e.device) {
+			if (e.action === 'VPN down') {
+				if (!outages.has(e.device)) outages.set(e.device, new Map());
+				repeat(outages.get(e.device), e.source, [e]);
+			} else {
+				// Recovery or a restart from any source ends the outage.
+				outages.delete(e.device);
+				rows.push(e);
+			}
+			continue;
+		}
 		if (e.ap || !['wifi', 'device'].includes(e.category) || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(e.device)) {
 			rows.push(e);
 			continue;
@@ -245,6 +284,8 @@ function connectionRows(events) {
 				group = null;
 			}
 		}
+		// A radio disconnect can occur between DHCP retries; a new join or ACK ends them.
+		if ((!dhcp && e.action !== 'Disconnected') || e.action === 'Address assigned') retries.delete(mac);
 		if (!routine || (dhcp && !group && e.action === 'Address assigned')) {
 			rows.push(e);
 			continue;
@@ -263,7 +304,8 @@ function connectionRows(events) {
 		} else group.joining = true;
 	}
 	pending.forEach(finish);
-	return rows.sort((a, b) => b.time - a.time);
+	// A single attempt keeps its original rows.
+	return rows.flatMap(r => r.attempts === 1 ? r.steps : r).sort((a, b) => b.time - a.time);
 }
 
 function countLabel(n) {
@@ -747,7 +789,7 @@ return view.extend({
 		}
 		try {
 			window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
-		} catch (e) {}
+		} catch {}
 	},
 
 	setCategory(category) {
@@ -1162,7 +1204,7 @@ return view.extend({
 		ev.preventDefault();
 		this.rail.focus?.({ preventScroll: true });
 		this.dragging = true;
-		try { this.rail.setPointerCapture?.(ev.pointerId); } catch (e) {}
+		try { this.rail.setPointerCapture?.(ev.pointerId); } catch {}
 		this.setAt(t, { fetch: false });
 	},
 
