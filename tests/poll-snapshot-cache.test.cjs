@@ -56,7 +56,7 @@ test('poll ticks reuse slow snapshot fields and share host hints across modules'
     const count = key => calls.filter(c => c === key).length;
     assert.equal(count('luci-rpc.getHostHints'), tick === 0 ? 1 : 0, `tick ${tick}: hints once across both modules`);
     assert.equal(count('luci-rpc.getDHCPLeases'), tick === 0 ? 1 : 0, `tick ${tick}: leases cached`);
-    assert.equal(count('luci-rpc.getWirelessDevices'), 1, `tick ${tick}: Wi-Fi associations fresh`);
+    assert.equal(count('luci-rpc.getWirelessDevices'), tick === 0 ? 1 : 0, `tick ${tick}: Wi-Fi devices cached while polling`);
     assert.equal(count('uci.get'), tick === 0 ? 1 : 0, `tick ${tick}: network config cached`);
     assert.equal(count('luci-rpc.getNetworkDevices'), 1, `tick ${tick}: device counters fresh`);
     assert.equal(count('network.interface.dump'), 1, `tick ${tick}: interface state fresh`);

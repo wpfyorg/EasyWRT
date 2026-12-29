@@ -346,7 +346,7 @@ function parseLine(line) {
 		zone = e < 0 ? tail : substr(tail, 0, e);
 		q = index(tail, ' zone=');
 	}
-	let bytes = 0;
+	let bytes = 0, packets = 0;
 	tail = body;
 	q = index(tail, ' bytes=');
 	while (q >= 0) {
@@ -355,6 +355,15 @@ function parseLine(line) {
 		let n = +(e < 0 ? tail : substr(tail, 0, e));
 		if (n == n && n >= 0) bytes = addNum(bytes, n);
 		q = index(tail, ' bytes=');
+	}
+	tail = body;
+	q = index(tail, ' packets=');
+	while (q >= 0) {
+		tail = substr(tail, q + 9);
+		let e = index(tail, ' ');
+		let n = +(e < 0 ? tail : substr(tail, 0, e));
+		if (n == n && n >= 0) packets = addNum(packets, n);
+		q = index(tail, ' packets=');
 	}
 	let itype = null, icode = null, iid = null, srckey = null, dstkey = null;
 	if (icmp) {
@@ -398,7 +407,7 @@ function parseLine(line) {
 		iid: iid == null ? '' : iid,
 		srckey: srckey == null ? '' : srckey,
 		dstkey: dstkey == null ? '' : dstkey,
-		zone: zone || '', bytes: num(bytes)
+		zone: zone || '', bytes: num(bytes), packets: num(packets)
 	};
 }
 
