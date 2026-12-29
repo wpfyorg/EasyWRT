@@ -232,16 +232,23 @@ function key(e) {
 	return sprintf('%d|%s|%s|%s|%s', e.time, e.category, e.device, e.action, e.detail);
 };
 
-function read_log() {
+let logCache = null;
+
+function read_log_full() {
 	const out = [], offsets = [];
-	let truncated = false, p = null, bytes = 0;
+	let truncated = false, p = null, bytes = 0, count = 0;
+	let first = null, firstStart = 0, anchor = null, anchorStart = 0, ok = true;
 	try {
 		p = fs.popen(LOGREAD, 'r');
-		if (!p) return { events: out, truncated };
+		if (!p) { logCache = null; return { events: out, truncated }; }
 		let line;
 		while ((line = p.read('line')) != null) {
 			const start = bytes;
 			bytes += length(line);
+			if (count == 0) { first = line; firstStart = start; }
+			anchor = line;
+			anchorStart = start;
+			count++;
 			if (length(line) > MAX_LINE) continue;
 			const e = parse(replace(line, /[\r\n]+$/, ''));
 			if (!e) continue;
@@ -253,7 +260,7 @@ function read_log() {
 				truncated = true;
 			}
 		}
-	} catch (e) { truncated = true; }
+	} catch (e) { truncated = true; ok = false; }
 	try { if (p) p.close(); } catch (e) {}
 	// Keep only parsed events from the last 4 MiB, never a copy of the raw logs.
 	let cutoff = bytes - 4 * 1024 * 1024;
@@ -261,7 +268,79 @@ function read_log() {
 		shift(out);
 		shift(offsets);
 	}
-	return { events: out, truncated: truncated || cutoff > 0 };
+	const res = { events: out, truncated: truncated || cutoff > 0 };
+	if (ok) logCache = { count, first, firstStart, anchor, anchorStart,
+		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+	else logCache = null;
+	return res;
+};
+
+function read_log_incremental(prev) {
+	const out = [], offsets = [];
+	let truncated = prev.truncated, p = null, bytes = 0, i = 0, reused = false, valid = true;
+	let first = prev.first, firstStart = prev.firstStart, anchor = null, anchorStart = 0;
+	try {
+		p = fs.popen(LOGREAD, 'r');
+		if (!p) return null;
+		let line;
+		while ((line = p.read('line')) != null) {
+			const start = bytes;
+			bytes += length(line);
+			if (i == 0) { first = line; firstStart = start; }
+			if (i < prev.count) {
+				if ((i == 0 && (line !== prev.first || start !== prev.firstStart)) ||
+				    (i == prev.count - 1 && (line !== prev.anchor || start !== prev.anchorStart))) {
+					valid = false;
+					break;
+				}
+			} else {
+				if (!reused) {
+					for (let e in prev.events) push(out, e);
+					for (let o in prev.offsets) push(offsets, o);
+					reused = true;
+				}
+				if (length(line) <= MAX_LINE) {
+					const e = parse(replace(line, /[\r\n]+$/, ''));
+					if (e) {
+						push(out, e);
+						push(offsets, start);
+						if (length(out) > MAX_EVENTS) {
+							shift(out);
+							shift(offsets);
+							truncated = true;
+						}
+					}
+				}
+			}
+			anchor = line;
+			anchorStart = start;
+			i++;
+		}
+	} catch (e) { valid = false; }
+	try { if (p) p.close(); } catch (e) {}
+	if (!valid || i < prev.count) return null;
+	if (!reused) {
+		for (let e in prev.events) push(out, e);
+		for (let o in prev.offsets) push(offsets, o);
+	}
+	let cutoff = bytes - 4 * 1024 * 1024;
+	while (length(offsets) && offsets[0] < cutoff) {
+		shift(out);
+		shift(offsets);
+	}
+	const res = { events: out, truncated: truncated || cutoff > 0 };
+	logCache = { count: i, first, firstStart, anchor: i ? anchor : null, anchorStart: i ? anchorStart : 0,
+		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+	return res;
+};
+
+function read_log() {
+	if (logCache) {
+		const r = read_log_incremental(logCache);
+		if (r) return r;
+		logCache = null;
+	}
+	return read_log_full();
 };
 
 function installed() {
