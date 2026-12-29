@@ -1219,7 +1219,7 @@ return view.extend({
 			let toggle, details;
 			if (event.steps) {
 				// A delayed history sample can change the summary without changing the session.
-				const first = event.steps[0];
+				const first = event.steps.find(step => !step.change) || event.steps[0];
 				const id = 'steps:' + [ info.key, first.time, first.action, first.detail ].join('|');
 				const detailId = 'ew-tl-steps-' + detailIndex++;
 				details = E('div', { class: 'ew-tl-steps', id: detailId, role: 'list' });

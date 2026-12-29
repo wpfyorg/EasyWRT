@@ -587,6 +587,20 @@ test('history updates preserve expanded details and standalone leases end discon
 	assert.equal(ctx.root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 3);
 });
 
+test('earlier offline history preserves expansion and focus on duplicate disconnects', async () => {
+	const events = handshake(['Disconnected', 'Disconnected']);
+	const ctx = await setup({ events: { events }, changes: { items: [] } });
+	const button = ctx.root.querySelector('.ew-tl-toggle');
+	button.focus();
+	button.click();
+	ctx.setChanges({ items: [{ kind: 'offline', mac: events[0].device, time: events[0].time - 1 }] });
+	await ctx.polls[0].fn();
+	const current = ctx.root.querySelector('.ew-tl-toggle');
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(ctx.root.ownerDocument.activeElement, current);
+	assert.equal(ctx.root.querySelectorAll('.ew-tl-steps > div').length, 3);
+});
+
 test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
 	const t = at(10, 0);
 	const events = [ ...handshake(['Authenticated', 'Associated', 'Connected', 'Address requested', 'Address assigned']),
