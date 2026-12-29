@@ -218,9 +218,10 @@ function connectionRows(events) {
 			}
 			const boundary = !routine || e.time - steps[0].time > (matches ? 60 : 10) ||
 				(recorded && !matches && !(joining && !change && e.kind !== 'offline')) ||
-				(change?.kind === 'offline') || (dhcp && assigned) ||
+				(change?.kind === 'offline' && e.action !== 'Disconnected') ||
+				(dhcp && (assigned || (!connected && !roam && !joining))) ||
 				(!recorded && !dhcp && group.dhcp) ||
-				(e.action === 'Disconnected' && (joining || connected || roam || change)) ||
+				(e.action === 'Disconnected' && (joining || connected || roam || (change && change.kind !== 'offline'))) ||
 				(e.action === 'Connected' && connected) || (!recorded && e.action === 'Roamed' && roam);
 			if (boundary) {
 				finish(group);
@@ -228,7 +229,7 @@ function connectionRows(events) {
 				group = null;
 			}
 		}
-		if (!routine || (dhcp && !group?.connected && !group?.roam && !group?.joining)) {
+		if (!routine || (dhcp && !group)) {
 			rows.push(e);
 			continue;
 		}
@@ -1204,6 +1205,7 @@ return view.extend({
 	drawEvents(shown) {
 		const expanded = new Set(Array.from(this.eventsBox.querySelectorAll('.ew-tl-toggle[aria-expanded="true"]'),
 			button => button.getAttribute('data-focus-id')));
+		let detailIndex = 0;
 		const row = (event) => {
 			const info = this.infoForEvent(event);
 			const tone = toneOf(event);
@@ -1216,16 +1218,19 @@ return view.extend({
 			const hl = focusId === this.hlKey;
 			let toggle, details;
 			if (event.steps) {
-				const id = 'steps:' + focusId;
-				details = E('div', { class: 'ew-tl-steps' });
+				// A delayed history sample can change the summary without changing the session.
+				const first = event.steps[0];
+				const id = 'steps:' + [ info.key, first.time, first.action, first.detail ].join('|');
+				const detailId = 'ew-tl-steps-' + detailIndex++;
+				details = E('div', { class: 'ew-tl-steps', id: detailId, role: 'list' });
 				const show = open => {
 					toggle.setAttribute('aria-expanded', String(open));
 					details.hidden = !open;
 					if (open && !details.childNodes.length) dom.content(details, event.steps.map(step =>
-						E('div', {}, [ E('span', {}, [ clockOf(step.time) ]), E('span', {}, [ step.action ]),
+						E('div', { role: 'listitem' }, [ E('span', {}, [ clockOf(step.time) ]), E('span', {}, [ step.action ]),
 							E('span', {}, [ [ this.eventDetail(step), step.meta, fmtSignal(step.signal), step.source ].filter(Boolean).join(' · ') ]) ])));
 				};
-				toggle = E('button', { type: 'button', class: 'ew-tl-toggle', 'data-focus-id': id,
+				toggle = E('button', { type: 'button', class: 'ew-tl-toggle', 'data-focus-id': id, 'aria-controls': detailId,
 					'aria-label': _('%s: %s at %s, %s').format(info.label, event.action, clockOf(event.time), countLabel(event.steps.length)),
 					click: () => show(details.hidden)
 				}, [ timeOf(event.time), data.icon('chevron-down') ]);

@@ -569,6 +569,24 @@ test('one reconnect keeps all nine steps, both filters, links and expansion on r
 	}
 });
 
+test('history updates preserve expanded details and standalone leases end disconnect groups', async () => {
+	const events = handshake(['Disconnected', 'Address requested', 'Address assigned', 'Disconnected', 'Connected']);
+	const mac = events[0].device, time = events[0].time;
+	const items = [{ kind: 'offline', mac, time: time - 1 }];
+	const ctx = await setup({ events: { events }, changes: { items } });
+	assert.deepEqual(ctx.view.dayEvents().map(e => e.action), ['Reconnected', 'Address assigned', 'Address requested', 'Offline']);
+	const button = ctx.root.querySelector('.ew-tl-toggle');
+	button.focus();
+	button.click();
+	ctx.setChanges({ items: [...items, { kind: 'roamed', mac, time: time + 35 }] });
+	await ctx.polls[0].fn();
+	const current = ctx.root.querySelector('.ew-tl-toggle');
+	assert.equal(ctx.view.dayEvents()[0].action, 'Roamed');
+	assert.equal(ctx.root.ownerDocument.activeElement, current);
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(ctx.root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 3);
+});
+
 test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
 	const t = at(10, 0);
 	const events = [ ...handshake(['Authenticated', 'Associated', 'Connected', 'Address requested', 'Address assigned']),
