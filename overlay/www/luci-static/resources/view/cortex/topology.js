@@ -192,7 +192,7 @@ function apChain(aps, ports) {
 async function snapshot(refresh) {
 	const [ s, remote ] = await Promise.all([
 		data.load(refresh, { bandwidth: 'collector' }),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => null) : null
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => null) : null
 	]);
 	const aps = Array.isArray(remote?.aps) ? remote.aps : [];
 	const local = new Map(s.clients.map((c) => [ c.mac, c ]));

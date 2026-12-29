@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'overlay/usr/share/rpcd/ucode/cortex-hw.uc'
 NETDEV = ROOT / 'overlay/usr/share/ucode/cortex/netdev.uc'
+LLDP = ROOT / 'overlay/usr/share/ucode/cortex/lldp.uc'
 ACL = ROOT / 'overlay/usr/share/rpcd/acl.d/luci-app-cortex.json'
 BINS = [p for p in sorted((ROOT / '.work').glob('ctest*/ucode'), reverse=True) + [ROOT / '.work/geoip/ucode/ucode']
         if p.is_file() and (p.parent / 'fs.so').is_file()]
@@ -69,6 +70,7 @@ def make_fixture(tmp):
     mod = tmp / 'mod'
     (mod / 'cortex').mkdir(parents=True)
     (mod / 'cortex/netdev.uc').write_text(NETDEV.read_text())
+    (mod / 'cortex/lldp.uc').write_text(LLDP.read_text())
 
     (tmp / 'model').write_text('EasyWRT Test Router\n')
     (tmp / 'stat').write_text('cpu  100 0 50 850 0 0 0 0 0 0\n')
@@ -434,7 +436,7 @@ class CortexHwHardwareTest(unittest.TestCase):
 
     def test_acl_grants_only_the_read_method(self):
         acl = json.loads(ACL.read_text())['luci-app-cortex']
-        self.assertEqual(acl['read']['ubus']['cortex.hw'], ['offload', 'hardware', 'processes'])
+        self.assertEqual(acl['read']['ubus']['cortex.hw'], ['offload', 'hardware', 'processes', 'lldp'])
         self.assertNotIn('cortex.hw', acl.get('write', {}).get('ubus', {}))
 
 

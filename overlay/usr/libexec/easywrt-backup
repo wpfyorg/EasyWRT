@@ -1,0 +1,24 @@
+#!/usr/bin/ucode
+'use strict';
+import * as fs from 'fs';
+import { create, DEFAULT_SYSUPGRADE } from 'cortex.backup';
+
+// sysupgrade uses one global list, even when writing to different archives.
+const lock = fs.open('/var/lock/easywrt-backup.lock', 'ae', 0600);
+const busy = !lock || !lock.lock('xn');
+if (ARGV[0] == 'create') {
+	print(sprintf('%J', busy ? { ok: false, error: 'busy' } : create({ note: ARGV[1] })));
+	exit(0);
+}
+if (length(ARGV) || busy) exit(1);
+
+// Don't start a download until sysupgrade has finished successfully.
+const file = fs.mkstemp();
+if (!file) exit(1);
+const path = '/proc/self/fd/' + file.fileno();
+// sysupgrade writes some errors to stdout even with -q. Only send archive bytes.
+if (system([ '/bin/sh', '-c', 'exec "$@" >/dev/null', 'backup', DEFAULT_SYSUPGRADE, '-q', '-b', path ], 15000) !== 0) exit(1);
+lock.close();
+file.seek(0);
+let chunk;
+while (length(chunk = file.read(65536))) print(chunk);

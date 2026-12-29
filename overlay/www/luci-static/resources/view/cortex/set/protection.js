@@ -342,6 +342,59 @@ function overview(state, activity, clients) {
 	];
 }
 
+const banipStatuses = {
+	active: _('Active'), paused: _('Paused'), stopped: _('Stopped'),
+	disabled: _('Disabled'), processing: _('Updating'), error: _('Error'),
+	unavailable: _('Unavailable')
+};
+function banipStatusLabel(status) {
+	if (typeof status !== 'string' || !status) return _('Unavailable');
+	return banipStatuses[status] || (status.charAt(0).toUpperCase() + status.slice(1));
+}
+function banipBox(banip, allowed) {
+	if (!banip || banip.installed !== true) return '';
+	const luciHref = typeof L !== 'undefined' && L && typeof L.url === 'function'
+		? L.url('admin/services/banip') : '/cgi-bin/luci/admin/services/banip';
+	const title = allowed && banip.luci === true
+		? E('div', { class: 'ew-actions' }, [label(_('banIP')), E('a', { class: 'u-link', href: luciHref }, [_('Open in LuCI')])])
+		: _('banIP');
+	if (banip.available !== true || banip.status === 'unavailable') {
+		return set.box(title, null, [
+			line(E('div', { class: 'ew-grow' }, [E('strong', {}, [_('Status')])]), _('Unavailable')),
+			note(_('banIP is installed, but its runtime status is unavailable. Start or reload banIP, then refresh.'))
+		]);
+	}
+	const entries = Number.isFinite(banip.entries) ? banip.entries.toLocaleString() : _('Unavailable');
+	const feeds = Array.isArray(banip.feeds) ? banip.feeds : null;
+	const localLists = Array.isArray(banip.local_lists) ? banip.local_lists : [];
+	let feedCount = _('Unavailable'), feedHint = '';
+	if (feeds) {
+		feedCount = String(feeds.length);
+		if (feeds.length) {
+			feedHint = feeds.join(', ');
+			if (localLists.length) feedHint += ' · ' + _('local: %s').format(localLists.join(', '));
+		} else if (localLists.length) {
+			feedHint = _('Local lists only: %s').format(localLists.join(', '));
+		} else {
+			feedHint = _('No external feeds active.');
+		}
+	}
+	const lr = banip.last_run && typeof banip.last_run === 'object' ? banip.last_run : null;
+	const lastRun = lr ? [text(lr.at), text(lr.mode), text(lr.duration)].filter(Boolean).join(' · ') : '';
+	return set.box(title, null, [
+		line(E('div', { class: 'ew-grow' }, [E('strong', {}, [_('Status')])]), banipStatusLabel(banip.status)),
+		line(E('div', { class: 'ew-grow' }, [
+			E('strong', {}, [_('Loaded entries')]),
+			note(_('Loaded entries in banIP sets, not blocked connections.'))
+		]), entries),
+		line(E('div', { class: 'ew-grow' }, [
+			E('strong', {}, [_('Active feeds')]),
+			feedHint ? note(feedHint) : ''
+		].filter(Boolean)), feedCount),
+		line(E('div', { class: 'ew-grow' }, [E('strong', {}, [_('Last run')])]), lastRun || _('Unavailable'))
+	]);
+}
+
 async function readPanel(args) {
 	const [info, service, deps] = await Promise.all([
 		engine().catch(() => null),
@@ -910,7 +963,7 @@ return view.extend({
 			return set.box(_('Router sign-in helper packages'), null, rows);
 		}
 
-		function draw(state, info, usage, clients, service, deps) {
+		function drawContent(state, info, usage, clients, service, deps) {
 			message.textContent = readOnly ? _('Read-only access. Changing protection settings requires administrator write access.') : '';
 			const fast = lightweight.includes(info?.profile);
 			const title = fast ? (info.profile === 'adblock-fast' ? _('Ad blocking (adblock-fast)') : info.profile + ' + adblock-fast') : _('AdGuard Home');
@@ -1105,7 +1158,17 @@ return view.extend({
 					}))
 				]));
 		}
-		routeWritable([ 'admin', 'settings', 'protection' ]).then(w => {
+		let banipAllowed = false;
+		function draw(state, info, usage, clients, service, deps) {
+			drawContent(state, info, usage, clients, service, deps);
+			const banip = banipBox(info?.banip, banipAllowed);
+			if (banip) body.appendChild(banip);
+		}
+		Promise.all([
+			routeWritable([ 'admin', 'settings', 'protection' ]),
+			routeAllowed([ 'admin', 'services', 'banip' ])
+		]).then(([w, allowed]) => {
+			banipAllowed = allowed;
 			if (!w) readOnly = true;
 			return refresh();
 		}).catch(() => refresh());

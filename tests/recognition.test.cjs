@@ -161,7 +161,40 @@ test('Google is four inline paths for both apps and clients; marks stay local', 
   }
   assert.deepEqual(r.app('Unknown Service').children, ['UN']);
   for (const mark of [...Object.values(marks.apps), ...Object.values(marks.brands)])
-    if (mark.img) assert.match(mark.img, /^data:image\//);
+    if (mark.img) {
+      assert.match(mark.img, /^\/luci-static\/easywrt\/marks\/[0-9a-f]{12}\.png$/);
+      assert.ok(fs.existsSync(`${__dirname}/../overlay/www${mark.img}`), mark.img);
+    }
+});
+
+test('image marks lazy-load and fall back cleanly when a request fails', () => {
+  const node = (tag, attrs, children = []) => ({ tag, attrs, children, parentNode: null,
+    appendChild(child) { this.children.push(child); } });
+  const parent = () => ({ kids: [], replaceChild(next, old) { this.kids = this.kids.map(k => k === old ? next : k); },
+    removeChild(old) { this.kids = this.kids.filter(k => k !== old); } });
+  const svgEl = (tag, attrs) => node(tag, attrs);
+  const E = (tag, attrs, children) => node(tag, attrs, children);
+  const r = load('recognition', { marks, brands, data: { ...data, svgEl }, E });
+  const img = r.app('Disney+', 20);
+  assert.equal(img.tag, 'img');
+  assert.equal(img.attrs.loading, 'lazy');
+  assert.equal(img.attrs.decoding, 'async');
+  assert.equal(typeof img.onerror, 'function');
+  const p = parent();
+  p.kids = [img];
+  img.parentNode = p;
+  img.onerror();
+  assert.deepEqual(p.kids, []);
+  const withPath = { ...marks, apps: { ...marks.apps, Test: { img: '/luci-static/easywrt/marks/000000000000.png', p: 'M0 0h24v24H0z' } } };
+  const r2 = load('recognition', { marks: withPath, brands, data: { ...data, svgEl }, E });
+  const fallbackImg = r2.app('Test', 20);
+  const p2 = parent();
+  p2.kids = [fallbackImg];
+  fallbackImg.parentNode = p2;
+  fallbackImg.onerror();
+  assert.equal(p2.kids.length, 1);
+  assert.equal(p2.kids[0].tag, 'span');
+  assert.equal(p2.kids[0].children[0].children[0].attrs.d, 'M0 0h24v24H0z');
 });
 
 test('client glyphs use inline symbols only for actual SVG symbols', () => {

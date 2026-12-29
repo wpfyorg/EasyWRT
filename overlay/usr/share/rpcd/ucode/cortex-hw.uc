@@ -5,6 +5,9 @@
 
 import { readfile, open, access, lsdir, popen } from 'fs';
 import { valid_netdev } from 'cortex.netdev';
+import { query_lldp } from 'cortex.lldp';
+
+const LLDPCLI_PATHS = [ '/usr/sbin/lldpcli', '/usr/bin/lldpcli' ];
 
 const CT_MAX_LINES = 65536;
 const MODEL_PATHS = [ '/tmp/sysinfo/model', '/proc/device-tree/model' ];
@@ -488,6 +491,11 @@ const methods = {
 	},
 	processes: {
 		call: processes
+	},
+	lldp: {
+		call: function() {
+			return query_lldp(LLDPCLI_PATHS);
+		}
 	}
 };
 

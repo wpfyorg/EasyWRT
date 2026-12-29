@@ -1,10 +1,10 @@
 'use strict';
 'require baseclass';
 'require rpc';
+'require cortex.data as data';
 
 const call = (object, method, params = [], extra = {}) => rpc.declare({ object, method, params, reject: true, ...extra });
 const inventory = call('easywrt.aps', 'list');
-const hints = call('luci-rpc', 'getHostHints');
 const valid = m => /^[\da-f][02468ace](:[\da-f]{2}){5}$/i.test(m);
 
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' };
@@ -123,7 +123,7 @@ return baseclass.extend({
 	rollback: call('easywrt.aps', 'rollback', ['mac', 'ts', 'confirm']),
 	kickClient: call('easywrt.aps', 'kick_client', ['mac', 'client']),
 	wifiList: call('easywrt.aps', 'wifi_list'),
-	wifiSave: call('easywrt.aps', 'wifi_save', ['id', 'name', 'ssid', 'encryption', 'key', 'network', 'bands']),
+	wifiSave: call('easywrt.aps', 'wifi_save', ['id', 'name', 'ssid', 'encryption', 'key', 'network', 'bands', 'isolate', 'ieee80211k', 'bss_transition']),
 	wifiRemove: call('easywrt.aps', 'wifi_remove', ['id']),
 	groupsList: call('easywrt.aps', 'groups_list'),
 	groupSave: call('easywrt.aps', 'group_save', ['id', 'name', 'members']),
@@ -131,9 +131,9 @@ return baseclass.extend({
 	deployPreview: call('easywrt.aps', 'deploy_preview', ['defs', 'groups', 'aps']),
 	deployApply: call('easywrt.aps', 'deploy_apply', ['defs', 'groups', 'aps', 'confirm']),
 	deployConfirm: call('easywrt.aps', 'deploy_confirm', ['mac', 'deployment'], { nobatch: true }),
-	async snapshot() {
+	async snapshot(polling = false) {
 		const optional = fn => L.resolveDefault(fn(), null);
-		const [saved, hosts] = await Promise.all([inventory, hints].map(optional));
+		const [saved, hosts] = await Promise.all([optional(inventory), data.hints(polling)]);
 		const steering = await L.resolveDefault(steeringData(), {});
 		return merge(saved, steering.radios, steering.clients, hosts);
 	}

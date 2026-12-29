@@ -61,7 +61,7 @@ class RegionalTest(unittest.TestCase):
 const CC = {{ '8.8.8.8': 'US', '1.1.1.1': 'AU', '9.9.9.9': 'de' }};
 export function providersAvailable() {{ return true; }}
 export function provider(ip) {{ return ip == '8.8.8.8' ? 'Google' : null; }}
-export function lookup(ip) {{ return CC[ip] ?? null; }}
+export function lookup(ip) {{ if (match(ip, /^11\\./)) return 'US'; return CC[ip] ?? null; }}
 export function available() {{ return trim(fs.readfile('{self.geo_available}', 16) ?? '1') != '0'; }}
 ''')
         (self.tmp / 'cortex/analyticsstore.uc').write_text(f'''import * as fs from 'fs';
@@ -99,19 +99,19 @@ return {{
     def tearDown(self):
         self._td.cleanup()
 
-    def run_uc(self, body):
+    def run_uc(self, body, timeout=10):
         script = self.tmp / 'run.uc'
         script.write_text("import * as fs from 'fs';\n"
-                          "import { sample, summary, liveRoutes } from 'regional';\n" + body)
+                          "import { sample, summary, liveRoutes, flows } from 'regional';\n" + body)
         out = subprocess.check_output(
             [str(UCODE), '-L', str(UCODE.parent / '*.so'),
              '-L', str(self.tmp / '*.uc'), str(script)],
-            text=True, timeout=10)
+            text=True, timeout=timeout)
         return json.loads(out.strip().splitlines()[-1])
 
-    def line(self, src, dst, b1, b2, mark=0, sport=12345, dport=443, rdst=None):
+    def line(self, src, dst, b1, b2, mark: int | str | None = 0, sport=12345, dport=443, rdst=None):
         reply_dst = rdst if rdst is not None else src
-        return (f"ipv4 2 tcp 6 100 ESTABLISHED src={src} dst={dst} sport={sport} dport={dport} "
+        return (f"ipv4     2 tcp      6 100 ESTABLISHED src={src} dst={dst} sport={sport} dport={dport} "
                 f"src={dst} dst={reply_dst} sport={dport} dport={sport} [ASSURED] "
                 f"mark={mark} packets=1 bytes={b1} packets=1 bytes={b2} use=1\n")
 
@@ -423,7 +423,7 @@ print(sprintf('%J', { routes: routes, a: a, b: b, s: summary(1) }));
              'ipv6-address': [{'address': 'fd00:7::2', 'mask': 128}]},
         ]}))
         v6line = lambda src, dst, b, sport, rdst: (
-            f"ipv6 10 udp 17 100 ESTABLISHED src={src} dst={dst} sport={sport} dport=53 "
+            f"ipv6     10 udp      17 100 ESTABLISHED src={src} dst={dst} sport={sport} dport=53 "
             f"src={dst} dst={rdst} sport=53 dport={sport} [ASSURED] mark=0 packets=1 bytes={b} use=1\n")
         self.ct.write_text(
             v6line('fd12:3456:0000:0000:0000:0000:0000:0010', '2001:4860:4860::8888', 100, 20001, '2001:db8:1::10') +
@@ -502,13 +502,13 @@ print(sprintf('%J', { a: a, b: b, c: c, d: d, s: s,
     def test_icmp_and_icmpv6_tuple_identity_uses_original_type_code_id(self):
         def icmp4(src, dst, typ, code, iid, b, rtyp=0, rcode=0, rid=None):
             reply_id = iid if rid is None else rid
-            return (f"ipv4 2 icmp 1 29 src={src} dst={dst} type={typ} code={code} id={iid} "
+            return (f"ipv4     2 icmp     1 29 src={src} dst={dst} type={typ} code={code} id={iid} "
                     f"src={dst} dst={src} type={rtyp} code={rcode} id={reply_id} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
         def icmp6(src, dst, typ, code, iid, b, rid=None):
             reply_id = iid if rid is None else rid
-            return (f"ipv6 10 icmpv6 58 120 src={src} dst={dst} type={typ} code={code} id={iid} "
+            return (f"ipv6     10 icmpv6   58 120 src={src} dst={dst} type={typ} code={code} id={iid} "
                     f"src={dst} dst={src} type=129 code=0 id={reply_id} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
@@ -551,7 +551,7 @@ print(sprintf('%J', { a: a, b: b, s1: s1, s2: s2 }));
         def gre(src, dst, skey, dkey, b, rskey=None, rdkey=None):
             rskey = dkey if rskey is None else rskey
             rdkey = skey if rdkey is None else rdkey
-            return (f"ipv4 2 gre 47 0 src={src} dst={dst} srckey={skey} dstkey={dkey} "
+            return (f"ipv4     2 gre      47 0 src={src} dst={dst} srckey={skey} dstkey={dkey} "
                     f"src={dst} dst={src} srckey={rskey} dstkey={rdkey} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
@@ -581,6 +581,189 @@ print(sprintf('%J', { a: a, b: b, s1: s1, s2: s2 }));
         row = r['s1']['regions'][0]
         self.assertEqual(row['connections'], 3)
         self.assertEqual(sum(x['unknown'] for x in r['s2']['regions']), 300)
+
+    def test_parse_line_matches_old_parser_on_edge_cases(self):
+        src = (self.tmp / 'regional.uc').read_text()
+        src = src.replace('export function sample() {',
+                          'export function parseLineTest(line) { return parseLine(line); }\n\nexport function sample() {', 1)
+        (self.tmp / 'regional.uc').write_text(src)
+        script = self.tmp / 'parse.uc'
+        script.write_text("import * as fs from 'fs';\n"
+                          "import { parseLineTest } from 'regional';\n"
+                          "function num(v) { let n = +v; if (n != n || n < 0 || n > 1000000000000000) { if (n != n || n < 0) return 0; n = 1000000000000000; } return int(n); }\n"
+                          "function addNum(a, b) { let n = num(a) + num(b); return n > 1000000000000000 ? 1000000000000000 : int(n); }\n"
+                          "function parseLineOld(line) {\n\tlet toks = split(trim(line), /\\s+/);\n\tif (length(toks) < 5) return null;\n\tlet proto = toks[2];\n\tlet p = lc(proto || '');\n\tlet icmp = match(p, /^(icmp|icmpv6|ipv6-icmp)$/);\n\tlet gre = p == 'gre';\n\tlet src = null, dst = null, rdst = null, sport = null, dport = null, zone = null;\n\tlet itype = null, icode = null, iid = null, srckey = null, dstkey = null;\n\tlet ns = 0, nd = 0, nsp = 0, ndp = 0;\n\tlet bytes = 0, packets = 0;\n\tfor (let t in toks) {\n\t\tif (substr(t, 0, 4) == 'src=') {\n\t\t\tns++;\n\t\t\tif (ns == 1) src = substr(t, 4);\n\t\t}\n\t\telse if (substr(t, 0, 4) == 'dst=') {\n\t\t\tnd++;\n\t\t\tif (nd == 1) dst = substr(t, 4);\n\t\t\telse if (nd == 2) rdst = substr(t, 4);\n\t\t}\n\t\telse if (substr(t, 0, 6) == 'sport=') {\n\t\t\tnsp++;\n\t\t\tif (nsp == 1) sport = substr(t, 6);\n\t\t}\n\t\telse if (substr(t, 0, 6) == 'dport=') {\n\t\t\tndp++;\n\t\t\tif (ndp == 1) dport = substr(t, 6);\n\t\t}\n\t\telse if (icmp && ns <= 1 && substr(t, 0, 5) == 'type=') {\n\t\t\tif (itype == null) itype = substr(t, 5);\n\t\t}\n\t\telse if (icmp && ns <= 1 && substr(t, 0, 5) == 'code=') {\n\t\t\tif (icode == null) icode = substr(t, 5);\n\t\t}\n\t\telse if (icmp && ns <= 1 && substr(t, 0, 3) == 'id=') {\n\t\t\tif (iid == null) iid = substr(t, 3);\n\t\t}\n\t\telse if (gre && ns <= 1 && substr(t, 0, 7) == 'srckey=') {\n\t\t\tif (srckey == null) srckey = substr(t, 7);\n\t\t}\n\t\telse if (gre && ns <= 1 && substr(t, 0, 7) == 'dstkey=') {\n\t\t\tif (dstkey == null) dstkey = substr(t, 7);\n\t\t}\n\t\telse if (substr(t, 0, 5) == 'zone=') {\n\t\t\tzone = substr(t, 5);\n\t\t}\n\t\telse if (substr(t, 0, 6) == 'bytes=') {\n\t\t\tlet n = +substr(t, 6);\n\t\t\tif (n == n && n >= 0) bytes = addNum(bytes, n);\n\t\t}\n\t\telse if (substr(t, 0, 8) == 'packets=') {\n\t\t\tlet n = +substr(t, 8);\n\t\t\tif (n == n && n >= 0) packets = addNum(packets, n);\n\t\t}\n\t}\n\tif (!src || !dst) return null;\n\tif (index(src, ':') >= 0 || index(dst, ':') >= 0) {\n\t\tlet a = iptoarr(src), b = iptoarr(dst);\n\t\tif (!a || !b) return null;\n\t\tsrc = arrtoip(a);\n\t\tdst = arrtoip(b);\n\t}\n\treturn {\n\t\tproto: proto || '', src: src, dst: dst, rdst: rdst || '',\n\t\tsport: sport || '', dport: dport || '',\n\t\titype: itype == null ? '' : itype,\n\t\ticode: icode == null ? '' : icode,\n\t\tiid: iid == null ? '' : iid,\n\t\tsrckey: srckey == null ? '' : srckey,\n\t\tdstkey: dstkey == null ? '' : dstkey,\n\t\tzone: zone || '', bytes: num(bytes), packets: num(packets)\n\t};\n}" + "\n"
+                          "let lines = " + '["ipv4     2 tcp      6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 dport=12345 [ASSURED] mark=0 packets=1 bytes=1500 packets=1 bytes=1500 use=1", "ipv6     2 udp      17 100 ESTABLISHED src=2001:db8::1 dst=2001:db8::2 sport=123 dport=53 src=2001:db8::2 dst=2001:db8::1 sport=53 dport=123 [UNREPLIED] mark=0 packets=1 bytes=100 packets=1 bytes=100 use=1", "ipv4     2 icmp     1 29 src=192.168.1.10 dst=8.8.8.8 type=8 code=0 id=1234 mark=0 packets=1 bytes=64 packets=1 bytes=64 use=1", "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 dport=12345 [ASSURED] mark=0 use=1", "ipv4     2 tcp      6 431999 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 dport=12345 [UNREPLIED] mark=0 use=1", "ipv4 2 udp 17 30 src=192.168.1.10 dst=1.1.1.1 sport=5353 dport=53 src=1.1.1.1 dst=192.168.1.10 sport=53 dport=5353 mark=0 use=1", "ipv4 2 icmp 1 29 src=192.168.1.10 dst=8.8.8.8 type=8 code=0 id=1234 src=8.8.8.8 dst=192.168.1.10 type=0 code=0 id=1234 mark=0 use=1", "ipv4 2 icmp 1 29 src=192.168.1.10 dst=8.8.8.8 type=8 code=0 id=1234 mark=0 use=1", "ipv6 2 icmpv6 58 100 src=fe80::1 dst=ff02::1 type=135 code=0 id=1 src=fe80::2 dst=ff02::1 type=136 code=0 id=2 use=1", "ipv6 2 ipv6-icmp 58 100 src=fe80::1 dst=ff02::1 type=135 code=0 id=1 use=1", "ipv4 2 gre 47 100 src=192.168.1.10 dst=8.8.8.8 srckey=1 dstkey=2 src=8.8.8.8 dst=192.168.1.10 srckey=2 dstkey=1 mark=0 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 zone=wan bytes=100 src=8.8.8.8 dst=192.168.1.10 sport=2 dport=1 zone=lan bytes=200 mark=0 use=1", "ipv6     2 tcp      6 100 ESTABLISHED src=2001:0db8:0000:0000:0000:0000:0000:0001 dst=2001:db8::2 sport=123 dport=443 src=2001:db8::2 dst=2001:0db8::1 sport=443 dport=123 [ASSURED] mark=0 use=1", "ipv6 2 tcp 6 100 src=fe80::1 dst=::1 sport=1 dport=2 src=::1 dst=fe80::1 sport=2 dport=1 mark=0 use=1", "ipv6 2 tcp 6 100 src=::ffff:192.168.1.10 dst=::ffff:8.8.8.8 sport=1 dport=2 src=::ffff:8.8.8.8 dst=::ffff:192.168.1.10 sport=2 dport=1 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=2001:db8::1 sport=1 dport=2 src=2001:db8::1 dst=192.168.1.10 sport=2 dport=1 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=bad:ipv6 sport=1 dport=2 use=1", "ipv4 2 tcp 6 100 src=bad:ipv6 dst=8.8.8.8 sport=1 dport=2 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 bytes=10 bytes=20 bytes=30 zone=a zone=b use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 bytes=abc bytes=-5 bytes=20 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 mark=0 extra=1 zone=wan use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 src=8.8.8.8 dst=192.168.1.10 sport=2 dport=1", "ipv4\\t2\\ttcp\\t6\\t100\\tsrc=192.168.1.10\\tdst=8.8.8.8\\tsport=1\\tdport=2\\tuse=1", "ipv4  2  tcp  6  100  src=192.168.1.10  dst=8.8.8.8  sport=1  dport=2  use=1", "   ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 use=1   ", "ipv4 2 tcp 6 src=192.168.1.10 dst=8.8.8.8 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10", "ipv4 2 tcp 6 100 src= dst=8.8.8.8 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst= use=1", "ipv4 2 tcp 6 100 dst=8.8.8.8 src=192.168.1.10 use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8", "ipv4 2 icmp 1 100 src=192.168.1.10 dst=8.8.8.8 type=8 code=0 id=1 src=1.2.3.4 type=0 code=0 id=2 use=1", "ipv4 2 icmp 1 100 type=8 code=0 id=1 src=192.168.1.10 dst=8.8.8.8 src=1.2.3.4 type=0 use=1", "ipv4 2 icmp 1 100 src=192.168.1.10 dst=8.8.8.8 src=1.2.3.4 type=8 code=0 id=1 use=1", "ipv4 2 gre 47 100 src=192.168.1.10 dst=8.8.8.8 srckey=1 src=1.2.3.4 srckey=2 dstkey=3 use=1", "src=a dst=b tcp 6 x", "a b src=x dst=y z", "a b tcp 6 src=1.2.3.4 dst=8.8.8.8", "a b tcp 6 x src=1.2.3.4 dst=8.8.8.8", "", "   ", "ipv4 2 tcp", "ipv4 2 tcp 6", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 bytes= use=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 bytes=10\\u000buse=1", "ipv4 2 tcp 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 use=1\\r", "IPV4 2 TCP 6 100 src=192.168.1.10 dst=8.8.8.8 sport=1 dport=2 use=1", "ipv4 2 udp 6 100 ESTABLISHED src=192.168.1.10 dst=93.0.0.0 zone=wan src=93.0.0.0 dst=192.168.1.10 sport=443 dport=32768 [ASSURED] mark=0 bytes=1000 use=1", "ipv4 2 tcp 6 101 ESTABLISHED src=192.168.2.11 dst=93.1.7.13 sport=32769 dport=443 src=93.1.7.13 dst=192.168.2.11 sport=443 dport=32769 [UNREPLIED] mark=0 bytes=1007 use=1", "ipv4 2 tcp 6 102 ESTABLISHED src=192.168.3.12 dst=93.2.14.26 sport=32770 dport=443 src=93.2.14.26 dst=192.168.3.12 sport=443 dport=32770 [ASSURED] mark=0 bytes=1014 use=1", "ipv4 2 udp 6 103 ESTABLISHED src=192.168.4.13 dst=93.3.21.39 sport=32771 dport=53 src=93.3.21.39 dst=192.168.4.13 sport=443 dport=32771 [UNREPLIED] mark=0 bytes=1021 use=1", "ipv4 2 tcp 6 104 ESTABLISHED src=192.168.5.14 dst=93.4.28.52 sport=32772 dport=443 src=93.4.28.52 dst=192.168.5.14 sport=443 dport=32772 [ASSURED] mark=0 bytes=1028 use=1", "ipv4 2 tcp 6 105 ESTABLISHED src=192.168.6.15 dst=93.5.35.65 sport=32773 dport=443 zone=wan src=93.5.35.65 dst=192.168.6.15 sport=443 dport=32773 [UNREPLIED] mark=0 bytes=1035 use=1", "ipv4 2 udp 6 106 ESTABLISHED src=192.168.7.16 dst=93.6.42.78 sport=32774 dport=53 src=93.6.42.78 dst=192.168.7.16 sport=443 dport=32774 [ASSURED] mark=0 bytes=1042 use=1", "ipv4 2 tcp 6 107 ESTABLISHED src=192.168.8.17 dst=93.7.49.91 dport=443 src=93.7.49.91 dst=192.168.8.17 sport=443 dport=32775 [UNREPLIED] mark=0 bytes=1049 use=1", "ipv4 2 tcp 6 108 ESTABLISHED src=192.168.9.18 dst=93.8.56.104 sport=32776 dport=443 src=93.8.56.104 dst=192.168.9.18 sport=443 dport=32776 [ASSURED] mark=0 bytes=1056 use=1", "ipv4 2 udp 6 109 ESTABLISHED src=192.168.10.19 dst=93.9.63.117 sport=32777 dport=53 src=93.9.63.117 dst=192.168.10.19 sport=443 dport=32777 [UNREPLIED] mark=0 bytes=1063 use=1", "ipv4 2 tcp 6 110 ESTABLISHED src=192.168.11.20 dst=93.10.70.130 sport=32778 dport=443 zone=wan src=93.10.70.130 dst=192.168.11.20 sport=443 dport=32778 [ASSURED] mark=0 bytes=1070 use=1", "ipv4 2 tcp 6 111 ESTABLISHED src=192.168.12.21 dst=93.11.77.143 sport=32779 src=93.11.77.143 dst=192.168.12.21 sport=443 dport=32779 [UNREPLIED] mark=0 bytes=1077 use=1", "ipv4 2 udp 6 112 ESTABLISHED src=192.168.13.22 dst=93.12.84.156 sport=32780 dport=53 src=93.12.84.156 dst=192.168.13.22 sport=443 dport=32780 [ASSURED] mark=0 bytes=1084 use=1", "ipv4 2 tcp 6 113 ESTABLISHED src=192.168.14.23 dst=93.13.91.169 sport=32781 dport=443 src=93.13.91.169 dst=192.168.14.23 sport=443 dport=32781 [UNREPLIED] mark=0 bytes=1091 use=1", "ipv4 2 tcp 6 114 ESTABLISHED src=192.168.15.24 dst=93.14.98.182 dport=443 src=93.14.98.182 dst=192.168.15.24 sport=443 dport=32782 [ASSURED] mark=0 bytes=1098 use=1", "ipv4 2 udp 6 115 ESTABLISHED src=192.168.16.25 dst=93.15.105.195 sport=32783 dport=53 zone=wan src=93.15.105.195 dst=192.168.16.25 sport=443 dport=32783 [UNREPLIED] mark=0 bytes=1105 use=1", "ipv4 2 tcp 6 116 ESTABLISHED src=192.168.17.26 dst=93.16.112.208 sport=32784 dport=443 src=93.16.112.208 dst=192.168.17.26 sport=443 dport=32784 [ASSURED] mark=0 bytes=1112 use=1", "ipv4 2 tcp 6 117 ESTABLISHED src=192.168.18.27 dst=93.17.119.221 sport=32785 dport=443 src=93.17.119.221 dst=192.168.18.27 sport=443 dport=32785 [UNREPLIED] mark=0 bytes=1119 use=1", "ipv4 2 udp 6 118 ESTABLISHED src=192.168.19.28 dst=93.18.126.234 sport=32786 dport=53 src=93.18.126.234 dst=192.168.19.28 sport=443 dport=32786 [ASSURED] mark=0 bytes=1126 use=1", "ipv4 2 tcp 6 119 ESTABLISHED src=192.168.20.29 dst=93.19.133.247 sport=32787 dport=443 src=93.19.133.247 dst=192.168.20.29 sport=443 dport=32787 [UNREPLIED] mark=0 bytes=1133 use=1", "ipv4 2 tcp 6 120 ESTABLISHED src=192.168.21.30 dst=93.20.140.10 sport=32788 dport=443 zone=wan src=93.20.140.10 dst=192.168.21.30 sport=443 dport=32788 [ASSURED] mark=0 bytes=1140 use=1", "ipv4 2 udp 6 121 ESTABLISHED src=192.168.22.31 dst=93.21.147.23 dport=53 src=93.21.147.23 dst=192.168.22.31 sport=443 dport=32789 [UNREPLIED] mark=0 bytes=1147 use=1", "ipv4 2 tcp 6 122 ESTABLISHED src=192.168.23.32 dst=93.22.154.36 sport=32790 src=93.22.154.36 dst=192.168.23.32 sport=443 dport=32790 [ASSURED] mark=0 bytes=1154 use=1", "ipv4 2 tcp 6 123 ESTABLISHED src=192.168.24.33 dst=93.23.161.49 sport=32791 dport=443 src=93.23.161.49 dst=192.168.24.33 sport=443 dport=32791 [UNREPLIED] mark=0 bytes=1161 use=1", "ipv4 2 udp 6 124 ESTABLISHED src=192.168.25.34 dst=93.24.168.62 sport=32792 dport=53 src=93.24.168.62 dst=192.168.25.34 sport=443 dport=32792 [ASSURED] mark=0 bytes=1168 use=1", "ipv4 2 tcp 6 125 ESTABLISHED src=192.168.26.35 dst=93.25.175.75 sport=32793 dport=443 zone=wan src=93.25.175.75 dst=192.168.26.35 sport=443 dport=32793 [UNREPLIED] mark=0 bytes=1175 use=1", "ipv4 2 tcp 6 126 ESTABLISHED src=192.168.27.36 dst=93.26.182.88 sport=32794 dport=443 src=93.26.182.88 dst=192.168.27.36 sport=443 dport=32794 [ASSURED] mark=0 bytes=1182 use=1", "ipv4 2 udp 6 127 ESTABLISHED src=192.168.28.37 dst=93.27.189.101 sport=32795 dport=53 src=93.27.189.101 dst=192.168.28.37 sport=443 dport=32795 [UNREPLIED] mark=0 bytes=1189 use=1", "ipv4 2 tcp 6 128 ESTABLISHED src=192.168.29.38 dst=93.28.196.114 dport=443 src=93.28.196.114 dst=192.168.29.38 sport=443 dport=32796 [ASSURED] mark=0 bytes=1196 use=1", "ipv4 2 tcp 6 129 ESTABLISHED src=192.168.30.39 dst=93.29.203.127 sport=32797 dport=443 src=93.29.203.127 dst=192.168.30.39 sport=443 dport=32797 [UNREPLIED] mark=0 bytes=1203 use=1", "ipv4 2 udp 6 130 ESTABLISHED src=192.168.31.40 dst=93.30.210.140 sport=32798 dport=53 zone=wan src=93.30.210.140 dst=192.168.31.40 sport=443 dport=32798 [ASSURED] mark=0 bytes=1210 use=1", "ipv4 2 tcp 6 131 ESTABLISHED src=192.168.32.41 dst=93.31.217.153 sport=32799 dport=443 src=93.31.217.153 dst=192.168.32.41 sport=443 dport=32799 [UNREPLIED] mark=0 bytes=1217 use=1", "ipv4 2 tcp 6 132 ESTABLISHED src=192.168.33.42 dst=93.32.224.166 sport=32800 dport=443 src=93.32.224.166 dst=192.168.33.42 sport=443 dport=32800 [ASSURED] mark=0 bytes=1224 use=1", "ipv4 2 udp 6 133 ESTABLISHED src=192.168.34.43 dst=93.33.231.179 sport=32801 src=93.33.231.179 dst=192.168.34.43 sport=443 dport=32801 [UNREPLIED] mark=0 bytes=1231 use=1", "ipv4 2 tcp 6 134 ESTABLISHED src=192.168.35.44 dst=93.34.238.192 sport=32802 dport=443 src=93.34.238.192 dst=192.168.35.44 sport=443 dport=32802 [ASSURED] mark=0 bytes=1238 use=1", "ipv4 2 tcp 6 135 ESTABLISHED src=192.168.36.45 dst=93.35.245.205 dport=443 zone=wan src=93.35.245.205 dst=192.168.36.45 sport=443 dport=32803 [UNREPLIED] mark=0 bytes=1245 use=1", "ipv4 2 udp 6 136 ESTABLISHED src=192.168.37.46 dst=93.36.2.218 sport=32804 dport=53 src=93.36.2.218 dst=192.168.37.46 sport=443 dport=32804 [ASSURED] mark=0 bytes=1252 use=1", "ipv4 2 tcp 6 137 ESTABLISHED src=192.168.38.47 dst=93.37.9.231 sport=32805 dport=443 src=93.37.9.231 dst=192.168.38.47 sport=443 dport=32805 [UNREPLIED] mark=0 bytes=1259 use=1", "ipv4 2 tcp 6 138 ESTABLISHED src=192.168.39.48 dst=93.38.16.244 sport=32806 dport=443 src=93.38.16.244 dst=192.168.39.48 sport=443 dport=32806 [ASSURED] mark=0 bytes=1266 use=1", "ipv4 2 udp 6 139 ESTABLISHED src=192.168.40.49 dst=93.39.23.7 sport=32807 dport=53 src=93.39.23.7 dst=192.168.40.49 sport=443 dport=32807 [UNREPLIED] mark=0 bytes=1273 use=1", "ipv4 2 tcp 6 140 ESTABLISHED src=192.168.41.50 dst=93.40.30.20 sport=32808 dport=443 zone=wan src=93.40.30.20 dst=192.168.41.50 sport=443 dport=32808 [ASSURED] mark=0 bytes=1280 use=1", "ipv4 2 tcp 6 141 ESTABLISHED src=192.168.42.51 dst=93.41.37.33 sport=32809 dport=443 src=93.41.37.33 dst=192.168.42.51 sport=443 dport=32809 [UNREPLIED] mark=0 bytes=1287 use=1", "ipv4 2 udp 6 142 ESTABLISHED src=192.168.43.52 dst=93.42.44.46 dport=53 src=93.42.44.46 dst=192.168.43.52 sport=443 dport=32810 [ASSURED] mark=0 bytes=1294 use=1", "ipv4 2 tcp 6 143 ESTABLISHED src=192.168.44.53 dst=93.43.51.59 sport=32811 dport=443 src=93.43.51.59 dst=192.168.44.53 sport=443 dport=32811 [UNREPLIED] mark=0 bytes=1301 use=1", "ipv4 2 tcp 6 144 ESTABLISHED src=192.168.45.54 dst=93.44.58.72 sport=32812 src=93.44.58.72 dst=192.168.45.54 sport=443 dport=32812 [ASSURED] mark=0 bytes=1308 use=1", "ipv4 2 udp 6 145 ESTABLISHED src=192.168.46.55 dst=93.45.65.85 sport=32813 dport=53 zone=wan src=93.45.65.85 dst=192.168.46.55 sport=443 dport=32813 [UNREPLIED] mark=0 bytes=1315 use=1", "ipv4 2 tcp 6 146 ESTABLISHED src=192.168.47.56 dst=93.46.72.98 sport=32814 dport=443 src=93.46.72.98 dst=192.168.47.56 sport=443 dport=32814 [ASSURED] mark=0 bytes=1322 use=1", "ipv4 2 tcp 6 147 ESTABLISHED src=192.168.48.57 dst=93.47.79.111 sport=32815 dport=443 src=93.47.79.111 dst=192.168.48.57 sport=443 dport=32815 [UNREPLIED] mark=0 bytes=1329 use=1", "ipv4 2 udp 6 148 ESTABLISHED src=192.168.49.58 dst=93.48.86.124 sport=32816 dport=53 src=93.48.86.124 dst=192.168.49.58 sport=443 dport=32816 [ASSURED] mark=0 bytes=1336 use=1", "ipv4 2 tcp 6 149 ESTABLISHED src=192.168.50.59 dst=93.49.93.137 dport=443 src=93.49.93.137 dst=192.168.50.59 sport=443 dport=32817 [UNREPLIED] mark=0 bytes=1343 use=1", "ipv4 2 tcp 6 150 ESTABLISHED src=192.168.51.60 dst=93.50.100.150 sport=32818 dport=443 zone=wan src=93.50.100.150 dst=192.168.51.60 sport=443 dport=32818 [ASSURED] mark=0 bytes=1350 use=1", "ipv4 2 udp 6 151 ESTABLISHED src=192.168.52.61 dst=93.51.107.163 sport=32819 dport=53 src=93.51.107.163 dst=192.168.52.61 sport=443 dport=32819 [UNREPLIED] mark=0 bytes=1357 use=1", "ipv4 2 tcp 6 152 ESTABLISHED src=192.168.53.62 dst=93.52.114.176 sport=32820 dport=443 src=93.52.114.176 dst=192.168.53.62 sport=443 dport=32820 [ASSURED] mark=0 bytes=1364 use=1", "ipv4 2 tcp 6 153 ESTABLISHED src=192.168.54.63 dst=93.53.121.189 sport=32821 dport=443 src=93.53.121.189 dst=192.168.54.63 sport=443 dport=32821 [UNREPLIED] mark=0 bytes=1371 use=1", "ipv4 2 udp 6 154 ESTABLISHED src=192.168.55.64 dst=93.54.128.202 sport=32822 dport=53 src=93.54.128.202 dst=192.168.55.64 sport=443 dport=32822 [ASSURED] mark=0 bytes=1378 use=1", "ipv4 2 tcp 6 155 ESTABLISHED src=192.168.56.65 dst=93.55.135.215 sport=32823 zone=wan src=93.55.135.215 dst=192.168.56.65 sport=443 dport=32823 [UNREPLIED] mark=0 bytes=1385 use=1", "ipv4 2 tcp 6 156 ESTABLISHED src=192.168.57.66 dst=93.56.142.228 dport=443 src=93.56.142.228 dst=192.168.57.66 sport=443 dport=32824 [ASSURED] mark=0 bytes=1392 use=1", "ipv4 2 udp 6 157 ESTABLISHED src=192.168.58.67 dst=93.57.149.241 sport=32825 dport=53 src=93.57.149.241 dst=192.168.58.67 sport=443 dport=32825 [UNREPLIED] mark=0 bytes=1399 use=1", "ipv4 2 tcp 6 158 ESTABLISHED src=192.168.59.68 dst=93.58.156.4 sport=32826 dport=443 src=93.58.156.4 dst=192.168.59.68 sport=443 dport=32826 [ASSURED] mark=0 bytes=1406 use=1", "ipv4 2 tcp 6 159 ESTABLISHED src=192.168.60.69 dst=93.59.163.17 sport=32827 dport=443 src=93.59.163.17 dst=192.168.60.69 sport=443 dport=32827 [UNREPLIED] mark=0 bytes=1413 use=1"]' + ";\n"
+                          "let diffs = 0, checked = 0;\n"
+                          "for (let l in lines) {\n"
+                          "  let a = sprintf('%J', parseLineOld(l));\n"
+                          "  let b = sprintf('%J', parseLineTest(l));\n"
+                          "  checked++;\n"
+                          "  if (a != b) { diffs++; print('DIFF ', sprintf('%J', l), '\\n old=', a, '\\n new=', b, '\\n'); }\n"
+                          "}\n"
+                          "print(sprintf('%J', { diffs: diffs, checked: checked }));\n")
+        out = subprocess.check_output(
+            [str(UCODE), '-L', str(UCODE.parent / '*.so'),
+             '-L', str(self.tmp / '*.uc'), str(script)],
+            text=True, timeout=10)
+        result = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(result['diffs'], 0, out)
+        self.assertEqual(result['checked'], 107)
+
+    def test_flows_matches_live_routes_and_counts_all_rows(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+            {'interface': 'wg0', 'up': True, 'proto': 'wireguard', 'device': 'wg0', 'l3_device': 'wg0',
+             'ipv4-address': [{'address': '10.7.0.2', 'mask': 24}]},
+        ]}))
+        self.ct.write_text(''.join([
+            self.line('192.168.1.10', '8.8.8.8', 100, 200, 0, 10001, 443, '203.0.113.10'),
+            self.line('192.168.1.11', '1.1.1.1', 100, 100, 0, 10002, 443, '10.7.0.2'),
+            self.line('192.168.1.12', '192.168.1.20', 100, 100, 0, 10003, 53, '192.168.1.20'),
+            self.line('192.168.1.10', '8.8.8.8', 50, 0, 0, 10001, 443, '203.0.113.10'),
+        ]))
+        r = self.run_uc("""
+let exits = liveRoutes();
+let f = flows({ geoip: true, providers: true });
+let q1 = flows({ q: '1.1.1.1', geoip: true, providers: true });
+let q2 = flows({ q: 'google', geoip: true, providers: true });
+let q3 = flows({ q: 'no-such-flow', geoip: true, providers: true });
+let q4 = flows({ q: 'laptop', filters: { clients: { '192.168.1.10': 'laptop' } } });
+let q5 = flows({ q: 'united states', geoip: true, filters: { countries: { US: 'united states' } } });
+let q6 = flows({ q: 'private network', filters: { scopes: { private: 'private network' } } });
+print(sprintf('%J', { exits: exits, f: f, q1: q1, q2: q2, q3: q3, q4: q4, q5: q5, q6: q6 }));
+""")
+        joins = {}
+        for x in r['exits']:
+            joins['|'.join([x['src'], x['sport'], x['dst'], x['dport'], x['protocol'].lower()])] = x
+        f = r['f']
+        self.assertEqual(f['total'], 4)
+        self.assertEqual(f['matched'], 4)
+        self.assertFalse(f['capped'])
+        self.assertEqual(len(f['rows']), 4)
+        self.assertEqual(f['rows'][0]['protocol'], 'TCP')
+        self.assertEqual(f['rows'][0]['packets'], 2)
+        self.assertEqual(f['rows'][0]['bytes'], 300)
+        self.assertEqual(f['rows'][0]['route'], 'Direct')
+        self.assertEqual(f['rows'][0]['exit'], 'eth0')
+        self.assertEqual(f['rows'][0]['countryCode'], 'US')
+        self.assertEqual(f['rows'][0]['provider'], 'Google')
+        self.assertEqual(f['rows'][1]['route'], 'VPN')
+        self.assertEqual(f['rows'][1]['exit'], 'wg0')
+        self.assertEqual(f['rows'][1]['countryCode'], 'AU')
+        self.assertNotIn('countryCode', f['rows'][2])
+        self.assertNotIn('provider', f['rows'][2])
+        self.assertEqual(f['rows'][3]['route'], 'Direct')
+        for row in f['rows']:
+            key = '|'.join([row['src'], row['sport'], row['dst'], row['dport'], row['protocol'].lower()])
+            live = joins.get(key)
+            if live:
+                self.assertEqual(row.get('route'), live.get('route'))
+                self.assertEqual(row.get('exit'), live.get('exit'))
+                self.assertEqual(row.get('app'), live.get('app'))
+        self.assertEqual(f['routeCounts'], {'all': 4, 'direct': 2, 'vpn': 1, 'unknown': 1})
+        self.assertEqual(f['protocolsByRoute']['all'], {'TCP': 4})
+        self.assertEqual(f['protocolsByRoute']['direct'], {'TCP': 2})
+        self.assertEqual(r['q1']['rows'], [f['rows'][1]])
+        self.assertEqual(r['q1']['routeCounts'], {'all': 1, 'direct': 0, 'vpn': 1, 'unknown': 0})
+        self.assertEqual(r['q2']['matched'], 2)
+        self.assertEqual(r['q2']['routeCounts'], {'all': 2, 'direct': 2, 'vpn': 0, 'unknown': 0})
+        self.assertEqual(r['q3']['matched'], 0)
+        self.assertEqual(r['q3']['rows'], [])
+        self.assertEqual(r['q3']['total'], 4)
+        self.assertEqual(r['q4']['matched'], 2)
+        self.assertEqual(r['q5']['matched'], 2)
+        self.assertEqual(r['q6']['matched'], 1)
+
+    def test_flows_caps_top_rows_but_keeps_exact_counts_and_server_search(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+        ]}))
+        lines = [self.line('192.168.1.10', '8.8.8.8', i, 0, 0, 10000 + i, 443, '203.0.113.10')
+                 for i in range(1, 2101)]
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("""
+let f = flows({});
+let q = flows({ q: '10005' });
+let all = flows({ q: '192.168.1.10' });
+let direct = flows({ q: 'direct' });
+print(sprintf('%J', { f: f, q: q, all: all, direct: direct }));
+""")
+        f = r['f']
+        self.assertTrue(f['capped'])
+        self.assertEqual(f['total'], 2100)
+        self.assertEqual(f['matched'], 2100)
+        self.assertEqual(len(f['rows']), 1000)
+        self.assertEqual(f['rows'][0]['bytes'], 2100)
+        self.assertEqual(f['rows'][-1]['bytes'], 1101)
+        self.assertNotIn(1100, [x['bytes'] for x in f['rows']])
+        self.assertEqual(f['routeCounts'], {'all': 2100, 'direct': 256, 'vpn': 0, 'unknown': 1844})
+        self.assertEqual(f['protocolsByRoute']['all'], {'TCP': 2100})
+        self.assertEqual(f['protocolsByRoute']['direct'], {'TCP': 256})
+        self.assertEqual(f['protocolsByRoute']['unknown'], {'TCP': 1844})
+        self.assertEqual(r['q']['matched'], 1)
+        self.assertFalse(r['q']['capped'])
+        self.assertEqual(r['q']['rows'][0]['sport'], '10005')
+        self.assertTrue(r['all']['capped'])
+        self.assertEqual(r['all']['matched'], 2100)
+        self.assertFalse(r['direct']['capped'])
+        self.assertEqual(r['direct']['matched'], 256)
+        self.assertTrue(all(x['route'] == 'Direct' for x in r['direct']['rows']))
+
+
+    def test_flows_join_collision_leaves_both_unclassified(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+            {'interface': 'wg0', 'up': True, 'proto': 'wireguard', 'device': 'wg0', 'l3_device': 'wg0',
+             'ipv4-address': [{'address': '10.7.0.2', 'mask': 24}]},
+        ]}))
+        l1 = self.line('192.168.1.10', '8.8.8.8', 100, 0, 0, 10001, 443, '203.0.113.10').replace('mark=0', 'zone=1 mark=0')
+        l2 = self.line('192.168.1.10', '8.8.8.8', 100, 0, 0, 10001, 443, '10.7.0.2').replace('mark=0', 'zone=2 mark=0')
+        self.ct.write_text(l1 + l2)
+        r = self.run_uc("let f = flows({}); print(sprintf('%J', f));")
+        self.assertEqual(r['total'], 2)
+        self.assertEqual(len(r['rows']), 2)
+        self.assertTrue(all('route' not in x for x in r['rows']))
+        self.assertEqual(r['routeCounts'], {'all': 2, 'direct': 0, 'vpn': 0, 'unknown': 2})
+        self.assertEqual(r['protocolsByRoute']['unknown'], {'TCP': 2})
+
+    def test_flows_scans_past_65536_for_exact_counts(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+        ]}))
+        lines = []
+        for i in range(1, 65541):
+            dst = f'93.{1 + (i // 250) % 250}.{1 + i % 250}.{1 + i // 62500}'
+            lines.append(self.line('192.168.1.10', dst, i, 0, 0, 443, 443, '203.0.113.10'))
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("let f = flows({}); let q = flows({ q: '93.13.41.2' }); print(sprintf('%J', { f: f, q: q }));", timeout=30)
+        f = r['f']
+        self.assertEqual(f['total'], 65540)
+        self.assertEqual(f['matched'], 65540)
+        self.assertEqual(len(f['rows']), 1000)
+        self.assertTrue(f['capped'])
+        self.assertEqual(f['rows'][0]['bytes'], 65540)
+        self.assertEqual(f['routeCounts']['all'], 65540)
+        self.assertEqual(sum(f['protocolsByRoute']['all'].values()), 65540)
+        self.assertEqual(r['q']['matched'], 1)
+        self.assertEqual(r['q']['rows'][0]['bytes'], 65540)
+
+    def test_flows_geo_lookup_cap_matches_browser_unique_destination_limit(self):
+        lines = [self.line('192.168.1.10', f'11.0.{i // 250}.{1 + i % 250}', 100, 100, 0, 10000 + i, 443, '11.0.0.1')
+                 for i in range(260)]
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("let f = flows({ geoip: true }); print(sprintf('%J', f));")
+        self.assertEqual(r['total'], 260)
+        self.assertEqual(sum(1 for x in r['rows'] if x.get('countryCode') == 'US'), 256)
+        self.assertEqual(sum(1 for x in r['rows'] if 'countryCode' not in x), 4)
 
 if __name__ == '__main__':
     unittest.main()

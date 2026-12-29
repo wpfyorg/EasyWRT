@@ -37,6 +37,87 @@ function ip(s) {
 	return a ? arrtoip(a) : null;
 };
 
+function ipv4(s) {
+	if (type(s) != 'string' || length(s) > 15) return null;
+	const a = iptoarr(s);
+	return length(a) == 4 && (a[0] | a[1] | a[2] | a[3]) != 0 ? arrtoip(a) : null;
+};
+
+function ip6_cidr(addr, plen) {
+	if (type(addr) != 'string' || length(addr) > 64 || type(plen) != 'string' || length(plen) > 3 || !match(plen, /^[1-9][0-9]*$/)) return null;
+	const a = iptoarr(addr);
+	if (length(a) != 16 || a[0] == 0xff || (a[0] == 0xfe && (a[1] & 0xc0) == 0x80)) return null;
+	const s = arrtoip(a), n = +plen;
+	if (s == '::' || s == '::1' || substr(s, 0, 7) == '::ffff:') return null;
+	return n >= 1 && n <= 128 ? `${s}/${n}` : null;
+};
+
+function parse_udhcpc(t, iface, msg) {
+	const low = lc(msg);
+	let m;
+	if (index(low, 'lease of ') >= 0 &&
+	    (m = match(low, /lease of ([0-9.]+) obtained([ \t]+from[ \t]+[^, \t]+)?(,[ \t]*lease time[ \t]+([0-9]+)([ \t,;)]|$))?/))) {
+		const addr = ipv4(m[1]);
+		if (!addr) return null;
+		const sec = m[4] && length(m[4]) <= 9 && +m[4] > 0 && +m[4] <= 315360000 ? +m[4] : null;
+		const detail = sec ? `${addr} (${sec}s)` : addr;
+		return ev(t, 'internet', iface, 'WAN lease obtained', detail, null, 'udhcpc');
+	}
+	if (index(low, 'deconfiguring') >= 0 || index(low, 'lease lost') >= 0 ||
+	    (index(low, 'no lease,') >= 0 && match(low, /no lease,[ \t]*failing/)))
+		return ev(t, 'internet', iface, 'WAN lease lost', '', null, 'udhcpc');
+	if (index(low, 'entering released state') >= 0)
+		return ev(t, 'internet', iface, 'WAN lease released', '', null, 'udhcpc');
+	return null;
+};
+
+const V6_REJECT = /(^|[^a-z0-9_])(fail(ed|ing|ure)?|error|unable|cannot|can't|denied|refused|rejected|invalid|remov(e|ed|ing)|delet(e|ed|ing)|drop(ped|ping)?|withdraw(n|ing)?|releas(e|ed|ing)|lost|expired|not)([^a-z0-9_]|$)/;
+
+function parse_ipv6_wan(t, iface, msg, source) {
+	const low = lc(msg);
+	let m;
+	if (source == 'odhcp6c' && (m = match(low, /^([0-9a-f:]+)(\/([0-9]+))? preferred (-1|[0-9]+) valid (-1|[1-9][0-9]*)$/))) {
+		const cidr = ip6_cidr(m[1], m[3] || '128');
+		return cidr ? ev(t, 'internet', iface, m[3] ? 'IPv6 prefix delegated' : 'WAN IPv6 assigned', cidr, null, source) : null;
+	}
+	if (index(low, 'prefix') < 0 && index(low, 'address') < 0 && index(low, 'dhcpv6') < 0)
+		return null;
+	const expired = index(low, 'expired') >= 0 && match(low, /(^|[^a-z0-9_])prefix[ \t]+.*expired([^a-z0-9_]|$)/);
+	if (expired || ((index(low, 'lost') >= 0 || index(low, 'no usable') >= 0) &&
+	    match(low, /(^|[^a-z0-9_])(lost ((ipv6|delegated) )?prefix|dhcpv6:? lease lost|no usable ipv6 prefix)([^a-z0-9_]|$)/))) {
+		const cm = index(low, '/') >= 0 ? match(low, /(^|[ \t,(])([0-9a-f:]+)\/([0-9]+)([ \t,;)]|\.[ \t]|\.$|$)/) : null;
+		const cidr = cm ? ip6_cidr(cm[2], cm[3]) : null;
+		if (expired && !cidr && match(low, /\/[0-9]+/)) return null;
+		return ev(t, 'internet', iface, 'IPv6 prefix lost', cidr || '', null, source);
+	}
+	if (index(low, '/') < 0) return null;
+	if (index(low, 'prefix') >= 0 &&
+	    (m = match(low, /(^|[ \t])((got|assigning|assigned|delegated|delegating|adding|added|updating|updated|received|new)[ \t]+)?prefix:?[ \t]+([0-9a-f:]+)\/([0-9]+)([ \t,;)]|\.[ \t]|\.$|$)/)) &&
+	    (m[1] == '' || m[3] != null)) {
+		const cidr = ip6_cidr(m[4], m[5]);
+		return cidr && !match(low, V6_REJECT) ? ev(t, 'internet', iface, 'IPv6 prefix delegated', cidr, null, source) : null;
+	}
+	if (index(low, 'address') >= 0 &&
+	    (m = match(low, /(^|[ \t])((got|assigning|assigned|bound|adding|added|acquired)[ \t]+)?address:?[ \t]+([0-9a-f:]+)\/([0-9]+)([ \t,;)]|\.[ \t]|\.$|$)/)) &&
+	    (m[1] == '' || m[3] != null)) {
+		const cidr = ip6_cidr(m[4], m[5]);
+		return cidr && !match(low, V6_REJECT) ? ev(t, 'internet', iface, 'WAN IPv6 assigned', cidr, null, source) : null;
+	}
+	return null;
+};
+
+const WAN_NON_IFACE = { prefix: true, address: true, dhcpv6: true, ipv6: true,
+	ra: true, error: true, warning: true, notice: true, info: true };
+
+function wan_prefix_iface(msg, fallback) {
+	const m = match(msg, /^([^ :]+):[ \t]+(.*)$/);
+	if (!m || !label(m[1])) return { iface: fallback, msg };
+	const k = lc(m[1]);
+	if (k == 'udhcpc' || k == 'odhcp6c') return { iface: fallback, msg: m[2] };
+	if (WAN_NON_IFACE[k]) return { iface: fallback, msg };
+	return { iface: m[1], msg: m[2] };
+};
+
 function clean(s, max) {
 	if (type(s) != 'string') return '';
 	s = trim(replace(s, /[[:cntrl:]]/g, ' '));
@@ -76,6 +157,10 @@ function iface_category(iface) {
 	return 'system';
 };
 
+function wan_lease_iface(iface) {
+	return match(lc(iface), /^(wan|wwan|pppoe-wan)[0-9_]*$/) != null;
+};
+
 function parse(line) {
 	const h = header(line);
 	if (!h) return null;
@@ -103,6 +188,22 @@ function parse(line) {
 			const action = cat == 'internet' ? (up ? 'WAN link up' : 'WAN link down') :
 				cat == 'vpn' ? (up ? 'VPN link up' : 'VPN link down') : (up ? 'Link connected' : 'Link disconnected');
 			return ev(t, cat, m[1], action, '', null, 'netifd');
+		}
+		if ((m = match(msg, /^Interface '([^']+)'[ \t]+(.*)$/)) && label(m[1]) && wan_lease_iface(m[1])) {
+			const e6 = parse_ipv6_wan(t, m[1], m[2], 'netifd');
+			if (e6) return e6;
+		}
+		if ((m = match(msg, /^([^ (]+) \([0-9]+\):[ \t]*(.*)$/)) && label(m[1])) {
+			const iface = m[1], rest = m[2];
+			if (!wan_lease_iface(iface)) return null;
+			let sm;
+			if ((sm = match(rest, /^udhcpc:[ \t]*(.*)$/i)))
+				return parse_udhcpc(t, iface, sm[1]);
+			if ((sm = match(rest, /^odhcp6c:[ \t]*(.*)$/i)))
+				return parse_ipv6_wan(t, iface, sm[1], 'odhcp6c');
+			const e6 = parse_ipv6_wan(t, iface, rest, 'netifd');
+			if (e6) return e6;
+			return parse_udhcpc(t, iface, rest);
 		}
 	}
 
@@ -207,22 +308,42 @@ function parse(line) {
 		}
 	}
 
-	// WAN DHCP client notices.
+	// WAN DHCPv4, DHCPv6/PD, and PPP/PPPoE notices.
 	if (tag == 'udhcpc') {
-		if ((m = match(msg, /lease of ([0-9.]+) obtained/))) {
-			const addr = ip(m[1]);
-			if (addr) return ev(t, 'internet', addr, 'WAN lease obtained', '', null, 'udhcpc');
-		}
-		if (match(msg, /entering released state/i))
-			return ev(t, 'internet', 'wan', 'WAN lease released', '', null, 'udhcpc');
+		const p = wan_prefix_iface(msg, 'wan');
+		if (!wan_lease_iface(p.iface)) return null;
+		return parse_udhcpc(t, p.iface, p.msg);
+	}
+	if (tag == 'odhcp6c') {
+		const p = wan_prefix_iface(msg, 'wan6');
+		if (!wan_lease_iface(p.iface)) return null;
+		return parse_ipv6_wan(t, p.iface, p.msg, 'odhcp6c');
 	}
 	if (tag == 'pppd') {
-		if ((m = match(msg, /local[ \t]+IP address[ \t]+([0-9.]+)/))) {
-			const addr = ip(m[1]);
-			if (addr) return ev(t, 'internet', addr, 'WAN connected', '', null, 'pppd');
+		const low = lc(msg);
+		const pppoe = (index(low, 'pppoe') >= 0 && match(low, /(^|[ \t-])pppoe([0-9]*([ \t:\/.-]|$))/) != null) ||
+			(index(low, 'pad') >= 0 && match(low, /(^|[^a-z0-9_])(pado|pads|padt)([^a-z0-9_]|$)/) != null);
+		const dev = pppoe ? 'pppoe' : 'ppp';
+		const proto = pppoe ? 'PPPoE' : 'PPP';
+		if (index(msg, 'IP address') >= 0 &&
+		    (m = match(msg, /(^|[ \t])local[ \t]+IP address[ \t]+([0-9.]+)([ \t]|$)/))) {
+			const addr = ipv4(m[2]);
+			const wan = match(low, /^(pppoe-|ppp-)?wan[0-9_]*:/);
+			if (addr) return ev(t, 'internet', dev, wan ? 'WAN IP assigned' : `${proto} IP assigned`, addr, null, 'pppd');
 		}
-		if (match(msg, /peer.*disconnect|Link terminated|Connection terminated/i))
-			return ev(t, 'internet', 'wan', 'WAN disconnected', '', null, 'pppd');
+		if (index(low, 'authentication failed') >= 0 &&
+		    match(low, /(^|[^a-z0-9_])(pap|chap|pppoe)[ \t]+authentication failed([^a-z0-9_]|$)/))
+			return ev(t, 'internet', dev, `${proto} authentication failed`, '', null, 'pppd');
+		if ((index(low, 'pado') >= 0 && match(low, /timeout waiting for pado packets/)) ||
+		    (index(low, 'pppoe discovery') >= 0 && match(low, /unable to complete pppoe discovery/)))
+			return ev(t, 'internet', 'pppoe', 'PPPoE discovery failed', '', null, 'pppd');
+		if (index(low, 'connection terminated') >= 0 || index(low, 'lcp terminated by peer') >= 0 ||
+		    index(low, 'link terminated') >= 0 ||
+		    (index(low, 'padt') >= 0 && match(low, /(^|[^a-z0-9_])((received|sent)[ \t]+padt|padt[ \t]+(received|sent))([^a-z0-9_]|$)/)) ||
+		    (pppoe && index(low, 'disconnect') >= 0 && match(low, /(^|[^a-z0-9_])disconnect(ed|ing)([^a-z0-9_]|$)/)) ||
+		    (index(low, 'echo-requests') >= 0 && match(low, /no response to [0-9]+ echo-requests/)) ||
+		    (index(low, 'peer') >= 0 && index(low, 'disconnect') >= 0 && match(low, /peer.*disconnect/)))
+			return ev(t, 'internet', dev, `${proto} disconnected`, '', null, 'pppd');
 	}
 
 	return null;
@@ -232,16 +353,23 @@ function key(e) {
 	return sprintf('%d|%s|%s|%s|%s', e.time, e.category, e.device, e.action, e.detail);
 };
 
-function read_log() {
+let logCache = null;
+
+function read_log_full() {
 	const out = [], offsets = [];
-	let truncated = false, p = null, bytes = 0;
+	let truncated = false, p = null, bytes = 0, count = 0;
+	let first = null, firstStart = 0, anchor = null, anchorStart = 0, ok = true;
 	try {
 		p = fs.popen(LOGREAD, 'r');
-		if (!p) return { events: out, truncated };
+		if (!p) { logCache = null; return { events: out, truncated }; }
 		let line;
 		while ((line = p.read('line')) != null) {
 			const start = bytes;
 			bytes += length(line);
+			if (count == 0) { first = line; firstStart = start; }
+			anchor = line;
+			anchorStart = start;
+			count++;
 			if (length(line) > MAX_LINE) continue;
 			const e = parse(replace(line, /[\r\n]+$/, ''));
 			if (!e) continue;
@@ -253,7 +381,7 @@ function read_log() {
 				truncated = true;
 			}
 		}
-	} catch (e) { truncated = true; }
+	} catch (e) { truncated = true; ok = false; }
 	try { if (p) p.close(); } catch (e) {}
 	// Keep only parsed events from the last 4 MiB, never a copy of the raw logs.
 	let cutoff = bytes - 4 * 1024 * 1024;
@@ -261,7 +389,79 @@ function read_log() {
 		shift(out);
 		shift(offsets);
 	}
-	return { events: out, truncated: truncated || cutoff > 0 };
+	const res = { events: out, truncated: truncated || cutoff > 0 };
+	if (ok) logCache = { count, first, firstStart, anchor, anchorStart,
+		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+	else logCache = null;
+	return res;
+};
+
+function read_log_incremental(prev) {
+	const out = [], offsets = [];
+	let truncated = prev.truncated, p = null, bytes = 0, i = 0, reused = false, valid = true;
+	let first = prev.first, firstStart = prev.firstStart, anchor = null, anchorStart = 0;
+	try {
+		p = fs.popen(LOGREAD, 'r');
+		if (!p) return null;
+		let line;
+		while ((line = p.read('line')) != null) {
+			const start = bytes;
+			bytes += length(line);
+			if (i == 0) { first = line; firstStart = start; }
+			if (i < prev.count) {
+				if ((i == 0 && (line !== prev.first || start !== prev.firstStart)) ||
+				    (i == prev.count - 1 && (line !== prev.anchor || start !== prev.anchorStart))) {
+					valid = false;
+					break;
+				}
+			} else {
+				if (!reused) {
+					for (let e in prev.events) push(out, e);
+					for (let o in prev.offsets) push(offsets, o);
+					reused = true;
+				}
+				if (length(line) <= MAX_LINE) {
+					const e = parse(replace(line, /[\r\n]+$/, ''));
+					if (e) {
+						push(out, e);
+						push(offsets, start);
+						if (length(out) > MAX_EVENTS) {
+							shift(out);
+							shift(offsets);
+							truncated = true;
+						}
+					}
+				}
+			}
+			anchor = line;
+			anchorStart = start;
+			i++;
+		}
+	} catch (e) { valid = false; }
+	try { if (p) p.close(); } catch (e) {}
+	if (!valid || i < prev.count) return null;
+	if (!reused) {
+		for (let e in prev.events) push(out, e);
+		for (let o in prev.offsets) push(offsets, o);
+	}
+	let cutoff = bytes - 4 * 1024 * 1024;
+	while (length(offsets) && offsets[0] < cutoff) {
+		shift(out);
+		shift(offsets);
+	}
+	const res = { events: out, truncated: truncated || cutoff > 0 };
+	logCache = { count: i, first, firstStart, anchor: i ? anchor : null, anchorStart: i ? anchorStart : 0,
+		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+	return res;
+};
+
+function read_log() {
+	if (logCache) {
+		const r = read_log_incremental(logCache);
+		if (r) return r;
+		logCache = null;
+	}
+	return read_log_full();
 };
 
 function installed() {

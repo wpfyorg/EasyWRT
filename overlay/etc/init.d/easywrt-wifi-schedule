@@ -1,0 +1,36 @@
+#!/bin/sh /etc/rc.common
+# Keeps root crontab entries for Wi-Fi schedules in step with uci easywrt-wifi
+# and reconciles local AP pause state once on startup when local time is valid.
+# No daemon: transitions run from cron.
+
+START=95
+USE_PROCD=1
+
+SCHED="${EASYWRT_WIFI_SCHEDULE:-/usr/sbin/easywrt-wifi-schedule}"
+MIN_VALID_TIME=1577836800
+
+start_service() {
+	_now=$(date +%s 2>/dev/null || echo 0)
+	case "$_now" in
+		''|*[!0-9]*) _now=0 ;;
+	esac
+	if "$SCHED" sync >/dev/null && [ "$_now" -ge "$MIN_VALID_TIME" ]; then
+		"$SCHED" apply >/dev/null
+	else
+		# Never start a pause without a clock and a working resume job.
+		procd_open_instance
+		procd_set_param command /bin/sh -c '
+			until [ "$(date +%s)" -ge "$1" ] 2>/dev/null && "$2" sync >/dev/null; do sleep 30; done
+			exec "$2" apply
+		' wait-clock "$MIN_VALID_TIME" "$SCHED"
+		procd_close_instance
+	fi
+}
+
+reload_service() {
+	"$SCHED" sync >/dev/null
+}
+
+service_triggers() {
+	procd_add_reload_trigger "easywrt-wifi"
+}

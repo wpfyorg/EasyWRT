@@ -1064,7 +1064,7 @@ install_easywrt
             self.assertNotIn('PREFLIGHT', result.stdout)
             self.assertTrue(lock.is_symlink())
             version = subprocess.check_output(['sh', ROOT / 'install.sh', '--version'], text=True).strip()
-            self.assertEqual(version, '1.1.0-r27')
+            self.assertEqual(version, '1.1.0-r28')
             self.assertTrue(lock.is_symlink())
             lock.unlink()
             lock.symlink_to('999999')
@@ -1125,7 +1125,7 @@ install_easywrt
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / 'work'
             work.mkdir()
-            (work / 'easywrt-pilot-catalog-1.1.0-r27.apk').write_text('')
+            (work / 'easywrt-pilot-catalog-1.1.0-r28.apk').write_text('')
             log = Path(tmp) / 'log'
             result = run_sh(SOURCE + self.fresh_script(str(work), str(log)))
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1134,7 +1134,7 @@ install_easywrt
             self.assertIn(f'SH {work}/stage-install.sh stage --artifacts {work} '
                           f'--stage {work}/stage --mode core --pm apk', lines)
             self.assertTrue(any(line.startswith('SH ') and ' apply ' in line for line in lines))
-            self.assertIn(f'APK --no-network add --force-non-repository --allow-untrusted {work}/easywrt-pilot-catalog-1.1.0-r27.apk', lines)
+            self.assertIn(f'APK --no-network add --force-non-repository --allow-untrusted {work}/easywrt-pilot-catalog-1.1.0-r28.apk', lines)
             self.assertEqual(lines[-1], 'EXTRAS')
             self.assertLess(lines.index('CHECK_INTERNET'), next(i for i, line in enumerate(lines) if line.startswith('DOWNLOAD ')))
             self.assertLess(next(i for i, line in enumerate(lines) if line.startswith('SH ') and 'stage' in line),
@@ -1219,14 +1219,14 @@ install_easywrt
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / 'work'
             work.mkdir()
-            (work / 'easywrt-pilot-catalog-1.1.0-r27.apk').write_text('')
+            (work / 'easywrt-pilot-catalog-1.1.0-r28.apk').write_text('')
             log = Path(tmp) / 'log'
             script = self.fresh_script(str(work), str(log)).replace('theme_current=0', 'theme_current=1')
             result = run_sh(SOURCE_HOST + script)
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = log.read_text().splitlines()
             self.assertTrue(any(line.startswith('DOWNLOAD ') for line in lines))
-            self.assertIn(f'APK --no-network add --force-non-repository --allow-untrusted {work}/easywrt-pilot-catalog-1.1.0-r27.apk', lines)
+            self.assertIn(f'APK --no-network add --force-non-repository --allow-untrusted {work}/easywrt-pilot-catalog-1.1.0-r28.apk', lines)
             self.assertFalse(any(line.startswith('SH ') for line in lines))
             self.assertEqual(lines[-1], 'EXTRAS')
 

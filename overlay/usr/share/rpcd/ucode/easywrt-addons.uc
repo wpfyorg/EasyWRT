@@ -43,6 +43,9 @@ const LOCK_DIR = LOCK_PARENT + '/easywrt-addons.lock';
 const LOCK_OWNER = LOCK_DIR + '/owner';
 const OPKG_LOCK = '/var/lock/opkg.lock';
 const APK_LOCK = '/lib/apk/db/lock';
+const APK_DB = '/lib/apk/db/installed';
+const OPKG_DB = '/usr/lib/opkg/status';
+const PMC = '/usr/libexec/package-manager-call';
 const UPDATE_JOB = '/tmp/easywrt-update/job.json';
 const JOB_DIR = '/tmp/easywrt-addons-jobs';
 const JOB_HELPER = '/usr/libexec/easywrt-addons-job';
@@ -221,8 +224,13 @@ const ADDONS = [
 		summary: 'Local Wi-Fi settings and guest networks.',
 		pkg: 'easywrt-wifi',
 		files: [
+			'/etc/config/easywrt-wifi',
+			'/etc/init.d/easywrt-wifi-schedule',
+			'/usr/sbin/easywrt-wifi-schedule',
 			'/usr/share/luci/menu.d/easywrt-wifi.json',
 			RPCD + '/acl.d/easywrt-wifi.json',
+			RPCD + '/ucode/easywrt-wifi.uc',
+			'/usr/share/ucode/cortex/wifischedule.uc',
 			WWW + '/cortex/radio.js',
 			WWW + '/cortex/repeater.js',
 			WWW + '/cortex/repeaterui.js',
@@ -667,6 +675,11 @@ function sha256_file(path) {
 	return token && match(token, SHA_RE) ? token : null;
 }
 
+function stat_key(st) {
+	return st ? st.inode + ':' + st.size + ':' + st.mtime + ':' + st.ctime : '-';
+}
+
+let __catalog_cache = null;
 function load_catalog() {
 	let meta = lstat(CATALOG);
 	if (!meta || meta.type != 'file' || meta.size <= 0 || meta.size > MAX_META)
@@ -677,6 +690,10 @@ function load_catalog() {
 	let key = lstat(CATALOG_KEY);
 	if (!key || key.type != 'file' || key.size <= 0 || key.size > MAX_KEY)
 		return { ok: false, reason: KEY_REASON, code: 'key' };
+	let ckey = stat_key(meta) + '|' + stat_key(sig) + '|' + stat_key(key);
+	let now = time();
+	if (__catalog_cache && __catalog_cache.key == ckey && meta.mtime < now && sig.mtime < now && key.mtime < now)
+		return __catalog_cache.val;
 	let usign = find_tool(USIGN_PATHS);
 	if (!usign) return { ok: false, reason: VERIFY_REASON, code: 'usign' };
 	let v = sh(usign + ' -V -m ' + shq(CATALOG) + ' -p ' + shq(CATALOG_KEY) + ' -x ' + shq(CATALOG_SIG) + ' >/dev/null 2>&1');
@@ -685,7 +702,9 @@ function load_catalog() {
 	try { raw = json(readfile(CATALOG) ?? ''); } catch (e) { raw = null; }
 	let doc = validate_catalog(raw);
 	if (!doc) return { ok: false, reason: CATALOG_INVALID_REASON, code: 'metadata' };
-	return { ok: true, reason: null, code: null, doc: doc };
+	let val = { ok: true, reason: null, code: null, doc: doc };
+	__catalog_cache = { key: ckey, val: val };
+	return val;
 }
 
 function verify_artifact(entry) {
@@ -1027,11 +1046,75 @@ function opkg_package(path, pkg) {
 	return { installed: installed, version: installed ? version : null };
 }
 
+function parse_installed_text(out) {
+	let map = {};
+	let pkg = null, ver = null;
+	for (let line in split(out ?? '', '\n')) {
+		let m = match(line, /^Package:\s*(\S+)\s*$/);
+		if (m) { pkg = m[1]; ver = null; continue; }
+		if (pkg && match(line, /^\s*$/)) {
+			if (ver != null) map[pkg] = parse_version(ver) ?? '';
+			pkg = null; ver = null; continue;
+		}
+		if (pkg) {
+			let v = match(line, /^Version:\s*(\S+)/);
+			if (v) ver = trim(v[1]);
+		}
+	}
+	if (pkg && ver != null) map[pkg] = parse_version(ver) ?? '';
+	if (length(keys(map))) return map;
+	for (let line in split(out ?? '', '\n')) {
+		let m = match(trim(line), /^(\S+)\s+-\s+(\S+)$/);
+		if (m) map[m[1]] = parse_version(m[2]) ?? '';
+	}
+	return length(keys(map)) ? map : null;
+}
+
+let __installed_cache = null;
+function installed_pkg_map(mgr) {
+	if (!mgr) return null;
+	let db = mgr.kind == 'apk' ? APK_DB : OPKG_DB;
+	let st = stat(db);
+	if (!st) return null;
+	let key = mgr.kind + ':' + stat_key(st);
+	if (__installed_cache && __installed_cache.key == key) return __installed_cache.map;
+	let r = sh(PMC + ' list-installed 2>/dev/null');
+	let map = null;
+	if (r.rc == 0) {
+		let txt = trim(r.out ?? '');
+		if (substr(txt, 0, 1) == '[') {
+			try {
+				let list = json(txt);
+				if (type(list) == 'array') {
+					map = {};
+					for (let x in list)
+						if (type(x) == 'object' && type(x.name) == 'string' && x.name != '')
+							map[x.name] = parse_version(x.version ?? '') ?? '';
+				}
+			} catch (e) { map = null; }
+		} else if (txt != '') {
+			map = parse_installed_text(r.out);
+		}
+	}
+	if (!map && mgr.kind == 'opkg') {
+		let o = sh(mgr.path + ' list-installed 2>/dev/null');
+		if (o.rc == 0) map = parse_installed_text(o.out);
+	}
+	if (!map || (length(keys(map)) == 0 && st.size > 0)) return null;
+	__installed_cache = { key: key, map: map };
+	return map;
+}
+
 function package_state(mgr, pkg) {
 	if (!mgr || !pkg) return { installed: false, version: null };
 	// Reading opkg status can unlink a lock file held by another process.
 	if (manager_busy()) return { installed: false, version: null, unknown: true };
 	try {
+		let map = installed_pkg_map(mgr);
+		if (map) {
+			let v = map[pkg];
+			return v != null ? { installed: true, version: parse_version(v) } : { installed: false, version: null };
+		}
 		return mgr.kind == 'apk' ? apk_package(mgr.path, pkg) : opkg_package(mgr.path, pkg);
 	} catch (e) {
 		return { installed: false, version: null };
@@ -1214,8 +1297,14 @@ function special_removal_blocker(def) {
 }
 
 function build_inventory(cat) {
-	if (cat == null) cat = load_catalog();
 	let mgr = manager();
+	if (__installed_cache) {
+		let db = mgr ? (mgr.kind == 'apk' ? APK_DB : OPKG_DB) : null;
+		let st = db ? stat(db) : null;
+		// A transaction can rewrite the DB within the same stat second.
+		if (!st || st.mtime >= time()) __installed_cache = null;
+	}
+	if (cat == null) cat = load_catalog();
 	// Offline is only reported from an explicit local marker. Reads never probe
 	// the network, so an ordinary unreachable internet connection is not guessed.
 	let offline = !!stat(OFFLINE_FLAG);

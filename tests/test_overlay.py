@@ -24,7 +24,7 @@ class OverlayTest(unittest.TestCase):
                     self.assertFalse(data.startswith(b'\x7fELF'))
                     self.assertEqual(data, (OVERLAY / entry.name).read_bytes())
                     if entry.name.startswith('etc/config/'):
-                        self.assertIn(Path(entry.name).name, ['cortex-speedtest', 'cortex-chanai', 'cortex-latency', 'cortex-multiwan', 'easywrt', 'easywrt-notify'])
+                        self.assertIn(Path(entry.name).name, ['cortex-speedtest', 'cortex-chanai', 'cortex-latency', 'cortex-multiwan', 'easywrt', 'easywrt-notify', 'easywrt-wifi'])
 
     def test_routes(self):
         menu = {}

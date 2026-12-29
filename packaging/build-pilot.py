@@ -46,8 +46,13 @@ MULTIAP = frozenset({
     'www/luci-static/resources/view/cortex/set/accesspoints.js',
 })
 WIFI = frozenset({
+    'etc/config/easywrt-wifi',
+    'etc/init.d/easywrt-wifi-schedule',
+    'usr/sbin/easywrt-wifi-schedule',
     'usr/share/luci/menu.d/easywrt-wifi.json',
     'usr/share/rpcd/acl.d/easywrt-wifi.json',
+    'usr/share/rpcd/ucode/easywrt-wifi.uc',
+    'usr/share/ucode/cortex/wifischedule.uc',
     'www/luci-static/resources/cortex/radio.js',
     'www/luci-static/resources/cortex/repeater.js',
     'www/luci-static/resources/cortex/repeaterui.js',

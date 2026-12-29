@@ -71,7 +71,7 @@ function apError(code) {
 		too_large: _('The Wi-Fi configuration is too large.'), backup: _('Could not back up the AP first. Nothing was changed.'),
 		apply: _('The AP did not confirm the change. Use Rollback if needed.'), no_bands: _('No matching radio band on this AP.'),
 		keep: _('The AP did not confirm the new Wi-Fi settings and will roll back automatically.'),
-		helper_upgrade: _('Update device management on this AP in Settings › Access Points to disconnect clients.'),
+		helper_upgrade: _('Update device management on this AP in Settings › Access Points first.'),
 		ssh: _('The AP did not answer over SSH.'), pending: _('This access point is still pending adoption.'),
 		offline: _('The access point is offline.'), permission: _('Allow device management for this AP first.'),
 		not_adopted: _('This is not a paired OpenWrt access point.')
@@ -124,7 +124,7 @@ function apActionRow(buttons) {
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
 		data.load(refresh, { bandwidth: false }),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [], inventory: false })) : { aps: [], inventory: false }
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => ({ aps: [], inventory: false })) : { aps: [], inventory: false }
 	]);
 	return { ...snap, aps: inventory?.aps || [], sshReady: !!inventory?.ready, inventory: !!inventory && inventory.inventory !== false };
 }
@@ -773,8 +773,16 @@ return view.extend({
 		const defs = this.wifiDefs || [], groups = this.groups || [];
 		const aps = (this.snap.aps || []).filter((a) => a.source === 'native' && !a.pending);
 		const apName = (id) => (this.snap.aps || []).find((a) => a.id === id)?.name || id;
+		const defOpts = (x) => {
+			const items = [];
+			if (x.isolate) items.push(_('Client isolation'));
+			if (x.ieee80211k && x.bss_transition) items.push('802.11k/v');
+			else if (x.ieee80211k) items.push('802.11k');
+			else if (x.bss_transition) items.push('802.11v');
+			return items.length ? items.join(' · ') : '-';
+		};
 		const defRows = defs.map((x) => [
-			x.name, x.ssid, apEncName(x.encryption), (x.bands || []).map(apBand).join(' + '), x.network,
+			x.name, x.ssid, apEncName(x.encryption), (x.bands || []).map(apBand).join(' + '), x.network, defOpts(x),
 			E('span', {}, [
 				E('button', { type: 'button', class: 'u-link', click: () => this.definitionDialog(x, reload) }, [ _('Edit') ]), ' ',
 				E('button', { type: 'button', class: 'u-link u-bad', click: () => this.removeDefinition(x, reload) }, [ _('Remove') ])
@@ -809,7 +817,7 @@ return view.extend({
 			!ap.manage && this.apRoute ? E('p', {}, [ _('Allow device management for this AP in '), E('a', { href: L.url('admin/settings/accesspoints') }, [ _('Settings › Access Points') ]),
 				_(' to provision Wi-Fi and keep backups.') ]) : '',
 			cui.section(_('Wi-Fi definitions'), [
-				apTable([ _('Name'), _('SSID'), _('Security'), _('Bands'), _('Network'), '' ], defRows, _('No Wi-Fi definitions yet.')),
+				apTable([ _('Name'), _('SSID'), _('Security'), _('Bands'), _('Network'), _('Options'), '' ], defRows, _('No Wi-Fi definitions yet.')),
 				apActionRow([ E('button', { type: 'button', class: 'btn', click: () => this.definitionDialog(null, reload) }, [ _('Add definition') ]) ])
 			], { id: 'device.ap.defs' }),
 			cui.section(_('Deploy Wi-Fi'), [
@@ -852,13 +860,23 @@ return view.extend({
 		const bands = [ '2g', '5g', '6g' ].map((b) => E('label', { class: 'u-check' }, [
 			E('input', { type: 'checkbox', checked: (def?.bands || [ '2g', '5g' ]).includes(b) ? '' : null }), E('span', {}, [ apBand(b) ])
 		]));
+		const origK = !!def?.ieee80211k;
+		const origV = !!def?.bss_transition;
+		const origKv = origK || origV;
+		let kvTouched = false;
+		const isolate = E('input', { type: 'checkbox', checked: def?.isolate ? '' : null });
+		const kv = E('input', { type: 'checkbox', checked: origKv ? '' : null, change: () => { kvTouched = true; } });
 		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
 		const cancel = E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Cancel') ]);
 		const save = E('button', { type: 'button', class: 'btn cbi-button-action', click: async () => {
 			cancel.disabled = save.disabled = true; error.style.display = 'none';
 			try {
 				const chosen = [ '2g', '5g', '6g' ].filter((b, i) => bands[i].querySelector('input').checked);
-				const r = await apModule.wifiSave(def?.id || '', name.value.trim(), ssid.value, enc.value, key.value, network.value.trim(), chosen);
+				const kvChanged = kvTouched || kv.checked !== origKv;
+				const nextK = kvChanged ? kv.checked : origK;
+				const nextV = kvChanged ? kv.checked : origV;
+				const r = await apModule.wifiSave(def?.id || '', name.value.trim(), ssid.value, enc.value, key.value, network.value.trim(), chosen,
+					isolate.checked, nextK, nextV);
 				if (r?.error) throw new Error(apError(r.error));
 				ui.hideModal(); reload();
 			} catch (e) {
@@ -870,7 +888,9 @@ return view.extend({
 		ui.showModal(def ? _('Edit Wi-Fi definition') : _('Add Wi-Fi definition'), [
 			E('div', { class: 'u-ap-body' }, [
 				field(_('Name'), name), field(_('SSID'), ssid), field(_('Security'), enc), field(_('Password'), key),
-				field(_('Network'), network), E('div', { class: 'u-ap-checks' }, bands)
+				field(_('Network'), network), E('div', { class: 'u-ap-checks' }, bands),
+				E('label', { class: 'u-check' }, [ isolate, E('span', {}, [ _('Client Device Isolation'), ' — ', _('Blocks direct traffic between clients on the same band of this AP. Other bands may still be reachable.') ]) ]),
+				E('label', { class: 'u-check' }, [ kv, E('span', {}, [ _('Handoff Suggestions (802.11k/v)'), ' — ', _('Tell devices about better access points and bands') ]) ])
 			]), error, E('div', { class: 'button-row' }, [ cancel, save ])
 		]);
 	},
@@ -944,19 +964,62 @@ return view.extend({
 		]);
 	},
 
+	async upgradeHelperCommand(ap) {
+		if (!ap || !apModule?.prepare) return;
+		const updates = !!ap.upgrade && ap.upgrade !== 'readonly';
+		const ai = !!ap.chanai;
+		try {
+			await set?.useStyles?.();
+			const r = await apModule.prepare(ap.mac, ap.name, ap.address, ap.port || 22, updates, ai, true);
+			if (!r?.command || r.error) throw new Error(apError(r?.error) || _('No response from the controller.'));
+			const area = E('textarea', { readonly: '', rows: 6, spellcheck: 'false', 'aria-label': _('Command') });
+			area.value = r.command;
+			const details = E('details', {}, [ E('summary', {}, [ _('Show command') ]), area ]);
+			const copy = E('button', { type: 'button', class: 'btn', click: async () => {
+				try { await navigator.clipboard.writeText(area.value); }
+				catch {
+					details.open = true; area.focus(); area.select();
+					if (!document.execCommand?.('copy')) { copy.textContent = _('Copy selected text'); return; }
+				}
+				copy.textContent = _('Copied');
+			} }, [ _('Copy command') ]);
+			ui.showModal(_('Update device management'), [
+				E('div', { class: 'u-ap-body' }, [
+					E('div', { class: 'u-ap-target' }, [ E('strong', {}, [ ap.name || ap.address || ap.mac ]), ap.address || ap.mac ]),
+					E('div', {}, [ _('Connect as root over SSH to '), ap.address || ap.mac, _('. Paste only the copied command into the terminal.'),
+						E('div', { class: 'u-ap-command' }, [ copy, details ]) ])
+				]),
+				E('div', { class: 'button-row' }, [ E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [ _('Close') ]) ])
+			], 'u-ap-modal');
+		} catch (e) {
+			this.apNotice(e.message || String(e));
+		}
+	},
+
 	reviewDeploy(d, preview, args, reload) {
 		const plan = preview.plan || { targets: [], definitions: [] };
 		const targets = plan.targets || [];
 		const eligible = targets.filter((t) => t.eligible);
-		const reason = (t) => t.eligible ? '' : ' · ' + apError(t.reason);
+		const targetUsesV2 = (t) => (t.sections || []).some((s) => s.isolate || s.ieee80211k || s.bss_transition);
+		const findTargetAp = (t) => (this.snap?.aps || []).find((a) =>
+			(t.id && a.id === t.id) || (t.mac && String(a.mac || '').toUpperCase() === String(t.mac).toUpperCase()));
+		const upgradeAction = (t) => {
+			const targetAp = findTargetAp(t);
+			return this.manageAPs && apModule?.prepare && targetAp
+				? [ ' ', E('button', { type: 'button', class: 'u-link', click: () => this.upgradeHelperCommand(targetAp) }, [ _('Get command') ]) ]
+				: [];
+		};
+		const reason = (t) => t.eligible ? '' : t.reason === 'helper_upgrade'
+			? [ ' · ' + _('Update device management on this AP for 802.11k/v and client isolation.'), ...upgradeAction(t) ]
+			: ' · ' + apError(t.reason);
 		const lines = targets.map((t) => E('li', {}, [
 			`${t.name}${t.address ? ' (' + t.address + ')' : ''}`,
-			t.eligible
-				? ' · ' + _('%d SSIDs').format((t.sections || []).length) +
+			...(t.eligible
+				? [ ' · ' + _('%d SSIDs').format((t.sections || []).length) +
 				  ((t.changes?.added?.length || 0) + (t.changes?.changed?.length || 0)
 					? ' · ' + _('added %d, changed %d').format(t.changes.added.length, t.changes.changed.length)
-					: '') + ' · ' + _('backup first')
-				: reason(t)
+					: '') + ' · ' + _('backup first') ]
+				: (Array.isArray(reason(t)) ? reason(t) : [ reason(t) ]))
 		]));
 		const error = E('p', { role: 'alert', class: 'u-bad', style: 'display:none' });
 		const results = E('div', {});
@@ -971,10 +1034,16 @@ return view.extend({
 						.catch(() => ({ error: 'apply' }));
 					const x = r.results?.[0] || { name: target.name, error: r.error || 'apply' };
 					const backupNote = x.backup ? ' · ' + _('backup saved') : '';
+					const needsRefresh = !x.ok && (x.error === 'helper_upgrade' || (x.error === 'apply' && (x.helper_refresh || targetUsesV2(target))));
 					const text = x.ok
 						? x.name + ': ' + (x.pending_confirm ? _('Applied · confirming…') : x.confirmed ? _('Applied and confirmed') : _('Applied')) + backupNote
-						: x.name + ': ' + apError(x.error);
-					const row = E('p', { class: x.ok ? '' : 'u-bad' }, [ text ]);
+						: x.error === 'apply' && needsRefresh
+							? x.name + ': ' + apError(x.error) + ' ' + _('Earlier device management installs must be updated on this AP before deploying 802.11k/v or client isolation.')
+							: x.name + ': ' + apError(x.error);
+					const row = E('p', { class: x.ok ? '' : 'u-bad' }, [
+						text,
+						...(needsRefresh ? upgradeAction(target) : [])
+					]);
 					results.appendChild(row);
 					if (x.ok && x.pending_confirm) {
 						cancel.textContent = _('Confirming…');

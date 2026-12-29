@@ -136,6 +136,17 @@ function roams() {
 		return { ts: state.ts, moves: slice(moves, 0, 100) };
 	} catch (e) { return {}; }
 }
+let wol_mod = null;
+function load_wol() {
+    if (wol_mod) return wol_mod;
+    try {
+        const load = loadstring("import * as m from 'cortex.wol'; return m;");
+        const mod = type(load) == 'function' ? load() : null;
+        if (type(mod) == 'object' && type(mod.status) == 'function' && type(mod.wake) == 'function')
+            wol_mod = mod;
+    } catch (e) {}
+    return wol_mod;
+}
 return { 'easywrt': {
     health: { call: function() {
         const line = split(readfile('/proc/stat') ?? '', '\n')[0];
@@ -149,7 +160,23 @@ return { 'easywrt': {
             connections: count == null ? null : +trim(count), limit: max == null ? null : +trim(max) };
     } },
     roams: { call: roams },
-    dependencies: { call: function() {
+    wol_status: { call: function() {
+        const mod = load_wol();
+        if (!mod) return { available: false };
+        try { return mod.status(); }
+        catch (e) { return { available: false }; }
+    } },
+    wake: {
+        args: { mac: '', iface: '' },
+        call: function(req) {
+            const mod = load_wol();
+            if (!mod) return { ok: false, error: 'Wake-on-LAN module unavailable.' };
+            try { return mod.wake(req?.args ?? {}); }
+            catch (e) { return { ok: false, error: 'Failed to send Wake-on-LAN packet.' }; }
+        }
+    },
+    dependencies: { args: { pairing: true }, call: function(req) {
+        const pairing = !(req && req.args && req.args.pairing === false);
         const cache = {};
         const missing = {};
         for (let feature, names in features) {
@@ -160,7 +187,8 @@ return { 'easywrt': {
         missing.protection_pairing = [];
         if (protection_installed()) {
             missing.protection = filter(features.protection, (name) => !package_checked(name, cache));
-            missing.protection_pairing = filter(features.protection_pairing, (name) => !package_checked(name, cache));
+            if (pairing)
+                missing.protection_pairing = filter(features.protection_pairing, (name) => !package_checked(name, cache));
         }
         const module_status = {};
         for (let id, def in optional_modules) {

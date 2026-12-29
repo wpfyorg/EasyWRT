@@ -2,12 +2,13 @@
 'require view';
 'require dom';
 'require uci';
+'require ui';
 'require cortex.set as set';
 'require cortex.data as data';
 'require cortex.vlan as vlan';
 'require cortex.vlanui as vui';
 'require cortex.ui as cui';
-// Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
+// Modified by EasyWRT on 2026-12-28; based on luci-cortex by dtechterminal.
 
 /*
  * Settings > Networks: the local networks (static interfaces outside the
@@ -26,12 +27,140 @@ const label = (n) => data.netLabel(n);
 
 /* the network device tailscaled creates (cortex-tailscale: tailscale0) */
 const TAILSCALE_DEV = 'tailscale';
+const toList = (v) => Array.isArray(v) ? v : (v != null ? [ v ] : []);
+const ifnamesOf = (s) => toList(s?.ifname).flatMap((x) => String(x ?? '').trim().split(/\s+/)).filter(Boolean);
+const hasTokens = (v) => toList(v).some((x) => String(x ?? '').trim().length > 0);
+
+function getLoader() {
+	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
+	if (typeof window != 'undefined' && window.L && typeof window.L.require == 'function') return window.L;
+	return null;
+}
+
+/* optional Smart Queue helper: absent package files leave Settings > Networks core-only */
+function loadSqm() {
+	const loader = getLoader();
+	if (!loader) return Promise.resolve(null);
+	let pending;
+	try { pending = loader.require('cortex.sqm'); } catch { return Promise.resolve(null); }
+	return Promise.resolve(pending).catch(() => null).then((mod) => mod &&
+		typeof mod.load == 'function' && typeof mod.netIface == 'function' &&
+		typeof mod.netExtras == 'function' && typeof mod.netFields == 'function' &&
+		typeof mod.netSave == 'function' && typeof mod.netRemove == 'function' ? mod : null);
+}
+
+const JUMBO_MTU_MIN = 1501, JUMBO_MTU_MAX = 9000, JUMBO_MTU_DEFAULT = '9000';
+const vJumboMtu = (v) => {
+	const s = String(v ?? '').trim();
+	const n = Number(s);
+
+	return /^[1-9][0-9]*$/.test(s) && Number.isSafeInteger(n) && n >= JUMBO_MTU_MIN && n <= JUMBO_MTU_MAX ? null :
+		_('Enter an integer from %d to %d.').format(JUMBO_MTU_MIN, JUMBO_MTU_MAX);
+};
+
+/*
+ * Resolve a device name to a `config device` section of type `bridge`:
+ * directly, through `8021q`/`8021ad` device sections (`ifname`), or via
+ * dotted VLAN notation (`<base>.<vid>`). Never falls back to `br-lan`.
+ */
+function resolveBridgeDevice(devs, devName) {
+	const vidMin = vlan.VID_MIN ?? 1;
+	const vidMax = vlan.VID_MAX ?? 4094;
+	const seen = new Set();
+	let cur = String(devName ?? '').trim();
+
+	while (cur && !seen.has(cur)) {
+		seen.add(cur);
+
+		const br = devs.find((d) => d.name == cur && d.type == 'bridge');
+		if (br)
+			return br;
+
+		const vd = devs.find((d) => d.name == cur && (d.type == '8021q' || d.type == '8021ad'));
+		if (vd) {
+			cur = String(vd.ifname ?? '').trim();
+			continue;
+		}
+
+		if (devs.some((d) => d.name == cur && d.type))
+			return null;
+
+		const m = /^(.+)\.([1-9][0-9]*)$/.exec(cur);
+		if (m) {
+			const vid = Number(m[2]);
+			if (vid >= vidMin && vid <= vidMax) {
+				cur = m[1];
+				continue;
+			}
+		}
+
+		return null;
+	}
+
+	return null;
+}
+
+/*
+ * The bridge device section serving `network.lan` for Global Switch Settings.
+ * Unlike `vlan.lanBridge()`, this does not fall back to `br-lan` when
+ * `network.lan` explicitly points elsewhere (via `device` or legacy non-bridge
+ * `ifname`).
+ */
+function lanSwitchBridge(io) {
+	const devs = io.sections('network', 'device');
+	const lan = io.sections('network', 'interface').find((s) => s['.name'] == 'lan');
+	const dev = String(lan?.device ?? '').trim();
+
+	if (dev)
+		return resolveBridgeDevice(devs, dev);
+
+	if (lan && lan.type != 'bridge') {
+		const ifnames = L.toArray(lan.ifname)
+			.flatMap((x) => String(x ?? '').trim().split(/\s+/))
+			.filter(Boolean);
+
+		if (ifnames.length)
+			return ifnames.length == 1 ? resolveBridgeDevice(devs, ifnames[0]) : null;
+	}
+
+	return vlan.lanBridge(io);
+}
+
+async function routeWritable(path) {
+	if (typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false)
+		return false;
+	if (typeof ui == 'undefined' || !ui.menu || typeof ui.menu.load != 'function')
+		return true;
+	try {
+		const tree = await ui.menu.load();
+		const node = path.reduce((n, k) => n?.children?.[k], tree);
+
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	}
+	catch (e) {
+		return false;
+	}
+}
 
 return view.extend({
+	sqm: null,
+	haveSqm: false,
+
 	load() {
+		this.sqm = null;
+		this.haveSqm = false;
+		const sqmP = loadSqm().then((mod) => {
+			if (!mod) return false;
+			return Promise.resolve().then(() => mod.load()).then((have) => !!have, () => false).then((have) => {
+				this.haveSqm = have;
+				this.sqm = have ? mod : null;
+				return have;
+			});
+		});
+
 		return Promise.all([ set.useStyles(), uci.load([ 'network', 'dhcp', 'firewall', 'system' ]), set.ifaces(), set.leases(),
 			/* addresses of every device: netifd does not know the ones tailscaled sets */
-			data.netDevices() ]);
+			data.netDevices(), routeWritable([ 'admin', 'settings', 'networks' ]), sqmP ]);
 	},
 
 	/* uplinks with a delegated prefix: [ { name, label, prefix, len } ] (netifd's
@@ -44,7 +173,8 @@ return view.extend({
 		});
 	},
 
-	render([ , , ifaces, leases, devs ]) {
+	render([ , , ifaces, leases, devs, writable ]) {
+		this.writable = writable !== false;
 		this.devs = devs || {};
 		this.live = {};
 		ifaces.forEach((i) => this.live[i.interface] = i);
@@ -75,6 +205,60 @@ return view.extend({
 	/* the bridge device section a network sits on directly (br-lan for lan), else null */
 	bridgeOf(s) {
 		return s?.device ? uci.sections('network', 'device').filter((d) => d.type == 'bridge' && d.name == s.device)[0] || null : null;
+	},
+
+	/* true when a network has no device, no legacy ifname, and is not a legacy bridge */
+	isUnbound(s) {
+		return !!s && !hasTokens(s.device) && !hasTokens(s.ifname) && s.type != 'bridge';
+	},
+
+	/* a WiFi-only empty bridge used exclusively by network s (not the LAN bridge), else null */
+	emptyBridgeOf(s, vm) {
+		const brd = this.bridgeOf(s);
+
+		if (!brd)
+			return null;
+
+		const lanBr = vm?.bridge.name || vlan.lanBridge(vui.io)?.name || vlan.LAN_BRIDGE;
+
+		if (brd.name == lanBr || brd.bridge_empty != '1' || hasTokens(brd.ports) ||
+			Object.keys(brd).some((k) => !k.startsWith('.') && ![ 'name', 'type', 'bridge_empty', 'ports', 'igmp_snooping', 'multicast_querier' ].includes(k)))
+			return null;
+
+		return this.bridgeInUse(brd.name, s['.name']) ? null : brd;
+	},
+
+	bridgeInUse(bridge, name) {
+		const uses = (dev) => dev == bridge || String(dev).startsWith(bridge + '.');
+		return uci.sections('network', 'interface').some((s) => s['.name'] != name &&
+			(uses(s.device) || ifnamesOf(s).some(uses) ||
+			(s.type == 'bridge' && !hasTokens(s.device) && `br-${s['.name']}`.slice(0, 15) == bridge))) ||
+			uci.sections('network', 'bridge-vlan').some((bv) => uses(bv.device)) ||
+			uci.sections('network', 'device').some((d) => ifnamesOf(d).some(uses) || toList(d.ports).some(uses));
+	},
+
+	/* Give a WiFi-only network a free bridge device to shape. */
+	ensureBridge(name) {
+		const devs = uci.sections('network', 'device');
+		const lanBr = vlan.lanBridge(vui.io)?.name || vlan.LAN_BRIDGE;
+		const base = `br-${name}`.slice(0, 15);
+
+		for (let i = 1; ; i++) {
+			const suf = i == 1 ? '' : String(i);
+			const dev = `${base.slice(0, 15 - suf.length)}${suf}`;
+
+			if (dev == lanBr || devs.some((d) => d.name == dev) || this.bridgeInUse(dev, name))
+				continue;
+
+			const sid = uci.add('network', 'device');
+
+			set.put('network', sid, 'name', dev);
+			set.put('network', sid, 'type', 'bridge');
+			set.put('network', sid, 'bridge_empty', '1');
+			set.put('network', name, 'device', dev);
+
+			return dev;
+		}
 	},
 
 	/* a local network must not overlap an Internet connection's subnet: the router would
@@ -163,7 +347,7 @@ return view.extend({
 				[ _('Available'), (s) => { const p = this.pool(s, set.dhcpOf(s['.name'])); return p ? String(p.size - p.used) : null; }, 'u-nwc-a' ]
 			].filter(Boolean), this.nets(), (s) => this.edit(s), _('No local networks.')), [ [ _('Create New'), () => this.edit(null) ], [ _('Manage'), L.url('admin/network/network') ] ]),
 			vm && !vm.filtering && vids ? set.info(_('VLAN filtering is off on the LAN bridge, so every port carries every VLAN. The first change in a port profile turns it on.')) : '',
-			this.globals(),
+			this.bridgeSaving ? this.root.querySelector('.u-nw-glob') : this.globals(),
 			set.links([
 				vm ? [ _('Manage port VLAN assignments'), L.url('admin/ports') ] : null,
 				[ _('Interfaces (LuCI)'), L.url('admin/network/network') ],
@@ -183,8 +367,20 @@ return view.extend({
 	globals() {
 		const lanz = uci.sections('firewall', 'zone').filter((z) => z.name == 'lan')[0];
 		const posture = lanz ? (lanz.forward == 'ACCEPT' && lanz.input == 'ACCEPT' ? 'allow' : 'block') : 'allow';
-		const br = vlan.lanBridge(vui.io) || {};
-		const stp = br.stp == '1' ? 'stp' : 'off';
+		const br = lanSwitchBridge(vui.io);
+		const hasBridge = !!(br && br['.name']);
+		const canWrite = this.writable !== false && !(typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false);
+		const editable = hasBridge && canWrite;
+		const lockedTip = !hasBridge ? _('No LAN bridge device is configured.') : _('Read-only session.');
+		const rstpTip = _('OpenWrt\'s Linux bridge implements STP; RSTP is not available here.');
+		const parseMtu = (v) => {
+			const raw = v != null && String(v).trim() !== '' ? String(v).trim() : null;
+			const num = raw != null && /^[0-9]+$/.test(raw) ? Number(raw) : null;
+
+			return { raw, num, jumbo: num != null && Number.isSafeInteger(num) && num > 1500 };
+		};
+		let initStp = br?.stp == '1' ? 'stp' : 'off';
+		let initMtu = parseMtu(br?.mtu);
 		const dis = (t) => ({ 'disabled': '', 'data-tip': t });
 		const radio = (name, items, cur, tip) => E('div', { 'class': 'u-fradios' }, items.map(([ v, t ]) =>
 			E('label', Object.assign({ 'class': 'u-fcheck u-fdis' }, tip ? { 'data-tip': tip } : {}), [
@@ -194,17 +390,200 @@ return view.extend({
 		const row = (label, ctl) => E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }, [ label ]), E('div', { 'class': 'u-fctl' }, [ ctl ]) ]);
 		const link = (t, href, tip) => href ? E('a', { 'href': href }, [ t ]) : E('button', Object.assign({ 'type': 'button', 'class': 'u-link' }, dis(tip)), [ t ]);
 
+		let stpCtl, jumboRow, actionRow = '';
+
+		if (!editable) {
+			stpCtl = E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('Spanning Tree Protocol') },
+				[ [ 'stp', _('STP'), lockedTip ], [ 'rstp', _('RSTP'), rstpTip ], [ 'off', _('Disabled'), lockedTip ] ].map(([ v, t, tip ]) =>
+					E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
+						E('input', { 'type': 'radio', 'name': 'nw-stp', 'value': v, 'disabled': '', 'checked': v == initStp ? '' : null }), E('span', {}, [ t ]) ])));
+			jumboRow = row(_('Jumbo Frames'), check(initMtu.jumbo, lockedTip, initMtu.raw ? `MTU ${initMtu.raw}` : 'MTU 1500'));
+		}
+		else {
+			let needsReload = false;
+			const offMtuText = () => !initMtu.jumbo && initMtu.raw ? `MTU ${initMtu.raw}` : 'MTU 1500';
+			const stpInputs = [ [ 'stp', _('STP'), false, null ], [ 'rstp', _('RSTP'), true, rstpTip ], [ 'off', _('Disabled'), false, null ] ].map(([ v, t, d, tip ]) => {
+				const inp = E('input', { 'type': 'radio', 'name': 'nw-stp', 'value': v, 'disabled': d ? '' : null, 'checked': v == initStp ? '' : null });
+
+				return { v, inp, fixed: d, node: E('label', Object.assign({ 'class': `u-fcheck${d ? ' u-fdis' : ''}` }, tip ? { 'data-tip': tip } : {}), [ inp, E('span', {}, [ t ]) ]) };
+			});
+			const curStp = () => stpInputs.filter((x) => !x.fixed && x.inp.checked)[0]?.v || initStp;
+
+			const jumboCheck = E('input', { 'type': 'checkbox', 'checked': initMtu.jumbo ? '' : null, 'aria-label': _('Jumbo Frames') });
+			const mtuText = E('span', { 'class': 'u-muted' }, [ offMtuText() ]);
+			const mtuInput = E('input', {
+				'type': 'number', 'inputmode': 'numeric', 'class': 'cbi-input-text u-nw-mtu',
+				'min': String(JUMBO_MTU_MIN), 'max': String(JUMBO_MTU_MAX), 'step': '1',
+				'value': initMtu.jumbo ? String(initMtu.num) : '', 'placeholder': JUMBO_MTU_DEFAULT,
+				'aria-label': _('Bridge MTU')
+			});
+			const mtuWrap = E('span', { 'class': 'u-nw-mtu-wrap' }, [ E('span', { 'class': 'u-muted' }, [ 'MTU' ]), mtuInput ]);
+			const jumboErr = E('div', { 'class': 'u-ferr' });
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+			const saveBtn = E('button', { 'type': 'button', 'class': 'btn cbi-button-positive important', 'disabled': '' }, [ _('Save') ]);
+
+			const readMtu = () => mtuInput.validity?.badInput ? '?' : mtuInput.value.trim();
+			const isSameMtu = (raw) => initMtu.jumbo && /^[1-9][0-9]*$/.test(raw) && Number(raw) === initMtu.num;
+			const setMtuErr = (err) => {
+				dom.content(jumboErr, err || '');
+				jumboRow.classList.toggle('u-invalid', !!err);
+				if (err)
+					mtuInput.setAttribute('aria-invalid', 'true');
+				else
+					mtuInput.removeAttribute('aria-invalid');
+			};
+			const clearErr = () => setMtuErr(null);
+			const isDirty = () => {
+				if (curStp() !== initStp)
+					return true;
+				if (jumboCheck.checked !== initMtu.jumbo)
+					return true;
+				if (!jumboCheck.checked)
+					return false;
+
+				return !isSameMtu(readMtu());
+			};
+			const sync = (clearMsg) => {
+				const on = jumboCheck.checked;
+				const saving = !!this.bridgeSaving || needsReload;
+
+				mtuWrap.hidden = !on;
+				mtuText.hidden = on;
+				mtuText.textContent = offMtuText();
+				if (!on)
+					clearErr();
+				if (clearMsg) {
+					dom.content(msg, '');
+					msg.className = 'u-ebar-msg';
+				}
+				stpInputs.forEach(({ inp, fixed }) => {
+					if (!fixed)
+						inp.disabled = saving;
+				});
+				jumboCheck.disabled = saving;
+				mtuInput.disabled = saving;
+				saveBtn.disabled = saving || !isDirty();
+			};
+
+			stpInputs.forEach(({ inp, fixed }) => {
+				if (!fixed)
+					inp.addEventListener('change', () => sync(true));
+			});
+			jumboCheck.addEventListener('change', () => {
+				if (jumboCheck.checked && !mtuInput.value.trim() && !mtuInput.validity?.badInput)
+					mtuInput.value = initMtu.jumbo ? String(initMtu.num) : JUMBO_MTU_DEFAULT;
+				sync(true);
+			});
+			mtuInput.addEventListener('input', () => {
+				if (jumboRow.classList.contains('u-invalid')) {
+					const raw = readMtu();
+
+					setMtuErr(isSameMtu(raw) ? null : vJumboMtu(raw));
+				}
+				sync(true);
+			});
+
+			saveBtn.addEventListener('click', async () => {
+				if (this.bridgeSaving || needsReload || !isDirty())
+					return;
+
+				const nextStp = curStp();
+				const nextJumbo = jumboCheck.checked;
+				let nextMtuStr = null;
+				let mtuChanged = nextJumbo !== initMtu.jumbo;
+
+				if (nextJumbo) {
+					const raw = readMtu();
+
+					if (!isSameMtu(raw)) {
+						const err = vJumboMtu(raw);
+
+						if (err) {
+							setMtuErr(err);
+							mtuInput.focus?.();
+							return;
+						}
+						nextMtuStr = String(Number(raw));
+						mtuChanged = true;
+					}
+				}
+
+				clearErr();
+				const stpChanged = nextStp !== initStp;
+
+				if (!stpChanged && !mtuChanged) {
+					sync(false);
+					return;
+				}
+
+				this.bridgeSaving = true;
+				sync(true);
+				const prevStp = uci.get('network', br['.name'], 'stp');
+				const prevMtu = uci.get('network', br['.name'], 'mtu');
+				try {
+					if (stpChanged)
+						set.put('network', br['.name'], 'stp', nextStp == 'stp' ? '1' : null);
+					if (mtuChanged)
+						set.put('network', br['.name'], 'mtu', nextJumbo ? nextMtuStr : null);
+					await uci.save();
+					initStp = nextStp;
+					if (mtuChanged) {
+						initMtu = parseMtu(nextJumbo ? nextMtuStr : null);
+						mtuInput.value = initMtu.jumbo ? String(initMtu.num) : '';
+					}
+					try {
+						if (typeof ui != 'undefined' && ui.changes?.init)
+							await ui.changes.init();
+						dom.content(msg, _('Saved. Apply it with Save & Apply under Unsaved Changes.'));
+						msg.className = 'u-ebar-msg u-ok';
+					}
+					catch {
+						dom.content(msg, _('Changes were staged. Reload this page to refresh Unsaved Changes before applying.'));
+						msg.className = 'u-ebar-msg u-bad';
+					}
+				}
+				catch (e) {
+					// LuCI may have staged a subset of the changes or unloaded its cache.
+					needsReload = !uci.get('network', br['.name']);
+					if (stpChanged && !needsReload)
+						set.put('network', br['.name'], 'stp', prevStp);
+					if (mtuChanged && !needsReload)
+						set.put('network', br['.name'], 'mtu', prevMtu);
+					dom.content(msg, (e?.message || String(e)) + ' ' + _('Some changes may have been saved. Reload this page and check Unsaved Changes before applying.'));
+					msg.className = 'u-ebar-msg u-bad';
+				}
+				finally {
+					this.bridgeSaving = false;
+					sync(false);
+				}
+			});
+
+			stpCtl = E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('Spanning Tree Protocol') }, stpInputs.map((x) => x.node));
+			jumboRow = row(_('Jumbo Frames'), E('div', {}, [
+				E('div', { 'class': 'u-nw-jumbo' }, [
+					E('label', { 'class': 'u-fcheck' }, [ jumboCheck, mtuText ]),
+					mtuWrap
+				]),
+				jumboErr
+			]));
+			actionRow = row('', E('div', {}, [
+				E('div', { 'class': 'u-fhelp' }, [ _('Changing STP or MTU briefly interrupts LAN connections. All switches and devices on the LAN must support the configured MTU.') ]),
+				E('div', { 'class': 'u-sacts' }, [ saveBtn, msg ])
+			]));
+			sync(false);
+		}
+
 		return E('div', { 'class': 'u-form u-nw-glob' }, [
 			row(_('Default Security Posture'), E('div', {}, [ radio('nw-posture', [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture,
 				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/policy/zones') }, [ _('Zones') ]) ])),
-			row(_('IGMP Snooping'), check(br.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
-				br.igmp_snooping == '1' ? _('On for the LAN bridge') : _('Off for the LAN bridge'))),
+			row(_('IGMP Snooping'), check(br?.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
+				br?.igmp_snooping == '1' ? _('On for the LAN bridge') : _('Off for the LAN bridge'))),
 			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
-			row(_('Spanning Tree Protocol'), radio('nw-stp', [ [ 'stp', _('STP') ], [ 'rstp', _('RSTP') ], [ 'off', _('Disabled') ] ], stp,
-				_('Spanning tree is a property of the LAN bridge device; change it in Advanced (LuCI) › Interfaces › Devices.'))),
-			row(_('Jumbo Frames'), check(+(br.mtu || 1500) > 1500, _('Set the LAN bridge MTU on Devices › Settings.'), br.mtu ? `MTU ${br.mtu}` : 'MTU 1500')),
+			row(_('Spanning Tree Protocol'), stpCtl),
+			jumboRow,
+			actionRow,
 			row(_('Port Profiles'), link(_('Create New'), L.url('admin/ports') + '#tab=settings'))
-		]);
+		].filter(Boolean));
 	},
 
 	edit(s) {
@@ -303,7 +682,7 @@ return view.extend({
 			? _('Carried tagged on the ports set to Allow All (%s); change ports under Port Profiles. Leave empty for a WiFi-only network.').format(allow.join(', '))
 			: _('No port is set to Allow All; add it to ports under Port Profiles. Leave empty for a WiFi-only network.');
 
-		if (!n || vidNow != null || (vm && !s.device)) {
+		if (!n || vidNow != null || (vm && (this.isUnbound(s) || this.emptyBridgeOf(s, vm)))) {
 			const fv = f.input('vlan', _('VLAN ID'), vidNow != null ? String(vidNow) : '', { type: 'number', placeholder: _('none'), validate: vVlan, help: vlanHelp });
 			/* a number input reads '' for text it cannot parse; that is an error, not "no VLAN" */
 			fv.get = () => fv.ctl.validity.badInput ? '?' : fv.ctl.value.trim();
@@ -390,6 +769,12 @@ return view.extend({
 				helpPopover: true, help: _('Needed when nothing else on this network sends IGMP/MLD queries. Another querier (e.g. an upstream router) takes over automatically.') });
 		}
 
+		const canSqm = !!(this.haveSqm && this.sqm && (!n || this.sqm.netIface(s, n) || (this.isUnbound(s) && s.proto == 'static' && n != 'loopback')));
+		const bwBefore = canSqm ? this.sqm.netExtras(s, n) : null;
+
+		if (canSqm)
+			this.sqm.netFields(f, bwBefore);
+
 		/* 10.6: the editor is the right-hand drawer over the list; only a removal changes the list */
 		let gone = false;
 
@@ -400,7 +785,7 @@ return view.extend({
 				back: () => { close(); gone ? this.list() : history.replaceState(null, '', location.pathname); },
 				saved: () => { close(); this.list(); },
 				applyLabel: n ? null : _('Create'),
-				save: (v) => this.save(n, v),
+				save: (v) => this.save(n, v, bwBefore),
 				note: n && n == sess ? _('This browser reaches the router through this network.') : null,
 				remove: n && n != 'lan' && n != sess ? () => { gone = true; return this.remove(n); } : null,
 				removeLabel: _('Remove Network'),
@@ -413,7 +798,7 @@ return view.extend({
 		});
 	},
 
-	save(n, v) {
+	save(n, v, bwBefore) {
 		const name = n || v.name;
 		const m = /^([\d.]+)\/(\d+)$/.exec(v.cidr);
 		const bits = +m[2], net = data.netOf(m[1], bits);
@@ -422,6 +807,9 @@ return view.extend({
 		const br = vm?.bridge.name || vlan.LAN_BRIDGE;
 		const oldVid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid ?? null;
 		const newVid = v.vlan ? +v.vlan : null;
+
+		if (bwBefore === undefined && this.haveSqm && this.sqm && n)
+			bwBefore = this.sqm.netExtras(uci.get('network', n), n);
 
 		if (!n) {
 			uci.add('network', 'interface', name);
@@ -437,6 +825,8 @@ return view.extend({
 			}
 		}
 
+		const oldEmptyBridge = n && vm ? this.emptyBridgeOf(uci.get('network', name), vm) : null;
+
 		/* the bridge VLAN: a new one goes to the Allow All ports; a changed ID keeps its section */
 		if (vm && v.vlan !== undefined && newVid != oldVid) {
 			const vd = uci.sections('network', 'device').filter((d) => d.type == '8021q' && d.name == uci.get('network', name, 'device'))[0];
@@ -445,6 +835,9 @@ return view.extend({
 				put('network', vd['.name'], 'vid', String(newVid));
 			else if (n)
 				put('network', name, 'device', newVid ? `${br}.${newVid}` : null);
+
+			if (oldEmptyBridge && uci.get('network', name, 'device') != oldEmptyBridge.name)
+				uci.remove('network', oldEmptyBridge['.name']);
 
 			if (oldVid != null && newVid != null)
 				vlan.write(vui.io, vm, { renames: { [oldVid]: newVid } });
@@ -475,6 +868,16 @@ return view.extend({
 
 			if (v.mcsnoop)
 				put('network', brd['.name'], 'multicast_querier', v.mcquerier ? '1' : '0');
+		}
+
+		if (this.haveSqm && this.sqm && v.bwLimit !== undefined) {
+			const cur = uci.get('network', name);
+			let dev = this.sqm.netIface(cur, name);
+
+			if (!dev && v.bwLimit && this.isUnbound(cur))
+				dev = this.ensureBridge(name);
+
+			this.sqm.netSave(name, dev, v, bwBefore, oldEmptyBridge?.name);
 		}
 
 		let d = set.dhcpOf(name);
@@ -540,9 +943,16 @@ return view.extend({
 	remove(n) {
 		const vm = vlan.model(vui.io);
 		const vid = vm?.nets.filter((x) => x.name == n && !x.def)[0]?.vid;
+		const network = uci.get('network', n);
+		const emptyBridge = this.emptyBridgeOf(network, vm);
+		const dev = this.haveSqm && this.sqm ? this.sqm.netIface(network, n) : null;
+
+		if (dev && !uci.sections('network', 'interface').some((x) => x['.name'] != n && this.sqm.netIface(x, x['.name']) == dev))
+			this.sqm.netRemove(dev);
 
 		vlan.unisolate(vui.io, n);
 		uci.remove('network', n);
+		if (emptyBridge) uci.remove('network', emptyBridge['.name']);
 
 		/* its bridge VLAN goes too, unless another network shares it */
 		if (vid != null && !vm.nets.some((x) => x.vid == vid && x.name != n))

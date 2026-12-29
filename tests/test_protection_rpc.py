@@ -50,6 +50,10 @@ class ProtectionFixture:
         self.bin_path.parent.mkdir(parents=True)
         self.init_path = tmp / 'etc/init.d/adguardhome'
         self.init_path.parent.mkdir(parents=True)
+        self.banip_init = tmp / 'etc/init.d/banip'
+        self.banip_service = tmp / 'usr/bin/banip-service.sh'
+        self.banip_runtime = tmp / 'var/run/banIP/banIP.runtime.json'
+        self.banip_luci = tmp / 'usr/share/luci/menu.d/luci-app-banip.json'
         if installed:
             self.bin_path.write_text('#!/bin/sh\n')
             self.bin_path.chmod(0o755)
@@ -86,6 +90,11 @@ class ProtectionFixture:
             '/etc/easywrt/service-ownership.json': str(self.state_path),
             '/usr/bin/AdGuardHome': str(self.bin_path),
             '/etc/init.d/adguardhome': str(self.init_path),
+            '/etc/init.d/banip': str(self.banip_init),
+            '/usr/bin/banip-service.sh': str(self.banip_service),
+            '/var/run/banIP/banIP.runtime.json': str(self.banip_runtime),
+            '/var/run/banip_runtime.json': str(self.banip_runtime.parent.parent / 'banip_runtime.json'),
+            '/usr/share/luci/menu.d/luci-app-banip.json': str(self.banip_luci),
         }
         source = rewrite(BACKEND.read_text(), mapping)
         source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}')
@@ -118,6 +127,21 @@ class ProtectionFixture:
             'schema': 1, 'services': {'adguard': {
                 'mode': mode, 'origin': origin, 'account_owned': True}}}))
         self.state_path.chmod(0o600)
+
+    def install_banip(self, *, via='init', luci=True, runtime=None):
+        target = self.banip_init if via == 'init' else self.banip_service
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        if luci:
+            self.banip_luci.parent.mkdir(parents=True, exist_ok=True)
+            self.banip_luci.write_text('{"admin/services/banip":{}}\n')
+        if runtime is not None:
+            self.banip_runtime.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(runtime, str):
+                self.banip_runtime.write_text(runtime)
+            else:
+                self.banip_runtime.write_text(json.dumps(runtime))
 
     def call(self, method, **args):
         return self.run_script(self.script, method, args)
@@ -419,6 +443,149 @@ class ProtectionRpcTest(unittest.TestCase):
         self.assertEqual(result['profile'], 'adguardhome')
         self.assertTrue(result['available'])
         self.assertTrue(result['enabled'])
+        self.assertNotIn('banip', result)
+
+    def test_banip_active_runtime_fixture_and_summary_exclusion(self):
+        live_runtime = {
+            'status': 'active',
+            'frontend_ver': '2.0.1-r3',
+            'backend_ver': '2.0.1-r2',
+            'element_count': '1 622 (chains: 7, sets: 13, rules: 42)',
+            'active_feeds': [
+                'allowlist.v4MAC', 'allowlist.v6MAC', 'allowlist.v4', 'allowlist.v6',
+                'allowlist.local.v4', 'allowlist.local.v6',
+                'spamhaus.v6', 'feodo.v4', 'spamhaus.v4', 'dshield.v4', 'threat.v4',
+                'blocklist.v4MAC', 'blocklist.v6MAC', 'blocklist.v4', 'blocklist.v6',
+            ],
+            'trigger_interfaces': ['wan'],
+            'wan_devices': ['wan'],
+            'wan_interfaces': ['wan', 'wan6'],
+            'vlan_allow': ['-'],
+            'vlan_block': ['-'],
+            'active_uplink': ['198.51.100.10/24', '2001:db8:1::1/64'],
+            'nft_info': 'ver: 1.1.7-r1, priority: -100',
+            'run_info': 'base: /tmp, backup: /tmp/banIP-backup',
+            'run_flags': 'auto: no, proto (4/6): yes/yes',
+            'last_run': 'mode: restart, date / time: 2026-12-28 07:38:49, duration: 0m 2s, memory: 247.07 MB available',
+            'system_info': 'cores: 2, Test Router, OpenWrt SNAPSHOT',
+        }
+        for via, luci in (('init', True), ('service', False)):
+            with self.subTest(via=via, luci=luci):
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                fx = ProtectionFixture(Path(folder.name), self.exe, socket_present=False, installed=False)
+                fx.install_banip(via=via, luci=luci, runtime=live_runtime)
+                if via == 'init':  # OpenWrt 24.10
+                    fx.banip_runtime.rename(fx.banip_runtime.parent.parent / 'banip_runtime.json')
+                result = fx.call('engine', summary=False)
+                self.assertEqual(result['banip'], {
+                    'installed': True,
+                    'available': True,
+                    'status': 'active',
+                    'entries': 1622,
+                    'feeds': ['dshield', 'feodo', 'spamhaus', 'threat'],
+                    'local_lists': ['allowlist', 'blocklist'],
+                    'last_run': {
+                        'at': '2026-12-28 07:38:49',
+                        'mode': 'restart',
+                        'duration': '0m 2s',
+                    },
+                    'luci': luci,
+                })
+                serialized = json.dumps(result['banip'])
+                for private in ('198.51.100.10', '2001:db8', '247.07', 'Test Router', 'wan_devices'):
+                    self.assertNotIn(private, serialized)
+                # Dashboard summary=True must omit banip.
+                dash = fx.call('engine', summary=True)
+                self.assertNotIn('banip', dash)
+
+    def test_banip_missing_or_invalid_runtime_reports_unavailable_never_zero(self):
+        cases = (
+            ('missing_file', None),
+            ('empty_file', ''),
+            ('invalid_json', '{not json'),
+            ('json_array', '[]'),
+            ('missing_status', {'element_count': '500 (chains: 1)'}),
+            ('dash_status', {'status': '-', 'element_count': '0 (chains: 0)'}),
+            ('oversized_file', '{"status":"active","pad":"' + 'x' * 70000 + '"}'),
+        )
+        for name, payload in cases:
+            with self.subTest(case=name):
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                fx = ProtectionFixture(Path(folder.name), self.exe, socket_present=False, installed=False)
+                fx.install_banip(via='init', luci=True, runtime=payload)
+                result = fx.call('engine', summary=False)
+                self.assertEqual(result['banip'], {
+                    'installed': True,
+                    'available': False,
+                    'status': 'unavailable',
+                    'entries': None,
+                    'feeds': None,
+                    'local_lists': None,
+                    'last_run': None,
+                    'luci': True,
+                })
+
+        # Symlink runtime file must be rejected by lstat.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        fx = ProtectionFixture(Path(folder.name), self.exe, socket_present=False, installed=False)
+        fx.install_banip(via='init', luci=False, runtime=None)
+        target = Path(folder.name) / 'real.json'
+        target.write_text(json.dumps({'status': 'active', 'element_count': '42'}))
+        fx.banip_runtime.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, fx.banip_runtime)
+        result = fx.call('engine', summary=False)
+        self.assertEqual(result['banip']['status'], 'unavailable')
+        self.assertIsNone(result['banip']['entries'])
+
+    def test_banip_stopped_edge_cases_and_lightweight_profile(self):
+        fx = ProtectionFixture(
+            self.tmp, self.exe, socket_present=False,
+            profile={'profile': 'adblock-fast', 'enabled': True, 'available': True})
+        fx.install_banip(via='init', luci=False, runtime={
+            'status': 'stopped',
+            'element_count': '-',
+            'active_feeds': ['-'],
+            'last_run': '-',
+        })
+        result = fx.call('engine', summary=False)
+        self.assertEqual(result['profile'], 'adblock-fast')
+        self.assertEqual(result['banip'], {
+            'installed': True,
+            'available': True,
+            'status': 'stopped',
+            'entries': None,
+            'feeds': [],
+            'local_lists': [],
+            'last_run': None,
+            'luci': False,
+        })
+
+        # Verify element_count parser edge cases directly.
+        out = fx.run_source(
+            "print(sprintf('%J', {\n"
+            "  spaced: banip_entries('1 622 (chains: 7, sets: 13, rules: 42)'),\n"
+            "  comma: banip_entries('12,345 (chains: 7)'),\n"
+            "  zero: banip_entries('0 (chains: 0, sets: 0, rules: 0)'),\n"
+            "  plain: banip_entries('9876'),\n"
+            "  num: banip_entries(42),\n"
+            "  bad: banip_entries('1 62 (chains: 1)'),\n"
+            "  dash: banip_entries('-')\n"
+            "}));\n")
+        self.assertEqual(json.loads(out), {
+            'spaced': 1622, 'comma': 12345, 'zero': 0,
+            'plain': 9876, 'num': 42, 'bad': None, 'dash': None,
+        })
+
+        # allowlist.local.v4/v6 (ban_allowlistonly + ban_monitorallowed) classify as local allowlist.
+        feeds_out = fx.run_source(
+            "print(sprintf('%J', banip_feeds(['allowlist.local.v4', 'allowlist.local.v6', 'spamhaus.v4'])));\n")
+        self.assertEqual(json.loads(feeds_out), {
+            'feeds': ['spamhaus'],
+            'local_lists': ['allowlist'],
+        })
 
 
 if __name__ == '__main__':

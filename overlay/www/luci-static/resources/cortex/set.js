@@ -592,9 +592,15 @@ return baseclass.extend({
 
 			const values = o.form.values();
 			return stage(async () => {
-				await o.save(values);
-				await uci.save();
+				const staged = await o.save(values);
 				const leave = o.saved || (creating ? o.back : null);
+				if (staged === false) {
+					creating = false;
+					o.form.markClean(values);
+					leave?.();
+					return;
+				}
+				await uci.save();
 				creating = false;
 				o.form.markClean(values);
 				const ready = await refreshChanges(!!leave);

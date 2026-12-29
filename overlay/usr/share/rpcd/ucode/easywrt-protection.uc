@@ -7,6 +7,10 @@ const configPath = '/etc/adguardhome/adguardhome.yaml';
 const accessDir = '/etc/easywrt-protection';
 const accessFile = accessDir + '/access.json';
 const SOCKET_DEPENDENCY = 'ucode-mod-socket';
+const banipInit = '/etc/init.d/banip';
+const banipService = '/usr/bin/banip-service.sh';
+const banipRuntime = '/var/run/banIP/banIP.runtime.json';
+const banipLuci = '/usr/share/luci/menu.d/luci-app-banip.json';
 
 let socketCache = null;
 function socket_module() {
@@ -622,14 +626,102 @@ function lifecycle(method, action, choice, options) {
 function choiceArg(value) { return value == null || value === '' ? null : value; }
 function lifecycle_review(req) { return lifecycle('review', req.args.action, choiceArg(req.args.choice), req.args.options); }
 function lifecycle_apply(req) { return lifecycle('apply', req.args.action, choiceArg(req.args.choice), req.args.options); }
+function banip_entries(raw) {
+	if (type(raw) == 'int' && raw >= 0) return raw;
+	if (type(raw) != 'string') return null;
+	let s = replace(trim(raw), '\u00a0', ' ');
+	let m = match(s, /^([0-9]+([ ,][0-9]{3})*)([ \t]*\(|$)/);
+	if (!m) return null;
+	let digits = replace(m[1], /[^0-9]/g, '');
+	if (!length(digits)) return null;
+	let n = int(digits, 10);
+	return type(n) == 'int' && n >= 0 ? n : null;
+}
+function banip_feeds(raw) {
+	if (type(raw) != 'array') return null;
+	let feeds = [], local_lists = [], seen = {}, seen_local = {};
+	for (let item in raw) {
+		if (type(item) != 'string') continue;
+		let s = trim(item);
+		if (!length(s) || s == '-' || length(s) > 64 || match(s, /[[:cntrl:]]/)) continue;
+		let base = replace(s, /\.v[46](MAC)?$/, '');
+		if (!length(base)) continue;
+		if (base == 'allowlist.local') base = 'allowlist';
+		if (base == 'allowlist' || base == 'blocklist') {
+			if (!seen_local[base]) {
+				seen_local[base] = true;
+				push(local_lists, base);
+			}
+			continue;
+		}
+		if (!seen[base]) {
+			seen[base] = true;
+			push(feeds, base);
+		}
+	}
+	return { feeds: sort(feeds), local_lists: sort(local_lists) };
+}
+function banip_last_run(raw) {
+	if (type(raw) != 'string') return null;
+	let s = trim(raw);
+	if (!length(s) || s == '-' || match(s, /[[:cntrl:]]/)) return null;
+	let at = trim(match(s, /(^|,[ \t]*)date[ \t]*\/[ \t]*time:[ \t]*([^,]+)/)?.[2] || '');
+	let mode = trim(match(s, /(^|,[ \t]*)mode:[ \t]*([^,]+)/)?.[2] || '');
+	let duration = trim(match(s, /(^|,[ \t]*)duration:[ \t]*([^,]+)/)?.[2] || '');
+	if (at == '-') at = '';
+	if (mode == '-') mode = '';
+	if (duration == '-') duration = '';
+	if (!length(at) && !length(mode) && !length(duration)) {
+		if (match(s, /^[0-9]{4}-[0-9]{2}-[0-9]{2}/)) return { at: substr(s, 0, 64) };
+		return null;
+	}
+	let out = {};
+	if (length(at)) out.at = substr(at, 0, 64);
+	if (length(mode)) out.mode = substr(mode, 0, 32);
+	if (length(duration)) out.duration = substr(duration, 0, 32);
+	return out;
+}
+function banip_summary() {
+	if (!fs.access(banipInit, 'x') && !fs.access(banipService, 'x')) return null;
+	let luci = fs.stat(banipLuci)?.type == 'file';
+	let unavailable = { installed: true, available: false, status: 'unavailable',
+		entries: null, feeds: null, local_lists: null, last_run: null, luci };
+	let path = fs.lstat(banipRuntime) ? banipRuntime : '/var/run/banip_runtime.json';
+	let st = fs.lstat(path);
+	if (st?.type != 'file' || st.size <= 0 || st.size > 65536) return unavailable;
+	let data = null;
+	try { data = json(fs.readfile(path, 65536)); } catch (e) { data = null; }
+	if (type(data) != 'object') return unavailable;
+	let rawStatus = type(data.status) == 'string' ? trim(data.status) : '';
+	let status = lc(match(rawStatus, /^([a-zA-Z][a-zA-Z0-9_-]{0,31})/)?.[1] || '');
+	if (!length(status)) return unavailable;
+	let parsedFeeds = banip_feeds(data.active_feeds);
+	return {
+		installed: true,
+		available: true,
+		status,
+		entries: banip_entries(data.element_count),
+		feeds: parsedFeeds ? parsedFeeds.feeds : null,
+		local_lists: parsedFeeds ? parsedFeeds.local_lists : null,
+		last_run: banip_last_run(data.last_run),
+		luci
+	};
+}
 /* AdGuard Home's API takes 0.3-0.6 s; pages asking within 30 s share
    the answer. Any change made here clears it. */
 let engineCache = {};
 function engine(summary) {
 	let key = summary ? 'summary' : 'plain', hit = engineCache[key];
-	if (hit && time() - hit.at < 30 && time() >= hit.at) return hit.value;
-	let value = protection('engine', null, summary);
-	engineCache[key] = { at: time(), value };
+	let value;
+	if (hit && time() - hit.at < 30 && time() >= hit.at) value = hit.value;
+	else {
+		value = protection('engine', null, summary);
+		engineCache[key] = { at: time(), value };
+	}
+	if (!summary) {
+		let b = banip_summary();
+		if (b) return { ...value, banip: b };
+	}
 	return value;
 }
 function changed(value) {

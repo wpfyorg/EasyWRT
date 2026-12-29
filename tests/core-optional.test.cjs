@@ -235,7 +235,7 @@ function dataModule(copy, modules, access, hints, opts = {}) {
   };
   const env = {
     baseclass: { extend: x => x }, rpc, poll: {}, uci: {},
-    models: { lookup: () => null }, _: s => s,
+    models: { lookup: () => null }, _: s => s, localStorage: opts.storage, sessionStorage: opts.session,
     L: makeLoader(copy, modules), window: new JSDOM('').window, document: new JSDOM('').window.document,
     E: (t, a, c) => ({ t, a, c })
   };
@@ -301,6 +301,59 @@ test('data ignores valid lease and address hint alone for an unplugged wired cli
     data.loadFdb = async () => ({ [ONLINE_MAC]: { port: 'lan1', age: 10 } });
     snap = await data.load();
     assert.equal(snap.clients[0].online, true);
+  } finally { cleanup(); }
+});
+
+test('data remembers only observed uplinks across disconnects and reloads', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const storage = new JSDOM('', { url: 'https://router.test' }).window.localStorage;
+    const opts = onlineOpts({ storage });
+    const loadData = () => dataModule(copy, {}, true, opts.hints, opts).data;
+    const data = loadData();
+    const client = async (source = data) => (await source.load()).clients[0];
+    assert.equal((await client()).via, '—');
+    data.wireless = async () => ({ radios: [], wifaces: [ {
+      ssid: 'Home', radio: { band: '5 GHz' }, clients: [ { mac: ONLINE_MAC, signal: -55 } ]
+    } ] });
+    assert.equal((await client()).via, 'Home · 5 GHz');
+    const offline = await client(loadData());
+    assert.equal(offline.online, false);
+    assert.equal(offline.via, 'Home · 5 GHz');
+    assert.equal(offline.signal, undefined);
+    data.wireless = async () => ({ radios: [], wifaces: [] });
+    data.loadFdb = async () => ({ [ONLINE_MAC]: { port: 'lan1', age: 10 } });
+    assert.equal((await client()).via, 'LAN 1');
+    assert.equal((await client(loadData())).via, 'LAN 1');
+  } finally { cleanup(); }
+});
+
+test('AP transit does not replace Wi-Fi history, but a new wired connection does', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { localStorage: storage, sessionStorage: session } = new JSDOM('', { url: 'https://router.test' }).window;
+    const load = (opts = onlineOpts()) => dataModule(copy, {}, true, opts.hints, { ...opts, storage, session }).data;
+    const data = load();
+    const port = { port: 'lan3', age: 10 };
+    data.loadFdb = async () => ({ [ONLINE_MAC]: port });
+    const client = async () => (await data.load()).clients[0];
+    assert.equal((await client()).via, 'LAN 3');
+    data.clientUplink(ONLINE_MAC, 'Home · 5 GHz', 'lan3');
+    const retained = await client();
+    assert.equal(retained.online, true);
+    assert.equal(retained.stalePort, true);
+    assert.equal(retained.via, 'Home · 5 GHz');
+    port.age = 301;
+    assert.equal((await client()).via, 'Home · 5 GHz');
+    const sessionOnly = (await load({ hints: {} }).load()).clients[0];
+    assert.equal(sessionOnly.online, false);
+    assert.equal(sessionOnly.via, 'Home · 5 GHz');
+    port.age = 1;
+    assert.equal((await client()).via, 'LAN 3');
+    data.clientUplink(ONLINE_MAC, 'Home · 5 GHz', 'lan3');
+    port.port = 'lan4';
+    assert.equal((await client()).via, 'LAN 4');
+    assert.equal((await load({ hints: {} }).load()).clients[0].via, 'LAN 4');
   } finally { cleanup(); }
 });
 

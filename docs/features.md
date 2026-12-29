@@ -1,6 +1,6 @@
 # Feature setup and troubleshooting
 
-The r27 release contains 17 modular packages: core (dashboard, network settings and recovery pages) plus Wi-Fi, Multi AP, Speed Test, AdGuard Home, uSteer, Traffic, Latency, Client ID, Channel AI, DNS Activity, History, Analytics, Cloud, Storage, SQM and the signed add-on catalog. Fresh installs install the core theme and catalog first; optional plugins are chosen in the installer menu or later in **Settings → Add-ons** or **Settings → Management → Guided setup**. Add-ons can be removed or reinstalled from **Settings → Add-ons**; pages and controls for a removed package are hidden, and a valid signed catalog is required before the Add-ons page can install or remove anything. Optional system packages are separate. See [installation](installation.md#modular-r27-packages).
+The r28 release contains 20 modular packages: core (dashboard, network settings and recovery pages) plus Wi-Fi, Multi AP, Speed Test, AdGuard Home, uSteer, Traffic, Latency, Client ID, Channel AI, DNS Activity, History, Analytics, Cloud, Storage, SQM, VPN Server, WAN Failover, Notifications and the signed add-on catalog. Fresh installs install the core theme and catalog first; optional plugins are chosen in the installer menu or later in **Settings → Add-ons** or **Settings → Management → Guided setup**. Add-ons can be removed or reinstalled from **Settings → Add-ons**; pages and controls for a removed package are hidden, and a valid signed catalog is required before the Add-ons page can install or remove anything. Optional system packages are separate. See [installation](installation.md#modular-r28-packages).
 
 Check **Settings → Management → EasyWRT feature dependencies** first. Install only the optional services you need. See [installation](../README.md#install-or-upgrade) for the installer.
 
@@ -21,7 +21,7 @@ After manually installing modules, reboot or run `/usr/libexec/easywrt-services 
 
 ## VPN server
 
-Settings → VPN runs WireGuard servers for remote devices. It is the `easywrt-addon-vpn` add-on, which is newer than the published r27 release. It needs `luci-proto-wireguard` and `wireguard-tools`: install them from **Settings → Management → Feature dependencies**, then restart the router so OpenWrt loads the protocol.
+Settings → VPN runs WireGuard servers for remote devices. It is the `easywrt-addon-vpn` add-on, added in r28 and installed from **Settings → Add-ons**. It needs `luci-proto-wireguard` and `wireguard-tools`: install them from **Settings → Management → Feature dependencies**, then restart the router so OpenWrt loads the protocol.
 
 - A server joins the firewall zone you choose. Clients get the same access as devices in that zone; the default is LAN. EasyWRT adds a rule named `Allow-WireGuard-<name>` that opens the server's UDP port on the WAN, and turns it off while the server is disabled.
 - A client's configuration and QR code are shown once, when you create it. The router does not keep the client's private key. If a device loses its configuration, remove the client and create it again.

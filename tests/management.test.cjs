@@ -141,13 +141,9 @@ test('ISP lookup reverts a failed save and can be retried without staging genera
 	assert.ok(view.root.querySelector('.u-ebar').hidden);
 });
 
-test('backup posts to the router and cancelling restart returns focus without rebooting', () => {
-	const { document, window, set } = setup(false, '#backups');
-	let post, reboots = 0;
-	window.HTMLFormElement.prototype.submit = function () { post = [this.method, this.action, this.elements.sessionid.value]; };
-	document.querySelector('[data-sec="backups"] button').click();
-	assert.deepEqual(post, ['post', 'https://router.test/cgi-bin/cgi-backup', 'test-session']);
-	assert.equal(document.querySelector('input[name=sessionid]'), null);
+test('cancelling restart returns focus without rebooting', () => {
+	const { document, set } = setup(false, '#backups');
+	let reboots = 0;
 	set.reboot = async () => ++reboots;
 	const restart = document.querySelector('[data-sec="controls"] .u-danger');
 	restart.click();

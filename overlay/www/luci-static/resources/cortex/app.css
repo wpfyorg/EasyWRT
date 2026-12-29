@@ -185,7 +185,7 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-cl-quick { max-width: 100%; }
 .u-cl-quick .u-cap { flex-wrap: wrap; }
 .u-cl-totals { display: flex; gap: 16px; margin-left: auto; color: var(--u-t2); font-variant-numeric: tabular-nums; }
-.u-cl-two { display: inline-flex; flex-direction: column; min-width: 0; vertical-align: middle; line-height: 16px; }
+.u-cl-two { display: inline-flex; flex-direction: column; max-width: 100%; min-width: 0; vertical-align: middle; line-height: 16px; }
 .u-cl-two > * { overflow: hidden; text-overflow: ellipsis; }
 .u-cl-sub { color: var(--u-t3); font-size: 11px; }
 .u-cl-live { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
@@ -310,6 +310,8 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-cpath li:last-child { padding-bottom: 0; }
 .u-cpath li:not(:last-child)::before { content: ''; position: absolute; top: 24px; bottom: 4px; left: 10px; width: 1px; background: var(--u-div); }
 .u-cpath li > :first-child { flex: none; width: 20px; height: 20px; color: var(--u-t3); }
+.u-cpath.is-offline li:nth-child(-n+2)::before { left: 9px; width: 0; border-left: 2px dotted var(--u-red); background: none; }
+.u-cpath.is-offline li:nth-child(2) > :first-child { color: var(--u-red); }
 .u-cpath li > div { display: flex; flex-direction: column; min-width: 0; line-height: 20px; }
 .u-cpath li > div > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .u-psec-b > .u-pact:not(:first-child) { margin-top: 12px; }
@@ -1069,6 +1071,13 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ipsum > div > span:first-child { color: var(--u-t3); }
 .u-nw-glob { margin-top: 24px; }
 .u-nw-glob .u-fradios { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.u-nw-glob .u-sacts { align-items: center; margin-top: 8px; }
+.u-nw-glob .u-ebar-msg:empty { display: none; }
+.u-nw-glob .u-invalid input[type="checkbox"] { box-shadow: none; }
+.u-nw-jumbo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.u-nw-mtu-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.u-nw-mtu-wrap[hidden] { display: none; }
+.u-nw-mtu-wrap > input.u-nw-mtu { width: 96px; height: 32px; }
 .u-nw-sub { display: inline-block; margin-top: 4px; font-size: 12px; }
 .u-nw-none { padding: 8px 0 0; text-align: left; }
 /* B03: phone list columns keep their width and the table scrolls */
@@ -1119,6 +1128,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 /* WF03/B07: width chips in the radio drawer hug their number */
 .u-wf-wch .u-chips button { min-width: 0; padding: 0 8px; }
 /* G04/C12: phone list keeps its column widths (the table scrolls), band chips on one line */
+.u-wf-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .u-wfc-b .u-chips-ro { flex-wrap: nowrap; }
 @media (max-width: 768px) {
 	/* fixed layout: the columns keep these widths, a longer header runs into the next cell's padding */

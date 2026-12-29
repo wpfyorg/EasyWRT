@@ -238,6 +238,45 @@ exec "{CURL}" "$@"''')
         self.tick(NOW + 90, 1120)
         self.assertEqual(self.hook.events, ['wan_restored'])
 
+    def test_two_ticks_without_new_log_lines_reuse_parsed_events(self):
+        self.enable()
+        self.set_leases((PHONE, '192.168.1.50', 'phone'))
+        # Count calls to timeline.parse() across both ticks in one process.
+        tl = self.modules / 'cortex/timeline.uc'
+        text = tl.read_text()
+        text = text.replace('function parse(line) {', 'let parse_calls = 0;\nfunction parse(line) {\n\tparse_calls++;')
+        text += '\nexport function parse_calls_count() { return parse_calls; };\n'
+        tl.write_text(text)
+
+        log2 = self.base / 'log2'
+        log2.write_text(''.join(line + '\n' for line in (
+            wan(NOW + 10, 'is now down'), wan(NOW + 20, 'is now up'))))
+        script = self.base / 'two_ticks.uc'
+        script.write_text(f'''import * as fs from 'fs';
+import {{ tick }} from 'cortex.notify';
+import * as timeline from 'cortex.timeline';
+tick({NOW}, 1000);
+let p0 = timeline.parse_calls_count();
+fs.writefile({json.dumps(str(self.log_file))}, fs.readfile({json.dumps(str(log2))}));
+let a = tick({NOW + 30}, 1030);
+let st1 = json(fs.readfile({json.dumps(str(self.state))}));
+let p1 = timeline.parse_calls_count();
+let b = tick({NOW + 60}, 1060);
+let st2 = json(fs.readfile({json.dumps(str(self.state))}));
+let p2 = timeline.parse_calls_count();
+print(sprintf('%J', {{ a, b, st1, st2, p0, p1, p2 }}));
+''')
+        r = subprocess.run(self.cmd(str(script)), env=self.env(), capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.returncode, r.stderr), (0, ''), r.stdout)
+        out = json.loads(r.stdout)
+        self.assertTrue(out['a'])
+        self.assertTrue(out['b'])
+        self.assertEqual(out['p0'], 0)
+        self.assertEqual(out['p1'], 2, 'first tick parses the log once')
+        self.assertEqual(out['p2'], 2, 'second tick parses no new lines')
+        self.assertEqual(out['st1'], out['st2'])
+        self.assertEqual(self.hook.events, ['wan_restored'])
+
     def test_events_older_than_an_hour_are_not_sent(self):
         self.enable()
         self.tick()
@@ -307,6 +346,15 @@ exec "{CURL}" "$@"''')
         self.tick(NOW + 60)
         self.assertEqual(self.hook.events, ['wan_restored'])
 
+    def test_wwan_backup_outage_triggers_wan_restored(self):
+        self.enable()
+        self.tick()
+        self.set_log(wan(NOW + 10, 'is now down', 'wwan_backup'), wan(NOW + 40, 'is now up', 'wwan_backup'))
+        self.tick(NOW + 50)
+        self.assertEqual(self.hook.events, ['wan_restored'])
+        doc = json.loads(self.hook.requests[0][2])
+        self.assertEqual(doc['details'], {'interface': 'wwan_backup', 'outage_seconds': 30})
+
     def test_access_point_needs_two_fresh_failures(self):
         self.enable()
         self.set_ap(True, NOW)
@@ -326,6 +374,17 @@ exec "{CURL}" "$@"''')
         self.set_ap(False, NOW + 660)
         self.tick(NOW + 660)
         self.assertEqual(self.hook.events, ['ap_offline'])
+
+    def test_ap_alert_marker_follows_config(self):
+        marker = self.root / 'tmp/easywrt-ap-alerts'
+        self.assertIs(self.tick(), False)
+        self.assertFalse(marker.exists())
+        self.enable()
+        self.assertIs(self.tick(), True)
+        self.assertTrue(marker.exists())
+        self.enable(ap_offline=False)
+        self.assertIs(self.tick(), True)
+        self.assertFalse(marker.exists())
 
     def test_known_devices_come_from_existing_records(self):
         cache = self.root / 'etc/cortex-clientid/cache.json'

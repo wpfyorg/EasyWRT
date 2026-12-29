@@ -334,52 +334,94 @@ apply_wifi() {
     cp "$wifi" "$work/wireless" || exit 1
     if [ -f /etc/config/network ] && [ ! -L /etc/config/network ]; then cp /etc/config/network "$work/network" || exit 1; fi
     tmp="$work/payload"
-    dd of="$tmp" bs=1 count=8193 2>/dev/null || :
+    dd of="$tmp" bs=1 count=8193 2>/dev/null || exit 1
     size=$(wc -c < "$tmp")
     [ "$size" -gt 0 ] && [ "$size" -le 8192 ] || exit 1
+    # read skips unterminated records and folds consecutive tabs.
+    [ "$(tail -c 1 "$tmp" | wc -l)" -eq 1 ] || exit 1
+    awk -F '\t' 'NR > 1 && (($1 == "D" ? NF != 7 : NF != 5) || /\t\t/ || /^\t/) { exit 1 }' "$tmp" || exit 1
     if [ -f "$owned" ] && [ ! -L "$owned" ]; then cp "$owned" "$work/owned" || exit 1; else : > "$work/owned"; fi
     {
         IFS= read -r header || exit 1
         [ "$header" = 'EASYWRT-WIFI 1' ] || exit 1
-        count=0; seen=' '
-        while IFS='	' read -r tag def band net enc ssid key extra; do
-            [ "$tag" = 'D' ] && [ -z "${extra-}" ] || exit 1
-            printf '%s' "$def" | LC_ALL=C grep -Eq '^[a-z0-9_]{1,16}$' || exit 1
-            case $band in 2g|5g|6g) ;; *) exit 1;; esac
-            printf '%s' "$net" | LC_ALL=C grep -Eq '^[a-zA-Z0-9_]{1,15}$' || exit 1
-            case $enc in none|owe|psk2|sae|sae-mixed|psk-mixed) ;; *) exit 1;; esac
-            valid_ssid "$ssid" || exit 1
-            valid_key "$key" "$enc" || exit 1
-            u show network 2>/dev/null | grep -q "^network\.$net=interface$" || exit 1
-            sec="ew_${def}_${band}"
-            case $seen in *" $sec "*) exit 1;; esac
-            seen="$seen$sec "
-            if u show wireless 2>/dev/null | grep -q "^wireless\.$sec="; then
-                grep -Fxq "$sec" "$work/owned" || exit 1
-            fi
-            grep -Fxq "$sec" "$work/owned" || printf '%s\n' "$sec" >> "$work/owned"
-            count=$((count+1))
+        count=0; seen=' '; seen_opts=' '
+        while IFS='	' read -r tag f2 f3 f4 f5 f6 f7 extra; do
+            case $tag in
+                D)
+                    def=$f2 band=$f3 net=$f4 enc=$f5 ssid=$f6 key=$f7
+                    [ -z "${extra-}" ] || exit 1
+                    printf '%s' "$def" | LC_ALL=C grep -Eq '^[a-z0-9_]{1,16}$' || exit 1
+                    case $band in 2g|5g|6g) ;; *) exit 1;; esac
+                    printf '%s' "$net" | LC_ALL=C grep -Eq '^[a-zA-Z0-9_]{1,15}$' || exit 1
+                    case $enc in none|owe|psk2|sae|sae-mixed|psk-mixed) ;; *) exit 1;; esac
+                    valid_ssid "$ssid" || exit 1
+                    valid_key "$key" "$enc" || exit 1
+                    u show network 2>/dev/null | grep -q "^network\.$net=interface$" || exit 1
+                    sec="ew_${def}_${band}"
+                    case $seen in *" $sec "*) exit 1;; esac
+                    seen="$seen$sec "
+                    if u show wireless 2>/dev/null | grep -q "^wireless\.$sec="; then
+                        grep -Fxq "$sec" "$work/owned" || exit 1
+                    fi
+                    grep -Fxq "$sec" "$work/owned" || printf '%s\n' "$sec" >> "$work/owned"
+                    count=$((count+1))
+                    ;;
+                O)
+                    def=$f2 band=$f3 opt=$f4 val=$f5
+                    [ -z "${f6-}" ] && [ -z "${f7-}" ] && [ -z "${extra-}" ] || exit 1
+                    printf '%s' "$def" | LC_ALL=C grep -Eq '^[a-z0-9_]{1,16}$' || exit 1
+                    case $band in 2g|5g|6g) ;; *) exit 1;; esac
+                    case $opt in isolate|ieee80211k|bss_transition) ;; *) exit 1;; esac
+                    case $val in 0|1) ;; *) exit 1;; esac
+                    sec="ew_${def}_${band}"
+                    case $seen in *" $sec "*) ;; *) exit 1;; esac
+                    case $seen_opts in *" $sec.$opt "*) exit 1;; esac
+                    seen_opts="$seen_opts$sec.$opt "
+                    ;;
+                *)
+                    exit 1
+                    ;;
+            esac
         done
     } < "$tmp"
     [ "$count" -gt 0 ] || exit 1
     applied=0; skipped=0
     {
         IFS= read -r header || exit 1
-        while IFS='	' read -r tag def band net enc ssid key extra; do
-            sec="ew_${def}_${band}"
-            r=$(radio_for_band "$band" || : )
-            if [ -z "$r" ]; then skipped=$((skipped+1)); continue; fi
-            u set wireless.$sec=wifi-iface
-            u set wireless.$sec.device="$r"
-            u set wireless.$sec.mode=ap
-            u set wireless.$sec.ssid="$ssid"
-            u set wireless.$sec.network="$net"
-            u set wireless.$sec.disabled=0
-            case $enc in
-                none|owe) u set wireless.$sec.encryption="$enc"; u delete wireless.$sec.key 2>/dev/null || :;;
-                *) u set wireless.$sec.encryption="$enc"; u set wireless.$sec.key="$key";;
+        while IFS='	' read -r tag f2 f3 f4 f5 f6 f7 extra; do
+            case $tag in
+                D)
+                    def=$f2 band=$f3 net=$f4 enc=$f5 ssid=$f6 key=$f7
+                    sec="ew_${def}_${band}"
+                    r=$(radio_for_band "$band" || : )
+                    if [ -z "$r" ]; then skipped=$((skipped+1)); continue; fi
+                    u set wireless.$sec=wifi-iface
+                    u set wireless.$sec.device="$r"
+                    u set wireless.$sec.mode=ap
+                    u set wireless.$sec.ssid="$ssid"
+                    u set wireless.$sec.network="$net"
+                    u set wireless.$sec.disabled=0
+                    u delete wireless.$sec.isolate 2>/dev/null || :
+                    u delete wireless.$sec.ieee80211k 2>/dev/null || :
+                    u delete wireless.$sec.bss_transition 2>/dev/null || :
+                    case $enc in
+                        none|owe) u set wireless.$sec.encryption="$enc"; u delete wireless.$sec.key 2>/dev/null || :;;
+                        *) u set wireless.$sec.encryption="$enc"; u set wireless.$sec.key="$key";;
+                    esac
+                    applied=$((applied+1))
+                    ;;
+                O)
+                    def=$f2 band=$f3 opt=$f4 val=$f5
+                    sec="ew_${def}_${band}"
+                    r=$(radio_for_band "$band" || : )
+                    [ -n "$r" ] || continue
+                    if [ "$val" = 1 ]; then
+                        u set wireless.$sec.$opt=1
+                    else
+                        u delete wireless.$sec.$opt 2>/dev/null || :
+                    fi
+                    ;;
             esac
-            applied=$((applied+1))
         done
     } < "$tmp"
     [ "$applied" -gt 0 ] || exit 1

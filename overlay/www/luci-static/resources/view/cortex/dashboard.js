@@ -422,7 +422,7 @@ return view.extend({
 		if (this.dnsActivityMod || (this.apRoute && apModule?.snapshot))
 			data.poll(() => Promise.all([
 				this.activityAvailable && this.dnsActivityMod?.snapshot ? this.activitySnapshot().catch(() => null) : null,
-				this.apRoute && apModule?.snapshot ? apModule.snapshot().catch(() => null) : null
+				this.apRoute && apModule?.snapshot ? apModule.snapshot(true).catch(() => null) : null
 			]).then(([ activity, ap ]) => {
 				if (this.activityAvailable) this.activity = activity;
 				this.aps = ap?.aps || []; dashw.draw(this);
@@ -555,7 +555,9 @@ return view.extend({
 					}
 				}
 
-				return pump();
+				/* Not returned: a returned pump() chains one pending promise per
+				   sample for as long as the stream stays open. */
+				pump().catch(fallback);
 			});
 
 			return pump();

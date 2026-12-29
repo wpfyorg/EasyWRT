@@ -747,10 +747,21 @@ function split_journal_path(cfg) { return recovery_root(cfg) + '/split.json'; }
 
 function journal_present(cfg) { return !!fs.lstat(split_journal_path(cfg)); }
 
+function stat_key(st) {
+	return st ? st.inode + ':' + st.size + ':' + st.mtime + ':' + st.ctime : '-';
+}
+
 // The navigation badge needs one package version, not the install eligibility checks.
+let badge_cache = null;
 export function badge(cfg) {
 	let latest = read_state(cfg).latest;
 	if (!parse_version(latest)) return { newer: false };
+	let db1 = fs.stat(replace(cfg.apk_lock, /\/lock$/, '/installed'));
+	let db2 = fs.stat('/usr/lib/opkg/status');
+	let key = latest + '|' + stat_key(db1) + '|' + stat_key(db2);
+	let now = time();
+	let settled = (!db1 || db1.mtime < now) && (!db2 || db2.mtime < now);
+	if (badge_cache && badge_cache.key == key && settled) return badge_cache.val;
 	let current;
 	if (fs.access('/usr/bin/apk')) {
 		let r = sh(`apk list --installed ${PKG_NAME} 2>/dev/null`);
@@ -758,7 +769,9 @@ export function badge(cfg) {
 		if (r.rc == 0 && m) current = m[1];
 	}
 	current ??= installed_version(cfg, fs.access('/bin/opkg') || fs.access('/usr/bin/opkg') ? {} : null);
-	return { latest, newer: !!(current && is_newer(latest, current)) };
+	let val = { latest, newer: !!(current && is_newer(latest, current)) };
+	if (current != null) badge_cache = { key, val };
+	return val;
 };
 
 export function view(cfg, ownToken) {

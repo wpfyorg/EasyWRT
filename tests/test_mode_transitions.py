@@ -640,7 +640,10 @@ class ModeTransitionsTest(unittest.TestCase):
 
         applied = fx.run(self.exe, 'mode_apply', mode='multiap', confirm=True)
         self.assertTrue(applied['ok'], applied)
-        self.assertEqual({p.name: p.read_bytes() for p in fx.config.iterdir() if p.is_file()}, snapshot)
+        after_multiap = {p.name: p.read_bytes() for p in fx.config.iterdir() if p.is_file()}
+        # easywrt-wifi ships its own conffile; all pre-existing configs stay untouched.
+        self.assertEqual({k: v for k, v in after_multiap.items() if k != 'easywrt-wifi'}, snapshot)
+        self.assertIn('easywrt-wifi', after_multiap)
 
         applied = fx.run(self.exe, 'mode_apply', mode='router', confirm=True)
         self.assertTrue(applied['ok'], applied)

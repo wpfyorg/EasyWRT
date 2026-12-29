@@ -1,0 +1,227 @@
+// NODE_PATH=.work/tests/node_modules node --test tests/clientid-poll.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { JSDOM } = require('jsdom');
+
+const root = path.join(__dirname, '..');
+const overlay = path.join(root, 'overlay');
+const MAC = 'AA:BB:CC:DD:EE:FF';
+
+function ucodeBuilds() {
+  const work = path.join(root, '.work');
+  if (!fs.existsSync(work)) return [];
+  return fs.readdirSync(work).filter(n => /^ctest/.test(n)).sort().flatMap(name => {
+    const dir = path.join(work, name);
+    const exe = path.join(dir, 'ucode');
+    return fs.existsSync(exe) && fs.existsSync(path.join(dir, 'fs.so')) ? [{ dir, exe }] : [];
+  });
+}
+
+function runList(build, tmp, driver) {
+  const source = fs.readFileSync(path.join(overlay, 'usr/share/rpcd/ucode/cortex-clientid.uc'), 'utf8')
+    .replace("const CONFIG = '/etc/config/cortex';", `const CONFIG = '${tmp}/cortex';`)
+    .replace("return { 'cortex.clientid': methods };", driver);
+  const runner = path.join(tmp, 'run.uc');
+  fs.writeFileSync(runner, source);
+  const res = spawnSync(build.exe, [
+    '-L', path.join(build.dir, '*.so'),
+    '-L', path.join(tmp, 'lib/*.uc'),
+    '-L', path.join(root, 'overlay/usr/share/ucode/*.uc'),
+    '-L', path.join(tmp, 'stub/*.uc'),
+    runner,
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(res.status, 0, res.stderr);
+  return JSON.parse(res.stdout.trim().split('\n').pop());
+}
+
+test('clientid list lite poll returns rates and a token, full reply keeps clients and old callers work', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-clientid-poll-'));
+  try {
+    const run = path.join(tmp, 'run');
+    fs.mkdirSync(run);
+    fs.mkdirSync(path.join(tmp, 'stub'));
+    fs.writeFileSync(path.join(tmp, 'stub/ubus.uc'), 'export function connect() { return null; };\n');
+    fs.writeFileSync(path.join(tmp, 'stub/uci.uc'), 'export function cursor() { return { load: function() {}, foreach: function() {}, commit: function() { return true; } }; };\n');
+    const lib = path.join(tmp, 'lib/cortex/clientid');
+    fs.cpSync(path.join(overlay, 'usr/share/ucode/cortex/clientid'), lib, { recursive: true });
+    const stateFile = path.join(lib, 'state.uc');
+    fs.writeFileSync(stateFile, fs.readFileSync(stateFile, 'utf8')
+      .replace("export const RUNDIR = '/tmp/cortex-clientid';", `export const RUNDIR = '${run}';`));
+    const now = Math.floor(Date.now() / 1000);
+    const rates = { [MAC]: { conns: 2, rx: 100, tx: 200, down: 300, up: 400 } };
+    fs.writeFileSync(path.join(run, 'clients.json'), JSON.stringify({
+      updated: now - 5, clients: { [MAC]: { name: 'Phone', class: 'phone', last_seen: now } }
+    }));
+    fs.writeFileSync(path.join(run, 'rates.json'), JSON.stringify({ updated: now, rates }));
+    fs.writeFileSync(path.join(tmp, 'cortex'), "config client\n\toption mac 'aa:bb:cc:dd:ee:ff'\n\toption name 'OldName'\n");
+
+    const out = runList(builds[0], tmp, `
+      let full = methods.list.call({});
+      let old = methods.list.call({ args: {} });
+      let lite = methods.list.call({ args: { lite: 1 } });
+      print(sprintf('%J\\n', { full: full, old: old, lite: lite }));
+    `);
+    assert.deepEqual(out.lite.rates, rates);
+    assert.deepEqual(Object.keys(out.lite).sort(), [ 'now', 'rates', 'token' ]);
+    assert.equal(typeof out.lite.token, 'string');
+    assert.equal(Object.values(out.full.clients)[0].name, 'Phone');
+    assert.deepEqual(out.full.rates, rates);
+    assert.equal(typeof out.full.token, 'string');
+    assert.ok(out.old.clients && Object.keys(out.old.clients).length === 1, 'old no-arg caller still gets clients');
+
+    const token0 = out.lite.token;
+    // Another browser commits the alias config by rename in the same second, same size.
+    const cfg = fs.readFileSync(path.join(tmp, 'cortex'), 'utf8');
+    fs.writeFileSync(path.join(tmp, 'cortex.tmp'), cfg.replace('OldName', 'NewName'));
+    fs.renameSync(path.join(tmp, 'cortex.tmp'), path.join(tmp, 'cortex'));
+    const afterCfg = runList(builds[0], tmp, "print(sprintf('%J\\n', methods.list.call({ args: { lite: 1 } })));");
+    assert.notEqual(afterCfg.token, token0, 'config edit changes token');
+    assert.deepEqual(Object.keys(afterCfg).sort(), [ 'now', 'rates', 'token' ]);
+
+    // The daemon rewrites clients.json by rename, as it does on a new client.
+    fs.writeFileSync(path.join(run, 'clients.json.new'), JSON.stringify({
+      updated: now, clients: { [MAC]: { name: 'Phone', class: 'phone' }, 'AA:BB:CC:DD:EE:01': { name: 'Tablet', class: 'tablet' } }
+    }));
+    fs.renameSync(path.join(run, 'clients.json.new'), path.join(run, 'clients.json'));
+    const afterClients = runList(builds[0], tmp, "print(sprintf('%J\\n', methods.list.call({ args: { lite: 1 } })));");
+    assert.notEqual(afterClients.token, afterCfg.token, 'clients file change changes token');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+function dataEnv(listImpl) {
+  const calls = [];
+  const rpc = { declare: (spec) => async (...args) => {
+    const { object, method } = spec;
+    calls.push({ object, method, args, params: spec.params || [] });
+    if (object === 'session' && method === 'access') return { access: true };
+    if (object === 'cortex.clientid') {
+      if (method === 'list') return listImpl(spec, args);
+      if (method === 'get_settings') return { device_icons: false };
+      if (method === 'set_alias' || method === 'del_alias' || method === 'set_override') return { ok: true };
+      return {};
+    }
+    if (object === 'file' && method === 'exec') return { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
+    if (object === 'file' && method === 'list') return [];
+    if (object === 'file' && method === 'read') return '';
+    if (object === 'system' && method === 'board') return { hostname: 'Gateway' };
+    if (object === 'system' && method === 'info') return { uptime: 10 };
+    if (object === 'luci-rpc' && method === 'getDHCPLeases') return { dhcp_leases: [ { macaddr: MAC, hostname: 'Laptop', ipaddr: '192.168.1.2' } ] };
+    if (object === 'luci-rpc' && method === 'getHostHints') return { [MAC]: { name: 'Laptop' } };
+    if (object === 'luci-rpc' && method === 'getNetworkDevices') return {};
+    if (object === 'network.interface' && method === 'dump') return [];
+    if (object === 'network.wireless' && method === 'status') return {};
+    if (object === 'luci' && method === 'getBuiltinEthernetPorts') return [];
+    if (object === 'uci' && method === 'get') return {};
+    return {};
+  } };
+  const win = new JSDOM('').window;
+  const env = {
+    baseclass: { extend: x => x }, rpc, poll: {}, uci: {},
+    models: { lookup: () => null }, _: s => s,
+    L: { require: (name) => name === 'cortex.nlbw' ? Promise.resolve({}) : Promise.reject(new Error('absent')),
+      toArray: v => v ?? [], resolveDefault: (p, f) => Promise.resolve(p).catch(() => f) },
+    window: win, document: win.document, E: (t, a, c) => ({ t, a, c })
+  };
+  const data = Function(...Object.keys(env), fs.readFileSync(path.join(overlay, 'www/luci-static/resources/cortex/data.js'), 'utf8'))(...Object.values(env));
+  return { data, calls };
+}
+
+const listCalls = (calls) => calls.filter(c => c.object === 'cortex.clientid' && c.method === 'list');
+
+test('data poll asks for lite rates and reuses the cached list while the token matches', async () => {
+  let full = 0;
+  const { data, calls } = dataEnv((spec, args) => {
+    if (spec.params && spec.params.includes('lite')) {
+      assert.equal(args[0], 1);
+      return { rates: { [MAC]: { conns: 1, rx: 10, tx: 20, down: 900, up: 800 } }, token: 't1', now: 110 };
+    }
+    full++;
+    return {
+      clients: { [MAC]: { name: 'Alias', alias: { name: 'Work' }, class: 'laptop' } },
+      rates: { [MAC]: { conns: 1, rx: 1, tx: 2, down: 100, up: 200 } },
+      updated: 1, now: 100, running: true, token: 't1'
+    };
+  });
+  const first = await data.load();
+  assert.equal(first.clients[0].name, 'Work');
+  assert.equal(first.clients[0].down, 100);
+  const polled = await data.load(true);
+  assert.equal(polled.clients[0].name, 'Work');
+  assert.equal(polled.clients[0].ident.alias.name, 'Work');
+  assert.equal(polled.clients[0].down, 900);
+  assert.equal(polled.clients[0].up, 800);
+  assert.equal(full, 1);
+  assert.equal(listCalls(calls).filter(c => c.params.includes('lite')).length, 1);
+});
+
+test('data poll refetches the full list when the change token differs', async () => {
+  let full = 0;
+  const { data, calls } = dataEnv((spec) => {
+    if (spec.params && spec.params.includes('lite'))
+      return { rates: { [MAC]: { conns: 1, rx: 10, tx: 20, down: 900, up: 800 } }, token: 't2', now: 110 };
+    full++;
+    return {
+      clients: { [MAC]: { name: full === 1 ? 'Old' : 'New', alias: { name: full === 1 ? 'Old' : 'New' }, class: 'laptop' } },
+      rates: { [MAC]: { conns: 1, rx: 1, tx: 2, down: 100, up: 200 } },
+      updated: full, now: 100, running: true, token: full === 1 ? 't1' : 't2'
+    };
+  });
+  const first = await data.load();
+  assert.equal(first.clients[0].name, 'Old');
+  const polled = await data.load(true);
+  assert.equal(full, 2);
+  assert.equal(polled.clients[0].name, 'New');
+  assert.equal(polled.clients[0].down, 100);
+  assert.equal(listCalls(calls).filter(c => c.params.includes('lite')).length, 1);
+});
+
+test('local alias and icon edits invalidate the cached list immediately', async () => {
+  let full = 0;
+  const { data, calls } = dataEnv((spec) => {
+    if (spec.params && spec.params.includes('lite'))
+      return { rates: {}, token: 't1', now: 110 };
+    full++;
+    return {
+      clients: { [MAC]: { name: full === 1 ? 'Old' : 'Saved', alias: { name: full === 1 ? 'Old' : 'Saved' }, class: 'laptop' } },
+      rates: {}, updated: 1, now: 100, running: true, token: 't1'
+    };
+  });
+  await data.load();
+  await data.load(true);
+  assert.equal(full, 1, 'unchanged token uses cached list');
+  await data.setAlias(MAC, 'Saved', { class: 'laptop' }, '');
+  const afterAlias = await data.load(true);
+  assert.equal(full, 2, 'alias edit forces a full refetch on the next poll');
+  assert.equal(afterAlias.clients[0].name, 'Saved');
+  await data.setIconOverride(MAC, { glyph: 'tv' });
+  await data.load(true);
+  assert.equal(full, 3, 'icon edit forces a full refetch on the next poll');
+  assert.equal(listCalls(calls).filter(c => c.params.includes('lite')).length, 1);
+});
+
+test('alias edit in another browser changes the token and refetches the full list', async () => {
+  let full = 0, token = 't1';
+  const { data } = dataEnv((spec) => {
+    if (spec.params && spec.params.includes('lite'))
+      return { rates: { [MAC]: { conns: 1, rx: 10, tx: 20, down: 900, up: 800 } }, token, now: 110 };
+    full++;
+    return {
+      clients: { [MAC]: { name: full === 1 ? 'Old' : 'OtherBrowser', alias: { name: full === 1 ? 'Old' : 'OtherBrowser' }, class: 'laptop' } },
+      rates: { [MAC]: { conns: 1, rx: 1, tx: 2, down: 100, up: 200 } },
+      updated: full, now: 100, running: true, token
+    };
+  });
+  await data.load();
+  token = 't2';
+  const polled = await data.load(true);
+  assert.equal(full, 2);
+  assert.equal(polled.clients[0].name, 'OtherBrowser');
+  assert.equal(polled.clients[0].down, 100);
+});

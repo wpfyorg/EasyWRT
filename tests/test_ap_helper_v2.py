@@ -511,6 +511,109 @@ echo "$@" >> "{ctx['wifi_log']}"
             res = self.run_ctl(ctx, 'easywrt-ctl:kick:' + CLIENT_MAC)
             self.assertNotEqual(res.returncode, 0)
 
+    def test_apply_wifi_kv_and_isolate_and_reject_unknown_options(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ctx = self.setup_helper(Path(folder), timeout=3)
+            # Apply WPA2 + Open Guest SSIDs with isolate + 802.11k/v, plus a skipped 5g band.
+            payload = (
+                'EASYWRT-WIFI 1\n'
+                'D\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\n'
+                'O\twifi1\t2g\tisolate\t1\n'
+                'O\twifi1\t2g\tieee80211k\t1\n'
+                'O\twifi1\t2g\tbss_transition\t1\n'
+                'D\twifi1\t5g\tlan\tpsk2\tOffice\tpassword1\n'
+                'O\twifi1\t5g\tisolate\t1\n'
+                'D\twifi2\t2g\tlan\tnone\tGuest Wi-Fi\t\n'
+                'O\twifi2\t2g\tisolate\t1\n'
+                'O\twifi2\t2g\tieee80211k\t1\n'
+                'O\twifi2\t2g\tbss_transition\t1\n'
+            )
+            res = self.run_ctl(ctx, 'easywrt-ctl:apply', payload)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertRegex(res.stdout.strip(), r'^OK 2 1 [0-9a-f]{64}$')
+            keep = 'easywrt-ctl:keep:' + res.stdout.split()[-1]
+            self.assertEqual(self.run_ctl(ctx, keep).stdout.strip(), 'KEPT')
+
+            wl = ctx['wireless'].read_text()
+            self.assertIn("config wifi-iface 'default_radio0'", wl)
+            self.assertNotIn("config wifi-iface 'ew_wifi1_5g'", wl)
+            sec1 = wl.split("config wifi-iface 'ew_wifi1_2g'")[1].split("config wifi-iface 'ew_wifi2_2g'")[0]
+            sec2 = wl.split("config wifi-iface 'ew_wifi2_2g'")[1]
+            for sec in (sec1, sec2):
+                self.assertIn("option isolate '1'", sec)
+                self.assertIn("option ieee80211k '1'", sec)
+                self.assertIn("option bss_transition '1'", sec)
+            self.assertIn("option ssid 'Guest Wi-Fi'", sec2)
+            self.assertIn("option encryption 'none'", sec2)
+            self.assertNotIn("option key ", sec2)
+
+            # Toggling options off clears them on wifi1 while leaving wifi2 and default_radio0 untouched.
+            clear_payload = 'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\n'
+            res2 = self.run_ctl(ctx, 'easywrt-ctl:apply', clear_payload)
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(self.run_ctl(ctx, 'easywrt-ctl:keep:' + res2.stdout.split()[-1]).stdout.strip(), 'KEPT')
+            wl2 = ctx['wireless'].read_text()
+            sec1_after = wl2.split("config wifi-iface 'ew_wifi1_2g'")[1].split("config wifi-iface 'ew_wifi2_2g'")[0]
+            sec2_after = wl2.split("config wifi-iface 'ew_wifi2_2g'")[1]
+            self.assertNotIn('isolate', sec1_after)
+            self.assertNotIn('ieee80211k', sec1_after)
+            self.assertNotIn('bss_transition', sec1_after)
+            self.assertIn("option isolate '1'", sec2_after)
+
+            # Explicit 0 values also clear options.
+            partial = (
+                'EASYWRT-WIFI 1\n'
+                'D\twifi2\t2g\tlan\tnone\tGuest Wi-Fi\t\n'
+                'O\twifi2\t2g\tisolate\t0\n'
+                'O\twifi2\t2g\tieee80211k\t1\n'
+                'O\twifi2\t2g\tbss_transition\t0\n'
+            )
+            res3 = self.run_ctl(ctx, 'easywrt-ctl:apply', partial)
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            self.assertEqual(self.run_ctl(ctx, 'easywrt-ctl:keep:' + res3.stdout.split()[-1]).stdout.strip(), 'KEPT')
+            sec2_partial = ctx['wireless'].read_text().split("config wifi-iface 'ew_wifi2_2g'")[1]
+            self.assertNotIn('isolate', sec2_partial)
+            self.assertIn("option ieee80211k '1'", sec2_partial)
+            self.assertNotIn('bss_transition', sec2_partial)
+
+            # Strict validation rejects hidden, dtim_period, arbitrary keys, bad values, duplicates, and orphans.
+            before_bad = ctx['wireless'].read_text()
+            for bad in [
+                clear_payload + 'O\twifi1\t2g\tisolate\t1',
+                clear_payload + 'O\twifi1\t2g\tisolate\t\t1\n',
+                clear_payload + 'O\twifi1\t2g\tisolate\t1\t\n',
+                clear_payload.rstrip('\n') + '\t\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\thidden\t1\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tdtim_period\t3\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tmacfilter\tallow\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tisolate\t2\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tisolate\ttrue\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tisolate\t\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tisolate\t1\textra\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\tother\t2g\tisolate\t1\n',
+                'EASYWRT-WIFI 1\nO\twifi1\t2g\tisolate\t1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\n',
+                'EASYWRT-WIFI 1\nD\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\nO\twifi1\t2g\tisolate\t1\nO\twifi1\t2g\tisolate\t0\n',
+                'EASYWRT-WIFI 1\nX\twifi1\t2g\tisolate\t1\n',
+                'EASYWRT-WIFI 1\nO\twifi1\t2g\tisolate\t1\n',
+            ]:
+                r = self.run_ctl(ctx, 'easywrt-ctl:apply', bad)
+                self.assertNotEqual(r.returncode, 0, bad)
+            self.assertEqual(ctx['wireless'].read_text(), before_bad)
+
+            # Dead-man's rollback restores previous wireless config when keep is missed after enabling options.
+            rb_payload = (
+                'EASYWRT-WIFI 1\n'
+                'D\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1\n'
+                'O\twifi1\t2g\tisolate\t1\n'
+                'O\twifi1\t2g\tieee80211k\t1\n'
+                'O\twifi1\t2g\tbss_transition\t1\n'
+            )
+            res4 = self.run_ctl(ctx, 'easywrt-ctl:apply', rb_payload)
+            self.assertEqual(res4.returncode, 0, res4.stderr)
+            self.assertIn("option bss_transition '1'", ctx['wireless'].read_text())
+            self.wait_for_rollback(ctx)
+            self.assertEqual(ctx['wireless'].read_text(), before_bad)
+
 
 @unittest.skipUnless(BINS, 'requires local ucode builds with fs.so')
 class HelperV2ControllerAndPollTest(unittest.TestCase):
@@ -724,6 +827,170 @@ esac
             self.assertEqual(rpc('kick_client', mac=MAC, client=CLIENT_MAC), {'error': 'unavailable'})
             (cache / (ID + '.json')).write_text(json.dumps(make_report(online=False, ctl=2)))
             self.assertEqual(rpc('kick_client', mac=MAC, client=CLIENT_MAC), {'error': 'unavailable'})
+
+    def test_rpc_shared_wifi_kv_isolate_ctl1_compat_and_ctl2_deploy(self):
+        exe = BINS[-1]
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            base = tmp / 'private'
+            cache = tmp / 'cache'
+            cache.mkdir()
+            ap = base / ID
+            ap.mkdir(parents=True, mode=0o700)
+            (ap / 'enabled').write_text('1\n')
+            for name, value in dict(address='192.168.1.5', port='22', name='Office', key='test',
+                                    known_hosts=f'easywrt-{ID} ssh-ed25519 AAAA').items():
+                (ap / name).write_text(value + '\n')
+            (ap / 'key.pub').write_text('ssh-ed25519 ' + 'A' * 68 + '\n')
+            calls = tmp / 'calls'
+            applied = tmp / 'applied'
+            wireless = tmp / 'wireless'
+            wireless.write_text(WIRELESS)
+            poll = tmp / 'poll'
+            poll.write_text(f'''#!/bin/sh
+echo "$@" >> "{calls}"
+case "$3" in
+  backup) cat "{wireless}";;
+  apply) cp "$4" "{applied}" && echo 'OK 1 0 {'b' * 64}';;
+  keep) echo KEPT;;
+  *) exit 1;;
+esac
+''')
+            poll.chmod(0o700)
+            source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+            source = (source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
+                      .replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
+                      .replace('/usr/libexec/easywrt-ap-poll', str(poll))
+                      .replace('/bin/ping', 'false')
+                      .replace("return { 'easywrt.aps':", "const obj = { 'easywrt.aps':"))
+            script = tmp / 'controller.uc'
+            script.write_text(source + "\nprint(obj['easywrt.aps'][ARGV[0]].call({args: json(ARGV[1])}));")
+
+            def rpc(method, **args):
+                env = dict(os.environ, EASYWRT_AP_KEEP_SETTLE='0')
+                out = subprocess.check_output([str(exe), '-L', str(exe.parent / '*.so'), str(script), method, json.dumps(args)], env=env)
+                return json.loads(out)
+
+            # Existing legacy wifi.json without isolate/ieee80211k/bss_transition loads untouched and applies to CTL 1 without O lines.
+            legacy_doc = {'items': [{'id': 'wifi1', 'name': 'Legacy', 'ssid': 'Office', 'encryption': 'psk2',
+                                     'key': 'password1', 'network': 'lan', 'bands': ['2g']}], 'next': 2}
+            legacy_raw = json.dumps(legacy_doc) + '\n'
+            (base / 'wifi.json').write_text(legacy_raw)
+            listed = rpc('wifi_list')['definitions'][0]
+            self.assertFalse(listed['isolate'])
+            self.assertFalse(listed['ieee80211k'])
+            self.assertFalse(listed['bss_transition'])
+            self.assertEqual((base / 'wifi.json').read_text(), legacy_raw)
+
+            (cache / (ID + '.json')).write_text(json.dumps(make_report(ctl=1)))
+            prev_v1 = rpc('deploy_preview', defs=['wifi1'], aps=[MAC])
+            self.assertTrue(prev_v1['plan']['targets'][0]['eligible'])
+            dep_v1 = rpc('deploy_apply', defs=['wifi1'], aps=[MAC], confirm=True)
+            self.assertTrue(dep_v1['ok'])
+            self.assertEqual(applied.read_text().splitlines(), [
+                'EASYWRT-WIFI 1',
+                'D\twifi1\t2g\tlan\tpsk2\tOffice\tpassword1',
+            ])
+            # Re-preview legacy definition shows no spurious diff.
+            prev_again = rpc('deploy_preview', defs=['wifi1'], aps=[MAC])
+            self.assertEqual(prev_again['plan']['targets'][0]['changes'], {'added': [], 'changed': []})
+
+            # Non-boolean option types are rejected cleanly.
+            for bad_opt in [{'isolate': '1'}, {'ieee80211k': 1}, {'bss_transition': 'yes'}]:
+                self.assertEqual(rpc('wifi_save', name='Bad', ssid='Bad', encryption='none', key='',
+                                     network='lan', bands=['2g'], **bad_opt), {'error': 'invalid'})
+
+            # Save a definition with isolate + 802.11k/v enabled.
+            saved = rpc('wifi_save', name='Guest', ssid='Guest', encryption='none', key='', network='lan',
+                        bands=['2g'], isolate=True, ieee80211k=True, bss_transition=True)
+            self.assertTrue(saved['ok'])
+            self.assertTrue(saved['definition']['isolate'])
+            self.assertTrue(saved['definition']['ieee80211k'])
+            self.assertTrue(saved['definition']['bss_transition'])
+
+            # CTL 1 AP refuses v2 Wi-Fi options cleanly in preview and apply with zero SSH calls.
+            calls.write_text('')
+            prev_blocked = rpc('deploy_preview', defs=['wifi2'], aps=[MAC])
+            self.assertEqual(prev_blocked['eligible'], 0)
+            t_blocked = prev_blocked['plan']['targets'][0]
+            self.assertFalse(t_blocked['eligible'])
+            self.assertEqual(t_blocked['reason'], 'helper_upgrade')
+            self.assertEqual(t_blocked['ctl'], 1)
+            apply_blocked = rpc('deploy_apply', defs=['wifi2'], aps=[MAC], confirm=True)
+            self.assertFalse(apply_blocked['ok'])
+            self.assertEqual(apply_blocked['results'][0]['error'], 'helper_upgrade')
+            self.assertEqual(apply_blocked['results'][0]['ctl'], 1)
+            self.assertEqual(apply_blocked['results'][0]['required'], 2)
+            self.assertEqual(calls.read_text(), '')
+
+            # CTL 2 AP that rejects O records (earlier CTL 2 helper from main) reports helper_refresh on apply failure.
+            (cache / (ID + '.json')).write_text(json.dumps(make_report(ctl=2)))
+            apply_fail = tmp / 'apply-fail'
+            poll.write_text(f'''#!/bin/sh
+echo "$@" >> "{calls}"
+case "$3" in
+  backup) cat "{wireless}";;
+  apply) [ ! -f "{apply_fail}" ] || exit 1; cp "$4" "{applied}" && echo 'OK 1 0 {'b' * 64}';;
+  keep) echo KEPT;;
+  *) exit 1;;
+esac
+''')
+            poll.chmod(0o700)
+            apply_fail.write_text('1')
+            legacy_ctl2_fail = rpc('deploy_apply', defs=['wifi2'], aps=[MAC], confirm=True)
+            self.assertFalse(legacy_ctl2_fail['ok'])
+            self.assertEqual(legacy_ctl2_fail['results'][0]['error'], 'apply')
+            self.assertTrue(legacy_ctl2_fail['results'][0].get('helper_refresh'))
+            plain_fail = rpc('deploy_apply', defs=['wifi1'], aps=[MAC], confirm=True)
+            self.assertFalse(plain_fail['ok'])
+            self.assertEqual(plain_fail['results'][0]['error'], 'apply')
+            self.assertNotIn('helper_refresh', plain_fail['results'][0])
+            apply_fail.unlink()
+
+            # CTL 2 AP deploys isolate + 802.11k/v end-to-end with deploy_confirm.
+            prev_v2 = rpc('deploy_preview', defs=['wifi2'], aps=[MAC])
+            self.assertEqual(prev_v2['eligible'], 1)
+            dep_v2 = rpc('deploy_apply', defs=['wifi2'], aps=[MAC], confirm=True)
+            self.assertTrue(dep_v2['ok'])
+            self.assertTrue(dep_v2['results'][0]['pending_confirm'])
+            self.assertEqual(applied.read_text().splitlines(), [
+                'EASYWRT-WIFI 1',
+                'D\twifi2\t2g\tlan\tnone\tGuest\t',
+                'O\twifi2\t2g\tisolate\t1',
+                'O\twifi2\t2g\tieee80211k\t1',
+                'O\twifi2\t2g\tbss_transition\t1',
+            ])
+            conf = rpc('deploy_confirm', mac=MAC, deployment=dep_v2['results'][0]['deployment'])
+            self.assertEqual(conf, {'ok': True, 'confirmed': True})
+            prev_clean = rpc('deploy_preview', defs=['wifi2'], aps=[MAC])
+            self.assertEqual(prev_clean['plan']['targets'][0]['changes'], {'added': [], 'changed': []})
+
+            # Require explicit clears until the AP confirms the options are gone.
+            off = rpc('wifi_save', id='wifi2', name='Guest', ssid='Guest', encryption='none', key='', network='lan',
+                      bands=['2g'], isolate=False, ieee80211k=False, bss_transition=False)
+            self.assertTrue(off['ok'])
+            self.assertFalse(off['definition']['isolate'])
+            prev_diff = rpc('deploy_preview', defs=['wifi2'], aps=[MAC])
+            self.assertEqual(prev_diff['plan']['targets'][0]['changes'], {'added': [], 'changed': ['ew_wifi2_2g']})
+            (cache / (ID + '.json')).write_text(json.dumps(make_report(ctl=1)))
+            self.assertEqual(rpc('deploy_preview', defs=['wifi2'], aps=[MAC])['eligible'], 0)
+            (cache / (ID + '.json')).write_text(json.dumps(make_report(ctl=2)))
+            apply_fail.write_text('1')
+            self.assertTrue(rpc('deploy_apply', defs=['wifi2'], aps=[MAC], confirm=True)['results'][0]['helper_refresh'])
+            apply_fail.unlink()
+            dep_off = rpc('deploy_apply', defs=['wifi2'], aps=[MAC], confirm=True)
+            self.assertTrue(dep_off['ok'])
+            self.assertEqual(applied.read_text().splitlines(), [
+                'EASYWRT-WIFI 1',
+                'D\twifi2\t2g\tlan\tnone\tGuest\t',
+                'O\twifi2\t2g\tisolate\t0',
+                'O\twifi2\t2g\tieee80211k\t0',
+                'O\twifi2\t2g\tbss_transition\t0',
+            ])
+            self.assertEqual(rpc('deploy_confirm', mac=MAC, deployment=dep_off['results'][0]['deployment']),
+                             {'ok': True, 'confirmed': True})
+            (cache / (ID + '.json')).write_text(json.dumps(make_report(ctl=1)))
+            self.assertEqual(rpc('deploy_preview', defs=['wifi2'], aps=[MAC])['eligible'], 1)
 
 
 if __name__ == '__main__':

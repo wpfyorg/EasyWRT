@@ -2,6 +2,7 @@
 'require view';
 'require ui';
 'require dom';
+'require rpc';
 'require cortex.data as data';
 'require cortex.ui as cui';
 'require cortex.chart as chart';
@@ -10,6 +11,112 @@
 
 let apModule = null;
 let hwModule = null;
+
+const callLldp = typeof rpc != 'undefined' && typeof rpc.declare == 'function'
+	? rpc.declare({ object: 'cortex.hw', method: 'lldp', expect: { '': {} } })
+	: () => Promise.resolve({ available: false, neighbors: {} });
+
+const LLDP_TTL = 20000;
+const lldpCache = { at: -Infinity, value: { available: false, neighbors: {} }, pending: null };
+
+function loadLldp() {
+	const age = Date.now() - lldpCache.at;
+	if (age >= 0 && age < LLDP_TTL)
+		return Promise.resolve(lldpCache.value);
+	if (lldpCache.pending)
+		return lldpCache.pending;
+	lldpCache.pending = L.resolveDefault(Promise.resolve().then(() => callLldp()), { available: false, neighbors: {} })
+		.catch(() => ({ available: false, neighbors: {} }))
+		.then(normalizeLldp)
+		.then((value) => {
+			lldpCache.at = Date.now();
+			lldpCache.value = value;
+			lldpCache.pending = null;
+			return value;
+		});
+	return lldpCache.pending;
+}
+
+function normalizeLldp(res) {
+	const available = !!(res && typeof res == 'object' && res.available === true);
+	const raw = available && res.neighbors && typeof res.neighbors == 'object' && !Array.isArray(res.neighbors) ? res.neighbors : {};
+	const neighbors = {};
+	for (const [ dev, list ] of Object.entries(raw)) {
+		if (!Array.isArray(list) || !list.length)
+			continue;
+		const items = list.filter((n) => n && typeof n == 'object');
+		if (items.length)
+			neighbors[dev] = items;
+	}
+	return { available, neighbors };
+}
+
+function lldpName(n) {
+	return n?.sysname || n?.chassis_id || '';
+}
+
+function lldpRemotePort(n) {
+	if (!n)
+		return '';
+	if (n.port_id && n.port_desc && n.port_desc !== n.port_id)
+		return `${n.port_id} · ${n.port_desc}`;
+	return n.port_id || n.port_desc || '';
+}
+
+function lldpValue(p) {
+	if (p.remote || !Array.isArray(p.lldp) || !p.lldp.length)
+		return null;
+	const first = p.lldp[0];
+	return [ lldpName(first), lldpRemotePort(first) ].filter(Boolean).join(' ') || null;
+}
+
+function lldpSearchText(p) {
+	if (p.remote || !Array.isArray(p.lldp) || !p.lldp.length)
+		return '';
+	return p.lldp.map((n) => [
+		n.sysname, n.chassis_id, n.port_id, n.port_desc,
+		...(Array.isArray(n.mgmt_ips) ? n.mgmt_ips : [])
+	].filter(Boolean).join(' ')).join(' ');
+}
+
+function lldpCell(p) {
+	if (p.remote || !Array.isArray(p.lldp) || !p.lldp.length)
+		return null;
+	const first = p.lldp[0];
+	const name = lldpName(first);
+	const port = lldpRemotePort(first);
+	if (!name && !port)
+		return null;
+	const extra = p.lldp.length > 1 ? ` +${p.lldp.length - 1}` : '';
+	const primary = (name || port) + extra;
+	const sub = name && port ? port : '';
+	const tip = [ primary, sub ].filter(Boolean).join(' · ');
+	return E('span', { 'class': 'u-cl-two', 'title': tip }, [
+		E('span', {}, [ primary ]),
+		sub ? E('span', { 'class': 'u-cl-sub' }, [ sub ]) : ''
+	]);
+}
+
+function lldpSections(p) {
+	if (p.remote || !Array.isArray(p.lldp) || !p.lldp.length)
+		return [];
+	return p.lldp.map((n, i) => {
+		const ips = Array.isArray(n.mgmt_ips) ? n.mgmt_ips.filter(Boolean).join(', ') : '';
+		const caps = Array.isArray(n.capabilities) ? n.capabilities.filter(Boolean).join(', ') : '';
+		const entries = [
+			[ _('System Name'), n.sysname || null ],
+			[ _('Remote Port'), lldpRemotePort(n) || null ],
+			[ _('Management IP'), ips || null ],
+			[ _('Chassis ID'), n.chassis_id || null ],
+			[ _('Capabilities'), caps || null ],
+			[ _('Description'), n.sysdescr || null ]
+		].filter((r) => r[1] != null && r[1] !== '');
+		if (!entries.length)
+			return null;
+		const title = p.lldp.length > 1 ? _('LLDP Neighbor %d').format(i + 1) : _('LLDP Neighbor');
+		return cui.section(title, cui.kv(entries));
+	}).filter(Boolean);
+}
 
 async function optionalModule(name, has) {
 	if (typeof L == 'undefined' || !L.require) return null;
@@ -55,15 +162,18 @@ const GROUPS = [
 async function snapshot(refresh, withHardware = true, prev = null) {
 	const jobs = [
 		data.load(refresh, { bandwidth: false }),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [] })) : { aps: [] }
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => ({ aps: [] })) : { aps: [] }
 	];
 	if (withHardware && hwModule?.loadLocal) jobs.push(Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null));
 	else jobs.push(prev?.hardware ?? null);
 	if (withHardware && hwModule?.loadStorage) jobs.push(Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null));
 	else jobs.push(prev?.storage ?? null);
 	jobs.push(withHardware && hwModule?.loadProcesses ? hwModule.loadProcesses() : null);
-	const [ snap, inventory, hardware, storage, processes ] = await Promise.all(jobs);
-	return { ...snap, aps: inventory?.aps || [], hardware, storage, processes };
+	jobs.push(withHardware
+		? loadLldp()
+		: (prev?.lldp ?? { available: false, neighbors: {} }));
+	const [ snap, inventory, hardware, storage, processes, lldp ] = await Promise.all(jobs);
+	return { ...snap, aps: inventory?.aps || [], hardware, storage, processes, lldp };
 }
 
 return view.extend({
@@ -100,14 +210,22 @@ return view.extend({
 		this.selectionStatus = E('span', { 'class': 'u-tbl-note', 'role': 'status' });
 		this.take(snap);
 
-		/* Add Name once for older saved column lists. */
-		const saved = cui.store('cortex.cols.ports');
-		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v2') && !saved.includes('name'))
-			cui.store('cortex.cols.ports', saved.concat('name'));
+		/* Add Name and Neighbor once for older saved column lists. */
+		let saved = cui.store('cortex.cols.ports');
+		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v2') && !saved.includes('name')) {
+			saved = saved.concat('name');
+			cui.store('cortex.cols.ports', saved);
+		}
 		cui.store('cortex.cols.ports.v2', 1);
+		if (Array.isArray(saved) && !cui.store('cortex.cols.ports.v3') && !saved.includes('lldp')) {
+			saved = saved.concat('lldp');
+			cui.store('cortex.cols.ports', saved);
+		}
+		cui.store('cortex.cols.ports.v3', 1);
 
 		/* For a switch port, what the port transmits goes to the client. */
-		this.table = new cui.Table([
+		this.lldpCol = { key: 'lldp', w: 180, title: _('Neighbor'), value: (p) => lldpValue(p), render: (p) => lldpCell(p) };
+		this.baseCols = [
 			{ key: 'select', title: '', cls: 'u-c-select', fixed: true, render: (p) => p.remote ? null : E('input', {
 				'type': 'checkbox', 'aria-label': _('Select %s').format(p.label),
 				'data-table-focus': `port-selection:${p.device}`,
@@ -141,7 +259,11 @@ return view.extend({
 			{ key: 'err', title: _('Errors'), hidden: true, value: (p) => p.remote ? null : (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0),
 				render: (p) => { if (p.remote) return null; const n = (p.stats.rx_errors || 0) + (p.stats.tx_errors || 0); return E('span', { 'class': n ? 'u-bad' : '' }, [ String(n) ]); } },
 			{ key: 'drops', title: _('Drops'), hidden: true, value: (p) => p.remote ? null : (p.stats.rx_dropped || 0) + (p.stats.tx_dropped || 0) }
-		], { id: 'ports', rowKey: 'device', noun: _('Ports'), onclick: (p) => this.open(p.device),
+		];
+		const connIdx = this.baseCols.findIndex((c) => c.key === 'conn');
+		this.allCols = [ ...this.baseCols.slice(0, connIdx + 1), this.lldpCol, ...this.baseCols.slice(connIdx + 1) ];
+		this.table = new cui.Table(this.baseCols.slice(), { id: 'ports', rowKey: 'device', noun: _('Ports'),
+			allCols: this.allCols, onclick: (p) => this.open(p.device),
 			noData: [ _('No ports available'), _('The router did not report any network ports.') ] });
 
 		this.panel = new cui.Panel({ onclose: () => {
@@ -230,10 +352,13 @@ return view.extend({
 			this.scope = scope;
 			this.selectedPort = null;
 			this.filters = {};
+			this.table.closePicker?.();
 			this.table.select(null);
 			if (this.panel.isOpen)
 				this.panel.close();
 			this.draw();
+			if (this.scope === null)
+				this.refreshHardware();
 		}
 		const port = params.get('port');
 		if (port)
@@ -252,6 +377,7 @@ return view.extend({
 		this.filters = {};
 		this.selection.clear();
 		this.updateSelection();
+		this.table.closePicker?.();
 		this.table.select(null);
 		history.replaceState(null, '', this.fragment());
 		this.draw();
@@ -259,19 +385,37 @@ return view.extend({
 			this.refreshHardware();
 	},
 
-	refreshHardware() {
-		if (!hwModule?.loadLocal)
+	applyLldp(lldp) {
+		if (!this.snap)
 			return;
-		Promise.all([
-			Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null),
-			hwModule.loadStorage ? Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null) : null
-		]).then(([ hardware, storage ]) => {
+		this.snap.lldp = lldp;
+		const lldpMap = lldp?.available ? (lldp.neighbors || {}) : {};
+		if (Array.isArray(this.localPorts)) {
+			this.localPorts.forEach((p) => {
+				p.lldp = Array.isArray(lldpMap[p.device]) && lldpMap[p.device].length ? lldpMap[p.device] : null;
+			});
+		}
+	},
+
+	refreshHardware() {
+		const jobs = [
+			hwModule?.loadLocal ? Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null) : null,
+			hwModule?.loadStorage ? Promise.resolve().then(() => hwModule.loadStorage()).catch(() => null) : null,
+			loadLldp()
+		];
+		Promise.all(jobs).then(([ hardware, storage, lldp ]) => {
 			if (!this.snap)
 				return;
-			this.snap.hardware = hardware;
-			this.snap.storage = storage;
-			if (this.scope === null)
-				this.drawHardware();
+			if (hwModule?.loadLocal)
+				this.snap.hardware = hardware;
+			if (hwModule?.loadStorage)
+				this.snap.storage = storage;
+			this.applyLldp(lldp);
+			if (this.scope === null) {
+				this.draw();
+				if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
+					this.open(this.table.selected, true);
+			}
 		});
 	},
 
@@ -418,6 +562,7 @@ return view.extend({
 
 		this.snap = snap;
 		this.vm = vui.fromSnap(snap);	/* VLAN layout, for the port profiles */
+		const lldpMap = snap.lldp?.available ? (snap.lldp.neighbors || {}) : {};
 		this.localPorts = snap.ports.map((p, i) => {
 			const prev = this.prev[p.device];
 			const st = p.stats || {};
@@ -432,6 +577,7 @@ return view.extend({
 			return Object.assign({}, p, {
 				idx: +(String(p.label).match(/\d+/) || [ i + 1 ])[0],
 				conn: names.length ? names[0] + (names.length > 1 ? ` +${names.length - 1}` : '') : null,
+				lldp: Array.isArray(lldpMap[p.device]) && lldpMap[p.device].length ? lldpMap[p.device] : null,
 				vlan: vui.summary(this.vm, p.device)
 			});
 		});
@@ -453,7 +599,7 @@ return view.extend({
 	/* Stats (PT03): the live rate and counter columns, off by default as in
 	   10.6; an explicit Customize Columns choice still wins. */
 	applyStats() {
-		this.table.cols.forEach((c) => {
+		this.baseCols.forEach((c) => {
 			if ([ 'down', 'up', 'tx', 'rx', 'err', 'drops' ].indexOf(c.key) >= 0)
 				c.hidden = !this.stats || (c.key != 'down' && c.key != 'up');
 		});
@@ -499,7 +645,7 @@ return view.extend({
 		}
 
 		this.ports = !remote ? this.localPorts : !selected ? [] : reported(selected).map((p, i) => ({
-			...p, remote: true, idx: i + 1, label: p.label || p.device, stats: p,
+			...p, remote: true, lldp: null, idx: i + 1, label: p.label || p.device, stats: p,
 			conn: selected.uplink?.confirmed && selected.uplink.device === p.device ? selected.uplink.peer : null
 		}));
 		dom.content(this.notice, !remote ? [] : [
@@ -513,8 +659,12 @@ return view.extend({
 
 	draw() {
 		this.scopePorts();
+		const showLldp = this.scope === null && !!this.snap?.lldp?.available && this.localPorts.some((p) => p.lldp?.length);
+		const cols = showLldp ? this.allCols : this.baseCols;
+		if (this.table.cols.length !== cols.length) this.table.closePicker?.();
+		this.table.cols = cols.slice();
 		const q = this.query;
-		const searched = this.ports.filter((p) => !q || [ p.label, p.device, p.conn ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
+		const searched = this.ports.filter((p) => !q || [ p.label, p.device, p.conn, lldpSearchText(p) ].some((v) => v && String(v).toLowerCase().indexOf(q) >= 0));
 		const rows = searched.filter((p) => GROUPS.every(([ id, , fn ]) => !this.filters[id] || this.filters[id].indexOf(fn(p)) >= 0));
 
 		dom.content(this.groupsBox, GROUPS.map(([ id, title, fn, fixed ]) => {
@@ -614,7 +764,7 @@ return view.extend({
 		return this.pm[p.device] ??= cui.card([ vui.portForm({
 			port: p.device,
 			snap: this.snap,
-			saved: () => data.load(false, { bandwidth: false }).then((s) => { this.take(s); this.draw(); })
+			saved: () => data.load(false, { bandwidth: false }).then((s) => { this.take({ ...this.snap, ...s }); this.draw(); })
 		}) ], 'u-pm-card');
 	},
 
@@ -696,6 +846,7 @@ return view.extend({
 				E('a', { 'class': 'u-kv u-row-link', 'href': L.url('admin/clients') + `#client=${c.mac}` }, [
 					E('span', { 'class': 'u-name' }, [ cui.client(c, 16), c.display ]), E('span', {}, [ c.ip || c.mac ])
 				])) : [ cui.note(p.up ? _('No clients seen behind this port.') : _('Nothing is connected to this port.')) ]),
+			...lldpSections(p),
 			cui.section(_('VLANs'), cui.kv([
 				[ _('Native VLAN'), p.vlan?.native || '-' ],
 				[ _('Tagged VLANs'), p.vlan?.tagged || '-' ]

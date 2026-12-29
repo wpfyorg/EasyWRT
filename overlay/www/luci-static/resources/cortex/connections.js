@@ -136,7 +136,7 @@ function timelineUrl(id) {
 }
 
 return baseclass.extend({
-	create(renderDevice) {
+	create(renderDevice, onSearch) {
 		if (data && typeof data.loadCss === 'function') {
 			try { Promise.resolve(data.loadCss('connections')).catch(() => {}); } catch (e) {}
 		}
@@ -145,7 +145,7 @@ return baseclass.extend({
 			rows: [], keyed: [], status: 'loading',
 			search: '', route: 'all',
 			sort: { key: 'bytes', dir: -1 },
-			page: 0, selected: null
+			page: 0, selected: null, meta: null
 		};
 		let lastQuery;
 
@@ -190,6 +190,7 @@ return baseclass.extend({
 				state.search = ev.target.value;
 				state.page = 0;
 				render();
+				if (onSearch) onSearch(state.search);
 			}
 		});
 		const head = E('div', { class: 'ew-conn-head' }, [
@@ -453,8 +454,15 @@ return baseclass.extend({
 		}
 
 		function renderFoot(total) {
-			if (state.status !== 'ok' || !total) {
+			if (state.status !== 'ok') {
 				dom.content(footHost, '');
+				return;
+			}
+			const note = state.meta && state.meta.capped
+				? E('p', { class: 'ew-conn-note' }, [ _('Showing the %s busiest of %s connections').format(Number(state.rows.length).toLocaleString(), Number(state.meta.matched ?? state.meta.total).toLocaleString()) ])
+				: '';
+			if (!total) {
+				dom.content(footHost, note ? [ note ] : '');
 				return;
 			}
 			const start = state.page * PAGE_SIZE;
@@ -484,9 +492,9 @@ return baseclass.extend({
 					}
 				}, [ _('Next') ])
 			]);
-			dom.content(footHost, E('div', { class: 'ew-conn-foot' }, [
+			dom.content(footHost, [ note, E('div', { class: 'ew-conn-foot' }, [
 				E('span', { role: 'status' }, [ status ]), pager || ''
-			]));
+			]) ]);
 		}
 
 		function restoreFocus(key) {
@@ -529,17 +537,24 @@ return baseclass.extend({
 				return terms.every((term) => hay.indexOf(term) >= 0);
 			});
 
-			const routeCounts = { all: searched.length, direct: 0, vpn: 0, unknown: 0 };
-			searched.forEach((item) => { routeCounts[routeKind(item.row)]++; });
+			const capped = !!(state.meta && state.meta.capped);
+			const routeCounts = capped
+				? state.meta.routeCounts || { all: 0, direct: 0, vpn: 0, unknown: 0 }
+				: { all: searched.length, direct: 0, vpn: 0, unknown: 0 };
+			if (!capped) searched.forEach((item) => { routeCounts[routeKind(item.row)]++; });
 
 			const routed = state.route === 'all'
 				? searched : searched.filter((item) => routeKind(item.row) === state.route);
 
 			const protocolCounts = {};
-			routed.forEach((item) => {
-				const name = protocolText(item.row) || _('Unknown');
-				protocolCounts[name] = (protocolCounts[name] || 0) + 1;
-			});
+			if (capped) {
+				Object.assign(protocolCounts, (state.meta.protocolsByRoute || {})[state.route] || {});
+			} else {
+				routed.forEach((item) => {
+					const name = protocolText(item.row) || _('Unknown');
+					protocolCounts[name] = (protocolCounts[name] || 0) + 1;
+				});
+			}
 
 			const col = COLS.filter((c) => c.key === state.sort.key)[0] || COLS[5];
 			const sorted = routed.slice().sort((a, b) => {
@@ -564,8 +579,9 @@ return baseclass.extend({
 			restoreFocus(focusKey);
 		}
 
-		function update(rows, query) {
+		function update(rows, query, meta) {
 			applyQuery(query);
+			state.meta = meta || null;
 			if (rows === null) {
 				state.status = 'unavailable';
 				state.rows = [];
@@ -591,6 +607,6 @@ return baseclass.extend({
 		}
 
 		render();
-		return { node: root, update };
+		return { node: root, update, getSearch: () => state.search };
 	}
 });

@@ -35,6 +35,7 @@ const TTL = 86400;        // keep undelivered notifications for a day
 const MAX_TRIES = 8;      // answers other than 2xx before giving up
 const RETRY_MIN = 30, RETRY_MAX = 300;
 const AP_FRESH = 90;      // same limit as the device history
+const AP_ALERT_MARKER = '/tmp/easywrt-ap-alerts';
 const AP_MISSES = 2;      // failed checks in a row before an AP is offline
 const LEARN = 3600;       // after a boot, let devices rejoin quietly
 
@@ -359,7 +360,16 @@ function deliver(st, cfg, mono) {
 // One daemon cycle. Returns false when there is nothing to run for.
 export function tick(now, mono) {
 	let cfg = config();
-	if (!cfg.enabled || !cfg.url) return false;
+	if (!cfg.enabled || !cfg.url) {
+		fs.unlink(AP_ALERT_MARKER);
+		return false;
+	}
+	// Tell the AP poller to keep its 15 s cadence while AP offline alerts are on.
+	if (cfg.events.ap_offline) {
+		if (!fs.access(AP_ALERT_MARKER)) fs.writefile(AP_ALERT_MARKER, '1\n');
+	} else {
+		fs.unlink(AP_ALERT_MARKER);
+	}
 	now ??= time();
 	mono ??= uptime();
 	let st = load_state();

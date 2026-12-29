@@ -27,8 +27,18 @@ function lookup(ip) {
 	}
 	return mac;
 }
+let readyCache = null;
+function sshKey(path) {
+	let st = fs.stat(path);
+	return st ? sprintf('%d.%d:%d:%d:%d:%d:%d', st.dev.major, st.dev.minor, st.inode, st.size, st.mtime, st.ctime, st.mode) : '-';
+}
 function ready() {
-	return !!fs.access('/usr/bin/ssh-keygen', 'x') && system('/usr/bin/ssh -V 2>&1 | grep -q ^OpenSSH_') == 0;
+	let key = sshKey('/usr/bin/ssh-keygen') + '|' + sshKey('/usr/bin/ssh');
+	if (readyCache && readyCache.key == key) return readyCache.ok;
+	let ok = !!fs.access('/usr/bin/ssh-keygen', 'x') && system('/usr/bin/ssh -V 2>&1 | grep -q ^OpenSSH_') == 0;
+	// Only cache success; a missing OpenSSH is retried on the next call.
+	readyCache = ok ? { key, ok: true } : null;
+	return ok;
 }
 function read(dir, key) { return trim(fs.readfile(dir + '/' + key, 2048) || ''); }
 function put(dir, key, value) {
@@ -83,7 +93,8 @@ function wifiAll() {
 	return out;
 }
 function publicWifi(x) {
-	return { id: x.id, name: x.name, ssid: x.ssid, encryption: x.encryption, network: x.network, bands: x.bands, has_key: !!x.key };
+	return { id: x.id, name: x.name, ssid: x.ssid, encryption: x.encryption, network: x.network, bands: x.bands,
+		has_key: !!x.key, isolate: x.isolate === true, ieee80211k: x.ieee80211k === true, bss_transition: x.bss_transition === true };
 }
 function wifiList() { return { definitions: map(wifiAll(), publicWifi) }; }
 function wifiNext(doc, items) {
@@ -106,6 +117,12 @@ function wifiSave(req) {
 	if (!length(bands)) return { error: 'invalid' };
 	let existing = id ? filter(items, x => x.id == id)[0] : null;
 	if (id && !existing) return { error: 'not_found' };
+	if (a.isolate != null && type(a.isolate) != 'bool') return { error: 'invalid' };
+	if (a.ieee80211k != null && type(a.ieee80211k) != 'bool') return { error: 'invalid' };
+	if (a.bss_transition != null && type(a.bss_transition) != 'bool') return { error: 'invalid' };
+	let isolate = a.isolate != null ? a.isolate : !!(existing && existing.isolate === true);
+	let ieee80211k = a.ieee80211k != null ? a.ieee80211k : !!(existing && existing.ieee80211k === true);
+	let bss_transition = a.bss_transition != null ? a.bss_transition : !!(existing && existing.bss_transition === true);
 	let key = type(a.key) == 'string' ? a.key : '';
 	if (enc == 'none' || enc == 'owe') key = '';
 	else if (!key && existing && existing.encryption == enc) key = existing.key || '';
@@ -117,6 +134,9 @@ function wifiSave(req) {
 		nextId = nextId + 1;
 	}
 	let def = { id, name, ssid, encryption: enc, key, network, bands };
+	if (isolate) def.isolate = true;
+	if (ieee80211k) def.ieee80211k = true;
+	if (bss_transition) def.bss_transition = true;
 	let next = [];
 	for (let x in items) if (!existing || x.id != id) push(next, x);
 	push(next, def);
@@ -206,7 +226,27 @@ function pollRead(args, limit) {
 	if (rc || raw == null || length(raw) > limit) return null;
 	return raw;
 }
-function list() {
+function touchActive() {
+	try { fs.writefile(cache + '/active', '' + time() + '\n'); } catch (e) {}
+}
+function staleAps(now) {
+	if (fs.lstat(base + '/poll-disabled')) return false;
+	for (let id in (fs.lsdir(base) || [])) {
+		if (!match(id, /^[a-f0-9]{12}$/)) continue;
+		let dir = base + '/' + id;
+		if (fs.lstat(dir)?.type != 'directory' || !fs.access(dir + '/enabled')) continue;
+		let r = null;
+		try { let raw = fs.readfile(cache + '/' + id + '.json', 262144); r = raw ? json(raw) : null; } catch (e) {}
+		if (r && type(r.ts) == 'int' && now - r.ts > 25) return true;
+	}
+	return false;
+}
+function list(req) {
+	let light = req?.args?.light === true;
+	let now = time();
+	touchActive();
+	// In the background: a hung AP must not hold rpcd for its 8 s timeout.
+	if (staleAps(now)) system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
 	let aps = [];
 	for (let id in (fs.lsdir(base) || [])) {
 		let dir = base + '/' + id;
@@ -219,7 +259,7 @@ function list() {
 			try {
 				let raw = fs.readfile(cache + '/' + id + '.json', 262144);
 				let r = raw ? json(raw) : null;
-				if (r && type(r.ts) == 'int' && r.ts <= time() + 5 && time() - r.ts < 90 && type(r.clients) == 'array') {
+				if (r && type(r.ts) == 'int' && r.ts <= time() + 5 && time() - r.ts < 180 && type(r.clients) == 'array') {
 					ap.updated = r.ts;
 					ap.online = r.online === true;
 					ap.error = ap.online ? '' : (r.error || 'offline');
@@ -247,7 +287,9 @@ function list() {
 		}
 		push(aps, ap);
 	}
-	return { aps, ready: ready() };
+	if (light) aps = map(aps, ap => ({ id: ap.id, mac: ap.mac, name: ap.name, source: ap.source, pending: ap.pending,
+		online: ap.online, chanai: ap.chanai === true, channels: ap.channels ?? [] }));
+	return light ? { aps } : { aps, ready: ready() };
 }
 // Lookout is optional. Never send its full snapshot (DNS, flows, etc.) to LuCI.
 function roams() {
@@ -366,6 +408,8 @@ function confirm(req) {
 	if (!put(dir, 'enabled', '1')) return { error: 'write' };
 	fs.unlink(dir + '/proof');
 	if (first) reconcile();
+	// The poller may be in its slow idle sleep: fetch the new AP's first report now.
+	else system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
 	return { ok: true };
 }
 function upgrade(req) {
@@ -531,21 +575,22 @@ function resolveTargets(a) {
 				reason: 'not_found', definitions: [], sections: [], changes: { added: [], changed: [], removed: [] }, warnings: [] });
 			continue;
 		}
-		let eligible = ap.source == 'native' && !ap.pending && ap.online && ap.manage === true;
-		let reason = eligible ? '' : ap.pending ? 'pending' : ap.source != 'native' ? 'not_adopted' : !ap.online ? 'offline' : 'permission';
+		let ctl = ap.manage ? (ap.ctl || 1) : 0;
 		let radios = type(ap.radios) == 'array' ? ap.radios : [];
 		let radioBands = {};
 		for (let r in radios) if (r.band) radioBands[r.band] = true;
 		let sections = [], defsOut = [], warnings = [];
-		if (!length(radios) && eligible) push(warnings, 'radios');
 		for (let d in defs) {
 			let bands = [];
 			for (let b in d.bands) if (!length(radios) || radioBands[b]) push(bands, b);
 			if (!length(bands) && length(radios)) push(warnings, 'band:' + d.id);
-			push(defsOut, { id: d.id, name: d.name, ssid: d.ssid, encryption: d.encryption, network: d.network, bands });
+			push(defsOut, { id: d.id, name: d.name, ssid: d.ssid, encryption: d.encryption, network: d.network, bands,
+				isolate: d.isolate === true, ieee80211k: d.ieee80211k === true, bss_transition: d.bss_transition === true });
 			for (let b in bands) push(sections, { section: 'ew_' + d.id + '_' + b, def: d.id, band: b,
-				ssid: d.ssid, encryption: d.encryption, network: d.network });
+				ssid: d.ssid, encryption: d.encryption, network: d.network,
+				isolate: d.isolate === true, ieee80211k: d.ieee80211k === true, bss_transition: d.bss_transition === true });
 		}
+		let needsV2 = false;
 		let deployed = readJson(base + '/' + id + '/deployed.json', null);
 		let prev = deployed && type(deployed.sections) == 'array' ? deployed.sections : [];
 		let prevMap = {};
@@ -553,12 +598,20 @@ function resolveTargets(a) {
 		let added = [], changed = [];
 		for (let s in sections) {
 			let p = prevMap[s.section];
+			// Older helpers must reject explicit clears, not silently keep stale options.
+			s.options = filter(['isolate', 'ieee80211k', 'bss_transition'], k => s[k] || p?.[k] === true);
+			if (length(s.options)) needsV2 = true;
 			if (!p) push(added, s.section);
-			else if (p.ssid != s.ssid || p.encryption != s.encryption || p.network != s.network) push(changed, s.section);
+			else if (p.ssid != s.ssid || p.encryption != s.encryption || p.network != s.network ||
+				(p.isolate === true) != s.isolate || (p.ieee80211k === true) != s.ieee80211k ||
+				(p.bss_transition === true) != s.bss_transition) push(changed, s.section);
 		}
+		let eligible = ap.source == 'native' && !ap.pending && ap.online && ap.manage === true && (!needsV2 || ctl >= 2);
+		let reason = eligible ? '' : ap.pending ? 'pending' : ap.source != 'native' ? 'not_adopted' : !ap.online ? 'offline' : !ap.manage ? 'permission' : 'helper_upgrade';
+		if (!length(radios) && eligible) push(warnings, 'radios');
 		push(targets, { id, mac: ap.mac, name: ap.name || ap.address || ap.mac, address: ap.address,
 			eligible, reason, online: !!ap.online, pending: !!ap.pending, source: ap.source,
-			ctl: ap.manage ? (ap.ctl || 1) : 0,
+			ctl,
 			definitions: defsOut, sections, changes: { added, changed }, warnings,
 			deployed: deployed ? deployed.ts : null });
 	}
@@ -582,13 +635,20 @@ function keepSettleMs() {
 	}
 	return 6000;
 }
+function sectionRecord(s) {
+	let rec = { section: s.section, def: s.def, band: s.band,
+		ssid: s.ssid, encryption: s.encryption, network: s.network };
+	if (s.isolate === true) rec.isolate = true;
+	if (s.ieee80211k === true) rec.ieee80211k = true;
+	if (s.bss_transition === true) rec.bss_transition = true;
+	return rec;
+}
 function recordDeployed(id, sections, deployment) {
 	let previous = readJson(base + '/' + id + '/deployed.json', null);
 	let merged = {};
 	if (previous && type(previous.sections) == 'array')
 		for (let s in previous.sections) if (type(s.section) == 'string') merged[s.section] = s;
-	for (let s in sections) merged[s.section] = { section: s.section, def: s.def, band: s.band,
-		ssid: s.ssid, encryption: s.encryption, network: s.network };
+	for (let s in sections) merged[s.section] = sectionRecord(s);
 	let kept = [];
 	for (let key in merged) push(kept, merged[key]);
 	return writeJson(base + '/' + id + '/deployed.json', { ts: time(), sections: kept, deployment });
@@ -606,7 +666,9 @@ function deployApply(req) {
 	let results = [];
 	for (let t in r.targets) {
 		if (!t.eligible) {
-			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: t.reason || 'unavailable' });
+			let res = { id: t.id, mac: t.mac, name: t.name, ok: false, error: t.reason || 'unavailable' };
+			if (t.reason == 'helper_upgrade') { res.ctl = t.ctl || 1; res.required = 2; }
+			push(results, res);
 			continue;
 		}
 		if (!length(t.sections)) {
@@ -624,10 +686,15 @@ function deployApply(req) {
 			continue;
 		}
 		let lines = ['EASYWRT-WIFI 1'];
+		let needsV2 = false;
 		for (let s in t.sections) {
 			let d = keys[s.def];
 			let key = (d.encryption == 'none' || d.encryption == 'owe') ? '' : (d.key || '');
 			push(lines, join('\t', ['D', d.id, s.band, d.network, d.encryption, d.ssid, key]));
+			for (let opt in s.options) {
+				needsV2 = true;
+				push(lines, join('\t', ['O', d.id, s.band, opt, s[opt] ? '1' : '0']));
+			}
 		}
 		let payload = join('\n', lines) + '\n';
 		if (length(payload) > 8192) {
@@ -650,13 +717,14 @@ function deployApply(req) {
 		fs.unlink(tmp);
 		let reply = out && match(trim(out), /^OK [0-9]+ [0-9]+( ([a-f0-9]{64}))?$/);
 		if (!reply || (t.ctl >= 2 && !reply[2])) {
-			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'apply', backup: ts });
+			let res = { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'apply', backup: ts };
+			if (needsV2 && t.ctl >= 2) res.helper_refresh = true;
+			push(results, res);
 			continue;
 		}
 		let ctl = t.ctl || 1;
 		if (ctl >= 2) {
-			let staged = map(t.sections, s => ({ section: s.section, def: s.def, band: s.band,
-				ssid: s.ssid, encryption: s.encryption, network: s.network }));
+			let staged = map(t.sections, sectionRecord);
 			let deployment = reply[2];
 			if (!writeJson(base + '/' + t.id + '/pending-deploy.json', {
 				deployment, ts: time(),
@@ -724,7 +792,7 @@ function remove(req) {
 	return { ok: true };
 }
 return { 'easywrt.aps': {
-	list: { call: list },
+	list: { args: { light: false }, call: list },
 	roams: { call: roams },
 	prepare: { args: { mac: '', name: '', address: '', port: 0, updates: false, chanai: false, manage: false }, call: prepare },
 	channel_read: { args: { mac: '', action: '' }, call: req => channel(req, false) },
@@ -741,7 +809,7 @@ return { 'easywrt.aps': {
 	rollback: { args: { mac: '', ts: '', confirm: false }, call: rollback },
 	kick_client: { args: { mac: '', client: '' }, call: kickClient },
 	wifi_list: { call: wifiList },
-	wifi_save: { args: { id: '', name: '', ssid: '', encryption: '', key: '', network: '', bands: [] }, call: wifiSave },
+	wifi_save: { args: { id: '', name: '', ssid: '', encryption: '', key: '', network: '', bands: [], isolate: false, ieee80211k: false, bss_transition: false }, call: wifiSave },
 	wifi_remove: { args: { id: '' }, call: wifiRemove },
 	groups_list: { call: groupsList },
 	group_save: { args: { id: '', name: '', members: [] }, call: groupSave },

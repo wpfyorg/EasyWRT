@@ -16,7 +16,7 @@ const ACTION = '/usr/libexec/nlbwmon-action';
 const PROTOCOLS = '/usr/share/nlbwmon/protocols';
 const PNUM = { ICMP: 1, IGMP: 2, TCP: 6, UDP: 17, GRE: 47, ESP: 50, ICMPV6: 58, SCTP: 132 };
 
-const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies', expect: { '': {} }, reject: true });
+const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies', params: [ 'pairing' ], expect: { '': {} }, reject: true });
 const callFeatureReview = rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ], reject: true });
 const callFeatureApply = rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: [ 'feature', 'confirm' ], reject: true });
 const callJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ], reject: true });
@@ -210,7 +210,7 @@ return baseclass.extend({
 	key: (proto, port) => `${PNUM[String(proto).toUpperCase()] ?? proto} ${port}`,
 
 	dependencies() {
-		return Promise.resolve().then(() => withTimeout(callDependencies(), READ_TIMEOUT, READ_TIMEOUT_ERROR)).then(
+		return Promise.resolve().then(() => withTimeout(callDependencies(false), READ_TIMEOUT, READ_TIMEOUT_ERROR)).then(
 			(raw) => ({ ok: true, missing: raw && typeof raw.missing === 'object' && raw.missing ? raw.missing : {} }),
 			(error) => ({ ok: false, denied: isDenied(error), timeout: String(error?.message ?? error ?? '') === READ_TIMEOUT_ERROR, missing: {} })
 		);

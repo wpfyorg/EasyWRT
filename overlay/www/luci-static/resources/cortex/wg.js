@@ -20,7 +20,7 @@ const callKeys = rpc.declare({ object: 'luci.wireguard', method: 'generateKeyPai
 const callPub = rpc.declare({ object: 'luci.wireguard', method: 'getPublicAndPrivateKeyFromPrivate', params: [ 'privkey' ], expect: { keys: {} } });
 const callPsk = rpc.declare({ object: 'luci.wireguard', method: 'generatePsk', expect: { psk: '' } });
 const callInst = rpc.declare({ object: 'luci.wireguard', method: 'getWgInstances', expect: { '': {} } });
-const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies', expect: { modules: {} } });
+const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies', params: [ 'pairing' ], expect: { modules: {} } });
 
 const KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 
@@ -71,7 +71,7 @@ return baseclass.extend({
 	KEY, PORT, SUBNET_FIRST, range, subnetAt, RULE,
 
 	/* required packages this router lacks */
-	missing: () => set.quiet(callDependencies(), {}).then((m) => L.toArray(m?.vpn?.missing)),
+	missing: () => set.quiet(callDependencies(false), {}).then((m) => L.toArray(m?.vpn?.missing)),
 
 	/* a failed call gets the same plain sentence as a bad answer */
 	keys() {

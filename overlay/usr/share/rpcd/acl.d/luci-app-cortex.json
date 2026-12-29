@@ -59,14 +59,16 @@
 				"cortex.hw": [
 					"offload",
 					"hardware",
-					"processes"
+					"processes",
+					"lldp"
 				],
 				"cortex.health": [
 					"status"
 				],
 				"easywrt": [
 					"dependencies",
-					"health"
+					"health",
+					"wol_status"
 				],
 				"cortex.wan": [
 					"certs"
@@ -87,6 +89,9 @@
 					"mode_review",
 					"job_status",
 					"feature_review"
+				],
+				"easywrt.backup": [
+					"list"
 				]
 			},
 			"file": {
@@ -152,6 +157,9 @@
 			]
 		},
 		"write": {
+			"file": {
+				"/usr/libexec/easywrt-backup": [ "exec" ]
+			},
 			"ubus": {
 				"easywrt.update": [
 					"check",
@@ -172,9 +180,17 @@
 				"cortex.wan": [
 					"mtu_probe"
 				],
+				"easywrt": [
+					"wake"
+				],
 				"easywrt.addons": [
 					"mode_apply",
 					"feature_apply"
+				],
+				"easywrt.backup": [
+					"create",
+					"download",
+					"delete"
 				]
 			},
 			"uci": [

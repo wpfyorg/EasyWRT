@@ -32,5 +32,20 @@ return baseclass.extend({
     m => ({ fill: m[1], d: m[2] }))
 });
 `;
-fs.writeFileSync(path.join(target, 'www/luci-static/resources/cortex/marks.js'), source);
+// Keep icon PNGs as static files so marks.js stays small on the eager path.
+const marksDir = path.join(target, 'www/luci-static/easywrt/marks');
+fs.mkdirSync(marksDir, { recursive: true });
+const markBase = "const markBase = (typeof L !== 'undefined' && L.env && L.env.resource ? L.env.resource.replace(/\\/resources\\/?$/, '/easywrt/marks/') : '/luci-static/easywrt/marks/');\n";
+const seen = new Map();
+const embedded = source.replace(/"data:image\/png;base64,([A-Za-z0-9+/=]+)"/g, (_, b64) => {
+  let name = seen.get(b64);
+  if (!name) {
+    const bytes = Buffer.from(b64, 'base64');
+    name = require('node:crypto').createHash('sha256').update(bytes).digest('hex').slice(0, 12) + '.png';
+    seen.set(b64, name);
+    fs.writeFileSync(path.join(marksDir, name), bytes);
+  }
+  return 'markBase + "' + name + '"';
+}).replace("'require baseclass';\n", "'require baseclass';\n" + markBase);
+fs.writeFileSync(path.join(target, 'www/luci-static/resources/cortex/marks.js'), embedded);
 fs.writeFileSync(path.join(target, 'usr/share/easywrt/lookout-license.txt'), license);

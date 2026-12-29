@@ -66,7 +66,7 @@ class ProfilesRpcTest(unittest.TestCase):
                 root_script = tmp / 'root.uc'
                 root_script.write_text(root_source + "\nprint(join(',', sort(keys(root['easywrt']))));")
                 self.assertEqual(subprocess.check_output(
-                    [exe, '-L', str(exe.parent / '*.so'), root_script]).decode(), 'dependencies,health,roams')
+                    [exe, '-L', str(exe.parent / '*.so'), root_script]).decode(), 'dependencies,health,roams,wake,wol_status')
 
 
 if __name__ == '__main__':

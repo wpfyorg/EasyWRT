@@ -36,8 +36,13 @@ MULTIAP = {
     'www/luci-static/resources/view/cortex/set/accesspoints.js',
 }
 WIFI = {
+    'etc/config/easywrt-wifi',
+    'etc/init.d/easywrt-wifi-schedule',
+    'usr/sbin/easywrt-wifi-schedule',
     'usr/share/luci/menu.d/easywrt-wifi.json',
     'usr/share/rpcd/acl.d/easywrt-wifi.json',
+    'usr/share/rpcd/ucode/easywrt-wifi.uc',
+    'usr/share/ucode/cortex/wifischedule.uc',
     'www/luci-static/resources/cortex/radio.js',
     'www/luci-static/resources/cortex/repeater.js',
     'www/luci-static/resources/cortex/repeaterui.js',
@@ -341,7 +346,8 @@ class PilotNativeTest(unittest.TestCase):
         self.assertNotIn('/etc/config/cortex-speedtest', core_conf)
         self.assertEqual(addon_conf, ['/etc/config/cortex-speedtest'])
         self.assertEqual(multiap_conf, [])
-        self.assertEqual(wifi_conf, [])
+        self.assertNotIn('/etc/config/easywrt-wifi', core_conf)
+        self.assertEqual(wifi_conf, ['/etc/config/easywrt-wifi'])
         self.assertEqual(adguard_conf, [])
         self.assertEqual(usteer_conf, [])
         self.assertEqual(catalog_conf, [])

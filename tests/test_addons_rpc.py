@@ -189,7 +189,10 @@ class Fixture:
             self.install(rel)
 
     def install_wifi(self):
-        for rel in ('usr/share/luci/menu.d/easywrt-wifi.json', 'rpcd/acl.d/easywrt-wifi.json',
+        for rel in ('etc/config/easywrt-wifi', 'etc/init.d/easywrt-wifi-schedule',
+                    'usr/sbin/easywrt-wifi-schedule', 'usr/share/luci/menu.d/easywrt-wifi.json',
+                    'rpcd/acl.d/easywrt-wifi.json', 'rpcd/ucode/easywrt-wifi.uc',
+                    'usr/share/ucode/cortex/wifischedule.uc',
                     'www/cortex/radio.js', 'www/cortex/repeater.js', 'www/cortex/repeaterui.js',
                     'www/cortex/wifiwan.js', 'www/cortex/wifiwanui.js',
                     'www/view/cortex/set/wifi.js'):
@@ -330,6 +333,9 @@ exit 0
         src = src.replace("'/usr/share/easywrt/ap-enroll.sh'", q(self.tmp / 'usr/share/easywrt/ap-enroll.sh'))
         src = src.replace("'/usr/share/easywrt/ap-revoke.sh'", q(self.tmp / 'usr/share/easywrt/ap-revoke.sh'))
         src = src.replace("'/usr/share/luci/menu.d/easywrt-multiap.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-multiap.json'))
+        src = src.replace("'/etc/config/easywrt-wifi'", q(self.tmp / 'etc/config/easywrt-wifi'))
+        src = src.replace("'/etc/init.d/easywrt-wifi-schedule'", q(self.tmp / 'etc/init.d/easywrt-wifi-schedule'))
+        src = src.replace("'/usr/sbin/easywrt-wifi-schedule'", q(self.tmp / 'usr/sbin/easywrt-wifi-schedule'))
         src = src.replace("'/usr/share/luci/menu.d/easywrt-wifi.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-wifi.json'))
         src = src.replace("'/usr/share/luci/menu.d/easywrt-adguard.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-adguard.json'))
         src = src.replace("'/usr/share/luci/menu.d/easywrt-usteer.json'", q(self.tmp / 'usr/share/luci/menu.d/easywrt-usteer.json'))

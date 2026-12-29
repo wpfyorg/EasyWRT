@@ -97,10 +97,10 @@ async function setup(opts = {}) {
 				if (!opts.state) throw new Error('Method not found');
 				return opts.state(time);
 			};
-			if (spec.method === 'changes') return async (from, to) => {
-				changeCalls.push([ from, to ]);
+			if (spec.method === 'changes') return async (from, to, version) => {
+				changeCalls.push(version === undefined ? [ from, to ] : [ from, to, version ]);
 				if (!changes) throw new Error('Method not found');
-				return typeof changes === 'function' ? changes(from, to) : changes;
+				return typeof changes === 'function' ? changes(from, to, version) : changes;
 			};
 			assert.equal(spec.method, 'events');
 			return async (...args) => {
@@ -117,7 +117,7 @@ async function setup(opts = {}) {
 		v6expand: s => s.replace('::', ':0:0:0:0:0:'),
 		load: async () => snap,
 		poll: (fn, interval) => polls.push({ fn, interval }),
-		icon: (name) => E('i', { class: `icon ${name}` }),
+		icon: (name, cls = '') => E('i', { class: `icon ${name} ${cls}`.trim() }),
 		portLabel: (dev) => /^lan(\d+)$/.test(String(dev)) ? 'LAN ' + String(dev).slice(3) : String(dev),
 		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`,
 		fmtDuration: (s) => `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
@@ -384,6 +384,44 @@ test('empty port filter, equivalent IPv6 addresses and failed client refresh', a
 	assert.equal(ctx.view.clients.length, 0);
 });
 
+test('indexed client and port lookups keep precedence, duplicates and IPv6 forms', async () => {
+	const { view } = await setup();
+	const c1 = { mac: 'AA:BB:CC:DD:EE:01', display: 'first', ipaddrs: [ '10.0.0.1' ],
+		ip6addrs: [ '2001:db8::1', '2001:db8::2', '2001:db8::3' ] };
+	const c2 = { mac: 'AA:BB:CC:DD:EE:01', display: 'duplicate mac', ipaddrs: [ '10.0.0.2' ] };
+	const c3 = { mac: '10.0.0.1', display: 'mac shaped like ip' };
+	const c4 = { mac: 'AA:BB:CC:DD:EE:04', display: 'same ip', ipaddrs: [ '10.0.0.1' ] };
+	view.clients = [ c1, c2, c3, c4 ];
+	assert.equal(view.findClient('aa:bb:cc:dd:ee:01'), c1);
+	assert.equal(view.findClient('10.0.0.1'), c3, 'MAC match wins over address match');
+	assert.equal(view.findClient('10.0.0.2'), c2);
+	assert.equal(view.findClient('2001:0db8:0:0:0:0:0:1'), c1);
+	assert.equal(view.findClient('2001:0db8:0:0:0:0:0:3'), c1);
+
+	view.clients = [
+		{ mac: 'AA:BB:CC:DD:EE:05', ipaddrs: [ '10.0.0.9' ] },
+		{ mac: 'AA:BB:CC:DD:EE:06', ipaddrs: [ '10.0.0.9' ] }
+	];
+	assert.equal(view.findClient('10.0.0.9').mac, 'AA:BB:CC:DD:EE:05', 'first duplicate address wins');
+
+	const p1 = { device: 'lan1', label: 'shared' };
+	const p2 = { device: 'shared', label: 'LAN 2' };
+	const p3 = { device: 'eth9', label: 'LAN 9' };
+	const p4 = { device: 'lan1', label: 'other' };
+	view.ports = [ p1, p2, p3, p4 ];
+	assert.equal(view.findPort('shared'), p2, 'device match wins over earlier label match');
+	assert.equal(view.findPort('LAN1'), p1);
+	assert.equal(view.findPort('lan1'), p1, 'first duplicate device wins');
+	assert.equal(view.findPort('LAN 2'), p2, 'label lower-case match wins before exact fallback');
+	assert.equal(view.findPort('lan9'), p3, 'portLabel fallback matches label exactly');
+
+	// Replacing the arrays rebuilds the maps.
+	view.clients = [ c1 ];
+	assert.equal(view.findClient('10.0.0.2'), null);
+	view.ports = [ p2 ];
+	assert.equal(view.findPort('lan1'), null);
+});
+
 test('timeline css keeps the desktop rail and mobile vertical list', () => {
 	assert.match(css, /\.ew-tl-body\s*\{[^}]*grid-template-columns:\s*190px minmax\(0, 1fr\)/);
 	assert.match(css, /@media \(max-width: 768px\)/);
@@ -526,6 +564,161 @@ test('without recorded history the ruler is today only and points to the collect
 	assert.equal(empty.root.querySelector('.ew-tl-nohistory').hidden, false);
 });
 
+function handshake(actions, start = at(10, 0), device = 'AA:BB:CC:DD:EE:01') {
+	return actions.map((action, i) => {
+		const dhcp = action.startsWith('Address');
+		return { time: start + i, device, action, category: dhcp ? 'device' : 'wifi',
+			detail: dhcp ? '192.168.1.50 on br-lan' : 'Starlink-mini 2.4 GHz',
+			signal: action === 'Connected' ? -41 : null, source: dhcp ? 'dhcp' : 'hostapd' };
+	});
+}
+
+const reconnect = ['Disconnected', 'Disconnected', 'Connected', 'Authenticated', 'Associated',
+	'Address requested', 'Address requested', 'Address offered', 'Address assigned'];
+
+test('one reconnect keeps all nine steps, both filters, links and expansion on refresh', async () => {
+	const events = handshake(reconnect);
+	const { view, root, polls } = await setup({ events: { events } });
+	assert.equal(rows(root).length, 1);
+	const [row] = rows(root);
+	assert.equal(row.querySelector('.ew-tl-act').textContent, 'Reconnected');
+	assert.match(row.textContent, /Starlink-mini 2.4 GHz.*−41 dBm/);
+	assert.match(row.querySelector('a').href, /#client=AA/);
+	assert.equal(view.count.textContent, '1 event');
+	assert.equal(view.events.length, 9);
+	const button = row.querySelector('.ew-tl-toggle');
+	assert.equal(button.getAttribute('aria-expanded'), 'false');
+	button.focus();
+	button.click();
+	await polls[0].fn();
+	const current = root.querySelector('.ew-tl-toggle');
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(root.ownerDocument.activeElement, current);
+	const steps = root.querySelectorAll('.ew-tl-steps > div');
+	assert.deepEqual(Array.from(steps, s => s.children[1].textContent), reconnect);
+	assert.deepEqual(Array.from(steps, s => s.querySelector('.ew-tl-step-action i').classList[1]),
+		['wifi-off', 'wifi-off', 'wifi', 'key-round', 'plug', 'arrow-up', 'arrow-up', 'arrow-down', 'circle-check']);
+	assert.ok(steps[0].querySelector('i.wifi-off.warn'));
+	assert.ok(steps[8].querySelector('i.circle-check.ok'));
+	assert.match(steps[8].textContent, /10:00:08.*192.168.1.50 on br-lan/);
+	current.click();
+	assert.equal(root.querySelector('.ew-tl-steps').hidden, true);
+	for (const category of ['wifi', 'device']) {
+		view.setCategory(category);
+		assert.equal(rows(root).length, 1);
+		assert.equal(view.count.textContent, '1 event');
+		assert.equal(view.deviceItems.length, 1);
+	}
+});
+
+test('history updates preserve expanded details and standalone leases end disconnect groups', async () => {
+	const events = handshake(['Disconnected', 'Address requested', 'Address assigned', 'Disconnected', 'Connected']);
+	const mac = events[0].device, time = events[0].time;
+	const items = [{ kind: 'offline', mac, time: time - 1 }];
+	const ctx = await setup({ events: { events }, changes: { items } });
+	assert.deepEqual(ctx.view.dayEvents().map(e => e.action), ['Reconnected', 'Address assigned', 'Address requested', 'Offline']);
+	const button = ctx.root.querySelector('.ew-tl-toggle');
+	button.focus();
+	button.click();
+	ctx.setChanges({ items: [...items, { kind: 'roamed', mac, time: time + 35 }] });
+	await ctx.polls[0].fn();
+	const current = ctx.root.querySelector('.ew-tl-toggle');
+	assert.equal(ctx.view.dayEvents()[0].action, 'Roamed');
+	assert.equal(ctx.root.ownerDocument.activeElement, current);
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(ctx.root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 3);
+});
+
+test('earlier offline history preserves expansion and focus on duplicate disconnects', async () => {
+	const events = handshake(['Disconnected', 'Disconnected']);
+	const ctx = await setup({ events: { events }, changes: { items: [] } });
+	const button = ctx.root.querySelector('.ew-tl-toggle');
+	button.focus();
+	button.click();
+	ctx.setChanges({ items: [{ kind: 'offline', mac: events[0].device, time: events[0].time - 1 }] });
+	await ctx.polls[0].fn();
+	const current = ctx.root.querySelector('.ew-tl-toggle');
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(ctx.root.ownerDocument.activeElement, current);
+	assert.equal(ctx.root.querySelectorAll('.ew-tl-steps > div').length, 3);
+	assert.ok(ctx.root.querySelector('.ew-tl-step-action i.power.warn'));
+});
+
+test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
+	const t = at(10, 0);
+	const events = [ ...handshake(['Authenticated', 'Associated', 'Connected', 'Address requested', 'Address assigned']),
+		...handshake(['Disconnected', 'Connected'], t + 5), ...handshake(['Disconnected', 'Connected'], t + 7),
+		...handshake(['Disconnected', 'Disconnected'], t, 'AA:BB:CC:DD:EE:02') ];
+	const { view } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.deepEqual(list.map(e => e.action), ['Reconnected', 'Reconnected', 'Connected', 'Disconnected']);
+	assert.deepEqual(list.map(e => e.steps.length), [2, 2, 5, 2]);
+	for (const row of list) assert.ok(row.steps.every(e => e.device === row.device));
+});
+
+test('same-second RPC ordering, band changes and independent lease renewals', async () => {
+	const events = handshake(reconnect);
+	const t = events[0].time;
+	for (const e of events) e.time = t;
+	events.sort((a, b) => a.action.localeCompare(b.action));
+	events.push(...handshake(['Address requested', 'Address assigned'], t + 3));
+	const changes = { items: [{ kind: 'band', mac: events[0].device, time: t + 1, ssid: 'Home', band: '5 GHz' }] };
+	const { view } = await setup({ events: { events }, changes });
+	assert.deepEqual(view.dayEvents().map(e => e.action), ['Address assigned', 'Address requested', 'Band changed']);
+	assert.equal(view.dayEvents()[2].steps.length, 10);
+});
+
+test('a confirmed move to another AP includes recent disconnects and a simultaneous band change', async () => {
+	const events = handshake(['Disconnected', 'Disconnected']);
+	const mac = events[0].device, time = events[0].time + 5;
+	const band = { kind: 'band', mac, time, band: '2.4' };
+	const roam = { kind: 'roamed', mac, time, from: 'Router', to: 'Garage' };
+	for (const items of [[band, roam], [roam, band]]) {
+		const { root, view } = await setup({ events: { events }, changes: { items } });
+		assert.deepEqual(view.dayEvents().map(e => e.action), ['Roamed']);
+		root.querySelector('.ew-tl-toggle').click();
+		assert.equal(root.querySelectorAll('.ew-tl-steps > div').length, 4);
+		assert.ok(root.querySelector('.ew-tl-step-action i.arrow-down-up.info'));
+		assert.ok(root.querySelector('.ew-tl-step-action i.radio-tower.info'));
+	}
+	const { view } = await setup({ events: { events }, changes: { items: [{ ...roam, time: time + 6 }] } });
+	assert.deepEqual(view.dayEvents().map(e => e.action), ['Roamed', 'Disconnected']);
+});
+
+test('only complete DHCP handshakes with matching addresses compact, not renewals', async () => {
+	const lease = ['Address requested', 'Address offered', 'Address requested', 'Address assigned'];
+	const events = handshake([...lease, 'Address requested', 'Address assigned', ...lease]);
+	events[0].detail = '';
+	events[9].detail = '192.168.1.99 on br-lan';
+	const { view } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.equal(list.length, 7);
+	assert.equal(list[6].action, 'Address assigned');
+	assert.deepEqual(list[6].steps.map(e => e.action), lease);
+	assert.ok(list.slice(0, 6).every(e => !e.steps));
+});
+
+test('authentication bursts keep the warning and count without crossing radios or successes', async () => {
+	const failed = 'Authentication failed';
+	const events = handshake([failed, failed, failed, failed, failed, 'Connected', failed]);
+	events[4].detail = 'phy0-ap1';
+	const { root, view } = await setup({ events: { events } });
+	assert.deepEqual(view.dayEvents().map(e => e.action), [failed, 'Connected', failed, failed]);
+	const burst = rows(root)[3];
+	assert.equal(burst.querySelector('.ew-tl-act.warn').textContent, failed);
+	assert.match(burst.textContent, /4 attempts/);
+	burst.querySelector('button').click();
+	assert.equal(burst.querySelectorAll('.ew-tl-steps i.circle-x.warn').length, 4);
+});
+
+test('failures, incomplete joins, unkeyed devices and expired attempts remain visible', async () => {
+	const actions = ['Disconnected', 'Authenticated', 'Authentication failed', 'Connected', 'Address refused', 'Associated'];
+	const events = [...handshake(actions), ...handshake(['Connected'], at(10, 0) + 18),
+		...handshake(['Disconnected', 'Connected'], at(10, 1), 'unknown')];
+	const { view } = await setup({ events: { events } });
+	assert.deepEqual(view.dayEvents().map(e => e.action), events.map(e => e.action).reverse());
+});
+
 test('a roam replaces routine connection steps, not failures or another client', async () => {
 	const fx = historyFixture();
 	const { view } = await setup({ changes: fx.changes, state: fx.state });
@@ -582,7 +775,8 @@ test('recorded changes become readable rows and replace duplicate log lines', as
 	// Changes count in the filters: online/offline are devices, roams Wi-Fi.
 	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
 	assert.equal(filters[1], 'Devices1');
-	assert.equal(filters[2], 'Wi-Fi & mesh3');
+	// The recorded Offline row also contains a Wi-Fi disconnect.
+	assert.equal(filters[2], 'Wi-Fi & mesh4');
 });
 
 test('AP availability changes read as reports, filter by AP and keep its own log lines', async () => {
@@ -792,6 +986,39 @@ test('timeline css styles the ruler chips and marker without decoration', () => 
 	assert.match(css, /\.ew-tl-scroll\s*\{[^}]*overflow-y:\s*auto/);
 });
 
+test('an unchanged version keeps the current change list and a new version refreshes it', async () => {
+	const fx = historyFixture();
+	const seen = [];
+	let reply = { ...fx.changes(at(0, 0, -1), at(0, 0) - 1), version: 'v1' };
+	const ctx = await setup({
+		changes: (from, to, version) => { seen.push(version); return reply; },
+		state: fx.state
+	});
+	const before = rows(ctx.root).map((r) => r.textContent);
+	assert.ok(before.length > 1);
+	assert.equal(seen.at(-1), '');
+	reply = { same: true, version: 'v1' };
+	await ctx.polls[0].fn();
+	assert.equal(seen.at(-1), 'v1');
+	assert.deepEqual(rows(ctx.root).map((r) => r.textContent), before);
+	assert.equal(ctx.view.changesVersion, 'v1');
+	const next = fx.changes(at(0, 0, -1), at(0, 0) - 1);
+	next.items = [
+		{ time: at(19, 30), mac: 'AA:BB:CC:DD:EE:02', name: 'Phone', kind: 'ip', from: '192.168.1.51', to: '192.168.1.52',
+			uplink: { id: 'ap2', name: 'Bedroom AP', kind: 'ap' }, band: '5 GHz', ssid: 'HomeLab', signal: -54, ip: '192.168.1.52' },
+		...next.items
+	];
+	reply = { ...next, version: 'v2' };
+	await ctx.polls[0].fn();
+	assert.equal(seen.at(-1), 'v1');
+	assert.equal(ctx.view.changesVersion, 'v2');
+	assert.equal(rows(ctx.root).length, before.length + 1);
+	// A full reply without a token (e.g. a recovered RPC wrapper) clears the token.
+	reply = { first: next.first, last: next.last, items: next.items };
+	await ctx.polls[0].fn();
+	assert.equal(ctx.view.changesVersion, '');
+});
+
 test('day requests stop at the next local midnight across clock changes', async () => {
 	const ctx = await setup({ changes: historyFixture().changes });
 	for (const day of [ '2026-03-08', '2026-11-01' ]) {
@@ -801,4 +1028,100 @@ test('day requests stop at the next local midnight across clock changes', async 
 		await ctx.view.loadDay(day);
 		assert.deepEqual(ctx.changeCalls.at(-1), [ start / 1000, end / 1000 - 1 ]);
 	}
+});
+
+
+test('WAN DHCP lease, IPv6-PD, and PPPoE events render cleanly under Internet filter', async () => {
+	const snap = sampleSnap();
+	snap.ports.push({ device: 'wan', label: 'WAN', up: true, speed: 1000, role: 'wan' });
+	const events = [
+		{ time: at(10, 5), category: 'internet', device: 'wan', action: 'WAN lease obtained', detail: '203.0.113.10 (3600s)', signal: '', source: 'udhcpc' },
+		{ time: at(10, 4), category: 'internet', device: 'wan', action: 'WAN lease lost', detail: '', signal: '', source: 'udhcpc' },
+		{ time: at(10, 3), category: 'internet', device: 'wan6', action: 'IPv6 prefix delegated', detail: '2001:db8:1::/56', signal: '', source: 'odhcp6c' },
+		{ time: at(10, 2), category: 'internet', device: 'wan6', action: 'IPv6 prefix lost', detail: '2001:db8:1::/56', signal: '', source: 'odhcp6c' },
+		{ time: at(10, 1), category: 'internet', device: 'wan6', action: 'WAN IPv6 assigned', detail: '2001:db8::1/128', signal: '', source: 'odhcp6c' },
+		{ time: at(9, 59), category: 'internet', device: 'ppp', action: 'PPP IP assigned', detail: '198.51.100.7', signal: '', source: 'pppd' },
+		{ time: at(9, 58), category: 'internet', device: 'ppp', action: 'PPP disconnected', detail: '', signal: '', source: 'pppd' },
+		{ time: at(9, 57), category: 'internet', device: 'ppp', action: 'PPP authentication failed', detail: '', signal: '', source: 'pppd' },
+		{ time: at(9, 56), category: 'internet', device: 'pppoe', action: 'PPPoE discovery failed', detail: '', signal: '', source: 'pppd' },
+		{ time: at(9, 55), category: 'port', device: 'wan', action: 'Link up', detail: '1 Gbps', signal: '', source: 'netifd' }
+	];
+	const ctx = await setup({ snap, events: { events, persistent: true, truncated: false } });
+	const { root, view } = ctx;
+
+	const inet = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('Internet'));
+	assert.equal(inet.textContent.trim(), 'Internet9');
+	inet.click();
+	assert.equal(view.category, 'internet');
+
+	const list = rows(root);
+	assert.equal(list.length, 9);
+	const summary = list.map((r) => [
+		r.querySelector('.ew-tl-dev').textContent,
+		r.querySelector('.ew-tl-act').textContent,
+		r.querySelector('.ew-tl-act').className,
+		r.querySelector('.ew-tl-detail').textContent,
+		r.querySelector('.ew-tl-signal').textContent
+	]);
+	assert.deepEqual(summary, [
+		[ 'wan', 'WAN lease obtained', 'ew-tl-act ok', '203.0.113.10 (3600s)', 'udhcpc' ],
+		[ 'wan', 'WAN lease lost', 'ew-tl-act warn', '', 'udhcpc' ],
+		[ 'wan6', 'IPv6 prefix delegated', 'ew-tl-act ok', '2001:db8:1::/56', 'odhcp6c' ],
+		[ 'wan6', 'IPv6 prefix lost', 'ew-tl-act warn', '2001:db8:1::/56', 'odhcp6c' ],
+		[ 'wan6', 'WAN IPv6 assigned', 'ew-tl-act ok', '2001:db8::1/128', 'odhcp6c' ],
+		[ 'ppp', 'PPP IP assigned', 'ew-tl-act ok', '198.51.100.7', 'pppd' ],
+		[ 'ppp', 'PPP disconnected', 'ew-tl-act warn', '', 'pppd' ],
+		[ 'ppp', 'PPP authentication failed', 'ew-tl-act warn', '', 'pppd' ],
+		[ 'pppoe', 'PPPoE discovery failed', 'ew-tl-act warn', '', 'pppd' ]
+	]);
+	assert.ok(list[0].querySelector('.ew-tl-icon i.icon.globe'));
+
+	// Clicking wan in the Internet device filter stays on Internet and shows only wan lease events.
+	const wanDev = Array.from(root.querySelectorAll('.ew-tl-device')).find((b) => b.textContent.trim() === 'wan');
+	assert.ok(wanDev);
+	wanDev.click();
+	assert.equal(view.category, 'internet');
+	assert.equal(view.deviceKey, 'name:wan');
+	assert.equal(rows(root).length, 2);
+	assert.equal(root.querySelector('.ew-tl-title h1').textContent, 'wan');
+	assert.equal(ctx.window.location.hash, '#device=wan');
+
+	// Switching to All events or Ethernet ports while name:wan is selected keeps name:wan separate from port:wan.
+	const allBtn = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('All events'));
+	allBtn.click();
+	assert.equal(view.category, null);
+	assert.equal(view.deviceKey, 'name:wan');
+	assert.equal(root.querySelector('.ew-tl-title h1').textContent, 'wan');
+	assert.equal(rows(root).length, 2);
+
+	const portBtn = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('Ethernet ports'));
+	portBtn.click();
+	assert.equal(view.category, 'port');
+	assert.equal(view.deviceKey, 'name:wan');
+	assert.equal(root.querySelector('.ew-tl-title h1').textContent, 'wan');
+	assert.equal(rows(root).length, 0);
+	const devBtns = Array.from(root.querySelectorAll('.ew-tl-device')).map((b) => [ b.textContent.trim(), b.getAttribute('data-focus-id'), b.getAttribute('aria-pressed') ]);
+	assert.deepEqual(devBtns, [
+		[ 'All devices', 'device:', 'false' ],
+		[ 'wan', 'device:name:wan', 'true' ],
+		[ 'WAN', 'device:port:wan', 'false' ]
+	]);
+
+	// Deep-linking #port=wan selects only the physical wan port event and shows port state.
+	const portCtx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#port=wan', snap, events: { events, persistent: true, truncated: false } });
+	assert.equal(portCtx.view.category, 'port');
+	assert.equal(portCtx.view.deviceKey, 'port:wan');
+	assert.equal(portCtx.root.querySelector('.ew-tl-title h1').textContent, 'WAN');
+	assert.equal(rows(portCtx.root).length, 1);
+	assert.equal(rows(portCtx.root)[0].querySelector('.ew-tl-act').textContent, 'Link up');
+	assert.equal(portCtx.root.querySelector('.ew-tl-state').hidden, false);
+	assert.equal(portCtx.root.querySelector('.ew-tl-state strong').textContent, 'Link up');
+
+	// Deep-linking #device=wan selects only the Internet wan events, not the physical wan port.
+	const devCtx = await setup({ url: 'https://router.test/cgi-bin/luci/admin/timeline#device=wan', snap, events: { events, persistent: true, truncated: false } });
+	assert.equal(devCtx.view.category, null);
+	assert.equal(devCtx.view.deviceKey, 'name:wan');
+	assert.equal(devCtx.root.querySelector('.ew-tl-title h1').textContent, 'wan');
+	assert.equal(rows(devCtx.root).length, 2);
+	assert.equal(devCtx.root.querySelector('.ew-tl-state').hidden, true);
 });

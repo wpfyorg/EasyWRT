@@ -1189,3 +1189,115 @@ test('an empty service catalog shows an explicit empty state without crashing', 
 	p.mode('custom');
 	assert.equal(msg.style.display, 'block');
 });
+
+test('banIP summary is hidden when not installed and renders read-only runtime details when active', async () => {
+	const hidden = await panel({}, { profile: 'adguardhome', installed: true, running: true });
+	const hiddenText = hidden.nodes().filter(n => typeof n === 'string').join(' ');
+	assert.doesNotMatch(hiddenText, /\bbanIP\b/);
+
+	const activeBanip = {
+		installed: true,
+		available: true,
+		status: 'active',
+		entries: 1622,
+		feeds: ['dshield', 'feodo', 'spamhaus', 'threat'],
+		local_lists: ['allowlist', 'blocklist'],
+		last_run: { at: '2026-12-28 07:38:49', mode: 'restart', duration: '0m 2s' },
+		luci: true
+	};
+	const active = await panel({}, { profile: 'adguardhome', installed: true, running: true, banip: activeBanip });
+	const activeNodes = active.nodes();
+	const activeText = activeNodes.filter(n => typeof n === 'string').join(' ');
+	assert.match(activeText, /\bbanIP\b/);
+	assert.match(activeText, /Loaded entries/);
+	assert.match(activeText, /Loaded entries in banIP sets, not blocked connections\./);
+	assert.doesNotMatch(activeText, /blocked attacks|attacks blocked/i);
+	assert.ok(activeNodes.includes((1622).toLocaleString()));
+	assert.ok(activeNodes.includes('Active feeds'));
+	assert.ok(activeNodes.includes('4'));
+	assert.ok(activeNodes.includes('dshield, feodo, spamhaus, threat · local: allowlist, blocklist'));
+	assert.ok(activeNodes.includes('Last run'));
+	assert.ok(activeNodes.includes('2026-12-28 07:38:49 · restart · 0m 2s'));
+	const luciLink = activeNodes.find(n => n.tag === 'a' && n.children?.[0] === 'Open in LuCI');
+	assert.ok(luciLink);
+	assert.equal(luciLink.attrs.href, '/cgi-bin/luci/admin/services/banip');
+	assert.equal(active.writes.length, 0);
+
+	const noLuci = await panel({}, { profile: 'none', installed: false, banip: { ...activeBanip, luci: false } });
+	assert.ok(noLuci.nodes().includes('banIP'));
+	assert.equal(noLuci.nodes().some(n => n.tag === 'a' && n.children?.[0] === 'Open in LuCI'), false);
+});
+
+test('banIP unavailable state reports Unavailable without showing zero blocklist entries', async () => {
+	const p = await panel({}, {
+		profile: 'none',
+		installed: false,
+		banip: {
+			installed: true,
+			available: false,
+			status: 'unavailable',
+			entries: null,
+			feeds: null,
+			local_lists: null,
+			last_run: null,
+			luci: true
+		}
+	});
+	const nodes = p.nodes();
+	const text = nodes.filter(n => typeof n === 'string').join(' ');
+	assert.match(text, /\bbanIP\b/);
+	assert.ok(nodes.includes('Unavailable'));
+	assert.match(text, /runtime status is unavailable/i);
+	assert.doesNotMatch(text, /Loaded entries/);
+	assert.equal(nodes.includes('0'), false);
+	assert.ok(nodes.some(n => n.tag === 'a' && n.attrs?.href === '/cgi-bin/luci/admin/services/banip'));
+});
+
+test('banIP handles stopped status, local-only lists, adblock-fast and read-only views', async () => {
+	const stopped = await panel({}, {
+		profile: 'adblock-fast',
+		enabled: true,
+		available: true,
+		banip: {
+			installed: true,
+			available: true,
+			status: 'stopped',
+			entries: null,
+			feeds: [],
+			local_lists: ['allowlist', 'blocklist'],
+			last_run: null,
+			luci: false
+		}
+	});
+	const stoppedNodes = stopped.nodes();
+	const stoppedText = stoppedNodes.filter(n => typeof n === 'string').join(' ');
+	assert.ok(stoppedNodes.includes('Stopped'));
+	assert.ok(stoppedNodes.includes('Local lists only: allowlist, blocklist'));
+	assert.ok(stoppedNodes.includes('Unavailable'));
+	assert.doesNotMatch(stoppedText, /Open in LuCI/);
+
+	const ro = await domPanel({
+		readOnly: true,
+		engine: {
+			profile: 'adguardhome',
+			installed: true,
+			running: true,
+			banip: {
+				installed: true,
+				available: true,
+				status: 'active',
+				entries: 1622,
+				feeds: ['spamhaus'],
+				local_lists: [],
+				last_run: { at: '2026-12-28 07:38:49', mode: 'restart', duration: '0m 2s' },
+				luci: true
+			}
+		}
+	});
+	const roText = ro.document.body.textContent;
+	assert.match(roText, /banIP/);
+	assert.match(roText, /Loaded entries/);
+	assert.match(roText, /spamhaus/);
+	const link = ro.document.querySelector('a[href="/cgi-bin/luci/admin/services/banip"]');
+	assert.equal(link, null, 'no link when the banIP route is missing from the user menu');
+});

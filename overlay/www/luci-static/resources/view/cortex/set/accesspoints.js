@@ -25,7 +25,7 @@ function explain(code) {
 		too_large: _('The Wi-Fi configuration is too large.'), backup: _('Could not back up the AP first. Nothing was changed.'),
 		apply: _('The AP did not confirm the change. Use Rollback if needed.'), no_bands: _('No matching radio band on this AP.'),
 		keep: _('The AP did not confirm the new Wi-Fi settings and will roll back automatically.'),
-		helper_upgrade: _('Update device management on this AP in Settings › Access Points to disconnect clients.'),
+		helper_upgrade: _('Update device management on this AP first.'),
 		ssh: _('The AP did not answer over SSH.')
 	})[code] || code;
 }
@@ -225,7 +225,7 @@ return view.extend({
 				E('div', { class: 'u-ap-body' }, [
 					E('div', { class: 'u-ap-target' }, [ap.address, ' · ', ap.mac]),
 					enabled ? permission(management, _('Device management'), _('Manage Wi-Fi, read logs, back up settings, restart and disconnect clients.')) : '',
-					enabled && ap.manage && (ap.ctl || 1) < 2 ? E('p', { class: 'u-muted' }, [_('Update device management on this AP to add automatic Wi-Fi rollback and client disconnect. Click Get command and run it on this AP.')]) : '',
+					enabled && ap.manage && (ap.ctl || 1) < 2 ? E('p', { class: 'u-muted' }, [_('Update device management on this AP to add automatic Wi-Fi rollback, client disconnect, 802.11k/v roaming and client isolation. Click Get command and run it on this AP.')]) : '',
 					enabled ? permission(ai, _('Channel AI'), _('Scan radios and apply channel changes.')) : '',
 					enabled ? permission(updates, _('OpenWrt updates'), _('Install firmware and restart the AP. Requires owut.')) : '',
 					enabled ? E('div', {}, [_('Clear all for reporting only. Changes take effect when you run the command on the AP.')]) : ''
