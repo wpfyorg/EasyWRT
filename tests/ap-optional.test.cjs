@@ -219,7 +219,7 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
   const calls = [];
   const pollers = [];
   const native = [
-    { mac: 'AA:00:00:00:00:01', display: 'Local', via: 'LAN 1', ipaddrs: ['192.168.1.2'], online: true },
+    { mac: 'AA:00:00:00:00:01', display: 'Local', port: 'lan1', via: 'LAN 1', ipaddrs: ['192.168.1.2'], online: true },
     { mac: 'AA:00:00:00:00:02', display: 'WiFi', wireless: { iface: { ssid: 'Home' } }, online: true }
   ];
   const data = {

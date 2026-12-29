@@ -738,6 +738,21 @@ function store(key, val) {
 	return null;
 }
 
+/* Remember labels only, never presence. Avoid storage I/O on unchanged polls. */
+const uplinks = new Map();
+function clientUplink(mac, label) {
+	const key = `cortex.uplink.${upper(mac)}`;
+	if (!uplinks.has(key)) {
+		const saved = store(key);
+		uplinks.set(key, typeof saved === 'string' && saved || '—');
+	}
+	if (label && label !== uplinks.get(key)) {
+		uplinks.set(key, label);
+		store(key, label);
+	}
+	return uplinks.get(key);
+}
+
 /* a status chip: cls off, info, ok, warn or bad (styles: app.css .u-chip);
    attrs: more attributes, e.g. { title } (not 'class') */
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
@@ -756,7 +771,7 @@ return baseclass.extend({
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
 	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,
 	REPO_FALLBACK, repoUrl, PHONE_PAGE,
-	svgEl, store, chip,
+	svgEl, store, chip, clientUplink,
 
 	fmtBytes(n) {
 		n = +n || 0;
@@ -1323,11 +1338,11 @@ return baseclass.extend({
 				c.rxbytes = s.rx?.bytes;
 				c.txbytes = s.tx?.bytes;
 				c.uptime = s.connected_time;
-				c.via = `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`;
 			}
-			else {
-				c.via = c.port ? this.portLabel(c.port) : _('Wired');
-			}
+			c.stalePort = !!c.port && !fdbActive;
+			c.via = clientUplink(mac, c.wireless
+				? `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`
+				: c.port && fdbActive ? this.portLabel(c.port) : null);
 
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
