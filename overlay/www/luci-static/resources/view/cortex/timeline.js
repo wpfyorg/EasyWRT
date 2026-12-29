@@ -243,8 +243,7 @@ function connectionRows(events) {
 				if (!outages.has(e.device)) outages.set(e.device, new Map());
 				repeat(outages.get(e.device), e.source, [e]);
 			} else {
-				// Recovery or a restart from any source ends the outage.
-				outages.delete(e.device);
+				if (['VPN up', 'VPN link up', 'VPN restarted'].includes(e.action)) outages.delete(e.device);
 				rows.push(e);
 			}
 			continue;

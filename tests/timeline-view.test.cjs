@@ -745,15 +745,17 @@ test('VPN down repeats need the same tunnel and source and stop at recovery, res
 	const event = (offset, action = 'VPN down', device = 'wg0', source = 'wg-check') =>
 		({ time: at(10, 0) + offset, category: 'vpn', device, action, source });
 	const events = [event(0), event(300, 'VPN down', 'wg1'), event(600), event(610, 'VPN down', 'wg0', 'netifd'),
-		event(1200), event(1201, 'VPN up'), event(1202), event(1800), event(1900, 'VPN restarted'), event(2000),
+		event(1200), event(1201, 'VPN up'), event(1202), event(1262, 'VPN link down', 'wg0', 'netifd'), event(1802), event(1900, 'VPN restarted'), event(2000),
 		event(2600), event(3200), event(3800), event(4400)];
 	const { view, root } = await setup({ events: { events } });
 	const list = view.dayEvents();
 	assert.deepEqual(list.map(e => [e.time - at(10, 0), e.action, e.steps?.length]), [
-		[4400, 'VPN down', undefined], [3800, 'VPN down', 4], [1900, 'VPN restarted', undefined], [1800, 'VPN down', 2],
+		[4400, 'VPN down', undefined], [3800, 'VPN down', 4], [1900, 'VPN restarted', undefined], [1802, 'VPN down', 2],
+		[1262, 'VPN link down', undefined],
 		[1201, 'VPN up', undefined], [1200, 'VPN down', 3], [610, 'VPN down', undefined], [300, 'VPN down', undefined]]);
-	assert.deepEqual(list[5].steps.map(e => e.time - at(10, 0)), [0, 600, 1200]);
-	assert.match(list[5].meta, /^3 occurrences · 10:00–10:20$/);
+	assert.deepEqual(list[3].steps.map(e => e.time - at(10, 0)), [1202, 1802]);
+	assert.deepEqual(list[6].steps.map(e => e.time - at(10, 0)), [0, 600, 1200]);
+	assert.match(list[6].meta, /^3 occurrences · 10:00–10:20$/);
 	assert.ok(list.every(e => e.category === 'vpn' && !('attempts' in e) === !e.steps));
 	root.querySelectorAll('.ew-tl-toggle')[2].click();
 	assert.equal(root.querySelectorAll('.ew-tl-steps i.lock.warn').length, 3);
