@@ -27,8 +27,18 @@ function lookup(ip) {
 	}
 	return mac;
 }
+let readyCache = null;
+function sshKey(path) {
+	let st = fs.stat(path);
+	return st ? sprintf('%d.%d:%d:%d:%d:%d:%d', st.dev.major, st.dev.minor, st.inode, st.size, st.mtime, st.ctime, st.mode) : '-';
+}
 function ready() {
-	return !!fs.access('/usr/bin/ssh-keygen', 'x') && system('/usr/bin/ssh -V 2>&1 | grep -q ^OpenSSH_') == 0;
+	let key = sshKey('/usr/bin/ssh-keygen') + '|' + sshKey('/usr/bin/ssh');
+	if (readyCache && readyCache.key == key) return readyCache.ok;
+	let ok = !!fs.access('/usr/bin/ssh-keygen', 'x') && system('/usr/bin/ssh -V 2>&1 | grep -q ^OpenSSH_') == 0;
+	// Only cache success; a missing OpenSSH is retried on the next call.
+	readyCache = ok ? { key, ok: true } : null;
+	return ok;
 }
 function read(dir, key) { return trim(fs.readfile(dir + '/' + key, 2048) || ''); }
 function put(dir, key, value) {
