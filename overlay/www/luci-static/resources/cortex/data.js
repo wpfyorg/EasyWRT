@@ -254,6 +254,7 @@ const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|f
 const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
 const snapshotCache = new Map();
+let wirelessUp = null;
 
 function snapshotField(name, read, polling, fallback) {
 	const cached = snapshotCache.get(name);
@@ -1002,10 +1003,30 @@ return baseclass.extend({
 	},
 
 	/* Radio and association data, also used by Settings without client details. */
-	wireless() {
-		return quiet(shared('wireless', callWireless), {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
+	wireless(polling = false, devicesP = null) {
+		const read = () => quiet(shared('wireless', callWireless), {});
+		const upP = devicesP ? Promise.resolve(devicesP).then((devices) => Object.keys(devices || {})
+			.filter((d) => devices[d]?.wireless && devices[d]?.up).sort().join(',')) : Promise.resolve(null);
+
+		let raw;
+		if (polling) {
+			raw = upP.then((up) => {
+				if (up !== null && wirelessUp !== up) {
+					snapshotCache.delete('wireless');
+					wirelessUp = up;
+				}
+				return snapshotField('wireless', read, true, {});
+			});
+		}
+		else {
+			raw = snapshotField('wireless', read, false, {});
+			upP.then((up) => { if (up !== null) wirelessUp = up; });
+		}
+
+		return quiet(raw, {}).then((w) => Object.keys(w || {}).length ? w : quiet(callWirelessNetifd(), {})).then((wireless) => {
 			const radios = [];
 			const wifaces = [];
+			const iwinfo = [];
 
 			Object.keys(wireless || {}).sort().forEach((name) => {
 				const r = wireless[name] || {};
@@ -1038,6 +1059,7 @@ return baseclass.extend({
 
 					radio.ifaces.push(w);
 					wifaces.push(w);
+					iwinfo.push(wi.iwinfo ?? null);
 				});
 
 				radios.push(radio);
@@ -1045,7 +1067,8 @@ return baseclass.extend({
 
 			return Promise.all([
 				Promise.all(wifaces.map((w) => w.up ? quiet(callAssoc(w.ifname), []) : [])),
-				Promise.all(wifaces.map((w) => w.up ? quiet(callIwinfo(w.ifname), {}) : {}))
+				/* a Wi-Fi uplink's signal and bitrate change all the time: ask for them every tick */
+				Promise.all(wifaces.map((w, i) => w.up ? (iwinfo[i] != null && !w.sta ? Promise.resolve(iwinfo[i]) : quiet(callIwinfo(w.ifname), {})) : {}))
 			]).then(([ assocs, iw ]) => {
 				/* a station (WiFi uplink) lists the access point it joined:
 				   that is its link, not a client of this router */
@@ -1089,13 +1112,14 @@ return baseclass.extend({
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
 		/* the client list carries the collector's nlbwmon rates */
 		const identP = clientidOk ? loadIdent(polling) : Promise.resolve(null);
+		const devicesP = this.netDevices();
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
 			this.info(),
 			quiet(shared('ifaces', callIfaces), []),
-			this.netDevices(),
-			this.wireless(),
+			devicesP,
+			this.wireless(polling, devicesP),
 			this.hints(polling),
 			this.leases(polling),
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
