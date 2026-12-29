@@ -76,7 +76,7 @@ test('dashboard uses local artwork and actual DNS queries rather than invented d
     assert.equal(tile.querySelector('.u-tile-l').textContent, apps[i].name);
     assert.equal(tile.querySelector('.u-tile-stat').textContent, i ? `${i+1} queries` : '1 query');
     assert.equal(tile.getAttribute('href'),'admin/settings/activity#apps');
-    if (tile.querySelector('img')) assert.match(tile.querySelector('img').src,/^data:image\//);
+    if (tile.querySelector('img')) assert.match(tile.querySelector('img').src,/\/luci-static\/easywrt\/marks\/[0-9a-f]{12}\.png$/);
   });
   assert.equal(tiles[0].querySelectorAll('svg path').length,4);
   assert.equal(tiles[4].querySelector('.ew-mark').style.background,'rgb(255, 0, 0)');

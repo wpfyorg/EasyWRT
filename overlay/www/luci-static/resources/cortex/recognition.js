@@ -44,18 +44,32 @@ function identity(c, snapshot) {
 	return result;
 }
 
-function logo(mark, size, app) {
-	if (!mark) return null;
+function pathLogo(mark, size, app) {
 	if (mark.g) {
 		const svg = data.svgEl('svg', { viewBox: '0 0 48 48', width: size, height: size, 'aria-hidden': 'true', class: 'ew-mark' });
 		for (const path of marks.google) svg.appendChild(data.svgEl('path', path));
 		return svg;
 	}
-	if (mark.img) return E('img', { src: mark.img, width: size, height: size, alt: '', class: 'ew-mark' });
 	if (!mark.p) return null;
 	const svg = data.svgEl('svg', { viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': 'true' });
 	svg.appendChild(data.svgEl('path', { d: mark.p, fill: (mark.c || mark.fg || (app ? '#fff' : 'currentColor')).replace('var(--t1)', 'var(--u-t1)') }));
 	return E('span', { class: 'ew-mark', style: app ? `background:${mark.bg || 'var(--u-blue)'};padding:3px` : '' }, [svg]);
+}
+
+function logo(mark, size, app) {
+	if (!mark) return null;
+	if (mark.img) {
+		const img = E('img', { src: mark.img, width: size, height: size, alt: '', class: 'ew-mark',
+			loading: 'lazy', decoding: 'async' });
+		img.onerror = () => {
+			const fallback = pathLogo(mark, size, app);
+			if (!img.parentNode) return;
+			if (fallback) img.parentNode.replaceChild(fallback, img);
+			else img.parentNode.removeChild(img);
+		};
+		return img;
+	}
+	return pathLogo(mark, size, app);
 }
 
 function ranking(snapshot, key) {

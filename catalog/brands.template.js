@@ -52,7 +52,12 @@ return baseclass.extend({
 		if (!row) return null;
 		const mark = row[3] ? { p: row[3] } : marks.brands[row[1]];
 		if (!mark) return null;
-		if (mark.img) return E('img', { src: mark.img, width: size, height: size, alt: '', class: 'ew-mark' });
+		if (mark.img) {
+			const img = E('img', { src: mark.img, width: size, height: size, alt: '', class: 'ew-mark',
+				loading: 'lazy', decoding: 'async' });
+			img.onerror = () => { if (img.parentNode) img.parentNode.removeChild(img); };
+			return img;
+		}
 		const svg = data.svgEl('svg', { viewBox: mark.g ? '0 0 48 48' : '0 0 24 24',
 			width: size, height: size, 'aria-hidden': 'true', class: 'ew-mark' });
 		const paths = mark.g ? marks.google : [{ d: mark.p, fill: (mark.c || 'currentColor').replace('var(--t1)', 'var(--u-t1)') }];
