@@ -111,11 +111,30 @@ test('Data Usage column keeps valid zeroes and distinguishes missing, denied, un
 	assert.match(ctx.view.usageCell(row()).attrs['data-tip'], /No traffic recorded/i);
 });
 
+test('wired rows name APs sharing the router port without claiming direct attachment', async () => {
+	const snap = { clients: [
+		{ mac: 'A', port: 'lan3', via: 'LAN 3', online: true },
+		{ mac: 'B', port: 'lan3', online: true },
+		{ mac: 'C', port: 'lan4', online: true },
+		{ mac: 'D', port: 'lan3', online: true }
+	] };
+	const observations = [];
+	const { view } = await clients(() => ({ aps: [
+		{ mac: 'B', name: 'Office', online: true, clients: [{ mac: 'D', ssid: 'Home', band: '5g' }] },
+		{ mac: 'C', name: 'Hall', online: true }
+	] }), { snap, data: { clientUplink: (...args) => observations.push(args) } });
+	const [wired, phone] = view.snap.clients;
+	assert.equal(view.table.cols.find(c => c.key === 'uplink').value(wired), 'Router LAN 3 · Shared with Office');
+	assert.equal(wired.ap, undefined);
+	assert.equal(phone.sharedWith, undefined);
+	assert.deepEqual(observations, [['D', 'Home · 5 GHz', 'lan3']]);
+});
+
 test('quick filters count the listed clients and narrow the table', async () => {
 	const snap = { board: { hostname: 'Gate' }, clients: [
 		{ mac: 'A', display: 'Laptop', online: true, wireless: { iface: { ssid: 'Home', radio: { bandId: '5g', band: '5 GHz' } } }, signal: -58 },
 		{ mac: 'B', display: 'Phone', online: false, wireless: { iface: { ssid: 'Home', radio: { bandId: '2g', band: '2.4 GHz' } } }, signal: -75 },
-		{ mac: 'C', display: 'NAS', online: true, port: 'lan1', tech: '1 GbE', lease: { expires: false } }
+		{ mac: 'C', display: 'NAS', online: true, port: 'lan1', via: 'LAN 1', tech: '1 GbE', lease: { expires: false } }
 	] };
 	const { view, quick } = await clients(() => ({ aps: [] }), { snap });
 	const labels = () => quick.children.children.map(b => b.attrs['aria-label']);
@@ -128,7 +147,7 @@ test('quick filters count the listed clients and narrow the table', async () => 
 	const col = key => view.table.cols.find(c => c.key == key);
 	const text = n => n == null ? n : typeof n != 'object' ? String(n) : (n.children || []).map(text).join('');
 	assert.equal(text(col('uplink').render(snap.clients[0])), 'GateHome (5 GHz)');
-	assert.equal(text(col('uplink').render(snap.clients[2])), 'GateWired 1 GbE');
+	assert.equal(text(col('uplink').render(snap.clients[2])), 'GateLAN 1 · 1 GbE');
 	assert.equal(text(col('signal').render(snap.clients[2])), 'Wired');
 	assert.equal(text(col('signal').render(snap.clients[0])), '-58 dBm');
 	for (const via of ['Home · 5 GHz', 'LAN 1', undefined]) {

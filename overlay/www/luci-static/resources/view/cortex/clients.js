@@ -105,7 +105,7 @@ function uplink(c, snap) {
 	const w = c.wireless;
 
 	if (!w)
-		return wired(c) ? [ name, [ _('Wired'), c.tech ].filter(Boolean).join(' ') ] : [ c.via || '—' ];
+		return wired(c) ? [ name, [ c.via || _('Wired'), c.tech, c.sharedWith ].filter(Boolean).join(' · ') ] : [ c.via || '—' ];
 
 	const band = w.iface?.radio?.band;
 	return [ name, [ w.iface?.ssid, band ? `(${band})` : '' ].filter(Boolean).join(' ') ];
@@ -341,12 +341,21 @@ async function snapshot(refresh) {
 
 	// Adopted APs belong in Devices, not Clients (same exclusion as Topology).
 	const upper = m => String(m || '').toUpperCase();
-	const apMacs = new Set();
+	const apMacs = new Map();
 	for (const ap of remote.aps) {
 		for (const m of [ ap.mac, ...(ap.mesh_macs || []), ...(ap.ports || []).map(p => p.mac) ]) {
 			const u = upper(m);
-			if (u) apMacs.add(u);
+			if (u) apMacs.set(u, ap);
 		}
+	}
+
+	// The router can see a shared port, not the downstream AP's Ethernet jack.
+	const shared = new Map();
+	for (const c of s.clients) {
+		const ap = apMacs.get(upper(c.mac));
+		if (!ap?.online || c.wireless || !wired(c)) continue;
+		if (!shared.has(c.port)) shared.set(c.port, new Set());
+		shared.get(c.port).add(ap.name || ap.mac || ap.id);
 	}
 
 	// accesspoints.snapshot already drops conflicting associations during roams.
@@ -369,11 +378,16 @@ async function snapshot(refresh) {
 				via: [ name, sta.ssid ].filter(Boolean).join(' · '),
 				signal: sta.signal, wireless: { sta, iface: { ssid: sta.ssid, radio: { band, bandId: sta.band, channel: sta.channel } } }
 			};
-			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '));
+			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '), local?.port || null);
 			c.experience = data.experience(c);
 			rows.set(mac, c);
 			hidden.delete(mac);
 		}
+	}
+	for (const c of rows.values()) {
+		const names = shared.get(c.port);
+		if (names && wired(c) && !c.wireless)
+			rows.set(c.mac, { ...c, sharedWith: `${_('Shared with')} ${[...names].join(', ')}` });
 	}
 	return { ...s, clients: [...rows.values()], llonly: [...hidden.values()] };
 }
@@ -788,7 +802,7 @@ return view.extend({
 		const router = this.snap.board?.hostname || _('Router');
 		const steps = [
 			[ cui.client(c, 20), c.display, [ c.ipaddrs?.[0], c.mac ].filter(Boolean).join(' · ') ],
-			[ w || wired(c) ? data.icon(w ? 'wifi' : 'ethernet-port') : '', href ? E('a', { 'href': L.url(href) }, [ link ]) : link, w?.iface?.ssid ],
+			[ w || wired(c) ? data.icon(w ? 'wifi' : 'ethernet-port') : '', href ? E('a', { 'href': L.url(href) }, [ link ]) : link, w?.iface?.ssid || c.sharedWith ],
 			c.ap ? [ data.icon('radio-tower'), c.ap ] : null,
 			[ data.icon('router'), router ],
 			[ data.icon('globe'), _('Internet') ]

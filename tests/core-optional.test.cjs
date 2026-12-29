@@ -235,7 +235,7 @@ function dataModule(copy, modules, access, hints, opts = {}) {
   };
   const env = {
     baseclass: { extend: x => x }, rpc, poll: {}, uci: {},
-    models: { lookup: () => null }, _: s => s, localStorage: opts.storage,
+    models: { lookup: () => null }, _: s => s, localStorage: opts.storage, sessionStorage: opts.session,
     L: makeLoader(copy, modules), window: new JSDOM('').window, document: new JSDOM('').window.document,
     E: (t, a, c) => ({ t, a, c })
   };
@@ -325,6 +325,35 @@ test('data remembers only observed uplinks across disconnects and reloads', asyn
     data.loadFdb = async () => ({ [ONLINE_MAC]: { port: 'lan1', age: 10 } });
     assert.equal((await client()).via, 'LAN 1');
     assert.equal((await client(loadData())).via, 'LAN 1');
+  } finally { cleanup(); }
+});
+
+test('AP transit does not replace Wi-Fi history, but a new wired connection does', async () => {
+  const { copy, cleanup } = copyResources(OPTIONAL);
+  try {
+    const { localStorage: storage, sessionStorage: session } = new JSDOM('', { url: 'https://router.test' }).window;
+    const load = (opts = onlineOpts()) => dataModule(copy, {}, true, opts.hints, { ...opts, storage, session }).data;
+    const data = load();
+    const port = { port: 'lan3', age: 10 };
+    data.loadFdb = async () => ({ [ONLINE_MAC]: port });
+    const client = async () => (await data.load()).clients[0];
+    assert.equal((await client()).via, 'LAN 3');
+    data.clientUplink(ONLINE_MAC, 'Home · 5 GHz', 'lan3');
+    const retained = await client();
+    assert.equal(retained.online, true);
+    assert.equal(retained.stalePort, true);
+    assert.equal(retained.via, 'Home · 5 GHz');
+    port.age = 301;
+    assert.equal((await client()).via, 'Home · 5 GHz');
+    const sessionOnly = (await load({ hints: {} }).load()).clients[0];
+    assert.equal(sessionOnly.online, false);
+    assert.equal(sessionOnly.via, 'Home · 5 GHz');
+    port.age = 1;
+    assert.equal((await client()).via, 'LAN 3');
+    data.clientUplink(ONLINE_MAC, 'Home · 5 GHz', 'lan3');
+    port.port = 'lan4';
+    assert.equal((await client()).via, 'LAN 4');
+    assert.equal((await load({ hints: {} }).load()).clients[0].via, 'LAN 4');
   } finally { cleanup(); }
 });
 
