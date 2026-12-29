@@ -555,7 +555,9 @@ return view.extend({
 					}
 				}
 
-				return pump();
+				/* Not returned: a returned pump() chains one pending promise per
+				   sample for as long as the stream stays open. */
+				pump().catch(fallback);
 			});
 
 			return pump();
