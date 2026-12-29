@@ -366,6 +366,9 @@ class Fixture:
         self.lock_dir = self.lock_parent / 'easywrt-addons.lock'
         self.opkg_lock = tmp / 'opkg.lock'
         self.apk_lock = tmp / 'apk.lock'
+        self.apk_db = tmp / 'apk-installed'
+        self.opkg_db = tmp / 'opkg-status'
+        self.pmc = self.bin / 'package-manager-call'
         self.update_job = tmp / 'update-job.json'
         self.jobs_dir = tmp / 'addons-jobs'
         self.job_helper = tmp / 'job-helper'
@@ -884,7 +887,7 @@ sys.exit(0)
     def install_usteer(self, version='1.1.0-r19'):
         self.install_addon('usteer', version)
 
-    def source(self):
+    def source(self, driver=None):
         src = (SHARE / 'rpcd/ucode/easywrt-addons.uc').read_text()
         q = lambda p: "'" + str(p) + "'"
         replacements = [
@@ -894,6 +897,9 @@ sys.exit(0)
             ("'/etc/easywrt/addons'", q(self.addons_dir)),
             ("'/var/lock/opkg.lock'", q(self.opkg_lock)),
             ("'/lib/apk/db/lock'", q(self.apk_lock)),
+            ("'/lib/apk/db/installed'", q(self.apk_db)),
+            ("'/usr/lib/opkg/status'", q(self.opkg_db)),
+            ("'/usr/libexec/package-manager-call'", q(self.pmc)),
             ("'/var/lock'", q(self.lock_parent)),
             ("'/tmp/easywrt-update/job.json'", q(self.update_job)),
             ("'/tmp/easywrt-addons-jobs'", q(self.jobs_dir)),
@@ -958,6 +964,7 @@ sys.exit(0)
             src = src.replace(old, new)
         src = src.replace("import { cursor } from 'uci';", FAKE_UCI)
         src = src.replace("return { 'easywrt.addons': methods };",
+                          driver if driver is not None else
                           "print(sprintf('%J', methods[ARGV[0]].call({args: json(ARGV[1])})));")
         return src
 
@@ -2778,8 +2785,8 @@ sys.exit(2)
         path.write_text(body)
         path.chmod(0o700)
 
-    def source(self):
-        src = super().source()
+    def source(self, driver=None):
+        src = super().source(driver)
         q = lambda p: "'" + str(p) + "'"
         for old, new in [
             ("'/etc/apk/repositories'", q(self.feed_apk)),
