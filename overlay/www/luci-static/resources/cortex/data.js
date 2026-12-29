@@ -797,11 +797,21 @@ return baseclass.extend({
 
 	/* poll.add, minus the run it makes at once when it starts the poller:
 	   the view has just loaded the same data, so that run only doubled the
-	   page's first requests */
+	   page's first requests. Hidden tabs do not poll; becoming visible runs
+	   one refresh at once. LuCI's poll already skips a tick while the same
+	   poller is still running. */
 	poll(fn, interval) {
 		const t0 = Date.now();
+		let busy = false;
+		const run = () => {
+			if (busy || document.hidden || Date.now() - t0 < 2000) return Promise.resolve();
+			busy = true;
+			return Promise.resolve().then(fn).finally(() => { busy = false; });
+		};
 
-		return poll.add(() => Date.now() - t0 < 2000 ? Promise.resolve() : fn(), interval);
+		document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.active()) run(); });
+
+		return poll.add(run, interval);
 	},
 
 	board() { return quiet(callBoard(), {}); },
