@@ -1,10 +1,13 @@
 // Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 // rpcd ucode plugin: object "cortex.clientid".
 //
-//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running, rates }
+//   list                               -> { clients: { "AA:BB:..": {...} }, updated, running, rates, token }
 //             rates: { "AA:BB:..": { conns, rx, tx, down, up } } from
 //             nlbwmon (bytes this period, bit/s), null while the
 //             collector is not sampling it
+//   list { lite: 1 }                   -> { rates, token, now } without the
+//             client list; token changes when the daemon file or the
+//             alias/icon config changes, so pollers refetch the list only then
 //   refresh   { mac? }                 -> { ok }
 //   set_alias { mac, name?, icon?, class?, note?, vendor?, model? } -> { ok, alias }
 //   del_alias { mac }                  -> { ok, removed }
@@ -76,6 +79,22 @@ function rates() {
 	catch (e) { r = null; }
 
 	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r.rates : null;
+}
+
+/* A small change token for pollers: the daemon and UCI both replace their
+   files by rename, so inode/size/mtime/ctime catches a same-second,
+   same-size rewrite from another browser without reading the config. */
+function file_stamp(path) {
+	let st = null;
+
+	try { st = stat(path); }
+	catch (e) { st = null; }
+
+	return st ? join(':', [ st.inode, st.size, st.mtime, st.ctime ]) : '-';
+}
+
+function change_token() {
+	return file_stamp(DATA) + '|' + file_stamp(CONFIG);
 }
 
 function override_section(mac) {
@@ -186,7 +205,11 @@ function daemon_call(method, args) {
 
 const methods = {
 	list: {
-		call: function() {
+		args: { lite: 0 },
+		call: function(req) {
+			if (req?.args?.lite)
+				return { rates: rates(), token: change_token(), now: time() };
+
 			let d = null;
 
 			try { d = json(readfile(DATA) ?? 'null'); }
@@ -217,7 +240,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates() };
+			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token() };
 		}
 	},
 
