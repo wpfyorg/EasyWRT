@@ -109,6 +109,13 @@ export function read(key) {
 	} catch (e) { return null; }
 };
 
+export function stamp(key) {
+	if (!validKey(key)) return null;
+	let st = fs.lstat(RAM_DIR + '/' + key + '.json');
+	if (!privateFile(st, ramMax(key))) return null;
+	return st.size + ':' + st.mtime + ':' + st.inode;
+}
+
 export function write(key, obj) {
 	if (!validKey(key)) return false;
 	let max = ramMax(key);

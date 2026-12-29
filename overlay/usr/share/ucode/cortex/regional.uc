@@ -58,6 +58,7 @@ const MAX_BYTES = 1000000000000000;
 
 let prev = {};
 let dirty = null;
+let cached = null;
 
 function num(v) {
 	let n = +v;
@@ -422,7 +423,13 @@ function stateSize(st) {
 	try { return length(sprintf('%J', st)); } catch (e) { return MAX_STATE_BYTES + 1; }
 }
 
-function trimDevices(state, limit) {
+function objFrag(k, v) {
+	let t = {};
+	t[k] = v;
+	return length(sprintf('%J', t)) - 3;
+}
+
+function trimDevices(state, limit, size) {
 	for (let name in [ 'hourly', 'daily' ]) {
 		let buckets = state[name];
 		if (type(buckets) != 'object' || !buckets) continue;
@@ -442,14 +449,17 @@ function trimDevices(state, limit) {
 				});
 				let kept = {};
 				for (let i = 0; i < limit; i++) kept[ks[i]] = devs[ks[i]];
+				if (size != null)
+					size += length(sprintf('%J', kept)) - length(sprintf('%J', devs));
 				r.devices = kept;
 				state.trimmed = true;
 			}
 		}
 	}
+	return size;
 }
 
-function dropSmallestRegion(state) {
+function dropSmallestRegion(state, size) {
 	let bestKind = null, bestKey = null, bestCode = null, bestTotal = null;
 	for (let name in [ 'hourly', 'daily' ]) {
 		let buckets = state[name];
@@ -468,22 +478,29 @@ function dropSmallestRegion(state) {
 			}
 		}
 	}
-	if (bestKind == null) return false;
-	delete state[bestKind][bestKey][bestCode];
+	if (bestKind == null) return null;
+	let bucket = state[bestKind][bestKey];
+	let n = length(keys(bucket));
+	size -= objFrag(bestCode, bucket[bestCode]) + (n > 1 ? 2 : 0);
+	delete bucket[bestCode];
 	state.trimmed = true;
-	return true;
+	return size;
 }
 
 function compactState(state, hourNow, dayNow) {
-	if (stateSize(state) <= MAX_STATE_BYTES) return;
-	while (stateSize(state) > MAX_STATE_BYTES) {
+	let size = stateSize(state);
+	if (size <= MAX_STATE_BYTES) return;
+	while (size > MAX_STATE_BYTES) {
 		let drop = null;
 		for (let k, b in state.hourly) {
 			let t = +k;
 			if (t < hourNow && (drop == null || t < drop)) drop = t;
 		}
 		if (drop != null) {
-			delete state.hourly['' + drop];
+			let k = '' + drop;
+			let n = length(keys(state.hourly));
+			size -= objFrag(k, state.hourly[k]) + (n > 1 ? 2 : 0);
+			delete state.hourly[k];
 			state.trimmed = true;
 			continue;
 		}
@@ -493,23 +510,28 @@ function compactState(state, hourNow, dayNow) {
 			if (t < dayNow && (drop == null || t < drop)) drop = t;
 		}
 		if (drop != null) {
-			delete state.daily['' + drop];
+			let k = '' + drop;
+			let n = length(keys(state.daily));
+			size -= objFrag(k, state.daily[k]) + (n > 1 ? 2 : 0);
+			delete state.daily[k];
 			state.trimmed = true;
 			continue;
 		}
 		break;
 	}
-	if (stateSize(state) <= MAX_STATE_BYTES) return;
+	if (size <= MAX_STATE_BYTES) return;
 	for (let limit in [ 8, 1, 0 ]) {
-		trimDevices(state, limit);
-		if (stateSize(state) <= MAX_STATE_BYTES) return;
+		size = trimDevices(state, limit, size);
+		if (size <= MAX_STATE_BYTES) return;
 	}
-	while (stateSize(state) > MAX_STATE_BYTES) {
-		if (!dropSmallestRegion(state)) break;
+	while (size > MAX_STATE_BYTES) {
+		let ns = dropSmallestRegion(state, size);
+		if (ns == null) break;
+		size = ns;
 	}
 }
 
-function cleanBucket(raw) {
+function cleanBucket(raw, ipcache) {
 	let out = {};
 	if (type(raw) != 'object' || !raw || type(raw) == 'array') return out;
 	for (let code, r in raw) {
@@ -522,7 +544,9 @@ function cleanBucket(raw) {
 		};
 		if (type(r.devices) == 'object' && r.devices && type(r.devices) != 'array') {
 			for (let ip, d in r.devices) {
-				if (type(ip) != 'string' || length(ip) > 45 || ipKey(ip) == null) continue;
+				if (type(ip) != 'string' || length(ip) > 45) continue;
+				if (!exists(ipcache, ip)) ipcache[ip] = ipKey(ip) != null;
+				if (!ipcache[ip]) continue;
 				if (type(d) != 'object' || !d || type(d) == 'array') continue;
 				o.devices[ip] = {
 					direct: num(d.direct), vpn: num(d.vpn), unknown: num(d.unknown),
@@ -550,6 +574,7 @@ function cleanState(raw, now) {
 	let dayNow = int(now / DAY) * DAY;
 	let dropped = false;
 	let state = { v: 1, since: 0, hourly: {}, daily: {}, trimmed: false };
+	let ipcache = {};
 	if (type(raw) == 'object' && raw && type(raw) != 'array') {
 		if (type(raw.since) == 'int' && raw.since > 0 && raw.since <= now + 60) state.since = raw.since;
 		if (raw.trimmed === true) state.trimmed = true;
@@ -558,7 +583,7 @@ function cleanState(raw, now) {
 				let t = +k;
 				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
 				if (t < hourNow - (HOURS - 1) * HOUR || t > hourNow) { dropped = true; continue; }
-				state.hourly['' + int(t)] = cleanBucket(b);
+				state.hourly['' + int(t)] = cleanBucket(b, ipcache);
 			}
 		}
 		if (type(raw.daily) == 'object' && raw.daily && type(raw.daily) != 'array') {
@@ -566,7 +591,7 @@ function cleanState(raw, now) {
 				let t = +k;
 				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
 				if (t < dayNow - (DAYS - 1) * DAY || t > dayNow) { dropped = true; continue; }
-				state.daily['' + int(t)] = cleanBucket(b);
+				state.daily['' + int(t)] = cleanBucket(b, ipcache);
 			}
 		}
 	}
@@ -585,6 +610,42 @@ function cleanState(raw, now) {
 	if (dropped) state.trimmed = true;
 	compactState(state, hourNow, dayNow);
 	return { state: state, dropped: dropped };
+}
+
+function fileStamp(key) {
+	if (dirty || type(store.stamp) != 'function') return null;
+	try { return store.stamp(key); } catch (e) { return null; }
+}
+
+function stateKey(now) {
+	let stamp = fileStamp('regions');
+	if (!stamp) return null;
+	return stamp + ':' + int(now / HOUR) + ':' + int(now / DAY);
+}
+
+function cacheable(raw, state, now) {
+	if (!raw) return false;
+	let since = raw.since;
+	if (type(since) == 'int' && since > 0) return since <= now + 60;
+	return length(keys(state.hourly)) + length(keys(state.daily)) > 0;
+}
+
+function loadCleaned(now) {
+	let key = stateKey(now);
+	if (key && cached && cached.key == key && now >= cached.at)
+		return { state: cached.state, dropped: cached.dropped };
+	let raw = loadState();
+	let cleaned = cleanState(raw, now);
+	cached = (key && cacheable(raw, cleaned.state, now))
+		? { key: key, state: cleaned.state, dropped: cleaned.dropped, at: now }
+		: null;
+	return cleaned;
+}
+
+function remember(state, now) {
+	let stamp = fileStamp('regions');
+	cached = stamp ? { key: stamp + ':' + int(now / HOUR) + ':' + int(now / DAY),
+		state: state, dropped: false, at: now } : null;
 }
 
 let appBytes;
@@ -665,8 +726,7 @@ function prunePrev(map, now, active) {
 
 export function sample() {
 	let now = int(time());
-	let raw = loadState();
-	let state = cleanState(raw, now).state;
+	let state = loadCleaned(now).state;
 
 	let f = null;
 	try { f = fs.open(CONNTRACK, 'r'); } catch (e) {}
@@ -746,7 +806,9 @@ export function sample() {
 	if (appBytes) appBytes.flush();
 	prunePrev(prev, now, cur);
 	compactState(state, hourStart, dayStart);
-	return saveState(state);
+	let ok = saveState(state);
+	remember(state, now);
+	return ok;
 };
 
 const MAX_LIVE = 256;
@@ -828,8 +890,7 @@ export function summary(days) {
 	let tooMany = rawDays > DAYS || req > DAYS;
 	if (req > DAYS) req = DAYS;
 
-	let raw = loadState();
-	let cleaned = cleanState(raw, now);
+	let cleaned = loadCleaned(now);
 	let state = cleaned.state;
 	let useHourly = req <= 1;
 	let buckets = useHourly ? state.hourly : state.daily;
