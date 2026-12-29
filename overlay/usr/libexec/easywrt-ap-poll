@@ -201,7 +201,37 @@ if [ "$1" = pair ]; then
         mv "$work/host" known_hosts || exit 1
     exit 0
 fi
+# The notify daemon keeps this marker while AP offline alerts are enabled.
+ap_alerts_on() {
+    [ -f /tmp/easywrt-ap-alerts ] && [ ! -L /tmp/easywrt-ap-alerts ]
+}
+# Device placement history is recorded while the analytics events marker exists.
+state_history() {
+    [ -f /etc/easywrt-analytics/events.enabled ] &&
+        [ ! -L /etc/easywrt-analytics/events.enabled ]
+}
+if [ "$1" = cycle ]; then
+    cycle
+    exit 0
+fi
+# Poll fast while notifications, device history, or the UI needs 15 s data.
+# Otherwise poll slowly; 150 s + the 8 s timeout stays under the UI's 180 s
+# freshness limit (notify and history are always on the fast path when on).
+last=; same=0
 while :; do
     cycle
-    sleep 15
+    if ap_alerts_on || state_history; then
+        delay=15
+    else
+        ts=
+        read ts 2>/dev/null < "$cache/active" || ts=
+        if [ -n "$ts" ] && [ "$ts" != "$last" ]; then
+            last=$ts; same=0; delay=15
+        elif [ -n "$ts" ] && [ "$same" = 0 ]; then
+            same=1; delay=15
+        else
+            same=1; delay=150
+        fi
+    fi
+    sleep "$delay"
 done

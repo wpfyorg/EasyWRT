@@ -366,6 +366,17 @@ print(sprintf('%J', {{ a, b, st1, st2, p0, p1, p2 }}));
         self.tick(NOW + 660)
         self.assertEqual(self.hook.events, ['ap_offline'])
 
+    def test_ap_alert_marker_follows_config(self):
+        marker = self.root / 'tmp/easywrt-ap-alerts'
+        self.assertIs(self.tick(), False)
+        self.assertFalse(marker.exists())
+        self.enable()
+        self.assertIs(self.tick(), True)
+        self.assertTrue(marker.exists())
+        self.enable(ap_offline=False)
+        self.assertIs(self.tick(), True)
+        self.assertFalse(marker.exists())
+
     def test_known_devices_come_from_existing_records(self):
         cache = self.root / 'etc/cortex-clientid/cache.json'
         cache.write_text(json.dumps({'clients': {PHONE.upper(): {}}}))
