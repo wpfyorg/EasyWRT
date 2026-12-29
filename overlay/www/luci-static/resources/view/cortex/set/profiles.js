@@ -40,7 +40,7 @@ async function routeWritable(path) {
 }
 
 async function loadSnapshot() {
-	const saved = apAvailable && apModule?.snapshot ? await L.resolveDefault(apModule.snapshot(), null) : null;
+	const saved = apAvailable && apModule?.snapshot ? await L.resolveDefault(apModule.snapshot(true), null) : null;
 	return { ...(await profiles.steering()), saved };
 }
 

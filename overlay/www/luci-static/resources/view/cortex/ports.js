@@ -55,7 +55,7 @@ const GROUPS = [
 async function snapshot(refresh, withHardware = true, prev = null) {
 	const jobs = [
 		data.load(refresh, { bandwidth: false }),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot()).catch(() => ({ aps: [] })) : { aps: [] }
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => ({ aps: [] })) : { aps: [] }
 	];
 	if (withHardware && hwModule?.loadLocal) jobs.push(Promise.resolve().then(() => hwModule.loadLocal()).catch(() => null));
 	else jobs.push(prev?.hardware ?? null);

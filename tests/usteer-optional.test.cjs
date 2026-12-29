@@ -287,8 +287,9 @@ function accesspointsModule(moduleLoader, rpcImpl) {
     require: name => moduleLoader.require(name),
     resolveDefault: (p, f) => Promise.resolve(p).catch(() => f),
   };
+  const data = { hints: () => rpc.declare({ object: 'luci-rpc', method: 'getHostHints' })() };
   const source = readResource('cortex/accesspoints.js');
-  const mod = Function('baseclass', 'rpc', 'L', source)({ extend: o => o }, rpc, L);
+  const mod = Function('baseclass', 'rpc', 'L', 'data', source)({ extend: o => o }, rpc, L, data);
   return { mod, calls, L };
 }
 
