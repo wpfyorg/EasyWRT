@@ -448,13 +448,26 @@ return view.extend({
 		this.draw();
 	},
 
+	portIndex() {
+		if (this._portIx?.src === this.ports) return this._portIx;
+		const dev = new Map(), label = new Map(), exact = new Map();
+		for (const p of this.ports) {
+			const d = String(p.device || '').toLowerCase();
+			if (!dev.has(d)) dev.set(d, p);
+			const l = String(p.label || '').toLowerCase();
+			if (!label.has(l)) label.set(l, p);
+			const e = String(p.label || '');
+			if (!exact.has(e)) exact.set(e, p);
+		}
+		return this._portIx = { src: this.ports, dev, label, exact };
+	},
+
 	findPort(raw) {
 		const s = cleanText(raw);
 		if (!s) return null;
 		const low = s.toLowerCase();
-		return this.ports.find((p) => String(p.device || '').toLowerCase() === low) ||
-			this.ports.find((p) => String(p.label || '').toLowerCase() === low) ||
-			this.ports.find((p) => String(p.label || '') === data.portLabel(s)) || null;
+		const ix = this.portIndex();
+		return ix.dev.get(low) || ix.label.get(low) || ix.exact.get(data.portLabel(s)) || null;
 	},
 
 	addressKey(raw) {
@@ -462,14 +475,34 @@ return view.extend({
 		return data.isIp6?.(s) ? data.v6expand(s).replace(/(^|:)0+(?=[0-9a-f])/g, '$1') || s : s;
 	},
 
+	macIndex() {
+		if (this._macIx?.src === this.clients) return this._macIx;
+		const mac = new Map();
+		for (const c of this.clients) {
+			const k = String(c.mac || '').toUpperCase();
+			if (!mac.has(k)) mac.set(k, c);
+		}
+		return this._macIx = { src: this.clients, mac };
+	},
+
+	addrIndex() {
+		if (this._addrIx?.src === this.clients) return this._addrIx;
+		const addr = new Map();
+		for (const c of this.clients) {
+			for (const a of (c.ipaddrs || []).concat(c.ip6addrs || [], c.ip ? [ c.ip ] : [])) {
+				const k = this.addressKey(a);
+				if (!addr.has(k)) addr.set(k, c);
+			}
+		}
+		return this._addrIx = { src: this.clients, addr };
+	},
+
 	findClient(raw) {
 		const s = cleanText(raw);
 		if (!s) return null;
-		const up = s.toUpperCase();
-		const low = this.addressKey(s);
-		return this.clients.find((c) => String(c.mac || '').toUpperCase() === up) ||
-			this.clients.find((c) => (c.ipaddrs || []).concat(c.ip6addrs || [], c.ip ? [ c.ip ] : [])
-				.some((a) => this.addressKey(a) === low)) || null;
+		const mac = this.macIndex().mac.get(s.toUpperCase());
+		if (mac) return mac;
+		return this.addrIndex().addr.get(this.addressKey(s)) || null;
 	},
 
 	keyOf(raw, category) {

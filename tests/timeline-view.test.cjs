@@ -384,6 +384,44 @@ test('empty port filter, equivalent IPv6 addresses and failed client refresh', a
 	assert.equal(ctx.view.clients.length, 0);
 });
 
+test('indexed client and port lookups keep precedence, duplicates and IPv6 forms', async () => {
+	const { view } = await setup();
+	const c1 = { mac: 'AA:BB:CC:DD:EE:01', display: 'first', ipaddrs: [ '10.0.0.1' ],
+		ip6addrs: [ '2001:db8::1', '2001:db8::2', '2001:db8::3' ] };
+	const c2 = { mac: 'AA:BB:CC:DD:EE:01', display: 'duplicate mac', ipaddrs: [ '10.0.0.2' ] };
+	const c3 = { mac: '10.0.0.1', display: 'mac shaped like ip' };
+	const c4 = { mac: 'AA:BB:CC:DD:EE:04', display: 'same ip', ipaddrs: [ '10.0.0.1' ] };
+	view.clients = [ c1, c2, c3, c4 ];
+	assert.equal(view.findClient('aa:bb:cc:dd:ee:01'), c1);
+	assert.equal(view.findClient('10.0.0.1'), c3, 'MAC match wins over address match');
+	assert.equal(view.findClient('10.0.0.2'), c2);
+	assert.equal(view.findClient('2001:0db8:0:0:0:0:0:1'), c1);
+	assert.equal(view.findClient('2001:0db8:0:0:0:0:0:3'), c1);
+
+	view.clients = [
+		{ mac: 'AA:BB:CC:DD:EE:05', ipaddrs: [ '10.0.0.9' ] },
+		{ mac: 'AA:BB:CC:DD:EE:06', ipaddrs: [ '10.0.0.9' ] }
+	];
+	assert.equal(view.findClient('10.0.0.9').mac, 'AA:BB:CC:DD:EE:05', 'first duplicate address wins');
+
+	const p1 = { device: 'lan1', label: 'shared' };
+	const p2 = { device: 'shared', label: 'LAN 2' };
+	const p3 = { device: 'eth9', label: 'LAN 9' };
+	const p4 = { device: 'lan1', label: 'other' };
+	view.ports = [ p1, p2, p3, p4 ];
+	assert.equal(view.findPort('shared'), p2, 'device match wins over earlier label match');
+	assert.equal(view.findPort('LAN1'), p1);
+	assert.equal(view.findPort('lan1'), p1, 'first duplicate device wins');
+	assert.equal(view.findPort('LAN 2'), p2, 'label lower-case match wins before exact fallback');
+	assert.equal(view.findPort('lan9'), p3, 'portLabel fallback matches label exactly');
+
+	// Replacing the arrays rebuilds the maps.
+	view.clients = [ c1 ];
+	assert.equal(view.findClient('10.0.0.2'), null);
+	view.ports = [ p2 ];
+	assert.equal(view.findPort('lan1'), null);
+});
+
 test('timeline css keeps the desktop rail and mobile vertical list', () => {
 	assert.match(css, /\.ew-tl-body\s*\{[^}]*grid-template-columns:\s*190px minmax\(0, 1fr\)/);
 	assert.match(css, /@media \(max-width: 768px\)/);
