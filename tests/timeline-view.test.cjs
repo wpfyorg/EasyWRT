@@ -526,6 +526,81 @@ test('without recorded history the ruler is today only and points to the collect
 	assert.equal(empty.root.querySelector('.ew-tl-nohistory').hidden, false);
 });
 
+function handshake(actions, start = at(10, 0), device = 'AA:BB:CC:DD:EE:01') {
+	return actions.map((action, i) => {
+		const dhcp = action.startsWith('Address');
+		return { time: start + i, device, action, category: dhcp ? 'device' : 'wifi',
+			detail: dhcp ? '192.168.1.50 on br-lan' : 'Starlink-mini 2.4 GHz',
+			signal: action === 'Connected' ? -41 : null, source: dhcp ? 'dhcp' : 'hostapd' };
+	});
+}
+
+const reconnect = ['Disconnected', 'Disconnected', 'Connected', 'Authenticated', 'Associated',
+	'Address requested', 'Address requested', 'Address offered', 'Address assigned'];
+
+test('one reconnect keeps all nine steps, both filters, links and expansion on refresh', async () => {
+	const events = handshake(reconnect);
+	const { view, root, polls } = await setup({ events: { events } });
+	assert.equal(rows(root).length, 1);
+	const [row] = rows(root);
+	assert.equal(row.querySelector('.ew-tl-act').textContent, 'Reconnected');
+	assert.match(row.textContent, /Starlink-mini 2.4 GHz.*−41 dBm/);
+	assert.match(row.querySelector('a').href, /#client=AA/);
+	assert.equal(view.count.textContent, '1 event');
+	assert.equal(view.events.length, 9);
+	const button = row.querySelector('.ew-tl-toggle');
+	assert.equal(button.getAttribute('aria-expanded'), 'false');
+	button.focus();
+	button.click();
+	await polls[0].fn();
+	const current = root.querySelector('.ew-tl-toggle');
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(root.ownerDocument.activeElement, current);
+	const steps = root.querySelectorAll('.ew-tl-steps > div');
+	assert.deepEqual(Array.from(steps, s => s.children[1].textContent), reconnect);
+	assert.match(steps[8].textContent, /10:00:08.*192.168.1.50 on br-lan/);
+	current.click();
+	assert.equal(root.querySelector('.ew-tl-steps').hidden, true);
+	for (const category of ['wifi', 'device']) {
+		view.setCategory(category);
+		assert.equal(rows(root).length, 1);
+		assert.equal(view.count.textContent, '1 event');
+		assert.equal(view.deviceItems.length, 1);
+	}
+});
+
+test('initial handshakes, duplicate disconnects and near-simultaneous sessions stay distinct', async () => {
+	const t = at(10, 0);
+	const events = [ ...handshake(['Authenticated', 'Associated', 'Connected', 'Address requested', 'Address assigned']),
+		...handshake(['Disconnected', 'Connected'], t + 5), ...handshake(['Disconnected', 'Connected'], t + 7),
+		...handshake(['Disconnected', 'Disconnected'], t, 'AA:BB:CC:DD:EE:02') ];
+	const { view } = await setup({ events: { events } });
+	const list = view.dayEvents();
+	assert.deepEqual(list.map(e => e.action), ['Reconnected', 'Reconnected', 'Connected', 'Disconnected']);
+	assert.deepEqual(list.map(e => e.steps.length), [2, 2, 5, 2]);
+	for (const row of list) assert.ok(row.steps.every(e => e.device === row.device));
+});
+
+test('same-second RPC ordering, band changes and independent lease renewals', async () => {
+	const events = handshake(reconnect);
+	const t = events[0].time;
+	for (const e of events) e.time = t;
+	events.sort((a, b) => a.action.localeCompare(b.action));
+	events.push(...handshake(['Address requested', 'Address assigned'], t + 3));
+	const changes = { items: [{ kind: 'band', mac: events[0].device, time: t + 1, ssid: 'Home', band: '5 GHz' }] };
+	const { view } = await setup({ events: { events }, changes });
+	assert.deepEqual(view.dayEvents().map(e => e.action), ['Address assigned', 'Address requested', 'Band changed']);
+	assert.equal(view.dayEvents()[2].steps.length, 10);
+});
+
+test('failures, incomplete joins, unkeyed devices and expired attempts remain visible', async () => {
+	const actions = ['Disconnected', 'Authenticated', 'Authentication failed', 'Connected', 'Address refused', 'Associated'];
+	const events = [...handshake(actions), ...handshake(['Connected'], at(10, 0) + 18),
+		...handshake(['Disconnected', 'Connected'], at(10, 1), 'unknown')];
+	const { view } = await setup({ events: { events } });
+	assert.deepEqual(view.dayEvents().map(e => e.action), events.map(e => e.action).reverse());
+});
+
 test('a roam replaces routine connection steps, not failures or another client', async () => {
 	const fx = historyFixture();
 	const { view } = await setup({ changes: fx.changes, state: fx.state });
@@ -582,7 +657,8 @@ test('recorded changes become readable rows and replace duplicate log lines', as
 	// Changes count in the filters: online/offline are devices, roams Wi-Fi.
 	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
 	assert.equal(filters[1], 'Devices1');
-	assert.equal(filters[2], 'Wi-Fi & mesh3');
+	// The recorded Offline row also contains a Wi-Fi disconnect.
+	assert.equal(filters[2], 'Wi-Fi & mesh4');
 });
 
 test('AP availability changes read as reports, filter by AP and keep its own log lines', async () => {

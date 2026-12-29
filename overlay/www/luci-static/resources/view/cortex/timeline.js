@@ -169,6 +169,84 @@ function toneOf(event) {
 	return 'muted';
 }
 
+// The log RPC sorts equal timestamps alphabetically, not in handshake order.
+const STEP = { Disconnected: 1, Authenticated: 2, Associated: 3, Connected: 4, Roamed: 5,
+	'Address requested': 6, 'Address offered': 7, 'Address assigned': 8 };
+const stepOf = e => e.change ? 9 : Object.hasOwn(STEP, e.action) ? STEP[e.action] : 0;
+const hasCategory = (e, id) => e.category === id || e.steps?.some(step => step.category === id);
+
+function connectionRows(events) {
+	const rows = [], pending = new Map();
+	function finish(group) {
+		const { steps, change, connected, roam, down } = group;
+		const anchor = change || roam || connected || down;
+		if (!anchor || steps.length === 1) return rows.push(...steps);
+		// An unsuccessful attempt is not part of the preceding disconnect.
+		if (anchor === down) {
+			const end = steps.findIndex(e => e.action !== 'Disconnected');
+			if (end >= 0) rows.push(...steps.splice(end));
+			if (steps.length === 1) return rows.push(down);
+		}
+		const row = { ...anchor, steps };
+		if (connected && !roam && (!change || change.kind === 'online'))
+			row.action = down ? _('Reconnected') : _('Connected');
+		row.signal ||= steps.find(e => e.signal && e.action !== 'Disconnected')?.signal;
+		row.detail ||= connected?.detail || steps.find(e => e.category === 'wifi' && e.detail)?.detail;
+		rows.push(row);
+	}
+
+	for (const e of events.sort((a, b) => a.time - b.time || stepOf(a) - stepOf(b))) {
+		if (e.ap || !['wifi', 'device'].includes(e.category) || !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(e.device)) {
+			rows.push(e);
+			continue;
+		}
+		const mac = e.device.toUpperCase();
+		let group = pending.get(mac);
+		const dhcp = !e.change && stepOf(e) >= STEP['Address requested'];
+		const recorded = ['online', 'offline', 'roamed', 'band'].includes(e.kind);
+		const routine = e.change ? recorded : stepOf(e) > 0;
+		if (group) {
+			const { steps, down, connected, roam, change, joining, assigned } = group;
+			// Keep the existing 60s tolerance only for delayed history samples.
+			const matches = recorded && !change && (e.kind === 'offline' ? down && !joining && !connected && !roam : connected || roam);
+			// One AP transition can produce both changes in the same snapshot.
+			if (change?.time === e.time && ((change.kind === 'roamed' && e.kind === 'band') ||
+				(change.kind === 'band' && e.kind === 'roamed'))) {
+				steps.push(e);
+				if (e.kind === 'roamed') group.change = e;
+				continue;
+			}
+			const boundary = !routine || e.time - steps[0].time > (matches ? 60 : 10) ||
+				(recorded && !matches && !(joining && !change && e.kind !== 'offline')) ||
+				(change?.kind === 'offline') || (dhcp && assigned) ||
+				(!recorded && !dhcp && group.dhcp) ||
+				(e.action === 'Disconnected' && (joining || connected || roam || change)) ||
+				(e.action === 'Connected' && connected) || (!recorded && e.action === 'Roamed' && roam);
+			if (boundary) {
+				finish(group);
+				pending.delete(mac);
+				group = null;
+			}
+		}
+		if (!routine || (dhcp && !group?.connected && !group?.roam && !group?.joining)) {
+			rows.push(e);
+			continue;
+		}
+		if (!group) pending.set(mac, group = { steps: [] });
+		group.steps.push(e);
+		if (recorded) group.change = e;
+		else if (e.action === 'Disconnected') group.down = e;
+		else if (e.action === 'Connected') group.connected = e;
+		else if (e.action === 'Roamed') group.roam = e;
+		else if (dhcp) {
+			group.dhcp = true;
+			group.assigned = e.action === 'Address assigned';
+		} else group.joining = true;
+	}
+	pending.forEach(finish);
+	return rows.sort((a, b) => b.time - a.time);
+}
+
 function countLabel(n) {
 	return n === 1 ? _('1 event') : _('%d events').format(n);
 }
@@ -544,21 +622,18 @@ return view.extend({
 		return info;
 	},
 
-	/* One day of log events and recorded changes. A log line that repeats a
-	   recorded change for the same device within a minute is dropped. */
 	dayEvents(day = this.date) {
-		const logs = this.events.filter((e) => eventDay(e.time) === day);
-		const changes = this.changes.get(day) || [];
-		if (!changes.length) return logs;
-		const kept = logs.filter((e) => {
-			const key = this.eventKey(e);
-			const tone = toneOf(e);
-			if (!key.startsWith('mac:') || /failed|refused/i.test(e.action)) return true;
-			const handshake = /^(Authenticated|Associated|Connected|Address requested|Address offered|Address assigned)$/.test(e.action);
-			return !changes.some(c => !c.ap && 'mac:' + c.device === key && Math.abs(c.time - e.time) <= 60 &&
-				(c.kind === 'roamed' ? handshake || e.action === 'Roamed' : c.tone === tone));
-		});
-		return changes.concat(kept).sort((a, b) => b.time - a.time);
+		const changes = this.changes.get(day);
+		if (this.groupedSource !== this.events) {
+			this.groupedSource = this.events;
+			this.groupedDays = new Map();
+		}
+		const cached = this.groupedDays.get(day);
+		if (cached && cached.changes === changes) return cached.rows;
+		const logs = this.events.filter(e => eventDay(e.time) === day);
+		const rows = connectionRows(logs.concat(changes || []));
+		this.groupedDays.set(day, { changes, rows });
+		return rows;
 	},
 
 	/* hostapd names a radio interface (phy1-ap0); show its network instead. */
@@ -825,10 +900,16 @@ return view.extend({
 		const today = dateKey(new Date());
 		const dateEvents = this.days.flatMap((day) => this.dayEvents(day));
 		const devFiltered = this.deviceKey ? dateEvents.filter((e) => this.eventKey(e) === this.deviceKey) : dateEvents;
-		const shown = this.category ? devFiltered.filter((e) => e.category === this.category) : devFiltered;
+		const shown = this.category ? devFiltered.filter((e) => hasCategory(e, this.category)) : devFiltered;
 		const counts = { all: devFiltered.length };
 		CATS.forEach(([ id ]) => counts[id] = 0);
-		devFiltered.forEach((e) => { counts[e.category] = (counts[e.category] || 0) + 1; });
+		for (const e of devFiltered) {
+			counts[e.category]++;
+			if (e.steps) {
+				const other = e.category === 'wifi' ? 'device' : 'wifi';
+				if (hasCategory(e, other)) counts[other]++;
+			}
+		}
 
 		const selectedCat = this.deviceKey?.startsWith('port:') ? 'port' : (this.category === 'port' ? null : this.category);
 		const selectedInfo = this.deviceKey ? this.infoForRaw(this.deviceKey.replace(/^[^:]+:/, ''), selectedCat) : null;
@@ -880,7 +961,7 @@ return view.extend({
 		if (!Array.isArray(dateEvents)) dateEvents = this.days.flatMap((day) => this.dayEvents(day));
 		const map = new Map();
 		for (const event of dateEvents) {
-			if (this.category && event.category !== this.category) continue;
+			if (this.category && !hasCategory(event, this.category)) continue;
 			const info = this.infoForEvent(event);
 			if (!info.key) continue;
 			const prev = map.get(info.key);
@@ -948,7 +1029,7 @@ return view.extend({
 		for (const day of this.days) {
 			let list = this.dayEvents(day);
 			if (this.deviceKey) list = list.filter((e) => this.eventKey(e) === this.deviceKey);
-			if (this.category) list = list.filter((e) => e.category === this.category);
+			if (this.category) list = list.filter((e) => hasCategory(e, this.category));
 			const midnight = dayStart(day);
 			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ dayLabel(day) ]));
 
@@ -1121,6 +1202,8 @@ return view.extend({
 
 	/* The listed days, each under its own header after the first. */
 	drawEvents(shown) {
+		const expanded = new Set(Array.from(this.eventsBox.querySelectorAll('.ew-tl-toggle[aria-expanded="true"]'),
+			button => button.getAttribute('data-focus-id')));
 		const row = (event) => {
 			const info = this.infoForEvent(event);
 			const tone = toneOf(event);
@@ -1131,17 +1214,35 @@ return view.extend({
 			const focusId = 'event:' + [ event.time, event.category, info.key, event.action, event.detail ].join('|');
 			const label = info.href ? E('a', { href: info.href, 'data-focus-id': focusId }, [ info.label ]) : info.label;
 			const hl = focusId === this.hlKey;
+			let toggle, details;
+			if (event.steps) {
+				const id = 'steps:' + focusId;
+				details = E('div', { class: 'ew-tl-steps' });
+				const show = open => {
+					toggle.setAttribute('aria-expanded', String(open));
+					details.hidden = !open;
+					if (open && !details.childNodes.length) dom.content(details, event.steps.map(step =>
+						E('div', {}, [ E('span', {}, [ clockOf(step.time) ]), E('span', {}, [ step.action ]),
+							E('span', {}, [ [ this.eventDetail(step), step.meta, fmtSignal(step.signal), step.source ].filter(Boolean).join(' · ') ]) ])));
+				};
+				toggle = E('button', { type: 'button', class: 'ew-tl-toggle', 'data-focus-id': id,
+					'aria-label': _('%s: %s at %s, %s').format(info.label, event.action, clockOf(event.time), countLabel(event.steps.length)),
+					click: () => show(details.hidden)
+				}, [ timeOf(event.time), data.icon('chevron-down') ]);
+				show(expanded.has(id));
+			}
 			return E('div', {
 				class: 'ew-tl-ev' + (hl ? ' at' : ''), role: 'listitem', 'data-category': event.category,
 				'data-time': String(event.time), 'data-key': focusId, 'aria-current': hl ? 'true' : null
 			}, [
-				E('span', { class: 'ew-tl-time' }, [ timeOf(event.time) ]),
+				E('span', { class: 'ew-tl-time' }, [ toggle || timeOf(event.time) ]),
 				E('span', { class: 'ew-tl-icon', 'aria-hidden': 'true' }, [ this.eventPicture(event, info) ]),
 				E('span', { class: 'ew-tl-dev' }, [ label ]),
 				E('span', { class: `ew-tl-act ${tone}` }, [ event.action || '-' ]),
 				E('span', { class: 'ew-tl-detail' }, event.meta ?
 					[ E('span', {}, [ detail ]), E('span', { class: 'ew-tl-meta' }, [ event.meta ]) ] : [ detail ]),
-				E('span', { class: 'ew-tl-signal' + (sig ? ' ' + signalTone(event.signal) : '') }, [ signal ])
+				E('span', { class: 'ew-tl-signal' + (sig ? ' ' + signalTone(event.signal) : '') }, [ signal ]),
+				details || ''
 			]);
 		};
 
