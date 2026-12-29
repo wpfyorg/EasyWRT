@@ -281,11 +281,11 @@ print(sprintf('%J', {
         self.fx.etc_dir.mkdir(mode=0o700)
         make_geoip(self.fx.etc_dir)
         self.fx.conntrack.write_text(
-            'ipv4 2 tcp 6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 '
+            'ipv4     2 tcp      6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 '
             'sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 '
             'dport=12345 [ASSURED] mark=0 packets=1 bytes=1000 packets=1 bytes=1000 use=1\n')
         next_line = (
-            'ipv4 2 tcp 6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 '
+            'ipv4     2 tcp      6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 '
             'sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 '
             'dport=12345 [ASSURED] mark=0 packets=1 bytes=1500 packets=1 bytes=1500 use=1\n')
         result = self.fx.run_expr(f'''
@@ -319,7 +319,7 @@ print(sprintf('%J', {{
         shutil.rmtree(self.fx.ram_dir)
         self.fx.called.unlink(missing_ok=True)
         self.fx.conntrack.write_text(
-            'ipv4 2 tcp 6 100 ESTABLISHED src=192.168.1.20 dst=1.1.1.1 '
+            'ipv4     2 tcp      6 100 ESTABLISHED src=192.168.1.20 dst=1.1.1.1 '
             'sport=12345 dport=443 src=1.1.1.1 dst=192.168.1.20 sport=443 '
             'dport=12345 [ASSURED] mark=0 packets=1 bytes=500 packets=1 bytes=500 use=1\n')
         marker = self.fx.etc_dir / 'regions.enabled'

@@ -46,7 +46,8 @@ function fixture() {
     `'use strict';\nexport function available() { return true; }\n` +
     `export function lookup(ip) { return ip == '8.8.8.8' ? 'us' : (ip == '1.1.1.1' ? 'AU' : null); }\n`);
   fs.writeFileSync(path.join(mod, 'cortex/regional.uc'),
-    `'use strict';\nexport function summary(days) { return { days: days, rows: [ { region: 'US', n: days } ] }; }\n`);
+    `'use strict';\nexport function summary(days) { return { days: days, rows: [ { region: 'US', n: days } ] }; }\n` +
+    `export function flows(opts) { return { args: opts, rows: [], total: 0, matched: 0, capped: false, routeCounts: { all: 0, direct: 0, vpn: 0, unknown: 0 }, protocolsByRoute: { all: {}, direct: {}, vpn: {}, unknown: {} } }; }\n`);
   fs.writeFileSync(path.join(mod, 'cortex/storage.uc'),
     `'use strict'; import * as fs from 'fs';\n` +
     `export function storage(action) { let m = trim(fs.readfile('${usb}', 64) || ''); return action == 'status' ? { managed: m } : {}; }\n`);
@@ -83,16 +84,17 @@ function fixture() {
 
 test('analytics ACL keeps read and write methods separate', () => {
   const acl = JSON.parse(fs.readFileSync(aclPath, 'utf8'))['easywrt-analytics'];
-  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'geoip_status' ] } });
+  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status' ] } });
   assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'geoip_download' ] } });
 });
 
 test('analytics RPC argument declarations use typed defaults', () => {
   const src = fs.readFileSync(backendPath, 'utf8');
   const blocks = [ ...src.matchAll(/args:\s*\{([^}]*)\}/g) ].map(m => m[1]);
-  assert.equal(blocks.length, 3);
+  assert.equal(blocks.length, 4);
   for (const block of blocks) assert.doesNotMatch(block, /\bnull\b/);
   assert.match(src, /configure:\s*\{\s*args:\s*\{[^}]*events:\s*false[^}]*regions:\s*false[^}]*usb:\s*false/);
+  assert.match(src, /flows:\s*\{\s*args:\s*\{[^}]*q:\s*''[^}]*geoip:\s*false[^}]*providers:\s*false/);
 });
 
 test('analytics RPC status reports flags, geoip and running state', (t) => {
@@ -172,5 +174,21 @@ test('analytics RPC validates summary days and bounds geoip lookups', (t) => {
     const many = Array.from({ length: 257 }, () => '8.8.8.8');
     assert.deepEqual(fx.call('lookup', { ips: many }), { error: 'limit' });
     assert.deepEqual(fx.call('lookup', { ips: '8.8.8.8' }), { error: 'invalid' });
+  } finally { fx.cleanup(); }
+});
+
+test('analytics flows validates args and forwards geoip/provider gating', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = fixture();
+  try {
+    assert.deepEqual(fx.call('flows', { q: '8.8.8.8', geoip: true, providers: true }).args,
+      { q: '8.8.8.8', geoip: true, providers: false });
+    assert.deepEqual(fx.call('flows', {}).args, { q: '', geoip: false, providers: false });
+    const filters = { clients: { '192.168.1.5': 'laptop' }, countries: { US: 'united states' }, scopes: { private: 'private network' } };
+    assert.deepEqual(fx.call('flows', { q: '8.8.8.8', filters }).args,
+      { q: '8.8.8.8', geoip: false, providers: false, filters });
+    assert.deepEqual(fx.call('flows', { q: 'x'.repeat(257) }), { error: 'invalid' });
+    assert.deepEqual(fx.call('flows', { q: 5 }), { error: 'invalid' });
+    assert.deepEqual(fx.call('flows', { geoip: 'yes' }), { error: 'invalid' });
   } finally { fx.cleanup(); }
 });

@@ -58,6 +58,7 @@ function flowKey(c) {
 	return [ ipKey(c.src), c.sport, ipKey(c.dst), c.dport, String(c.layer4 || c.protocol || '').toLowerCase() ].join('|');
 }
 const lookup = rpc.declare({ object: 'easywrt.analytics', method: 'lookup', params: [ 'ips' ], reject: true });
+const flows = rpc.declare({ object: 'easywrt.analytics', method: 'flows', params: [ 'q', 'geoip', 'providers', 'filters' ], reject: true });
 const connections = rpc.declare({ object: 'luci', method: 'getConntrackList', reject: true });
 
 function destinationScope(ip) {
@@ -171,7 +172,17 @@ return view.extend({
 		const phonebar = cui.side([ this.sideBox ]);
 
 		this.table = new cui.Table([], { id: 'ins' });
-		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph'));
+		this.flowsCapped = false;
+		this.flowsAvailable = true;
+		this.flowTimer = null;
+		this.flowTable = liveView.create(client => cui.client(client || { kind: 'generic' }, 24, 'cx-icon u-glyph'), () => {
+			if (!this.flowsCapped) return;
+			clearTimeout(this.flowTimer);
+			this.flowTimer = setTimeout(() => {
+				this.flowTimer = null;
+				if (this.flowsCapped) this.fetchFlows();
+			}, 300);
+		});
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
 		const combined = this.traffic && this.regionModule;
@@ -286,20 +297,17 @@ return view.extend({
 		return this.rankings.refresh(this.snap);
 	},
 
-	fetchFlows() {
+	async fetchFlows() {
 		const request = this.flowReq = {};
 		const stale = Date.now() - this.snapAt > 60000;
-		return Promise.all([
-			L.resolveDefault(connections(), null),
-			stale ? L.resolveDefault(data.load(true, { bandwidth: false }), null) : null
-		]).then(async ([ reply, fresh ]) => {
-			if (request !== this.flowReq) return;
-			let snap = this.snap;
-			if (stale) {
-				if (fresh) { this.snap = snap = fresh; this.snapAt = Date.now(); }
-				else snap = { ...snap, clients: [] };
-			}
-			const list = Array.isArray(reply?.result) ? reply.result : null;
+		const freshP = stale ? L.resolveDefault(data.load(true, { bandwidth: false }), null) : null;
+		let fresh = null, snap = this.snap;
+		const takeSnap = () => {
+			if (!stale) return;
+			if (fresh) { this.snap = snap = fresh; this.snapAt = Date.now(); }
+			else snap = { ...snap, clients: [] };
+		};
+		const makeClients = () => {
 			const clients = new Map();
 			for (const c of snap?.clients || []) {
 				const offline = c.online === false || c.stale;
@@ -309,40 +317,125 @@ return view.extend({
 					if (!offline || !clients.has(key)) clients.set(key, c);
 				}
 			}
-			const scopes = new Map();
-			for (const c of list || []) {
-				if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
-			}
-			const routes = new Map();
-			let countries = {}, providers = {};
-			if (list?.length && this.analytics) {
-				const ips = Array.from(scopes.keys()).filter(ip => !scopes.get(ip)).slice(0, 256);
-				const [ geo, exits ] = await Promise.all([
-					(this.analytics.geoip || this.analytics.providers) && ips.length ? L.resolveDefault(lookup(ips), null) : null,
-					L.resolveDefault(liveRoutes(), null)
-				]);
-				if (request !== this.flowReq) return;
-				countries = geo?.countries || {};
-				providers = geo?.providers || {};
-				for (const r of exits?.routes || []) {
-					const key = flowKey(r);
-					routes.set(key, routes.has(key) ? null : { route: r.route, exit: r.exit, app: r.app });
+			return clients;
+		};
+
+		if (this.analytics && this.flowsAvailable !== false) {
+			const q = this.flowsCapped ? (this.flowTable.getSearch?.() || '') : '';
+			let filters = null;
+			if (q) {
+				const terms = String(q).toLowerCase().split(/\s+/).filter(Boolean);
+				if (terms.length) {
+					const clientMap = {};
+					for (const [ip, c] of makeClients())
+						if (c?.display) clientMap[ip] = String(c.display).toLowerCase();
+					const countries = {};
+					const regionName = (code) => this.regionModule?.regionName?.(code) || code;
+					for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) {
+						const code = String.fromCharCode(a, b);
+						const name = String(regionName(code) || code).toLowerCase();
+						if (terms.some((t) => name.indexOf(t) >= 0)) countries[code] = name;
+					}
+					filters = {
+						clients: clientMap, countries,
+						scopes: { private: _('Private network').toLowerCase(), multicast: _('Multicast').toLowerCase() }
+					};
 				}
 			}
-			this.live = list && list.map(c => {
-				const client = clients.get(ipKey(c.src));
-				const code = countries[c.dst];
-				return {
-					...routes.get(flowKey(c)), src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
-					source: client?.display || endpoint(c.src || '', c.sport),
-					client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
-					provider: providers[c.dst], countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
-					protocol: String(c.layer4 || '').toUpperCase(),
-					bytes: c.bytes ?? null, packets: c.packets ?? null
-				};
-			});
-			this.flowTable.update(this.live);
+			let reply;
+			try {
+				reply = filters
+					? await flows(q, !!this.analytics.geoip, !!this.analytics.providers, filters)
+					: await flows(q, !!this.analytics.geoip, !!this.analytics.providers);
+			} catch (e) {
+				if (request !== this.flowReq) return;
+				if (/-32601|method not found|object not found/i.test(String(e?.message || e)))
+					this.flowsAvailable = false;
+			}
+			if (request !== this.flowReq) return;
+			if (reply && reply.error) reply = null;
+			if (reply !== undefined && reply !== null) {
+				if (!Array.isArray(reply?.rows)) {
+					this.flowsCapped = false;
+					this.live = null;
+					this.flowTable.update(null);
+					return;
+				}
+				if (stale) {
+					fresh = await freshP;
+					if (request !== this.flowReq) return;
+					takeSnap();
+				}
+				const rows = reply.rows;
+				const clients = makeClients();
+				const scopes = new Map();
+				for (const c of rows)
+					if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
+				this.live = rows.map(c => {
+					const client = clients.get(ipKey(c.src));
+					const code = c.countryCode;
+					const joined = c.route !== undefined || c.exit !== undefined || c.app !== undefined
+						? { route: c.route, exit: c.exit, app: c.app } : {};
+					return {
+						...joined, src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
+						source: client?.display || endpoint(c.src || '', c.sport),
+						client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
+						provider: c.provider, countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
+						protocol: String(c.protocol || '').toUpperCase(),
+						bytes: c.bytes ?? null, packets: c.packets ?? null
+					};
+				});
+				this.flowsCapped = !!reply.capped || (!!q && reply.total > rows.length);
+				const meta = reply.capped
+					? { capped: true, total: reply.total, matched: reply.matched, routeCounts: reply.routeCounts, protocolsByRoute: reply.protocolsByRoute }
+					: null;
+				this.flowTable.update(this.live, undefined, meta);
+				return;
+			}
+		}
+
+		const [ reply, freshOld ] = await Promise.all([
+			L.resolveDefault(connections(), null),
+			freshP
+		]);
+		if (request !== this.flowReq) return;
+		if (stale) { fresh = freshOld; takeSnap(); }
+		const list = Array.isArray(reply?.result) ? reply.result : null;
+		const clients = makeClients();
+		const scopes = new Map();
+		for (const c of list || []) {
+			if (c.dst && !scopes.has(c.dst)) scopes.set(c.dst, destinationScope(c.dst));
+		}
+		const routes = new Map();
+		let countries = {}, providers = {};
+		if (list?.length && this.analytics) {
+			const ips = Array.from(scopes.keys()).filter(ip => !scopes.get(ip)).slice(0, 256);
+			const [ geo, exits ] = await Promise.all([
+				(this.analytics.geoip || this.analytics.providers) && ips.length ? L.resolveDefault(lookup(ips), null) : null,
+				L.resolveDefault(liveRoutes(), null)
+			]);
+			if (request !== this.flowReq) return;
+			countries = geo?.countries || {};
+			providers = geo?.providers || {};
+			for (const r of exits?.routes || []) {
+				const key = flowKey(r);
+				routes.set(key, routes.has(key) ? null : { route: r.route, exit: r.exit, app: r.app });
+			}
+		}
+		this.flowsCapped = false;
+		this.live = list && list.map(c => {
+			const client = clients.get(ipKey(c.src));
+			const code = countries[c.dst];
+			return {
+				...routes.get(flowKey(c)), src: c.src, dst: c.dst, sport: c.sport, dport: c.dport,
+				source: client?.display || endpoint(c.src || '', c.sport),
+				client, mac: client?.mac, destination: endpoint(c.dst || '', c.dport),
+				provider: providers[c.dst], countryCode: code, country: scopes.get(c.dst) || (code && (this.regionModule?.regionName?.(code) || code)),
+				protocol: String(c.layer4 || '').toUpperCase(),
+				bytes: c.bytes ?? null, packets: c.packets ?? null
+			};
 		});
+		this.flowTable.update(this.live);
 	},
 
 	fetchActivity() {

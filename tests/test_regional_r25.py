@@ -61,7 +61,7 @@ class RegionalTest(unittest.TestCase):
 const CC = {{ '8.8.8.8': 'US', '1.1.1.1': 'AU', '9.9.9.9': 'de' }};
 export function providersAvailable() {{ return true; }}
 export function provider(ip) {{ return ip == '8.8.8.8' ? 'Google' : null; }}
-export function lookup(ip) {{ return CC[ip] ?? null; }}
+export function lookup(ip) {{ if (match(ip, /^11\\./)) return 'US'; return CC[ip] ?? null; }}
 export function available() {{ return trim(fs.readfile('{self.geo_available}', 16) ?? '1') != '0'; }}
 ''')
         (self.tmp / 'cortex/analyticsstore.uc').write_text(f'''import * as fs from 'fs';
@@ -99,19 +99,19 @@ return {{
     def tearDown(self):
         self._td.cleanup()
 
-    def run_uc(self, body):
+    def run_uc(self, body, timeout=10):
         script = self.tmp / 'run.uc'
         script.write_text("import * as fs from 'fs';\n"
-                          "import { sample, summary, liveRoutes } from 'regional';\n" + body)
+                          "import { sample, summary, liveRoutes, flows } from 'regional';\n" + body)
         out = subprocess.check_output(
             [str(UCODE), '-L', str(UCODE.parent / '*.so'),
              '-L', str(self.tmp / '*.uc'), str(script)],
-            text=True, timeout=10)
+            text=True, timeout=timeout)
         return json.loads(out.strip().splitlines()[-1])
 
-    def line(self, src, dst, b1, b2, mark=0, sport=12345, dport=443, rdst=None):
+    def line(self, src, dst, b1, b2, mark: int | str | None = 0, sport=12345, dport=443, rdst=None):
         reply_dst = rdst if rdst is not None else src
-        return (f"ipv4 2 tcp 6 100 ESTABLISHED src={src} dst={dst} sport={sport} dport={dport} "
+        return (f"ipv4     2 tcp      6 100 ESTABLISHED src={src} dst={dst} sport={sport} dport={dport} "
                 f"src={dst} dst={reply_dst} sport={dport} dport={sport} [ASSURED] "
                 f"mark={mark} packets=1 bytes={b1} packets=1 bytes={b2} use=1\n")
 
@@ -423,7 +423,7 @@ print(sprintf('%J', { routes: routes, a: a, b: b, s: summary(1) }));
              'ipv6-address': [{'address': 'fd00:7::2', 'mask': 128}]},
         ]}))
         v6line = lambda src, dst, b, sport, rdst: (
-            f"ipv6 10 udp 17 100 ESTABLISHED src={src} dst={dst} sport={sport} dport=53 "
+            f"ipv6     10 udp      17 100 ESTABLISHED src={src} dst={dst} sport={sport} dport=53 "
             f"src={dst} dst={rdst} sport=53 dport={sport} [ASSURED] mark=0 packets=1 bytes={b} use=1\n")
         self.ct.write_text(
             v6line('fd12:3456:0000:0000:0000:0000:0000:0010', '2001:4860:4860::8888', 100, 20001, '2001:db8:1::10') +
@@ -502,13 +502,13 @@ print(sprintf('%J', { a: a, b: b, c: c, d: d, s: s,
     def test_icmp_and_icmpv6_tuple_identity_uses_original_type_code_id(self):
         def icmp4(src, dst, typ, code, iid, b, rtyp=0, rcode=0, rid=None):
             reply_id = iid if rid is None else rid
-            return (f"ipv4 2 icmp 1 29 src={src} dst={dst} type={typ} code={code} id={iid} "
+            return (f"ipv4     2 icmp     1 29 src={src} dst={dst} type={typ} code={code} id={iid} "
                     f"src={dst} dst={src} type={rtyp} code={rcode} id={reply_id} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
         def icmp6(src, dst, typ, code, iid, b, rid=None):
             reply_id = iid if rid is None else rid
-            return (f"ipv6 10 icmpv6 58 120 src={src} dst={dst} type={typ} code={code} id={iid} "
+            return (f"ipv6     10 icmpv6   58 120 src={src} dst={dst} type={typ} code={code} id={iid} "
                     f"src={dst} dst={src} type=129 code=0 id={reply_id} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
@@ -551,7 +551,7 @@ print(sprintf('%J', { a: a, b: b, s1: s1, s2: s2 }));
         def gre(src, dst, skey, dkey, b, rskey=None, rdkey=None):
             rskey = dkey if rskey is None else rskey
             rdkey = skey if rdkey is None else rdkey
-            return (f"ipv4 2 gre 47 0 src={src} dst={dst} srckey={skey} dstkey={dkey} "
+            return (f"ipv4     2 gre      47 0 src={src} dst={dst} srckey={skey} dstkey={dkey} "
                     f"src={dst} dst={src} srckey={rskey} dstkey={rdkey} "
                     f"mark=0 packets=1 bytes={b} use=1\n")
 
@@ -609,6 +609,161 @@ print(sprintf('%J', { a: a, b: b, s1: s1, s2: s2 }));
         result = json.loads(out.strip().splitlines()[-1])
         self.assertEqual(result['diffs'], 0, out)
         self.assertEqual(result['checked'], 107)
+
+    def test_flows_matches_live_routes_and_counts_all_rows(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+            {'interface': 'wg0', 'up': True, 'proto': 'wireguard', 'device': 'wg0', 'l3_device': 'wg0',
+             'ipv4-address': [{'address': '10.7.0.2', 'mask': 24}]},
+        ]}))
+        self.ct.write_text(''.join([
+            self.line('192.168.1.10', '8.8.8.8', 100, 200, 0, 10001, 443, '203.0.113.10'),
+            self.line('192.168.1.11', '1.1.1.1', 100, 100, 0, 10002, 443, '10.7.0.2'),
+            self.line('192.168.1.12', '192.168.1.20', 100, 100, 0, 10003, 53, '192.168.1.20'),
+            self.line('192.168.1.10', '8.8.8.8', 50, 0, 0, 10001, 443, '203.0.113.10'),
+        ]))
+        r = self.run_uc("""
+let exits = liveRoutes();
+let f = flows({ geoip: true, providers: true });
+let q1 = flows({ q: '1.1.1.1', geoip: true, providers: true });
+let q2 = flows({ q: 'google', geoip: true, providers: true });
+let q3 = flows({ q: 'no-such-flow', geoip: true, providers: true });
+let q4 = flows({ q: 'laptop', filters: { clients: { '192.168.1.10': 'laptop' } } });
+let q5 = flows({ q: 'united states', geoip: true, filters: { countries: { US: 'united states' } } });
+let q6 = flows({ q: 'private network', filters: { scopes: { private: 'private network' } } });
+print(sprintf('%J', { exits: exits, f: f, q1: q1, q2: q2, q3: q3, q4: q4, q5: q5, q6: q6 }));
+""")
+        joins = {}
+        for x in r['exits']:
+            joins['|'.join([x['src'], x['sport'], x['dst'], x['dport'], x['protocol'].lower()])] = x
+        f = r['f']
+        self.assertEqual(f['total'], 4)
+        self.assertEqual(f['matched'], 4)
+        self.assertFalse(f['capped'])
+        self.assertEqual(len(f['rows']), 4)
+        self.assertEqual(f['rows'][0]['protocol'], 'TCP')
+        self.assertEqual(f['rows'][0]['packets'], 2)
+        self.assertEqual(f['rows'][0]['bytes'], 300)
+        self.assertEqual(f['rows'][0]['route'], 'Direct')
+        self.assertEqual(f['rows'][0]['exit'], 'eth0')
+        self.assertEqual(f['rows'][0]['countryCode'], 'US')
+        self.assertEqual(f['rows'][0]['provider'], 'Google')
+        self.assertEqual(f['rows'][1]['route'], 'VPN')
+        self.assertEqual(f['rows'][1]['exit'], 'wg0')
+        self.assertEqual(f['rows'][1]['countryCode'], 'AU')
+        self.assertNotIn('countryCode', f['rows'][2])
+        self.assertNotIn('provider', f['rows'][2])
+        self.assertEqual(f['rows'][3]['route'], 'Direct')
+        for row in f['rows']:
+            key = '|'.join([row['src'], row['sport'], row['dst'], row['dport'], row['protocol'].lower()])
+            live = joins.get(key)
+            if live:
+                self.assertEqual(row.get('route'), live.get('route'))
+                self.assertEqual(row.get('exit'), live.get('exit'))
+                self.assertEqual(row.get('app'), live.get('app'))
+        self.assertEqual(f['routeCounts'], {'all': 4, 'direct': 2, 'vpn': 1, 'unknown': 1})
+        self.assertEqual(f['protocolsByRoute']['all'], {'TCP': 4})
+        self.assertEqual(f['protocolsByRoute']['direct'], {'TCP': 2})
+        self.assertEqual(r['q1']['rows'], [f['rows'][1]])
+        self.assertEqual(r['q1']['routeCounts'], {'all': 1, 'direct': 0, 'vpn': 1, 'unknown': 0})
+        self.assertEqual(r['q2']['matched'], 2)
+        self.assertEqual(r['q2']['routeCounts'], {'all': 2, 'direct': 2, 'vpn': 0, 'unknown': 0})
+        self.assertEqual(r['q3']['matched'], 0)
+        self.assertEqual(r['q3']['rows'], [])
+        self.assertEqual(r['q3']['total'], 4)
+        self.assertEqual(r['q4']['matched'], 2)
+        self.assertEqual(r['q5']['matched'], 2)
+        self.assertEqual(r['q6']['matched'], 1)
+
+    def test_flows_caps_top_rows_but_keeps_exact_counts_and_server_search(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+        ]}))
+        lines = [self.line('192.168.1.10', '8.8.8.8', i, 0, 0, 10000 + i, 443, '203.0.113.10')
+                 for i in range(1, 2101)]
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("""
+let f = flows({});
+let q = flows({ q: '10005' });
+let all = flows({ q: '192.168.1.10' });
+let direct = flows({ q: 'direct' });
+print(sprintf('%J', { f: f, q: q, all: all, direct: direct }));
+""")
+        f = r['f']
+        self.assertTrue(f['capped'])
+        self.assertEqual(f['total'], 2100)
+        self.assertEqual(f['matched'], 2100)
+        self.assertEqual(len(f['rows']), 1000)
+        self.assertEqual(f['rows'][0]['bytes'], 2100)
+        self.assertEqual(f['rows'][-1]['bytes'], 1101)
+        self.assertNotIn(1100, [x['bytes'] for x in f['rows']])
+        self.assertEqual(f['routeCounts'], {'all': 2100, 'direct': 256, 'vpn': 0, 'unknown': 1844})
+        self.assertEqual(f['protocolsByRoute']['all'], {'TCP': 2100})
+        self.assertEqual(f['protocolsByRoute']['direct'], {'TCP': 256})
+        self.assertEqual(f['protocolsByRoute']['unknown'], {'TCP': 1844})
+        self.assertEqual(r['q']['matched'], 1)
+        self.assertFalse(r['q']['capped'])
+        self.assertEqual(r['q']['rows'][0]['sport'], '10005')
+        self.assertTrue(r['all']['capped'])
+        self.assertEqual(r['all']['matched'], 2100)
+        self.assertFalse(r['direct']['capped'])
+        self.assertEqual(r['direct']['matched'], 256)
+        self.assertTrue(all(x['route'] == 'Direct' for x in r['direct']['rows']))
+
+
+    def test_flows_join_collision_leaves_both_unclassified(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+            {'interface': 'wg0', 'up': True, 'proto': 'wireguard', 'device': 'wg0', 'l3_device': 'wg0',
+             'ipv4-address': [{'address': '10.7.0.2', 'mask': 24}]},
+        ]}))
+        l1 = self.line('192.168.1.10', '8.8.8.8', 100, 0, 0, 10001, 443, '203.0.113.10').replace('mark=0', 'zone=1 mark=0')
+        l2 = self.line('192.168.1.10', '8.8.8.8', 100, 0, 0, 10001, 443, '10.7.0.2').replace('mark=0', 'zone=2 mark=0')
+        self.ct.write_text(l1 + l2)
+        r = self.run_uc("let f = flows({}); print(sprintf('%J', f));")
+        self.assertEqual(r['total'], 2)
+        self.assertEqual(len(r['rows']), 2)
+        self.assertTrue(all('route' not in x for x in r['rows']))
+        self.assertEqual(r['routeCounts'], {'all': 2, 'direct': 0, 'vpn': 0, 'unknown': 2})
+        self.assertEqual(r['protocolsByRoute']['unknown'], {'TCP': 2})
+
+    def test_flows_scans_past_65536_for_exact_counts(self):
+        self.ubus.write_text(json.dumps({'interface': [
+            {'interface': 'wan', 'up': True, 'proto': 'dhcp', 'device': 'eth0', 'l3_device': 'eth0',
+             'ipv4-address': [{'address': '203.0.113.10', 'mask': 24}],
+             'route': [{'target': '0.0.0.0', 'mask': 0, 'source': '0.0.0.0/0'}]},
+        ]}))
+        lines = []
+        for i in range(1, 65541):
+            dst = f'93.{1 + (i // 250) % 250}.{1 + i % 250}.{1 + i // 62500}'
+            lines.append(self.line('192.168.1.10', dst, i, 0, 0, 443, 443, '203.0.113.10'))
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("let f = flows({}); let q = flows({ q: '93.13.41.2' }); print(sprintf('%J', { f: f, q: q }));", timeout=30)
+        f = r['f']
+        self.assertEqual(f['total'], 65540)
+        self.assertEqual(f['matched'], 65540)
+        self.assertEqual(len(f['rows']), 1000)
+        self.assertTrue(f['capped'])
+        self.assertEqual(f['rows'][0]['bytes'], 65540)
+        self.assertEqual(f['routeCounts']['all'], 65540)
+        self.assertEqual(sum(f['protocolsByRoute']['all'].values()), 65540)
+        self.assertEqual(r['q']['matched'], 1)
+        self.assertEqual(r['q']['rows'][0]['bytes'], 65540)
+
+    def test_flows_geo_lookup_cap_matches_browser_unique_destination_limit(self):
+        lines = [self.line('192.168.1.10', f'11.0.{i // 250}.{1 + i % 250}', 100, 100, 0, 10000 + i, 443, '11.0.0.1')
+                 for i in range(260)]
+        self.ct.write_text(''.join(lines))
+        r = self.run_uc("let f = flows({ geoip: true }); print(sprintf('%J', f));")
+        self.assertEqual(r['total'], 260)
+        self.assertEqual(sum(1 for x in r['rows'] if x.get('countryCode') == 'US'), 256)
+        self.assertEqual(sum(1 for x in r['rows'] if 'countryCode' not in x), 4)
 
 if __name__ == '__main__':
     unittest.main()

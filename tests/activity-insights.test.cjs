@@ -111,6 +111,7 @@ async function setupInsights(opts = {}) {
 		status: opts.analyticsStatus,
 		routes: opts.routes,
 		lookup: opts.lookup,
+		flows: opts.flows,
 		getConntrackList: opts.getConntrackList || (async () => ({ result: [] }))
 	};
 	const rpc = {
@@ -915,4 +916,207 @@ test('Dashboard Data Usage adds bytes from cloud segments and ignores other peri
 	ctx.view.cloudUse = { period: '2026-11-01', segments: 2, extra: 500 };
 	ctx.view.updateUsage();
 	assert.equal(ctx.view.usageEl.textContent, '120 B');
+});
+
+test('Live connections use analytics flows and skip the three old calls', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		flows: async () => ({
+			rows: [{
+				src: '192.168.1.5', dst: '8.8.8.8', sport: '1234', dport: '443',
+				protocol: 'TCP', bytes: 500, packets: 5,
+				route: 'VPN', exit: 'wg0', app: 'YouTube', provider: 'Google', countryCode: 'US'
+			}],
+			total: 1, matched: 1, capped: false,
+			routeCounts: { all: 1, direct: 0, vpn: 1, unknown: 0 },
+			protocolsByRoute: { all: { TCP: 1 }, direct: {}, vpn: { TCP: 1 }, unknown: {} }
+		})
+	});
+	ctx.calls.length = 0;
+	ctx.view.analytics = { geoip: true, providers: true };
+	ctx.view.regionModule = { regionName: code => code === 'US' ? 'United States' : code };
+	await ctx.view.fetchFlows();
+	assert.equal(rpcCalls(ctx, 'flows').length, 1);
+	assert.deepEqual(rpcCalls(ctx, 'flows')[0].args, [ '', true, true ]);
+	assert.equal(rpcCalls(ctx, 'getConntrackList').length, 0);
+	assert.equal(rpcCalls(ctx, 'routes').length, 0);
+	assert.equal(rpcCalls(ctx, 'lookup').length, 0);
+	assert.equal(ctx.view.live[0].source, 'Laptop');
+	assert.equal(ctx.view.live[0].route, 'VPN');
+	assert.equal(ctx.view.live[0].exit, 'wg0');
+	assert.equal(ctx.view.live[0].app, 'YouTube');
+	assert.equal(ctx.view.live[0].country, 'United States');
+	assert.equal(ctx.view.live[0].countryCode, 'US');
+	assert.match(ctx.root.querySelector('.ew-conn').textContent, /Laptop/);
+	assert.match(ctx.root.querySelector('.ew-conn').textContent, /VPN/);
+});
+
+test('Live connections below the cap render identically through old and new paths', async () => {
+	const snap = { clients: [ { mac: 'AA:BB:CC:DD:EE:FF', display: 'Laptop', ip: '192.168.1.5' } ] };
+	const oldRows = [
+		{ src: '192.168.1.5', dst: '8.8.8.8', sport: '1000', dport: '443', layer4: 'tcp', bytes: 300, packets: 3 },
+		{ src: '192.168.1.5', dst: '10.1.1.1', sport: '2000', dport: '80', layer4: 'tcp', bytes: 100, packets: 1 },
+		{ src: '192.168.1.5', dst: '1.1.1.1', sport: '3000', dport: '53', layer4: 'udp', bytes: 200, packets: 2 },
+		{ src: '192.168.1.5', dst: '8.8.4.4', sport: '4000', dport: '443', layer4: 'tcp', bytes: 400, packets: 4 }
+	];
+	const oldRoutes = { routes: [
+		{ src: '192.168.1.5', sport: '1000', dst: '8.8.8.8', dport: '443', protocol: 'tcp', route: 'Direct', exit: 'eth0', app: 'YouTube' },
+		{ src: '192.168.1.5', sport: '3000', dst: '1.1.1.1', dport: '53', protocol: 'udp', route: 'VPN', exit: 'wg0' }
+	] };
+	const oldLookup = async () => ({ countries: { '8.8.8.8': 'US', '1.1.1.1': 'AU' }, providers: { '8.8.8.8': 'Google' } });
+	const newFlows = {
+		rows: [
+			{ src: '192.168.1.5', dst: '8.8.8.8', sport: '1000', dport: '443', protocol: 'TCP', bytes: 300, packets: 3, route: 'Direct', exit: 'eth0', app: 'YouTube', provider: 'Google', countryCode: 'US' },
+			{ src: '192.168.1.5', dst: '10.1.1.1', sport: '2000', dport: '80', protocol: 'TCP', bytes: 100, packets: 1 },
+			{ src: '192.168.1.5', dst: '1.1.1.1', sport: '3000', dport: '53', protocol: 'UDP', bytes: 200, packets: 2, route: 'VPN', exit: 'wg0', countryCode: 'AU' },
+			{ src: '192.168.1.5', dst: '8.8.4.4', sport: '4000', dport: '443', protocol: 'TCP', bytes: 400, packets: 4 }
+		],
+		total: 4, matched: 4, capped: false,
+		routeCounts: { all: 4, direct: 1, vpn: 1, unknown: 2 },
+		protocolsByRoute: { all: { TCP: 3, UDP: 1 }, direct: { TCP: 1 }, vpn: { UDP: 1 }, unknown: { TCP: 2 } }
+	};
+	const opts = {
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		snap
+	};
+	const oldCtx = await setupInsights({ ...opts, getConntrackList: async () => ({ result: oldRows }), routes: async () => oldRoutes, lookup: oldLookup });
+	const newCtx = await setupInsights({ ...opts, flows: async () => newFlows });
+	for (const ctx of [ oldCtx, newCtx ]) {
+		ctx.view.analytics = { geoip: true, providers: true };
+		ctx.calls.length = 0;
+		await ctx.view.fetchFlows();
+	}
+	assert.equal(rpcCalls(newCtx, 'getConntrackList').length, 0);
+	assert.ok(rpcCalls(oldCtx, 'routes').length >= 1);
+	const normalize = rows => rows.map(r => {
+		const out = { ...r };
+		delete out.client;
+		return out;
+	});
+	assert.deepEqual(normalize(newCtx.view.live), normalize(oldCtx.view.live));
+	const conn = ctx => ctx.root.querySelector('.ew-conn');
+	assert.equal(conn(newCtx).textContent, conn(oldCtx).textContent);
+	const search = ctx => conn(ctx).querySelector('input[type="search"]');
+	for (const [ q, expected ] of [ [ '8.8', 2 ], [ 'google', 1 ], [ 'private', 1 ] ]) {
+		search(oldCtx).value = q;
+		search(oldCtx).dispatchEvent(new oldCtx.window.Event('input', { bubbles: true }));
+		search(newCtx).value = q;
+		search(newCtx).dispatchEvent(new newCtx.window.Event('input', { bubbles: true }));
+		assert.equal(conn(newCtx).textContent, conn(oldCtx).textContent);
+		assert.equal(conn(newCtx).querySelectorAll('.ew-conn-row').length, expected);
+		assert.deepEqual([...conn(newCtx).querySelectorAll('.ew-conn-route')].map(b => b.textContent),
+			[...conn(oldCtx).querySelectorAll('.ew-conn-route')].map(b => b.textContent));
+	}
+});
+
+test('Live connections above the cap show top rows, exact counts and the cap line', async () => {
+	const rows = [];
+	for (let i = 2100; i > 100; i--)
+		rows.push({ src: '192.168.1.5', dst: '8.8.8.8', sport: String(i), dport: '443', protocol: 'TCP', bytes: i, packets: 1, route: i > 900 ? 'Direct' : 'VPN' });
+	const flows = async (q) => q ? {
+		rows: [ { src: '192.168.1.5', dst: '1.1.1.1', sport: '2100', dport: '443', protocol: 'TCP', bytes: 2100, packets: 1, route: 'VPN' } ],
+		total: 2100, matched: 1, capped: false,
+		routeCounts: { all: 1, direct: 0, vpn: 1, unknown: 0 },
+		protocolsByRoute: { all: { TCP: 1 }, direct: {}, vpn: { TCP: 1 }, unknown: {} }
+	} : {
+		rows, total: 2100, matched: 2100, capped: true,
+		routeCounts: { all: 2100, direct: 1200, vpn: 600, unknown: 300 },
+		protocolsByRoute: { all: { TCP: 2000, UDP: 100 }, direct: { TCP: 1200 }, vpn: { TCP: 600 }, unknown: { TCP: 200, UDP: 100 } }
+	};
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		flows
+	});
+	ctx.calls.length = 0;
+	ctx.view.analytics = { geoip: true };
+	await ctx.view.fetchFlows();
+	const conn = ctx.root.querySelector('.ew-conn');
+	assert.match(conn.textContent, /Showing the 2,000 busiest of 2,100 connections/);
+	const counts = [...conn.querySelectorAll('.ew-conn-route')].map(b => b.textContent.replace(/\s+/g, ' ').trim());
+	assert.deepEqual(counts, [ 'All routesAll2100', 'DirectDirect1200', 'VPNVPN600', 'UnknownUnknown300' ]);
+	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP2000/);
+	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /Showing 1–25 of 2000 connections/);
+	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
+	vpn.click();
+	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP600/);
+	assert.doesNotMatch(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
+
+	const input = conn.querySelector('input[type="search"]');
+	input.value = '1.1.1.1';
+	input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+	await wait(350);
+	await tick();
+	assert.deepEqual(rpcCalls(ctx, 'flows').at(-1).args, [ '1.1.1.1', true, false, {
+		clients: { '192.168.1.5': 'laptop' }, countries: {},
+		scopes: { private: 'private network', multicast: 'multicast' }
+	} ]);
+	assert.equal(ctx.view.live.length, 1);
+	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 1);
+	assert.match(conn.querySelector('.ew-conn-row').textContent, /1\.1\.1\.1/);
+	assert.match(conn.querySelector('.ew-conn-row').textContent, /VPN/);
+	await ctx.view.fetchFlows();
+	assert.deepEqual(rpcCalls(ctx, 'flows').at(-1).args, [ '1.1.1.1', true, false, {
+		clients: { '192.168.1.5': 'laptop' }, countries: {},
+		scopes: { private: 'private network', multicast: 'multicast' }
+	} ]);
+	assert.equal(ctx.view.live.length, 1);
+	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 1);
+});
+
+
+test('Live connections keep search usable when flows returns an error', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		flows: async () => ({ error: 'invalid' }),
+		getConntrackList: async () => ({ result: [ { src: '192.168.1.5', dst: '8.8.8.8', sport: 1000, dport: 443, layer4: 'tcp', bytes: 10, packets: 1 } ] }),
+		routes: async () => ({ routes: [] })
+	});
+	ctx.calls.length = 0;
+	ctx.view.analytics = { geoip: false };
+	await ctx.view.fetchFlows();
+	const conn = ctx.root.querySelector('.ew-conn');
+	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 1);
+	const input = conn.querySelector('input[type="search"]');
+	assert.equal(input.disabled, false);
+	assert.ok(rpcCalls(ctx, 'getConntrackList').length >= 1);
+});
+
+test('Live connections keep the cap line when a filter has no retained rows', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		flows: async () => ({
+			rows: [ { src: '192.168.1.5', dst: '8.8.8.8', sport: '1000', dport: '443', protocol: 'TCP', bytes: 100, packets: 1, route: 'Direct' } ],
+			total: 2100, matched: 2100, capped: true,
+			routeCounts: { all: 2100, direct: 2100, vpn: 0, unknown: 0 },
+			protocolsByRoute: { all: { TCP: 2100 }, direct: { TCP: 2100 }, vpn: {}, unknown: {} }
+		})
+	});
+	ctx.calls.length = 0;
+	ctx.view.analytics = { geoip: false };
+	await ctx.view.fetchFlows();
+	const conn = ctx.root.querySelector('.ew-conn');
+	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
+	vpn.click();
+	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 0);
+	assert.match(conn.querySelector('.ew-conn-note').textContent, /Showing the 1 busiest of 2,100 connections/);
+});
+
+test('Live connections fall back to the old path when analytics flows is missing', async () => {
+	const ctx = await setupInsights({
+		store: key => key === 'cortex.ins.view' ? 'flows' : null,
+		getConntrackList: async () => ({ result: [ { src: '1.2.3.4', dst: '5.6.7.8', sport: 1, dport: 443, layer4: 'tcp', bytes: 10, packets: 1 } ] }),
+		flows: async () => { throw Object.assign(new Error('Method not found'), { code: -32601 }); },
+		routes: async () => ({ routes: [] })
+	});
+	ctx.calls.length = 0;
+	ctx.view.analytics = { geoip: false };
+	await ctx.view.fetchFlows();
+	assert.ok(rpcCalls(ctx, 'flows').length >= 1);
+	assert.ok(rpcCalls(ctx, 'getConntrackList').length >= 1);
+	assert.equal(ctx.view.live.length, 1);
+	assert.match(ctx.root.querySelector('.ew-conn').textContent, /1\.2\.3\.4/);
+	ctx.calls.length = 0;
+	await ctx.view.fetchFlows();
+	assert.equal(rpcCalls(ctx, 'flows').length, 0);
 });
