@@ -310,6 +310,8 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 .u-cpath li:last-child { padding-bottom: 0; }
 .u-cpath li:not(:last-child)::before { content: ''; position: absolute; top: 24px; bottom: 4px; left: 10px; width: 1px; background: var(--u-div); }
 .u-cpath li > :first-child { flex: none; width: 20px; height: 20px; color: var(--u-t3); }
+.u-cpath.is-offline li:nth-child(-n+2)::before { left: 9px; width: 0; border-left: 2px dotted var(--u-red); background: none; }
+.u-cpath.is-offline li:nth-child(2) > :first-child { color: var(--u-red); }
 .u-cpath li > div { display: flex; flex-direction: column; min-width: 0; line-height: 20px; }
 .u-cpath li > div > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .u-psec-b > .u-pact:not(:first-child) { margin-top: 12px; }

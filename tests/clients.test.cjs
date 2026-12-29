@@ -254,7 +254,7 @@ test('the client panel shows a head with live facts, the connection path and fol
 			wireless: { sta: {}, iface: { ssid: 'Home', radio: { band: '5 GHz', channel: 149, htmode: 'HE80' } } } };
 		const wired = { mac: 'B', display: 'NAS', online: true, via: 'LAN 1', port: 'lan1', tech: '1 GbE', ipaddrs: [] };
 		const snap = { board: { hostname: 'Gate' }, identify: false, clients: [wifi, wired] };
-		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { fmtRate: n => `${n} bps`, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
+		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { icon: name => ({ name }), fmtRate: n => `${n} bps`, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
 		const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('|');
 		const facts = n => !n || typeof n != 'object' ? [] : n.tag == 'dt' ? [n.children[0]] : [].concat(n.children || []).flat(Infinity).flatMap(facts);
 
@@ -269,6 +269,9 @@ test('the client panel shows a head with live facts, the connection path and fol
 		const steps = n => text(n).split('|').filter(Boolean);
 		const offline = { mac: 'A', display: 'Phone', online: false, via: 'Home · 5 GHz' };
 		assert.doesNotMatch(text(view.head(offline)), /Wired|dBm/);
+		assert.equal(view.path(offline).attrs.class, 'u-cpath is-offline');
+		assert.equal(view.path(offline).children[1].children[0].name, 'x');
+		assert.equal(view.path(wired).attrs.class, 'u-cpath');
 		assert.deepEqual(steps(view.path(offline)), ['Phone', 'A', 'Home · 5 GHz', 'Gate', 'Internet']);
 		assert.deepEqual(steps(view.path(wifi)), ['Phone', '10.0.0.5 · A', '5 GHz radio · Ch. 149, 80 MHz', 'Home', 'Gate', 'Internet']);
 		assert.deepEqual(steps(view.path(wired)), ['NAS', 'B', 'LAN 1 · 1 GbE', 'Gate', 'Internet']);

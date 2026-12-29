@@ -802,13 +802,13 @@ return view.extend({
 		const router = this.snap.board?.hostname || _('Router');
 		const steps = [
 			[ cui.client(c, 20), c.display, [ c.ipaddrs?.[0], c.mac ].filter(Boolean).join(' · ') ],
-			[ w || wired(c) ? data.icon(w ? 'wifi' : 'ethernet-port') : '', href ? E('a', { 'href': L.url(href) }, [ link ]) : link, w?.iface?.ssid || c.sharedWith ],
+			[ !c.online ? data.icon('x') : w || wired(c) ? data.icon(w ? 'wifi' : 'ethernet-port') : E('span'), href ? E('a', { 'href': L.url(href) }, [ link ]) : link, w?.iface?.ssid || c.sharedWith ],
 			c.ap ? [ data.icon('radio-tower'), c.ap ] : null,
 			[ data.icon('router'), router ],
 			[ data.icon('globe'), _('Internet') ]
 		].filter(Boolean);
 
-		return E('ol', { 'class': 'u-cpath', 'aria-label': c.online ? _('Connected through') : _('Last connected through') }, steps.map(([ icon, main, sub ]) =>
+		return E('ol', { 'class': c.online ? 'u-cpath' : 'u-cpath is-offline', 'aria-label': c.online ? _('Connected through') : _('Last connected through') }, steps.map(([ icon, main, sub ]) =>
 			E('li', {}, [ icon, E('div', {}, [ E('span', {}, [ main ]), sub ? E('span', { 'class': 'u-cl-sub' }, [ sub ]) : '' ]) ])));
 	},
 
