@@ -125,7 +125,7 @@ class DependenciesTest(unittest.TestCase):
             (lib / f'{name}.uc').write_text('export const ok = true;\n')
         return lib
 
-    def run_deps(self, exe, lib, patch=None):
+    def run_deps(self, exe, lib, patch=None, req=None, calls=1, count=False):
         source = SOURCE.read_text()
         replacements = {}
         for i, path in enumerate(sorted(PATHS, key=len, reverse=True)):
@@ -135,10 +135,23 @@ class DependenciesTest(unittest.TestCase):
         for marker, value in replacements.items():
             source = source.replace(marker, value)
         source = source.replace("return { 'easywrt':", "const obj = { 'easywrt':")
+        if count:
+            source = source.replace(
+                "import { stat, readfile, access, popen } from 'fs';",
+                "import { stat, readfile, access, popen as real_popen } from 'fs';\n"
+                "let spawns = 0;\n"
+                "function popen(c, m) { spawns++; return real_popen(c, m); }")
         if patch:
             source = patch(source)
         script = self.base / 'dependencies.uc'
-        script.write_text(source + "\nprint(obj['easywrt']['dependencies'].call());")
+        req_expr = json.dumps(req) if req is not None else 'null'
+        if count:
+            script.write_text(source +
+                f"\nlet req = {req_expr}, r;\n"
+                f"for (let i = 0; i < {calls}; i++) r = obj['easywrt']['dependencies'].call(req);\n"
+                "print({ result: r, spawns });")
+        else:
+            script.write_text(source + f"\nprint(obj['easywrt']['dependencies'].call({req_expr}));")
         out = subprocess.check_output(
             [str(exe), '-L', str(lib / '*.so'), '-L', str(lib / '*.uc'), str(script)],
             timeout=15)
@@ -355,6 +368,30 @@ class DependenciesTest(unittest.TestCase):
                 self.assertFalse(modules['traffic']['installed'])
                 self.assertEqual(modules['traffic']['missing'], [])
                 self.assertFalse(modules['traffic']['healthy'])
+
+    def test_pairing_opt_out_spawns_nothing_and_install_is_seen_next_call(self):
+        for exe in BINS:
+            with self.subTest(exe=exe):
+                self.reset_root()
+                self.full_runtime(protection=True, adguard=True)
+                lib = self.make_lib(exe)
+                opt_out = self.run_deps(exe, lib, req={'args': {'pairing': False}}, calls=2, count=True)
+                self.assertEqual(opt_out['spawns'], 0)
+                self.assertEqual(opt_out['result']['missing']['protection_pairing'], [])
+
+                self.add('/usr/bin/python3', True, PYTHON_NO_BCRYPT)
+                missing = self.run_deps(exe, lib, req={'args': {'pairing': True}}, count=True)
+                self.assertEqual(missing['spawns'], 2)
+                self.assertEqual(missing['result']['missing']['protection_pairing'], ['python3-bcrypt'])
+
+                self.add('/usr/bin/python3', True, PYTHON_SCRIPT)
+                missing = self.run_deps(exe, lib, req={'args': {'pairing': True}})
+                self.assertEqual(missing['missing']['protection_pairing'], [])
+
+                self.remove('/usr/bin/python3')
+                missing = self.run_deps(exe, lib, req={'args': {'pairing': True}})
+                self.assertEqual(set(missing['missing']['protection_pairing']),
+                                 {'python3-light', 'python3-bcrypt'})
 
     def test_malformed_or_throwing_check_is_not_ready(self):
         for exe in BINS:

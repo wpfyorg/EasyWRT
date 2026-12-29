@@ -216,5 +216,16 @@ test('nlbw dependencies preserves the response envelope for the missing map', as
 		{ resolveDefault: (p, fallback) => Promise.resolve(p).catch(() => fallback) }, s => s);
 	const deps = await mod.dependencies();
 	assert.deepEqual(spec.expect, { '': {} });
+	assert.deepEqual(spec.params, [ 'pairing' ]);
 	assert.deepEqual(deps.missing.activity, ['nlbwmon']);
+});
+
+test('nlbw dependencies opts out of protection pairing checks', async () => {
+	const calls = [];
+	const rpc = { declare: () => async (...args) => { calls.push(args); return { missing: { activity: [] } }; } };
+	const mod = Function('baseclass', 'rpc', 'fs', 'L', '_', nlbwSource)(
+		{ extend: obj => obj }, rpc, { exec_direct: async () => null, read: async () => '' },
+		{ resolveDefault: (p, fallback) => Promise.resolve(p).catch(() => fallback) }, s => s);
+	await mod.dependencies();
+	assert.deepEqual(calls, [ [ false ] ]);
 });

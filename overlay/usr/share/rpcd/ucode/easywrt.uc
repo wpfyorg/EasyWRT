@@ -149,7 +149,8 @@ return { 'easywrt': {
             connections: count == null ? null : +trim(count), limit: max == null ? null : +trim(max) };
     } },
     roams: { call: roams },
-    dependencies: { call: function() {
+    dependencies: { args: { pairing: true }, call: function(req) {
+        const pairing = !(req && req.args && req.args.pairing === false);
         const cache = {};
         const missing = {};
         for (let feature, names in features) {
@@ -160,7 +161,8 @@ return { 'easywrt': {
         missing.protection_pairing = [];
         if (protection_installed()) {
             missing.protection = filter(features.protection, (name) => !package_checked(name, cache));
-            missing.protection_pairing = filter(features.protection_pairing, (name) => !package_checked(name, cache));
+            if (pairing)
+                missing.protection_pairing = filter(features.protection_pairing, (name) => !package_checked(name, cache));
         }
         const module_status = {};
         for (let id, def in optional_modules) {
