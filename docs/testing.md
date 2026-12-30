@@ -4,7 +4,7 @@ Run commands from the repository root on a development computer, not on the rout
 
 ## r25 pilot checks
 
-The full pilot now includes 17 packages. Rebuild the overlay before `tests.test_overlay` and move aside cached `.work/update-fixture/split-r{19,20,21}` directories before `runtime/update-fixtures.sh split` when source files change. Fixture revision numbers are not public release versions.
+The full development pilot includes 18 packages. Rebuild the overlay before `tests.test_overlay` and move aside cached `.work/update-fixture/split-r{19,20,21}` directories before `runtime/update-fixtures.sh split` when source files change. Fixture revision numbers are not public release versions.
 
 `tests.test_analytics_runtime` exercises the actual ucode imports, event checkpoint/restore and sampled regional counters against isolated files. `tests.test_analyticsstore_r25` checks USB identity, replacement and missing storage support. The pilot guests also verify that installation leaves collection off, then enable events through rpcd, check the checkpoint and Timeline response, and turn collection off again. These tests do not confirm live radio measurements, client attribution or a physical USB reboot.
 
@@ -20,6 +20,8 @@ NODE_PATH=.work/tests/node_modules node --test tests/*.test.cjs cloudflare/worke
 ```
 
 Rebuild `dist/easywrt-files.tar.gz` after editing `overlay/`. The overlay test compares every file, including modes, with this archive. No donor firmware is needed.
+
+For [Smart Queues and parental controls](features.md#smart-queues-development-build), run `python3 -m unittest tests.test_sqm_rpc tests.test_parental` and `NODE_PATH=.work/tests/node_modules node --test tests/sqm-optional.test.cjs tests/parental.test.cjs`. These use fixtures. Verify CAKE performance and actual IPv4/IPv6 traffic, including existing connections and bypass paths, on a separate test network.
 
 **Check skipped tests.** For full coverage, provide native ucode builds in `.work/ctest/` and `.work/ctest25/`, each with `ucode` and its matching `fs.so` and `socket.so`. Some fixtures only search these directories, even if `ucode` is on `PATH`. AP pairing also needs `/usr/bin/ssh-keygen`. The protection RPC test accepts `UCODE` or looks for `.work/ctest25/ucode` then `ucode` on `PATH`.
 
@@ -87,7 +89,7 @@ APK=/path/to/apk-tools-3 python3 packaging/build-pilot.py --output /tmp/easywrt-
 ./runtime/pilot-smoke.sh opkg /tmp/easywrt-int-r19 /tmp/easywrt-int-r20
 ```
 
-Look for `EASYWRT_PASS EASYWRT_PILOT_PASS` in the output. The test installs core-only fresh and checks that no optional module files, menus, ACLs or rpcd objects are present, then installs all 14 feature packages (including `traffic`, `latency`, `clientid`, `chanai`, `dns-activity`, `history`, `cloud`, `storage`, `sqm`) plus the signed catalog. It verifies native package ownership, menus/ACL JSON, dependency metadata and real rpcd registration/calls, upgrades r19→r20 preserving config/module data/AP trust/onboarding state, exercises OPKG rollback, removes all add-ons preserving config and data, reinstalls the full set over preserved config, removes add-ons again, removes core restoring Bootstrap, and reinstalls core over existing config. For native Speed Test and Latency RPC coverage, place a trusted, release-matched AArch64 `socket.so` at `.work/runtime/openwrt-<release>-armsr-armv8-ucode/socket.so` (25.12.6 for APK, 24.10.5 for OPKG). The pilot test stages it only in the disposable guest and requires both status calls. Without that file the minimal guest reports the missing module; keep the separate lifecycle tests for missing dependencies.
+Look for `EASYWRT_PASS EASYWRT_PILOT_PASS` in the output. The test installs core-only fresh and checks that no optional module files, menus, ACLs or rpcd objects are present, then installs all 16 feature packages (including `traffic`, `latency`, `clientid`, `chanai`, `dns-activity`, `history`, `cloud`, `storage`, `sqm`, `parental`) plus the signed catalog. It verifies native package ownership, menus/ACL JSON, dependency metadata and real rpcd registration/calls, upgrades r19→r20 preserving config/module data/AP trust/onboarding state, exercises OPKG rollback, removes all add-ons preserving config and data, reinstalls the full set over preserved config, removes add-ons again, removes core restoring Bootstrap, and reinstalls core over existing config. For native Speed Test and Latency RPC coverage, place a trusted, release-matched AArch64 `socket.so` at `.work/runtime/openwrt-<release>-armsr-armv8-ucode/socket.so` (25.12.6 for APK, 24.10.5 for OPKG). The pilot test stages it only in the disposable guest and requires both status calls. Without that file the minimal guest reports the missing module; keep the separate lifecycle tests for missing dependencies.
 
 Both pilot runs passed with the matching socket modules. On the AX6000, an isolated temporary APK root installed the 16 pilot packages with package scripts disabled and a private ubus/rpcd instance. Both status calls passed. This checks package contents and RPC registration, not live service activation, WAN throughput, a reboot or a downgrade of the gateway.
 

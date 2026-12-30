@@ -33,7 +33,11 @@ const FACETS = [ [ 'action', _('Action') ], [ 'proto', _('Protocols') ], [ 'src'
 
 return view.extend({
 	load() {
-		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null) ]).then(([ m ]) => m);
+		return Promise.all([ fw.load(), set.quiet(uci.load('dhcp'), null), set.quiet(ui.menu?.load(), null) ]).then(([ m, , tree ]) => {
+			const route = tree?.children?.admin?.children?.settings?.children?.parental;
+			this.parental = !!route && route.satisfied !== false;
+			return m;
+		});
 	},
 
 	render(m) {
@@ -200,7 +204,8 @@ return view.extend({
 				], shown, (r) => r.open(), _('No matching policies.')),
 				foot,
 				routing ? set.links([ [ _('Routing table'), L.url('admin/settings/policy/routing') ], [ _('Internet connections'), L.url('admin/settings/internet') ] ]) :
-				set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Firewall rules in LuCI'), L.url('admin/network/firewall/rules') ] ])
+				set.links([ [ _('Zones'), L.url('admin/settings/policy/zones') ], [ _('Firewall rules in LuCI'), L.url('admin/network/firewall/rules') ],
+					...(this.parental ? [ [ _('Parental controls'), L.url('admin/settings/parental') ] ] : []) ])
 			])
 		]);
 	},

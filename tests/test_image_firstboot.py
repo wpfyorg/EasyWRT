@@ -145,6 +145,20 @@ class ImageFirstbootTest(unittest.TestCase):
                 self.assertFalse((root / 'etc/config/easywrt').exists())
                 self.assertTrue(self.done(root))
 
+    def test_only_unmodified_rom_addon_defaults_allow_first_boot(self):
+        for case in ('factory', 'modified', 'restored'):
+            with self.subTest(case=case):
+                root, env = self.make_root(dirs=('etc/config', 'rom/etc/config', 'overlay/upper/etc/config'))
+                config = root / 'etc/config/cortex-latency'
+                config.write_text('config settings\\n')
+                shutil.copy(config, root / 'rom/etc/config')
+                if case == 'modified':
+                    config.write_text('config settings other\\n')
+                if case == 'restored':
+                    shutil.copy(config, root / 'overlay/upper/etc/config')
+                self.assertEqual(self.run_helper(env).returncode, 0)
+                self.assertEqual((root / 'etc/config/easywrt').exists(), case == 'factory')
+
     def test_shipped_public_key_does_not_look_like_user_state(self):
         root, env = self.make_root(dirs=('etc/config', 'etc/easywrt'))
         (root / 'etc/easywrt/update.pub').write_text('key\n')

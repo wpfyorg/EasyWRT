@@ -10,7 +10,7 @@
 
 import * as fs from 'fs';
 
-export const SERVICES = [ 'adguard', 'usteer' ];
+export const SERVICES = [ 'adguard', 'usteer', 'sqm', 'parental' ];
 export const STATE_PATH = '/etc/easywrt/service-ownership.json';
 export const BACKUP_ROOT = '/etc/easywrt/backups';
 export const TX_DIR = '/etc/easywrt/transactions';
@@ -114,7 +114,7 @@ function sh(cmd) {
 	return { out: out ?? '', rc: rc ?? 1 };
 }
 
-function sha256_file(path) {
+export function sha256_file(path) {
 	for (let tool in SHA_TOOLS) {
 		if (!fs.access(tool[0], 'x')) continue;
 		let r = sh(tool[0] + ' ' + tool[1] + shq(path) + ' 2>/dev/null');
@@ -123,7 +123,17 @@ function sha256_file(path) {
 		if (token && match(token, SHA_RE)) return token;
 	}
 	return null;
-}
+};
+
+// Keep draft text out of the shell and avoid named scratch files.
+export function sha256_text(text) {
+	let f = fs.mkstemp();
+	if (!f) return null;
+	let fd = (fs.access('/proc/self/fd') ? '/proc/self/fd/' : '/dev/fd/') + f.fileno();
+	let digest = f.write(text) == length(text) && f.seek(0) ? sha256_file(fd) : null;
+	f.close();
+	return digest;
+};
 
 function safe_name(name) {
 	return type(name) == 'string' && match(name, NAME_RE);
@@ -269,18 +279,28 @@ function default_entry() {
 	return { mode: 'unknown', origin: null, account_owned: false, config_owned: false, dns_owned: false };
 }
 
-function normalize_entry(raw) {
+function normalize_entry(name, raw) {
 	let out = default_entry();
 	if (type(raw) != 'object') return out;
 	if (raw.mode == 'managed' || raw.mode == 'connected') out.mode = raw.mode;
 	if (type(raw.origin) == 'string' && match(raw.origin, /^[A-Za-z0-9_.-]{1,64}$/)) out.origin = raw.origin;
 	for (let k in [ 'account_owned', 'config_owned', 'dns_owned' ])
 		if (type(raw[k]) == 'bool') out[k] = raw[k];
+	if (name == 'sqm' && out.mode == 'managed') {
+		out.enabled_by_us = raw.enabled_by_us === true;
+		out.queues = {};
+		if (type(raw.queues) == 'object')
+			for (let sid, digest in raw.queues)
+				if (match(sid, /^[A-Za-z0-9_]{1,64}$/) && type(digest) == 'string' && match(digest, /^[0-9a-f]{64}$/))
+					out.queues[sid] = digest;
+	}
 	return out;
 }
 
 function default_state() {
-	return { schema: SCHEMA, services: { adguard: default_entry(), usteer: default_entry() } };
+	let services = {};
+	for (let name in SERVICES) services[name] = default_entry();
+	return { schema: SCHEMA, services };
 }
 
 export function read_state() {
@@ -291,7 +311,7 @@ export function read_state() {
 	if (type(doc) != 'object' || doc.schema != SCHEMA || type(doc.services) != 'object')
 		return default_state();
 	let out = default_state();
-	for (let name in SERVICES) out.services[name] = normalize_entry(doc.services[name]);
+	for (let name in SERVICES) out.services[name] = normalize_entry(name, doc.services[name]);
 	return out;
 };
 
@@ -308,8 +328,9 @@ export function set_service(name, entry) {
 	if (!lock) return { ok: false, error: 'directory' };
 	if (!lock.lock('x')) { lock.close(); return { ok: false, error: 'lock' }; }
 	let state = read_state();
-	state.services[name] = normalize_entry(entry);
-	let ok = atomic_write(STATE_PATH, sprintf('%J', state), 0o600);
+	state.services[name] = normalize_entry(name, entry);
+	let data = sprintf('%J', state);
+	let ok = length(data) <= MAX_STATE && atomic_write(STATE_PATH, data, 0o600);
 	lock.close();
 	if (!ok) return { ok: false, error: 'write' };
 	return { ok: true };

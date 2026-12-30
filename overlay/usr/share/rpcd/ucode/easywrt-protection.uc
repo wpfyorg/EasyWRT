@@ -497,11 +497,7 @@ function run(args, write) {
 	}
 }
 function ownership_info(present) {
-	let path = '/etc/easywrt/service-ownership.json', entry = null;
-	let st = fs.lstat(path);
-	if (st && st.type == 'file' && st.size <= 65536) {
-		try { entry = json(fs.readfile(path, 65536) ?? '')?.services?.adguard; } catch (e) { entry = null; }
-	}
+	let entry = service_ownership('adguard');
 	let stored = type(entry?.mode) == 'string' ? entry.mode : null;
 	let mode = stored == 'managed' || stored == 'connected' ? stored : (present ? 'external' : 'none');
 	return { mode: mode, origin: type(entry?.origin) == 'string' ? entry.origin : null,

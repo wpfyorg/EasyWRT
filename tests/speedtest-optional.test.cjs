@@ -163,7 +163,7 @@ function internetEnv(opts = {}) {
     wans: [], ifaces: [], netcfg: {}, wifaces: []
   };
   const set = {
-    PROTO_LABEL: { dhcp: 'DHCP' }, EDITABLE_PROTO: ['dhcp'],
+    PROTO_LABEL: { dhcp: 'DHCP', pppoe: 'PPPoE' }, EDITABLE_PROTO: ['dhcp', 'pppoe'],
     useStyles: async () => {},
     quiet: (p, fallback) => Promise.resolve(p).catch(() => fallback),
     ifaces: async () => [{ interface: 'wan', up: true, device: 'eth0', l3_device: 'eth0', 'ipv4-address': [] }],
@@ -330,7 +330,7 @@ test('Internet manual SQM rates and peak fallback survive without Speed Test', a
   assert.match(tip.dataset.tip, /Run a speed test/);
 });
 
-test('Internet passes the newest speed result to wanform only when available', async () => {
+test('Internet passes only the newest speed result from the edited WAN to wanform', async () => {
   const record = {};
   let captured = null;
   const { view, env } = await loadInternet({ present: false, record });
@@ -345,9 +345,14 @@ test('Internet passes the newest speed result to wanform only when available', a
     settings: () => env.E('div')
   }});
   withSpeed.env.wanform.build = (s, ctx) => { captured = ctx; return { form: withSpeed.env.E('div'), before: null }; };
-  withSpeed.view.hist = [{ time: 10, down: 20, up: 5 }, { time: 30, down: 90, up: 30 }, { time: 20, down: 40, up: 10 }];
+  withSpeed.view.hist = [
+    { time: 40, down: 150, up: 40 }, { time: 30, down: 90, up: 30, iface: 'eth1' },
+    { time: 20, down: 40, up: 10, iface: 'eth0' }, { time: 10, down: 20, up: 5, iface: 'eth0' }
+  ];
   withSpeed.view.edit({ '.name': 'wan', proto: 'dhcp', device: 'eth0' });
-  assert.deepEqual(captured.speed, { time: 30, down: 90, up: 30 });
+  assert.deepEqual(captured.speed, { time: 20, down: 40, up: 10, iface: 'eth0' });
+  withSpeed.view.edit({ '.name': 'wan', proto: 'pppoe', device: 'eth0' });
+  assert.equal(captured.speed, undefined);
 });
 
 test('Speed Test helper is ignored when the loader or its require is absent or null', async () => {

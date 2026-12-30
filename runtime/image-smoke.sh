@@ -22,12 +22,15 @@ trap 'rm -rf "$work"' EXIT
 gzip -dc "$rootfs" > "$work/ram"
 mkdir "$work/stage"
 cp -R "$root/overlay/." "$work/stage/"
+# The initramfs guest has no read-only /rom mount.
+mkdir -p "$work/stage/rom/etc/config"
+cp "$work/stage/etc/config/"cortex-* "$work/stage/rom/etc/config/"
 /bin/sh "$root/packaging/pilot/image-stage.sh" "$work/stage"
 mkdir -p "$work/stage/etc"
 cp "$root/runtime/image-guest.sh" "$work/stage/etc/rc.local"
 chmod 755 "$work/stage/etc/rc.local"
 (
     cd "$work/stage"
-    find . | cpio -o -H newc
+    find . | cpio -o -H newc -R 0:0
 ) >> "$work/ram"
 "$boot" "$kernel" "$work/ram" | tee "$work/console.log"

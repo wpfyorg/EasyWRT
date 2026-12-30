@@ -35,6 +35,7 @@ NEW_MODULES = {
     'cloud': ('easywrt-addon-cloud', [CORE, 'easywrt-addon-storage']),
     'storage': ('easywrt-addon-storage', [CORE]),
     'sqm': ('easywrt-addon-sqm', [CORE]),
+    'parental': ('easywrt-addon-parental', [CORE]),
 }
 ALL_MODULES = {**MODULES, **NEW_MODULES}
 V19 = '1.1.0-r19'
@@ -1424,7 +1425,7 @@ fi
             changelog.write_text(f'## {new}\n')
             for version in (old, new):
                 for pkg in [CORE, *(pkg for pkg, _ in ALL_MODULES.values())]:
-                    if version == old and pkg == 'easywrt-addon-analytics':
+                    if pkg == 'easywrt-addon-parental' or (version == old and pkg == 'easywrt-addon-analytics'):
                         continue
                     for kind in ('apk', 'ipk'):
                         write_pkg(base / pkg_name(pkg, version, kind), pkg, version)
@@ -1435,9 +1436,31 @@ fi
                                              sets=[(old, base), (new, base)])
             self.assertEqual(set(feed['releases']), {old, new})
             for version in (old, new):
-                self.assertEqual(set(feed['sets'][version]), set(ALL_MODULES) - {'analytics'})
+                self.assertEqual(set(feed['sets'][version]), set(ALL_MODULES) - {'analytics', 'parental'})
             full = release['build_metadata'](*args, sets=[(new, base)])
             self.assertIn('analytics', full['sets'][new])
+
+    def test_r27_transition_offers_parental_only_through_new_catalog(self):
+        import runpy
+        release = runpy.run_path(str(ROOT / 'packaging/release-update.py'))
+        old, new = '1.1.0-r27', '1.1.0-r28'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            changelog = base / 'CHANGELOG.md'
+            changelog.write_text(f'## {new}\n')
+            for version in (old, new):
+                for pkg in [CORE, *(pkg for pkg, _ in ALL_MODULES.values())]:
+                    if version == old and pkg == 'easywrt-addon-parental':
+                        continue
+                    for kind in ('apk', 'ipk'):
+                        write_pkg(base / pkg_name(pkg, version, kind), pkg, version)
+            args = (new, base / pkg_name(CORE, new, 'apk'), base / pkg_name(CORE, new, 'ipk'), changelog)
+            feed = release['build_metadata'](*args, rollbacks=[old], packages_dir=base,
+                                             sets=[(old, base), (new, base)])
+            for version in (old, new):
+                self.assertEqual(set(feed['sets'][version]), set(ALL_MODULES) - {'parental'})
+            full = release['build_metadata'](*args, sets=[(new, base)])
+            self.assertEqual(set(full['sets'][new]), set(ALL_MODULES))
 
     def test_release_tool_adds_and_preserves_split_sets(self):
         with tempfile.TemporaryDirectory() as tmp:

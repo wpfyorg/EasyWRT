@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+# One-shot parental controls reconciliation. No daemon: cron refreshes timed
+# memberships, and procd reload triggers re-check after network/firewall edits.
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	[ -x /usr/libexec/easywrt-parental ] || return 0
+	/usr/libexec/easywrt-parental start >/dev/null 2>&1
+}
+
+stop_service() {
+	[ -x /usr/libexec/easywrt-parental ] || return 0
+	/usr/libexec/easywrt-parental stop >/dev/null 2>&1
+}
+
+reload_service() {
+	[ -x /usr/libexec/easywrt-parental ] || return 0
+	/usr/libexec/easywrt-parental reconcile >/dev/null 2>&1
+}
+
+service_triggers() {
+	procd_add_reload_trigger "easywrt_parental"
+	procd_add_reload_trigger "network"
+	procd_add_reload_trigger "firewall"
+}

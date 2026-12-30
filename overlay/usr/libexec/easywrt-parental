@@ -1,0 +1,23 @@
+#!/usr/bin/ucode
+'use strict';
+import * as parental from 'cortex.parental';
+
+const cmd = ARGV[0] ?? '';
+let result = null;
+if (cmd == 'start') result = parental.start();
+else if (cmd == 'stop') result = parental.stop();
+else if (cmd == 'reconcile' || cmd == 'cron') result = parental.reconcile();
+else if (cmd == 'recover') result = parental.recover();
+else if (cmd == 'status') {
+	print(sprintf('%J\n', parental.status()));
+	exit(0);
+} else {
+	print('usage: easywrt-parental start|stop|reconcile|cron|recover|status\n');
+	exit(2);
+}
+if (!result || result.ok !== true) {
+	print(sprintf('%J\n', result ?? { error: 'failed' }));
+	exit(1);
+}
+if (cmd == 'start' || cmd == 'stop' || cmd == 'recover') print(sprintf('%J\n', result));
+exit(0);

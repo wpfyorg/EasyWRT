@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORTEX = ROOT / 'overlay/usr/share/ucode/cortex'
-BINS = [p / 'ucode' for p in [ROOT / '.work/ctest25', ROOT / '.work/geoip/ucode']
+BINS = [p / 'ucode' for p in [ROOT / '.work/ctest25', ROOT / '.work/ctest', ROOT / '.work/geoip/ucode']
         if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
 
 
@@ -136,6 +136,12 @@ class DeviceStateTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.fx = Sandbox(self._tmp.name, BINS[0])
+
+    def test_capture_loads_on_each_runtime_with_collection_off(self):
+        for binary in BINS:
+            with self.subTest(binary=binary):
+                self.fx.binary = binary
+                self.assertFalse(self.fx.capture(1767261600))
 
     def test_change_only_storage_and_offline_session(self):
         self.fx.marker()

@@ -108,6 +108,7 @@ DNS_ACTIVITY = {
     'usr/libexec/easywrt-dns-control',
     'usr/share/easywrt/activity.json',
     'usr/share/easywrt/activity-notices.txt',
+    'usr/share/easywrt/device-apps.uc',
     'usr/share/rpcd/acl.d/easywrt-activity.json',
     'usr/share/rpcd/ucode/easywrt-activity.uc',
     'www/luci-static/resources/cortex/activity.js',
@@ -157,6 +158,17 @@ STORAGE = {
 SQM = {
     'www/luci-static/resources/cortex/sqm.js',
     'usr/share/rpcd/acl.d/easywrt-sqm.json',
+    'usr/share/rpcd/ucode/easywrt-sqm.uc',
+    'usr/share/ucode/cortex/sqm.uc',
+}
+PARENTAL = {
+    'etc/init.d/easywrt-parental',
+    'usr/libexec/easywrt-parental',
+    'usr/share/ucode/cortex/parental.uc',
+    'usr/share/rpcd/ucode/easywrt-parental.uc',
+    'usr/share/rpcd/acl.d/easywrt-parental.json',
+    'usr/share/luci/menu.d/easywrt-parental.json',
+    'www/luci-static/resources/view/cortex/set/parental.js',
 }
 NEW_PACKAGES = {
     'traffic': ('easywrt-addon-traffic', ['luci-theme-easywrt'], [], TRAFFIC),
@@ -171,6 +183,7 @@ NEW_PACKAGES = {
     'cloud': ('easywrt-addon-cloud', ['luci-theme-easywrt', 'easywrt-addon-storage'], [], CLOUD),
     'storage': ('easywrt-addon-storage', ['luci-theme-easywrt'], [], STORAGE),
     'sqm': ('easywrt-addon-sqm', ['luci-theme-easywrt'], [], SQM),
+    'parental': ('easywrt-addon-parental', ['luci-theme-easywrt'], [], PARENTAL),
 }
 
 
@@ -527,7 +540,7 @@ esac
         result, exists, apks = self.run_with_fake_apk('root')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(exists)
-        self.assertEqual(len(apks), 17 if self.catalog_signed else 16)
+        self.assertEqual(len(apks), 18 if self.catalog_signed else 17)
 
     def test_simulated_apk_rejects_unsafe_or_failed_inspection(self):
         for mode in ('nonroot', 'nonroot-group', 'xattrs', 'fail', 'empty'):

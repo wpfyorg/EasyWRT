@@ -1,15 +1,25 @@
 {
 	"easywrt-sqm": {
-		"description": "Configure Smart Queue settings",
+		"description": "Inspect and manage EasyWRT Smart Queues",
 		"read": {
+			"ubus": {
+				"easywrt.sqm": [
+					"status"
+				]
+			},
 			"uci": [
 				"sqm"
 			]
 		},
 		"write": {
-			"uci": [
-				"sqm"
-			]
+			"ubus": {
+				"easywrt.sqm": [
+					"review",
+					"apply",
+					"disable",
+					"recover"
+				]
+			}
 		}
 	}
 }

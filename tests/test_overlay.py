@@ -82,8 +82,8 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(len(history['read']['file']), 8)
         self.assertTrue(all('rrdtool fetch' in p for p in history['read']['file']))
         sqm = json.loads((acl_dir / 'easywrt-sqm.json').read_text())['easywrt-sqm']
-        self.assertEqual(sqm['read'], {'uci': ['sqm']})
-        self.assertEqual(sqm['write'], {'uci': ['sqm']})
+        self.assertEqual(sqm['read']['ubus'], {'easywrt.sqm': ['status']})
+        self.assertEqual(sqm['write'], {'ubus': {'easywrt.sqm': ['review', 'apply', 'disable', 'recover']}})
         storage_acl = json.loads((acl_dir / 'easywrt-storage.json').read_text())['easywrt-storage']
         cloud = json.loads((acl_dir / 'easywrt-cloud.json').read_text())['easywrt-cloud']
         storage_methods = storage_acl['write']['ubus']['easywrt.storage']

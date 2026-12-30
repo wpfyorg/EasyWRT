@@ -16,6 +16,7 @@ let portsRoute = true;
 let dhcpWritable = true;
 let clientWritable = true;
 let settingsWritable = true;
+let parentalRoute = false;
 let activityDeps = { ok: true, missing: {} };
 let nlbwModule = null;
 let clientidAvailable = true;
@@ -248,6 +249,7 @@ return view.extend({
 		dhcpWritable = dhcp.writable;
 		clientWritable = routeState(tree, [ 'admin', 'clients' ]).writable;
 		settingsWritable = clientWritable && dhcpWritable;
+		parentalRoute = !!tree && routeState(tree, [ 'admin', 'settings', 'parental' ]).allowed;
 		nlbwModule = await optionalModule('cortex.nlbw', (m) => m && typeof m.dependencies == 'function');
 		if (!nlbwModule && typeof nlbw !== 'undefined' && nlbw) nlbwModule = nlbw;
 		const deps = nlbwModule
@@ -1074,6 +1076,7 @@ return view.extend({
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, [
 				cui.quick('unplug', _('Disconnect'), kick, !c.wireless || !!c.ap || !!protectedWhy, c.ap ? _('Manage this client on its access point.') : c.wireless ? protectedWhy : _('Only WiFi clients can be disconnected.'))
 			]) ], { id: 'client.quick' }),
+			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
 			cui.danger([

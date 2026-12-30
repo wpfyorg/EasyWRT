@@ -61,6 +61,18 @@ fi
 ambiguous=
 for path in "$ROOT/etc/config/cortex-"* "$ROOT/etc/cortex" "$ROOT/etc/easywrt-aps"; do
     if [ -e "$path" ] || [ -L "$path" ]; then
+        # An unchanged add-on default in the read-only image is not restored user state.
+        name=${path##*/}
+        case "$name" in
+            cortex-chanai|cortex-latency|cortex-speedtest)
+                if [ -f "$path" ] && [ ! -L "$path" ] &&
+                    [ ! -e "$ROOT/overlay/upper/etc/config/$name" ] &&
+                    [ ! -e "$ROOT/overlay/etc/config/$name" ] &&
+                    cmp -s "$path" "$ROOT/rom/etc/config/$name"; then
+                    continue
+                fi
+                ;;
+        esac
         ambiguous=1
     fi
 done

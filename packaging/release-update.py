@@ -34,6 +34,7 @@ SPLIT_MODULES = {
     'cloud': ('easywrt-addon-cloud', [NAME, 'easywrt-addon-storage']),
     'storage': ('easywrt-addon-storage', [NAME]),
     'sqm': ('easywrt-addon-sqm', [NAME]),
+    'parental': ('easywrt-addon-parental', [NAME]),
 }
 
 
@@ -82,11 +83,12 @@ def module_package_name(pkg, version, kind):
 
 def split_set(version, folder):
     folder = Path(folder)
+    introduced = {'analytics': '1.1.0-r25', 'parental': '1.1.0-r28'}
     version_key(version)
     result = {}
     for key, (pkg, depends) in SPLIT_MODULES.items():
-        # An r24 transition feed uses only the 16 packages known to r24.
-        if key == 'analytics' and version_key(version) < version_key('1.1.0-r25') and not any(
+        # Older rollback sets need only the modules available when released.
+        if key in introduced and version_key(version) < version_key(introduced[key]) and not any(
                 (folder / module_package_name(pkg, version, kind)).exists() for kind in ('apk', 'ipk')):
             continue
         entry = {'package': pkg, 'version': version, 'depends': list(depends)}
@@ -147,6 +149,10 @@ def build_metadata(version, apk, ipk, changelog, existing=None, rollbacks=(), pa
     if '1.1.0-r23' in sets_doc or '1.1.0-r24' in sets_doc:
         for entry in sets_doc.values():
             entry.pop('analytics', None)
+    # Older panels reject unknown IDs. Offer parental in the new catalog instead.
+    if any(f'1.1.0-r{r}' in sets_doc for r in range(23, 28)):
+        for entry in sets_doc.values():
+            entry.pop('parental', None)
     if len(releases) > 8:
         keep = sorted(releases, key=version_key, reverse=True)[:8]
         releases = {k: releases[k] for k in keep}

@@ -50,7 +50,8 @@ const SPLIT_MODULES = [
 	{ id: 'analytics', pkg: 'easywrt-addon-analytics', depends: [] },
 	{ id: 'cloud', pkg: 'easywrt-addon-cloud', depends: [ 'storage' ] },
 	{ id: 'storage', pkg: 'easywrt-addon-storage', depends: [] },
-	{ id: 'sqm', pkg: 'easywrt-addon-sqm', depends: [] }
+	{ id: 'sqm', pkg: 'easywrt-addon-sqm', depends: [] },
+	{ id: 'parental', pkg: 'easywrt-addon-parental', depends: [] }
 ];
 const HEALTH_FILES = [
 	'/www/luci-static/easywrt/cascade.css',

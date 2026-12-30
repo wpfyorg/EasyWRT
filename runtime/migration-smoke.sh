@@ -237,6 +237,7 @@ for item in \
     "cloud:easywrt-addon-cloud" \
     "storage:easywrt-addon-storage" \
     "sqm:easywrt-addon-sqm" \
+    "parental:easywrt-addon-parental" \
     "catalog:easywrt-pilot-catalog"; do
     short=${item%%:*}
     pkg=${item#*:}

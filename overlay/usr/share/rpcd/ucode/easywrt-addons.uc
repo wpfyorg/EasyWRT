@@ -57,6 +57,8 @@ const BOARD_JSON = '/etc/board.json';
 const OFFLINE_FLAG = '/etc/easywrt/offline';
 const STORAGE_PATH = '/overlay';
 const TMP_PATH = '/tmp';
+const PARENTAL_RUNTIME_DIR = TMP_PATH + '/easywrt-parental';
+const PARENTAL_RUNTIME_STATE = PARENTAL_RUNTIME_DIR + '/state.json';
 const WRITABLE_PATH = '/etc/config';
 
 const FEED_APK = '/etc/apk/repositories';
@@ -100,7 +102,7 @@ const MAX_SIG = 8192;
 const MAX_KEY = 8192;
 const MAX_PKG = 20 * 1024 * 1024;
 const RECOVERY_PKG = 'luci-theme-easywrt';
-const CATALOG_IDS = [ 'speedtest', 'adguard', 'usteer', 'wifi', 'multiap', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
+const CATALOG_IDS = [ 'speedtest', 'adguard', 'usteer', 'wifi', 'multiap', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm', 'parental' ];
 const OPERATIONS = [ 'install', 'remove', 'repair', 'update' ];
 const VERSION_RE = /^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})-r([0-9]{1,5})$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
@@ -160,8 +162,8 @@ const USTEER_SETTING_RANGES = {
 };
 const SNAPSHOT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const LEGACY_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer' ];
-const KNOWN_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
-const OPTIONAL_IDS = [ 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm' ];
+const KNOWN_IDS = [ 'multiap', 'wifi', 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm', 'parental' ];
+const OPTIONAL_IDS = [ 'speedtest', 'adguard', 'usteer', 'traffic', 'latency', 'clientid', 'chanai', 'dns-activity', 'history', 'analytics', 'cloud', 'storage', 'sqm', 'parental' ];
 const REMOVE_LIMIT_REASON = 'Only Speed Test, AdGuard Home and uSteer can be removed here.';
 
 function adguard_base_present() {
@@ -466,9 +468,28 @@ const ADDONS = [
 		pkg: 'easywrt-addon-sqm',
 		files: [
 			WWW + '/cortex/sqm.js',
-			RPCD + '/acl.d/easywrt-sqm.json'
+			RPCD + '/acl.d/easywrt-sqm.json',
+			RPCD + '/ucode/easywrt-sqm.uc',
+			'/usr/share/ucode/cortex/sqm.uc'
 		],
 		route: 'admin/settings/internet',
+		dependencies: []
+	},
+	{
+		id: 'parental',
+		name: 'Parental controls',
+		summary: 'Pause access and set weekly schedules for a network or device.',
+		pkg: 'easywrt-addon-parental',
+		files: [
+			'/etc/init.d/easywrt-parental',
+			'/usr/libexec/easywrt-parental',
+			'/usr/share/ucode/cortex/parental.uc',
+			RPCD + '/ucode/easywrt-parental.uc',
+			RPCD + '/acl.d/easywrt-parental.json',
+			'/usr/share/luci/menu.d/easywrt-parental.json',
+			WWW + '/view/cortex/set/parental.js'
+		],
+		route: 'admin/settings/parental',
 		dependencies: []
 	}
 ];
@@ -519,6 +540,35 @@ function compare_versions(a, b) {
 
 function shq(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
+}
+
+function read_parental_runtime() {
+	let dir = lstat(PARENTAL_RUNTIME_DIR), st = lstat(PARENTAL_RUNTIME_STATE);
+	if (!dir || dir.type != 'directory' || (dir.mode & 0o077) != 0) return null;
+	if (!st || st.type != 'file' || st.nlink != 1 || st.size <= 0 || st.size > 8192 ||
+		(st.mode & 0o077) != 0 || st.uid != dir.uid) return null;
+	try { return readfile(PARENTAL_RUNTIME_STATE, 8192); } catch (e) { return null; }
+}
+
+function restore_parental_runtime(raw) {
+	if (raw == null) return true;
+	let dir = lstat(PARENTAL_RUNTIME_DIR);
+	if (!dir) {
+		if (!mkdir(PARENTAL_RUNTIME_DIR, 0o700)) return false;
+		dir = lstat(PARENTAL_RUNTIME_DIR);
+	}
+	if (!dir || dir.type != 'directory') return false;
+	let tmp = PARENTAL_RUNTIME_STATE + '.restore.' + pid();
+	unlink(tmp);
+	let f = open(tmp, 'wx', 0o600);
+	if (!f) return false;
+	let ok = f.write(raw) == length(raw);
+	f.close();
+	if (!ok || !chmod(tmp, 0o600) || !rename(tmp, PARENTAL_RUNTIME_STATE)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
 }
 
 function addon_def(id) {
@@ -1160,6 +1210,13 @@ function service_ownership_blocker(service, label) {
 }
 
 function special_removal_blocker(def) {
+	if (def.id == 'sqm' && lstat(TRANSACTION_DIR + '/sqm.json')) {
+		let tx;
+		try { tx = json(readfile(TRANSACTION_DIR + '/sqm.json', 65536)); } catch (e) {}
+		if (tx?.state != 'applied') return 'Finish or recover the pending Smart Queue change before removal.';
+	}
+	if (def.id == 'parental' && lstat(TRANSACTION_DIR + '/parental.json'))
+		return 'Finish or recover the pending operation before removing this add-on.';
 	if (def.id == 'speedtest' && speedtest_active()) return 'A speed test is running.';
 	if (def.id == 'adguard') return service_ownership_blocker('adguard', 'AdGuard Home') ?? adguard_removal_blocker();
 	if (def.id == 'usteer') return service_ownership_blocker('usteer', 'uSteer');
@@ -1549,6 +1606,8 @@ function review(args) {
 		}
 
 		if (op.value == 'remove') {
+			if (id == 'parental') push(warnings, 'Pauses and schedules will stop. Profiles and settings are kept.');
+			if (id == 'sqm') push(warnings, 'Removing the panel leaves Smart Queue settings and traffic shaping unchanged.');
 			let special = special_removal_blocker(def);
 			if (special) add_blocker(blockers, special);
 		}
@@ -2077,6 +2136,9 @@ function run_apply_job(job) {
 	let def = pre.def, entry = pre.entry, mgr = pre.mgr;
 	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
 	let why = null, err = null;
+	let parental_init = shq('/etc/init.d/easywrt-parental');
+	let restore_parental = id == 'parental' && operation == 'remove' && sh(parental_init + ' enabled').rc == 0;
+	let parental_runtime = restore_parental ? read_parental_runtime() : null;
 	if (operation != 'remove') {
 		let fmt = entry[kind];
 		let av = verify_artifact(fmt);
@@ -2110,6 +2172,10 @@ function run_apply_job(job) {
 				}
 			}
 		}
+	} else if (id == 'parental' && sh(shq('/usr/libexec/easywrt-parental') + ' stop').rc != 0) {
+		// APK does not abort deletion when a pre-deinstall hook fails.
+		why = 'Could not stop parental controls. The add-on was not removed.';
+		err = 'blocked';
 	} else {
 		let cmd = mgr.kind == 'apk'
 			? shq(mgr.path) + ' del ' + shq(def.pkg) + ' 2>&1'
@@ -2128,6 +2194,15 @@ function run_apply_job(job) {
 		}
 	}
 	if (why) {
+		if (restore_parental && package_state(mgr, def.pkg).installed) {
+			let kept = restore_parental_runtime(parental_runtime);
+			let started = sh(parental_init + ' enable').rc == 0 &&
+				sh(shq('/usr/libexec/easywrt-parental') + ' start').rc == 0;
+			if (!kept || !started) {
+				why += ' Parental controls could not be restarted. Check the saved schedules.';
+				err = 'partial';
+			}
+		}
 		if (step) { step.status = 'failed'; step.detail = why; }
 		finish_job(job, {
 			ok: false, error: err, reason: why, blockers: [ why ], warnings: [],

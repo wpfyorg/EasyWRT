@@ -19,6 +19,7 @@ HOOKS = {
     'cloud': PILOT / 'cloud-hook.sh',
     'storage': PILOT / 'storage-hook.sh',
     'sqm': PILOT / 'sqm-hook.sh',
+    'parental': PILOT / 'parental-hook.sh',
 }
 
 
@@ -361,6 +362,32 @@ class ReloadOnlyHookTest(ModuleHookBase):
             self.assertEqual(self.snapshot(root, names), before)
             self.assertFalse((log / 'init.log').exists())
             self.assertFalse((log / 'mutation.log').exists())
+        self.assertIn('reload', self.read_log(log, 'rpcd.log'))
+
+    def test_parental_only_stops_on_removal_and_retains_profiles(self):
+        root, log, env, _ = self.make_root('parental', init_names=('easywrt-parental',))
+        (root / 'usr/libexec/easywrt-parental').symlink_to(root / 'etc/init.d/easywrt-parental')
+        config = root / 'etc/config/easywrt_parental'
+        config.write_text("config profile 'homework'\n")
+        for action in ('install', 'pre-upgrade', 'upgrade'):
+            self.assertEqual(self.run_hook('parental', action, env).returncode, 0)
+        self.assertNotIn('easywrt-parental enable', self.read_log(log, 'init.log').splitlines())
+        self.assertEqual(self.read_log(log, 'init.log').count('easywrt-parental reload'), 2)
+        self.assertEqual(self.run_hook('parental', 'remove', env).returncode, 0)
+        self.assertIn('easywrt-parental stop', self.read_log(log, 'init.log'))
+        self.assertIn('easywrt-parental disable', self.read_log(log, 'init.log'))
+        self.assertEqual(config.read_text(), "config profile 'homework'\n")
+
+    def test_parental_failed_reload_still_refreshes_luci(self):
+        root, log, env, _ = self.make_root('parental', init_names=('easywrt-parental',))
+        init = root / 'etc/init.d/easywrt-parental'
+        init.write_text('#!/bin/sh\n'
+                        'echo "easywrt-parental $*" >> "$PILOT_TEST_LOG/init.log"\n'
+                        'case "$1" in enabled) exit 0;; reload) exit 1;; esac\n')
+        init.chmod(0o755)
+        result = self.run_hook('parental', 'upgrade', env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('easywrt-parental reload', self.read_log(log, 'init.log'))
         self.assertIn('reload', self.read_log(log, 'rpcd.log'))
 
     def test_sqm_has_no_daemon_and_only_reloads_luci(self):

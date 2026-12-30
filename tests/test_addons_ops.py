@@ -301,6 +301,7 @@ ADDON_PACKAGES = {
     'cloud': 'easywrt-addon-cloud',
     'storage': 'easywrt-addon-storage',
     'sqm': 'easywrt-addon-sqm',
+    'parental': 'easywrt-addon-parental',
 }
 ADDON_DEPENDS = {
     'speedtest': ['luci-theme-easywrt'],
@@ -318,6 +319,7 @@ ADDON_DEPENDS = {
     'cloud': ['luci-theme-easywrt', 'easywrt-addon-storage'],
     'storage': ['luci-theme-easywrt'],
     'sqm': ['luci-theme-easywrt'],
+    'parental': ['luci-theme-easywrt'],
 }
 
 
@@ -523,6 +525,17 @@ class Fixture:
         self.sqm_files = [
             self.www / 'cortex/sqm.js',
             self.rpcd / 'acl.d/easywrt-sqm.json',
+            self.rpcd / 'ucode/easywrt-sqm.uc',
+            self.usr_share / 'ucode/cortex/sqm.uc',
+        ]
+        self.parental_files = [
+            self.etc / 'init.d/easywrt-parental',
+            self.usr_libexec / 'easywrt-parental',
+            self.usr_share / 'ucode/cortex/parental.uc',
+            self.rpcd / 'ucode/easywrt-parental.uc',
+            self.rpcd / 'acl.d/easywrt-parental.json',
+            self.usr_share / 'luci/menu.d/easywrt-parental.json',
+            self.www / 'view/cortex/set/parental.js',
         ]
         self.addon_files = {
             'speedtest': self.integration_files,
@@ -540,6 +553,7 @@ class Fixture:
             'cloud': self.cloud_files,
             'storage': self.storage_files,
             'sqm': self.sqm_files,
+            'parental': self.parental_files,
         }
         self._write_manager(self.apk, 'apk')
         self._write_manager(self.opkg, 'opkg')
@@ -2366,7 +2380,7 @@ class AddonsOpsTest(unittest.TestCase):
         inv = fx.run(self.exe, 'inventory')
         by_id = {p['id']: p for p in inv['packages']}
         self.assertEqual(set(by_id), set(all_ids))
-        for addon in ('traffic', 'latency', 'clientid', 'dns-activity', 'history', 'analytics', 'sqm'):
+        for addon in ('traffic', 'latency', 'clientid', 'dns-activity', 'history', 'analytics', 'sqm', 'parental'):
             item = by_id[addon]
             self.assertTrue(item['available'], (addon, item))
             self.assertEqual(item['action'], 'install')
@@ -2455,6 +2469,64 @@ class AddonsOpsTest(unittest.TestCase):
         r = fx2.run(self.exe, 'review', ids=['traffic'])
         self.assertFalse(r['ok'])
         self.assertTrue(any('catalog is invalid' in b for b in r['blockers']))
+
+    def test_parental_removal_requires_successful_stop_before_package_manager(self):
+        fx = self.new_fixture(self.base_packages(), catalog_ids=tuple(ADDON_PACKAGES))
+        self.assertTrue(fx.run(self.exe, 'apply', ids=['parental'], confirm=True)['ok'])
+        init = fx.usr_libexec / 'easywrt-parental'
+        init.write_text('#!/bin/sh\nexit 1\n')
+        init.chmod(0o755)
+        args = {'operation': 'remove', 'ids': ['parental'], 'confirm': True}
+        before = fx.mutation_calls()
+        failed = fx.run(self.exe, 'apply', **args)
+        self.assertFalse(failed['ok'])
+        self.assertIn('Could not stop parental controls', failed['reason'])
+        self.assertEqual(fx.mutation_calls(), before)
+        service = fx.etc / 'init.d/easywrt-parental'
+        service.write_text('#!/bin/sh\nexit 0\n')
+        service.chmod(0o755)
+        log = fx.etc / 'parental.log'
+        init.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n')
+        fx.control.write_text(json.dumps({'mutation': 'fail'}))
+        self.assertEqual(fx.run(self.exe, 'apply', **args)['error'], 'package_manager_failed')
+        self.assertEqual(log.read_text().splitlines(), ['stop', 'start'])
+        init.write_text('#!/bin/sh\n[ "$1" = stop ]\n')
+        self.assertEqual(fx.run(self.exe, 'apply', **args)['error'], 'partial')
+        fx.control.unlink()
+        self.assertTrue(fx.run(self.exe, 'apply', **args)['ok'])
+        self.assertNotIn('easywrt-addon-parental', fx.packages())
+
+    def test_failed_parental_removal_restores_active_pause_state(self):
+        fx = self.new_fixture(self.base_packages(), catalog_ids=tuple(ADDON_PACKAGES))
+        self.assertTrue(fx.run(self.exe, 'apply', ids=['parental'], confirm=True)['ok'])
+        service = fx.etc / 'init.d/easywrt-parental'
+        service.write_text('#!/bin/sh\nexit 0\n')
+        service.chmod(0o755)
+        runtime = fx.tmpdir / 'easywrt-parental'
+        runtime.mkdir(mode=0o700)
+        runtime.chmod(0o700)
+        state = runtime / 'state.json'
+        payload = '{"schema":1,"pauses":{"kids":4102444800},"allows":{}}\n'
+        state.write_text(payload)
+        state.chmod(0o600)
+        log = fx.etc / 'parental-start-state.json'
+        init = fx.usr_libexec / 'easywrt-parental'
+        init.write_text('#!/bin/sh\n'
+                        'case "$1" in\n'
+                        f'    stop) rm -f {state} ;;\n'
+                        f'    start) cp {state} {log} ;;\n'
+                        'esac\n')
+        init.chmod(0o755)
+        fx.control.write_text(json.dumps({'mutation': 'fail'}))
+        args = {'operation': 'remove', 'ids': ['parental'], 'confirm': True}
+        failed = fx.run(self.exe, 'apply', **args)
+        self.assertEqual(failed['error'], 'package_manager_failed')
+        self.assertEqual(log.read_text(), payload)
+        self.assertEqual(state.read_text(), payload)
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+        fx.control.unlink()
+        self.assertTrue(fx.run(self.exe, 'apply', **args)['ok'])
+        self.assertFalse(state.exists())
 
     def test_new_module_install_remove_and_retained_config(self):
         simple = ('traffic', 'latency', 'clientid', 'dns-activity', 'history', 'analytics', 'sqm')

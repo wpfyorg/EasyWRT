@@ -55,7 +55,7 @@ gzip -dc "$rootfs" > "$work/ram"
         cp "$socket" usr/lib/ucode/socket.so
     fi
     mkdir r19 r20
-    packages="core:luci-theme-easywrt wifi:easywrt-wifi multiap:easywrt-multiap speedtest:easywrt-addon-speedtest adguard:easywrt-addon-adguard usteer:easywrt-addon-usteer catalog:easywrt-pilot-catalog traffic:easywrt-addon-traffic latency:easywrt-addon-latency clientid:easywrt-addon-clientid chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity history:easywrt-addon-history analytics:easywrt-addon-analytics cloud:easywrt-addon-cloud storage:easywrt-addon-storage sqm:easywrt-addon-sqm"
+    packages="core:luci-theme-easywrt wifi:easywrt-wifi multiap:easywrt-multiap speedtest:easywrt-addon-speedtest adguard:easywrt-addon-adguard usteer:easywrt-addon-usteer catalog:easywrt-pilot-catalog traffic:easywrt-addon-traffic latency:easywrt-addon-latency clientid:easywrt-addon-clientid chanai:easywrt-addon-chanai dns-activity:easywrt-addon-dns-activity history:easywrt-addon-history analytics:easywrt-addon-analytics cloud:easywrt-addon-cloud storage:easywrt-addon-storage sqm:easywrt-addon-sqm parental:easywrt-addon-parental"
     for spec in $packages; do
         short=${spec%%:*}
         pkg=${spec#*:}
@@ -71,7 +71,7 @@ gzip -dc "$rootfs" > "$work/ram"
             cp "$r20/${pkg}_1.1.0-r20_all.ipk" "r20/"
         fi
     done
-    find . | cpio -o -H newc
+    find . | cpio -o -H newc -R 0:0
 ) >> "$work/ram"
 set +e
 "$boot" "$kernel" "$work/ram" | tee "$work/console.log"

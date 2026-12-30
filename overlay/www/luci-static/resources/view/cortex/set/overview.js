@@ -23,7 +23,7 @@ return view.extend({
 		const admin = ui.menu.getChildren(tree).find(n => n.name === 'admin');
 		const settings = admin && ui.menu.getChildren(admin).find(n => n.name === 'settings');
 		const shortcuts = settings ? ui.menu.getChildren(settings).filter(n =>
-			['accesspoints', 'activity', 'protection', 'profiles', 'storage'].includes(n.name)) : [];
+			['accesspoints', 'activity', 'protection', 'parental', 'profiles', 'storage'].includes(n.name)) : [];
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);

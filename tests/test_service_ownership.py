@@ -128,7 +128,7 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         self.assertEqual(res.returncode, 0, res.stderr)
         r = json.loads(res.stdout.strip().splitlines()[-1])
-        self.assertEqual(r['SERVICES'], ['adguard', 'usteer'])
+        self.assertEqual(r['SERVICES'], ['adguard', 'usteer', 'sqm', 'parental'])
         self.assertEqual(r['STATE_PATH'], '/etc/easywrt/service-ownership.json')
         self.assertEqual(r['BACKUP_ROOT'], '/etc/easywrt/backups')
         self.assertEqual(r['TX_DIR'], '/etc/easywrt/transactions')
@@ -161,6 +161,19 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         self.assertEqual(self.fx.run('effective_mode', 'usteer', {'present': True}), 'connected')
         self.assertEqual(self.fx.run('service', 'adguard')['mode'], 'managed')
         self.assertEqual(self.fx.run('set_service', 'bad', {'mode': 'managed'})['error'], 'service')
+
+    def test_sqm_only_keeps_named_queue_digests_and_separate_service_consent(self):
+        entry = {'mode': 'managed', 'enabled_by_us': True,
+                 'queues': {'ew_wan': 'a' * 64, 'wan.1': 'b' * 64, 'bad': 'not a digest'}}
+        self.assertTrue(self.fx.run('set_service', 'sqm', entry)['ok'])
+        self.assertTrue(self.fx.run('set_service', 'parental', entry)['ok'])
+        services = self.fx.run('read_state')['services']
+        self.assertEqual(services['sqm']['queues'], {'ew_wan': 'a' * 64})
+        self.assertTrue(services['sqm']['enabled_by_us'])
+        self.assertNotIn('queues', services['parental'])
+        self.assertNotIn('enabled_by_us', services['parental'])
+        self.assertTrue(self.fx.run('set_service', 'sqm', {'mode': 'unknown'})['ok'])
+        self.assertNotIn('queues', self.fx.run('service', 'sqm'))
 
     def test_set_service_serializes_concurrent_writers(self):
         old = "\tlet state = read_state();\n"
