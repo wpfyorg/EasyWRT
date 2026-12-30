@@ -334,7 +334,7 @@ export function render_config(config) {
 	return join('\n', out) + '\n';
 };
 
-export function validate_config(input, networks, offload, enabledOverride) {
+export function validate_config(input, networks, offload, enabledOverride, forReconcile) {
 	let blockers = [];
 	let wantEnabled = enabledOverride == null
 		? truthy(input?.enabled)
@@ -377,7 +377,7 @@ export function validate_config(input, networks, offload, enabledOverride) {
 		let segment = n?.device || p.network;
 		if (!match(p.network, NET_RE))
 			push(blockers, blocker('network_required', 'Choose a network for each profile.'));
-		else if (wantEnabled && (!n || !n.device || !match(n.device, DEV_RE)))
+		else if (wantEnabled && !forReconcile && (!n || !n.device || !match(n.device, DEV_RE)))
 			push(blockers, blocker(n ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
 		if (seenNetwork[segment] && (!devices || seenNetwork[segment] != 'devices'))
 			push(blockers, blocker('duplicate_network', 'A whole-network profile cannot overlap another profile.'));
@@ -943,10 +943,11 @@ function reconcile_inner(parsed, opts) {
 	}
 	let networks = read_networks(NETWORK_CONFIG);
 	let offload = offload_status();
-	let val = validate_config(parsed, networks, offload, true);
+	let val = validate_config(parsed, networks, offload, true, true);
 	if (!val.ok) {
 		let code = val.blockers[0]?.code ?? 'invalid';
 		if (code == 'offload') delete_table();
+		if (!cron_update(true, opts).ok) code = 'cron';
 		rt.last_error = code; rt.updated = now;
 		write_runtime(rt);
 		return { ok: false, error: code, blockers: val.blockers };
@@ -954,6 +955,11 @@ function reconcile_inner(parsed, opts) {
 	let members = device_memberships(val.config, networks, now, rt.pauses, rt.allows);
 	let applied = apply_table(members);
 	if (!applied.ok) {
+		if (!cron_update(true, opts).ok) {
+			rt.last_error = 'cron'; rt.updated = now;
+			write_runtime(rt);
+			return { ok: false, error: 'cron' };
+		}
 		rt.last_error = applied.error; rt.updated = now;
 		write_runtime(rt);
 		return { ok: false, error: applied.error, detail: applied.detail };

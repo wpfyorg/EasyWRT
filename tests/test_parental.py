@@ -604,6 +604,46 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIsNone(self.fx.table_text())
         self.assertTrue(self.fx.config_path.exists())
 
+    def test_reconcile_retries_when_a_network_device_is_missing(self):
+        draft = {
+            'enabled': True,
+            'profiles': [
+                {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
+                {'id': 'guest', 'name': 'Guest', 'network': 'guest'},
+            ],
+            'windows': []
+        }
+        self.assertTrue(self.fx.apply_draft(draft)['ok'])
+        self.assertTrue(self.fx.run('stop')['ok'])
+        (self.fx.etc / 'config/network').write_text(
+            "config interface 'loopback'\n\toption device 'lo'\n\n"
+            "config interface 'lan'\n\toption device 'br-lan'\n\n"
+            "config interface 'kids'\n\n"
+            "config interface 'guest'\n\toption device 'br-lan.30'\n")
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['enabled'])
+        self.assertIn('# easywrt-parental', self.fx.cron_text())
+        r = self.fx.run('pause', {'profile': 'guest', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('"br-lan.30" timeout', self.fx.table_text())
+        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertFalse(rev['ok'])
+        self.assertIn('network_device', [b['code'] for b in rev['blockers']])
+
+    def test_reconcile_keeps_cron_after_validation_or_apply_errors(self):
+        self.fx.apply_draft()
+        self.fx.run('stop')
+        self.fx.write_firewall(sw='1')
+        r = self.fx.run('reconcile')
+        self.assertEqual(r['error'], 'offload')
+        self.assertIn('# easywrt-parental', self.fx.cron_text())
+        self.fx.write_firewall(sw='0')
+        r = self.fx.run('reconcile', env={'PARENTAL_TEST_FAIL_APPLY': '1'})
+        self.assertEqual(r['error'], 'nft_apply')
+        self.assertIn('# easywrt-parental', self.fx.cron_text())
+
     def test_live_flowtable_also_rejects(self):
         rev = self.fx.run('review', {'config': self.fx.draft(), 'enabled': True},
                           env={'PARENTAL_TEST_LIVE_FLOWTABLE': '1'})

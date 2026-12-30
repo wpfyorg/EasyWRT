@@ -647,6 +647,10 @@ mode = control().get('mutation')
 fail_pkg = control().get('fail_package')
 if mode == 'fail':
     sys.exit(1)
+skip = set(control().get('skip_files', []))
+for name in control().get('delete_files', []):
+    try: Path(name).unlink()
+    except FileNotFoundError: pass
 
 if action in ('install', 'repair'):
     if action == 'repair' and KIND == 'apk':
@@ -673,6 +677,8 @@ if action in ('install', 'repair'):
     if mode == 'partial_files':
         files = files[:-1]
     for p in files:
+        if str(p) in skip:
+            continue
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.exists() and '/config/' in str(p):
             continue
@@ -2527,6 +2533,42 @@ class AddonsOpsTest(unittest.TestCase):
         fx.control.unlink()
         self.assertTrue(fx.run(self.exe, 'apply', **args)['ok'])
         self.assertFalse(state.exists())
+
+    def test_opkg_repair_restores_parental_service_and_pause_state(self):
+        fx = self.new_fixture(self.base_packages(), catalog_ids=tuple(ADDON_PACKAGES), manager='opkg')
+        self.assertTrue(fx.run(self.exe, 'apply', ids=['parental'], confirm=True)['ok'])
+        service = fx.etc / 'init.d/easywrt-parental'
+        service.write_text('#!/bin/sh\nexit 0\n')
+        service.chmod(0o755)
+        runtime = fx.tmpdir / 'easywrt-parental'
+        runtime.mkdir(mode=0o700)
+        runtime.chmod(0o700)
+        state = runtime / 'state.json'
+        payload = '{"schema":1,"pauses":{"kids":4102444800},"allows":{}}\n'
+        state.write_text(payload)
+        state.chmod(0o600)
+        log = fx.etc / 'parental-repair-state.json'
+        init = fx.usr_libexec / 'easywrt-parental'
+        init.write_text('#!/bin/sh\n'
+                        'case "$1" in\n'
+                        f'    start) cp {state} {log} ;;\n'
+                        'esac\n')
+        init.chmod(0o755)
+        missing = fx.www / 'view/cortex/set/parental.js'
+        missing.unlink()
+        fx.control.write_text(json.dumps({
+            'skip_files': [str(service), str(init)],
+            'delete_files': [str(state)],
+        }))
+        review = fx.run(self.exe, 'review', ids=['parental'], operation='repair')
+        self.assertTrue(review['ok'], review['blockers'])
+        applied = fx.run(self.exe, 'apply', ids=['parental'], operation='repair', confirm=True)
+        self.assertTrue(applied['ok'], applied)
+        self.assertEqual(applied['operation'], 'repair')
+        self.assertTrue(missing.exists())
+        self.assertEqual(log.read_text(), payload)
+        self.assertEqual(state.read_text(), payload)
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
 
     def test_new_module_install_remove_and_retained_config(self):
         simple = ('traffic', 'latency', 'clientid', 'dns-activity', 'history', 'analytics', 'sqm')

@@ -2137,8 +2137,16 @@ function run_apply_job(job) {
 	let kind = mgr.kind == 'apk' ? 'apk' : 'ipk';
 	let why = null, err = null;
 	let parental_init = shq('/etc/init.d/easywrt-parental');
-	let restore_parental = id == 'parental' && operation == 'remove' && sh(parental_init + ' enabled').rc == 0;
+	let restore_parental = id == 'parental' &&
+		(operation == 'remove' || (operation == 'repair' && kind == 'ipk')) &&
+		sh(parental_init + ' enabled').rc == 0;
 	let parental_runtime = restore_parental ? read_parental_runtime() : null;
+	let restore_parental_state = function() {
+		let kept = restore_parental_runtime(parental_runtime);
+		let started = sh(parental_init + ' enable').rc == 0 &&
+			sh(shq('/usr/libexec/easywrt-parental') + ' start').rc == 0;
+		return kept && started;
+	};
 	if (operation != 'remove') {
 		let fmt = entry[kind];
 		let av = verify_artifact(fmt);
@@ -2194,20 +2202,26 @@ function run_apply_job(job) {
 		}
 	}
 	if (why) {
-		if (restore_parental && package_state(mgr, def.pkg).installed) {
-			let kept = restore_parental_runtime(parental_runtime);
-			let started = sh(parental_init + ' enable').rc == 0 &&
-				sh(shq('/usr/libexec/easywrt-parental') + ' start').rc == 0;
-			if (!kept || !started) {
-				why += ' Parental controls could not be restarted. Check the saved schedules.';
-				err = 'partial';
-			}
+		if (restore_parental && package_state(mgr, def.pkg).installed && !restore_parental_state()) {
+			why += ' Parental controls could not be restarted. Check the saved schedules.';
+			err = 'partial';
 		}
 		if (step) { step.status = 'failed'; step.detail = why; }
 		finish_job(job, {
 			ok: false, error: err, reason: why, blockers: [ why ], warnings: [],
 			operation: operation, ids: [ id ], applied: false,
 			results: [ { id: id, action: operation, ok: false, error: why } ]
+		}, job.owner);
+		return;
+	}
+	if (restore_parental && operation == 'repair' &&
+	    (!package_state(mgr, def.pkg).installed || !restore_parental_state())) {
+		let msg = 'The package was repaired, but parental controls could not be restarted. Check the saved schedules.';
+		if (step) { step.status = 'failed'; step.detail = msg; }
+		finish_job(job, {
+			ok: false, error: 'partial', reason: msg, blockers: [ msg ], warnings: [],
+			operation: operation, ids: [ id ], applied: false,
+			results: [ { id: id, action: operation, ok: false, error: msg } ]
 		}, job.owner);
 		return;
 	}

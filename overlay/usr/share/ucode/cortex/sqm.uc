@@ -16,6 +16,7 @@ import {
 
 const SERVICE = 'sqm';
 const CONFIG_DIR = '/etc/config';
+const RPCD_UCI_DIR = '/var/run/rpcd';
 const TX_UCI_DIR = TX_DIR + '/sqm-uci';
 const SQM_CONFIG = '/etc/config/sqm';
 const NETWORK_CONFIG = '/etc/config/network';
@@ -361,7 +362,18 @@ function fail_result(action, options, blockers, warnings, steps, extra) {
 }
 
 function staged() {
-	return fs.lstat('/tmp/.uci/sqm')?.size || fs.lstat('/tmp/.uci/network')?.size || fs.lstat('/tmp/.uci/firewall')?.size;
+	for (let name in [ 'sqm', 'network', 'firewall' ])
+		if (fs.lstat('/tmp/.uci/' + name)?.size) return true;
+	let entries = [];
+	try { entries = fs.lsdir(RPCD_UCI_DIR) ?? []; } catch (e) { entries = []; }
+	for (let entry in entries) {
+		if (substr(entry, 0, 4) != 'uci-') continue;
+		for (let name in [ 'sqm', 'network', 'firewall' ]) {
+			let st = fs.lstat(RPCD_UCI_DIR + '/' + entry + '/' + name);
+			if (st && st.type == 'file' && st.size > 0) return true;
+		}
+	}
+	return false;
 }
 
 function config_mode() {

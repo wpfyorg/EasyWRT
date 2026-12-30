@@ -170,6 +170,7 @@ elif 'filter' in args:
         mapping = {
             "import { cursor } from 'uci';": cursor_src,
             "const CONFIG_DIR = '/etc/config';": f"const CONFIG_DIR = {str(self.config)!r};",
+            "const RPCD_UCI_DIR = '/var/run/rpcd';": f"const RPCD_UCI_DIR = {str(self.root / 'var/run/rpcd')!r};",
             "const SQM_CONFIG = '/etc/config/sqm';": f"const SQM_CONFIG = {str(self.sqm_config)!r};",
             "const NETWORK_CONFIG = '/etc/config/network';": f"const NETWORK_CONFIG = {str(self.network_config)!r};",
             "const FIREWALL_CONFIG = '/etc/config/firewall';": f"const FIREWALL_CONFIG = {str(self.firewall_config)!r};",
@@ -308,6 +309,20 @@ class SqmRpcTest(unittest.TestCase):
         self.assertFalse(r2['can_apply'])
         self.assertTrue(any('already uses eth0' in b for b in r2['blockers']), r2)
         self.assertEqual(self.fx.sqm_config.read_text(), before)
+
+    def test_staged_rpcd_changes_block_review_and_apply(self):
+        opts = {'wan': 'wan', 'download': '90', 'upload': '18'}
+        r = self.fx.run('review', 'enable', opts)
+        self.assertTrue(r['can_apply'], r)
+        session = self.fx.root / 'var/run/rpcd/uci-test'
+        session.mkdir(parents=True)
+        (session / 'network').write_text("network.wan.proto='pppoe'\n")
+        r2 = self.fx.run('review', 'enable', opts)
+        self.assertFalse(r2['can_apply'])
+        self.assertTrue(any('pending' in b for b in r2['blockers']), r2)
+        a = self.fx.run('apply', 'enable', dict(opts, base=r['base'], confirm=True))
+        self.assertFalse(a['ok'])
+        self.assertFalse(self.fx.sqm_config.exists())
 
     def test_disable_and_verify_rollback(self):
         r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '90', 'upload': '18'})
