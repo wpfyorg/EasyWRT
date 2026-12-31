@@ -36,13 +36,13 @@ function setup(responses = {}, url = 'https://router.test/') {
   const data = {icon: () => E('i'), loadCss: async () => {}, repoUrl: path => 'https://github.com/wpfyorg/EasyWRT' + path};
   const translate = x => ({toString: () => x, format: s => x.replace('%s', s)});
   const loader = {url: route => route, require: name => name === 'cortex.cloud' ? Promise.resolve(cloud) : Promise.reject(new Error(name))};
-  const cloud = Function('baseclass','rpc','data','window','E','_','L',cloudSrc)(
-    {extend: x => x}, rpc, data, window, E, translate, loader);
-  const set = { openModal(title, children, cls, onClose) {
+  const set = { box: (title, _icon, body) => E('section', {class:'u-sbox'}, body), openModal(title, children, cls, onClose) {
     ui.showModal(title, children);
     const onKey = ev => { if (ev.key === 'Escape') { ev.preventDefault(); document.removeEventListener('keydown', onKey, true); (onClose || ui.hideModal)(); } };
     document.addEventListener('keydown', onKey, true);
   } };
+  const cloud = Function('baseclass','rpc','data','window','E','_','L','set','ui',cloudSrc)(
+    {extend: x => x}, rpc, data, window, E, translate, loader, set, ui);
   const mod = Function('baseclass','rpc','window','E','_','ui','L','fs','data','set',src)(
     {extend: x => x}, rpc, window, E, translate,
     ui, loader, {exec_direct: async (...args) => { calls.push(args); return responses.install; }}, data, set);
