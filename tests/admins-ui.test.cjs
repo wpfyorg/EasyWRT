@@ -740,6 +740,23 @@ test('SSH Access tab manages keys, enforces 0-key and last-key anti-lockout guar
 	assert.equal(h.root.textContent.includes(fp1), false);
 });
 
+test('SSH Access tab says who can log in over SSH from the loaded settings and keys', async () => {
+	const base = { enable: true, password_auth: true, root_password_auth: true, root_login: true, lan_only: false, interface: '', port: 22 };
+	const summary = async (ssh) => {
+		const h = await mountAdminsView({ url: 'https://router.test/cgi-bin/luci/admin/admins#ssh', ssh: Object.assign({ installed: true, available: true, keys: [] }, ssh) });
+		return h.root.querySelector('[data-ssh-summary="1"]')?.textContent || '';
+	};
+	assert.match(await summary({ settings: base }), /Root can log in over SSH with a password\./);
+	const key = { type: 'ssh-ed25519', comment: 'work', fingerprint: 'SHA256:key', usable: true };
+	assert.match(await summary({ settings: base, keys: [ key ] }), /with a password or an SSH key\./);
+	assert.match(await summary({ settings: { ...base, password_auth: false, root_password_auth: false }, keys: [ key ] }), /with an SSH key\./);
+	assert.match(await summary({ settings: { ...base, password_auth: false, root_password_auth: false } }), /Nobody can log in over SSH\./);
+	assert.match(await summary({ settings: { ...base, enable: false } }), /Nobody can log in over SSH\./);
+	assert.match(await summary({ settings: { ...base, root_login: false }, keys: [ key ] }), /Nobody can log in over SSH\./);
+	assert.equal(await summary({ settings: null }), '');
+	assert.equal(await summary({ settings: { ...base, password_auth: false, root_password_auth: false }, keys: [ { ...key, usable: false } ], key_types_known: false }), '');
+});
+
 test('SSH Access tab sends only changed settings and skips the backend when nothing changed', async () => {
 	const fp1 = 'SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG';
 	const h = await mountAdminsView({

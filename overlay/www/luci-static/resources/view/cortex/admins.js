@@ -238,6 +238,32 @@ function sshPasswordLoginAvailable(s) {
 	return sections.some((sec) => sec.enable && sec.password_auth && sec.root_password_auth && sec.root_login !== false);
 }
 
+function sshRootLoginAvailable(s) {
+	const sections = Array.isArray(s?.sections) ? s.sections : [];
+	if (!sections.length)
+		return !!(s?.enable && s?.root_login !== false);
+	return sections.some((sec) => sec.enable && sec.root_login !== false);
+}
+
+function sshLoginSummary(s, keys, typesKnown) {
+	if (!s || typeof s != 'object')
+		return '';
+	if (!sshRootLoginAvailable(s))
+		return _('Nobody can log in over SSH.');
+	const password = sshPasswordLoginAvailable(s);
+	const keyUnknown = typesKnown === false && keys.length > 0;
+	const key = keys.some((k) => k && k.usable !== false);
+	if (!password && keyUnknown)
+		return '';
+	if (password && key)
+		return _('Root can log in over SSH with a password or an SSH key.');
+	if (password)
+		return _('Root can log in over SSH with a password.');
+	if (key)
+		return _('Root can log in over SSH with an SSH key.');
+	return _('Nobody can log in over SSH.');
+}
+
 function sshKeyUsable(k) {
 	return k?.usable !== false && !k?.restricted;
 }
@@ -818,6 +844,7 @@ return view.extend({
 			}, 'ew-adm-act' ]);
 		}
 
+		const summary = sshLoginSummary(this.sshSettings, keys, this.sshKeyTypesKnown);
 		const keysBox = set.box(_('Authorized SSH Keys'), 'key-round', [
 			set.table(cols, keys, null, _('No authorized SSH keys.')),
 			(this.writable && anyDeleteLocked) ? E('p', { 'class': 'ew-adm-note', 'data-lockout-note': 'last-key' }, [
@@ -1026,7 +1053,10 @@ return view.extend({
 
 		const hardeningBox = set.box(_('SSH Hardening'), 'lock', [ hardeningForm ]);
 
-		return E('div', {}, [ keysBox, hardeningBox ]);
+		return E('div', {}, [
+			summary ? E('p', { 'class': 'ew-adm-note', 'data-ssh-summary': '1' }, [ summary ]) : '',
+			keysBox, hardeningBox
+		]);
 	},
 
 	openAddSshKeyModal() {
