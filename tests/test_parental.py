@@ -144,6 +144,15 @@ class Fixture:
         self.fail_crontab = self.root / 'fail-crontab'
         self.fail_crontab.write_text('#!/bin/sh\ncat >/dev/null\nexit 1\n')
         self.fail_crontab.chmod(0o755)
+        (self.root / 'sbin').mkdir(parents=True, exist_ok=True)
+        self.fake_ip = self.root / 'sbin/ip'
+        self.fake_ip.write_text(
+            '#!/bin/sh\n'
+            'case "$*" in\n'
+            '  *neigh*) cat ' + q(self.root / 'ip-neigh.txt') + ' 2>/dev/null ;;\n'
+            '  *addr*) cat ' + q(self.root / 'ip-addr.txt') + ' 2>/dev/null ;;\n'
+            'esac\n')
+        self.fake_ip.chmod(0o755)
         override = os.environ.get('PARENTAL_TEST_UCODE')
         self.exe = Path(override).resolve() if override else BINS[-1]
         self.copy_support()
@@ -164,7 +173,9 @@ class Fixture:
         (self.mod / 'service_ownership.uc').write_text(own)
         ag = (OVERLAY / 'usr/share/ucode/cortex/parental_adguard.uc').read_text()
         for old in ['/etc/adguardhome/adguardhome.yaml', '/etc/easywrt-protection',
-                    '/usr/bin/AdGuardHome', '/etc/init.d/adguardhome']:
+                    '/usr/bin/AdGuardHome', '/etc/init.d/adguardhome',
+                    '/etc/config/dhcp', '/sbin/ip', '/tmp/dhcp.leases',
+                    '/tmp/odhcpd.leases', '/var/lib/odhcpd/dhcp.leases', '/tmp/hosts/odhcpd']:
             ag = ag.replace(old, str(self.root) + old)
         ag = ag.replace('const skip_perm = opts.skip_perm_check === true;',
                         'const skip_perm = opts.skip_perm_check !== false;')
@@ -1146,6 +1157,8 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
         if not self._auth():
             return
         if self.path == '/control/clients/add':
+            if body.get('name') in self.server.fail_names:
+                return self._reply(500, {'message': 'failed'})
             ids = set(x.lower() for x in body.get('ids', []))
             for c in self.server.clients:
                 if c['name'] == body.get('name') or ids & set(x.lower() for x in c.get('ids', [])):
@@ -1154,6 +1167,8 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             return self._reply(200)
         if self.path == '/control/clients/update':
             name = body.get('name')
+            if name in self.server.fail_names:
+                return self._reply(500, {'message': 'failed'})
             data = body.get('data') or {}
             ids = set(x.lower() for x in data.get('ids', []))
             for i, c in enumerate(self.server.clients):
@@ -1164,6 +1179,8 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
                     return self._reply(400, {'message': 'already used'})
             return self._reply(400, {'message': 'not found'})
         if self.path == '/control/clients/delete':
+            if body.get('name') in self.server.fail_names:
+                return self._reply(500, {'message': 'failed'})
             before = len(self.server.clients)
             self.server.clients = [c for c in self.server.clients if c['name'] != body.get('name')]
             return self._reply(200 if len(self.server.clients) < before else 400, {})
@@ -1183,13 +1200,27 @@ class FakeAdGuardServer(HTTPServer):
             {'id': 'tiktok'}, {'id': 'instagram'}, {'id': 'discord'}, {'id': 'roblox'}]}
         self.delay = 0
         self.requests = []
+        self.fail_names = set()
 
 
+@unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ParentalDnsTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.fx = Fixture(self._tmp.name, self.addCleanup)
+
+    def write_leases(self, macs, base=10):
+        lines = []
+        for i, mac in enumerate(macs):
+            lines.append(f'{int(time.time()) + 3600} {mac} 192.168.1.{base + i} * *')
+        (self.fx.root / 'tmp/dhcp.leases').write_text('\n'.join(lines) + '\n')
+
+    def write_neigh(self, lines):
+        (self.fx.root / 'ip-neigh.txt').write_text('\n'.join(lines) + '\n')
+
+    def write_addrs(self, lines):
+        (self.fx.root / 'ip-addr.txt').write_text('\n'.join(lines) + '\n')
 
     def fake_adguard(self, password='secret'):
         srv = FakeAdGuardServer(password=password)
@@ -1253,6 +1284,8 @@ class ParentalDnsTest(unittest.TestCase):
 
     def test_sync_levels_preserves_foreign_and_cleanup(self):
         srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02',
+                           '02:00:00:00:00:03', '02:00:00:00:00:04'])
         srv.clients = [{'name': 'My Laptop', 'ids': ['02:00:00:00:00:99'], 'filtering_enabled': False}]
         draft = self.dns_draft([
             {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
@@ -1272,14 +1305,19 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertIn('My Laptop', by)
         self.assertEqual(by['My Laptop']['ids'], ['02:00:00:00:00:99'])
         kid = by['easywrt-parental:kid']
-        self.assertEqual(kid['ids'], ['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        self.assertEqual(kid['ids'], ['02:00:00:00:00:01', '02:00:00:00:00:02',
+                                      '192.168.1.10', '192.168.1.11'])
         self.assertTrue(kid['filtering_enabled'] and kid['safebrowsing_enabled'])
         self.assertTrue(kid['parental_enabled'])
         self.assertTrue(kid['safe_search']['enabled'])
         self.assertEqual(kid['blocked_services'], [])
         teen = by['easywrt-parental:teen']
         self.assertEqual(teen['blocked_services'], ['tiktok', 'instagram', 'discord', 'roblox'])
+        self.assertFalse(teen['use_global_blocked_services'])
+        self.assertEqual(teen['ids'], ['02:00:00:00:00:03', '192.168.1.12'])
         guest = by['easywrt-parental:guest']
+        self.assertTrue(guest['use_global_blocked_services'])
+        self.assertTrue(kid['use_global_blocked_services'])
         self.assertTrue(guest['filtering_enabled'])
         self.assertFalse(guest['parental_enabled'])
         self.assertFalse(guest['safe_search']['enabled'])
@@ -1320,6 +1358,7 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertIn('My Tablet', st['dns']['message'])
 
     def test_auth_offline_slow_and_missing_catalog(self):
+        self.write_leases(['02:00:00:00:00:01'])
         draft = self.dns_draft([
             {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
              'macs': ['02:00:00:00:00:01'], 'dns': 'strict'}])
@@ -1396,18 +1435,22 @@ class ParentalDnsTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertIn('dns-sync', log.read_text())
-        # Record a recent failed attempt; reconcile must not spawn again yet,
-        # while recover always requests a sync.
+        # Reconcile runs the sync worker every minute while DNS filtering is
+        # wanted so address changes apply without editing a profile.
         state = self.fx.root / 'tmp/easywrt-parental/dns.json'
         state.parent.chmod(0o700)
-        state.write_text(json.dumps({'schema': 1, 'state': 'failed', 'error': 'offline',
-            'wanted': True, 'generation': hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest(),
+        state.write_text(json.dumps({'schema': 1, 'state': 'ok', 'wanted': True,
+            'synced': True, 'generation': hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest(),
             'last_attempt': int(time.time()), 'updated': int(time.time())}))
         state.chmod(0o600)
         log.write_text('')
         self.fx.run('reconcile')
-        time.sleep(0.2)
-        self.assertNotIn('dns-sync', log.read_text())
+        for _ in range(50):
+            if log.exists() and 'dns-sync' in log.read_text():
+                break
+            time.sleep(0.05)
+        self.assertIn('dns-sync', log.read_text())
+        log.write_text('')
         self.fx.run('recover')
         for _ in range(50):
             if log.exists() and 'dns-sync' in log.read_text():
@@ -1415,6 +1458,204 @@ class ParentalDnsTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertIn('dns-sync', log.read_text())
 
+
+    def test_addresses_follow_leases_neigh_changes_and_swaps(self):
+        srv = self.fake_adguard()
+        self.write_addrs(['inet 192.168.1.1/24 dev br-lan'])
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        kid = {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
+               'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}
+        teen = {'id': 'teen', 'name': 'Teen', 'network': '', 'scope': 'person',
+                'macs': ['02:00:00:00:00:02'], 'dns': 'standard'}
+        self.apply(self.dns_draft([kid, teen]))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:01', '192.168.1.10'])
+        self.assertEqual(by['easywrt-parental:teen']['ids'],
+                         ['02:00:00:00:00:02', '192.168.1.11'])
+
+        # AdGuard may return client ids in a different order than sent; an
+        # unchanged client must not be rewritten on the next sync.
+        for c in srv.clients:
+            c['ids'] = list(reversed(c['ids']))
+        srv.requests.clear()
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual([m for m, _, _ in srv.requests if m != 'GET'], [])
+        self.assertEqual({c['name']: sorted(c['ids']) for c in srv.clients},
+                         {'easywrt-parental:kid': ['02:00:00:00:00:01', '192.168.1.10'],
+                          'easywrt-parental:teen': ['02:00:00:00:00:02', '192.168.1.11']})
+
+        # Address changes without editing any profile.
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'], base=20)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:01', '192.168.1.20'])
+        self.assertEqual(by['easywrt-parental:teen']['ids'],
+                         ['02:00:00:00:00:02', '192.168.1.21'])
+
+        # Device moves to another network: neighbour entry wins and the old
+        # address is dropped; the router's own address is never added.
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        (self.fx.root / 'tmp/dhcp.leases').write_text(
+            f'{int(time.time()) + 3600} 02:00:00:00:00:01 192.168.1.1 * *\n')
+        self.write_neigh([
+            '192.168.30.7 dev br-lan.30 lladdr 02:00:00:00:00:01 REACHABLE',
+            '192.168.30.8 dev br-lan.30 lladdr 02:00:00:00:00:02 STALE',
+        ])
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:01', '192.168.30.7'])
+        self.assertEqual(by['easywrt-parental:teen']['ids'],
+                         ['02:00:00:00:00:02', '192.168.30.8'])
+
+        # Swap the MACs between two profiles in one save.
+        kid['macs'], teen['macs'] = teen['macs'], kid['macs']
+        self.apply(self.dns_draft([kid, teen]))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['error'] if 'error' in r else None, None)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:02', '192.168.30.8'])
+        self.assertEqual(by['easywrt-parental:teen']['ids'],
+                         ['02:00:00:00:00:01', '192.168.30.7'])
+
+        # A new address on another network is picked up by the next sync.
+        self.write_neigh([
+            '192.168.20.9 dev br-lan.20 lladdr 02:00:00:00:00:02 REACHABLE',
+        ])
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:02', '192.168.20.9'])
+
+    def test_one_failed_client_does_not_stop_the_others(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        srv.fail_names = {'easywrt-parental:bad'}
+        draft = self.dns_draft([
+            {'id': 'bad', 'name': 'Bad', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'},
+            {'id': 'good', 'name': 'Good', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:02'], 'dns': 'kids'},
+        ])
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['error'], 'rejected')
+        self.assertEqual([f['name'] for f in r['failures']], ['easywrt-parental:bad'])
+        names = [c['name'] for c in srv.clients]
+        self.assertIn('easywrt-parental:good', names)
+        self.assertNotIn('easywrt-parental:bad', names)
+
+    def test_waiting_without_address_then_applies_when_address_appears(self):
+        srv = self.fake_adguard()
+        draft = self.dns_draft([
+            {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}])
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['state'], 'waiting')
+        self.assertEqual(r['error'], 'waiting')
+        self.assertTrue(r['waiting'])
+        self.assertEqual([c['name'] for c in srv.clients], ['easywrt-parental:kid'])
+        self.assertEqual(srv.clients[0]['ids'], ['02:00:00:00:00:01'])
+        st = self.fx.run('status')
+        self.assertFalse(st['dns']['applied'])
+        self.assertEqual(st['dns']['state'], 'waiting')
+        self.assertIn('Waiting', st['dns']['message'])
+        self.write_leases(['02:00:00:00:00:01'])
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['state'], 'ok')
+        self.assertIn('192.168.1.10', srv.clients[0]['ids'])
+        self.assertTrue(self.fx.run('status')['dns']['applied'])
+
+    def test_layout_behind_dnsmasq_refuses_sync_and_cleans_up(self):
+        srv = self.fake_adguard()
+        yaml = self.fx.root / 'etc/adguardhome/adguardhome.yaml'
+        yaml.write_text(yaml.read_text() + 'dns:\n  port: 3053\n')
+        dhcp = self.fx.root / 'etc/config/dhcp'
+        dhcp.write_text("config dnsmasq 'main'\n\toption port '5353'\n"
+                        "\tlist server '127.0.0.1#3053'\n")
+        self.write_leases(['02:00:00:00:00:01'])
+        srv.clients = [
+            {'name': 'easywrt-parental:stale', 'ids': ['02:00:00:00:00:77'],
+             'filtering_enabled': True},
+            {'name': 'My Laptop', 'ids': ['02:00:00:00:00:99'], 'filtering_enabled': False},
+        ]
+        draft = self.dns_draft([
+            {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}])
+        self.apply(draft)
+        # AdGuard owns 53 directly (dnsmasq moved to 5353): layout is fine.
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
+
+        # dnsmasq now owns 53 and forwards to AdGuard: refuse and remove managed.
+        dhcp.write_text("config dnsmasq 'main'\n\toption port '53'\n"
+                        "\tlist server '127.0.0.1#3053'\n")
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['state'], 'layout')
+        self.assertEqual(r['error'], 'layout')
+        self.assertEqual(r['layout'], 'behind_dnsmasq')
+        self.assertIn('behind dnsmasq', r['message'])
+        self.assertEqual([c['name'] for c in srv.clients], ['My Laptop'])
+        st = self.fx.run('status')
+        self.assertFalse(st['dns']['applied'])
+        self.assertEqual(st['dns']['state'], 'layout')
+        self.assertIn('cannot tell devices apart', st['dns']['message'])
+
+    def test_removal_marker_blocks_workers_and_cleanup_waits_for_lock(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        draft = self.dns_draft([
+            {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}])
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
+
+        lock_path = self.fx.root / 'tmp/easywrt-parental/dns.lock'
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path.parent.chmod(0o700)
+        held = open(lock_path, 'w')
+        fcntl.flock(held, fcntl.LOCK_EX)
+        timer = threading.Timer(1.2, lambda: (fcntl.flock(held, fcntl.LOCK_UN), held.close()))
+        timer.start()
+        self.addCleanup(lambda: held.close() if not held.closed else None)
+        c = self.fx.run('dns_cleanup', {})
+        timer.join()
+        self.assertTrue(c['ok'], c)
+        self.assertEqual([c['name'] for c in srv.clients], [])
+        marker = self.fx.root / 'etc/easywrt-parental/dns-removed'
+        self.assertTrue(marker.exists())
+
+        # A queued sync worker must not recreate clients after removal.
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['state'], 'removed')
+        self.assertEqual([c['name'] for c in srv.clients], [])
+
+        # Applying again clears the removal marker and resumes syncing.
+        draft['profiles'][0]['dns'] = 'strict'
+        self.apply(draft)
+        self.assertFalse(marker.exists())
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
 
 if __name__ == '__main__':
     unittest.main()

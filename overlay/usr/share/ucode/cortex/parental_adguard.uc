@@ -24,6 +24,9 @@ export const ACCESS_DIR = '/etc/easywrt-protection';
 export const ACCESS_FILE = ACCESS_DIR + '/access.json';
 export const ADGUARD_BIN = '/usr/bin/AdGuardHome';
 export const ADGUARD_INIT = '/etc/init.d/adguardhome';
+export const DHCP_CONFIG = '/etc/config/dhcp';
+export const LEASE_PATHS = [ '/tmp/dhcp.leases', '/tmp/odhcpd.leases', '/var/lib/odhcpd/dhcp.leases', '/tmp/hosts/odhcpd' ];
+export const IP_BIN = '/sbin/ip';
 export const STRICT_SERVICES = [
 	'tiktok',
 	'instagram',
@@ -364,11 +367,424 @@ export function resolve_strict_services(catalog) {
 	return filter(STRICT_SERVICES, (id) => !!known[id]);
 };
 
+function shq(s) {
+	return "'" + replace('' + s, "'", "'\\''") + "'";
+};
+
+function run_cmd(cmd) {
+	try {
+		const p = fs.popen(cmd, 'r');
+		if (!p) return '';
+		const out = p.read('all') ?? '';
+		p.close();
+		return out;
+	} catch (e) {
+		return '';
+	}
+};
+
+/* Normalize a unicast LAN IPv4/IPv6 address; reject MACs and unroutable ranges. */
+export function normalize_ip(raw) {
+	if (type(raw) != 'string')
+		return null;
+	let s = lc(trim(raw));
+	if (!length(s))
+		return null;
+	if (match(s, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+		return null;
+	const pct = index(s, '%');
+	if (pct >= 0)
+		s = substr(s, 0, pct);
+	const arr = iptoarr(s);
+	if (!arr)
+		return null;
+	let canon = arrtoip(arr);
+	if (!canon)
+		return null;
+	canon = lc(canon);
+	if (length(arr) == 4) {
+		if (arr[0] == 0 || arr[0] == 127 || arr[0] >= 224)
+			return null;
+		if (arr[0] == 169 && arr[1] == 254)
+			return null;
+		if (arr[0] == 255 && arr[1] == 255 && arr[2] == 255 && arr[3] == 255)
+			return null;
+		return canon;
+	}
+	if (length(arr) == 16) {
+		let zero = true;
+		for (let i = 0; i < 16; i++) if (arr[i] != 0) zero = false;
+		if (zero)
+			return null;
+		let loop = true;
+		for (let i = 0; i < 15; i++) if (arr[i] != 0) loop = false;
+		if (loop && arr[15] == 1)
+			return null;
+		if (arr[0] == 0xfe && (arr[1] & 0xc0) == 0x80)
+			return null;
+		if (arr[0] == 0xff)
+			return null;
+		return canon;
+	}
+	return null;
+};
+
+function parse_uci_sections(text) {
+	const sections = [];
+	let cur = null;
+	for (let raw in split(text ?? '', '\n')) {
+		const line = trim(raw);
+		if (!length(line) || substr(line, 0, 1) == '#')
+			continue;
+		const m = match(line, /^config[ \t]+([A-Za-z0-9_-]+)([ \t]+'?([^' \t]+)'?)?/);
+		if (m) {
+			cur = { type: m[1], name: m[3] ?? null, options: {} };
+			push(sections, cur);
+			continue;
+		}
+		if (!cur)
+			continue;
+		const o = match(line, /^(option|list)[ \t]+([A-Za-z0-9_-]+)[ \t]+(.*)$/);
+		if (!o)
+			continue;
+		let val = trim(o[3]);
+		if (length(val) >= 2 && ((substr(val, 0, 1) == "'" && substr(val, length(val) - 1) == "'") || (substr(val, 0, 1) == '"' && substr(val, length(val) - 1) == '"')))
+			val = substr(val, 1, length(val) - 2);
+		if (!exists(cur.options, o[2]))
+			cur.options[o[2]] = [];
+		push(cur.options[o[2]], val);
+	}
+	return sections;
+};
+
+function option_one(section, key) {
+	if (type(section) != 'object' || type(section.options) != 'object')
+		return null;
+	const v = section.options[key];
+	return type(v) == 'array' && length(v) ? v[0] : null;
+};
+
+function parse_dnsmasq_server(value) {
+	if (type(value) != 'string')
+		return null;
+	let v = trim(value);
+	if (!length(v))
+		return null;
+	if (substr(v, 0, 1) == '/') {
+		const slash = rindex(v, '/');
+		if (slash < 0)
+			return null;
+		v = substr(v, slash + 1);
+	}
+	if (!length(v))
+		return null;
+	if (match(v, /^\[[^]]+\](#|:)[0-9]+$/)) {
+		const close = index(v, ']');
+		const host = lc(substr(v, 1, close - 1));
+		const port = int(substr(v, close + 2), 10);
+		return { host: host, port: port > 0 && port < 65536 ? port : 53 };
+	}
+	if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(#|:)[0-9]+$/)) {
+		const sep = index(v, '#') >= 0 ? index(v, '#') : index(v, ':');
+		const port = int(substr(v, sep + 1), 10);
+		return { host: substr(v, 0, sep), port: port > 0 && port < 65536 ? port : 53 };
+	}
+	if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
+		return { host: v, port: 53 };
+	if (v == 'localhost')
+		return { host: 'localhost', port: 53 };
+	return null;
+};
+
+function parse_adguard_dns_port(yaml) {
+	if (type(yaml) != 'string')
+		return 53;
+	let in_dns = false;
+	for (let raw in split(yaml, '\n')) {
+		const line = replace(raw, /\r$/, '');
+		if (match(line, /^[^ #\t]/))
+			in_dns = !!match(line, /^dns:[ \t]*(#.*)?$/);
+		if (in_dns) {
+			const m = match(line, /^  port:[ \t]*([0-9]+)/);
+			if (m) {
+				const p = int(m[1], 10);
+				if (p > 0 && p < 65536)
+					return p;
+			}
+		}
+	}
+	return 53;
+};
+
+function loopback_host(host) {
+	return host == '127.0.0.1' || host == '::1' || host == 'localhost';
+};
+
+/*
+ * AdGuard Home can only attribute clients when it owns LAN port 53 directly.
+ * If dnsmasq listens on 53 and forwards to AdGuard Home, every LAN query
+ * arrives from the router and per-device filtering is impossible.
+ */
+export function detect_layout(opts) {
+	opts ??= {};
+	let dhcp_text = '';
+	try {
+		dhcp_text = fs.readfile(opts.dhcp_config ?? DHCP_CONFIG, 65536) ?? '';
+	} catch (e) {
+		dhcp_text = '';
+	}
+	if (!length(dhcp_text))
+		return { layout: 'ok' };
+	let yaml = '';
+	try {
+		yaml = fs.readfile(opts.config_path ?? CONFIG_PATH, 65536) ?? '';
+	} catch (e) {
+		yaml = '';
+	}
+	const ag_port = parse_adguard_dns_port(yaml);
+	const sections = parse_uci_sections(dhcp_text);
+	for (let sec in sections) {
+		if (sec?.type != 'dnsmasq')
+			continue;
+		const port_raw = option_one(sec, 'port');
+		const port = port_raw != null && match(trim(port_raw), /^[0-9]+$/) ? int(trim(port_raw), 10) : 53;
+		if (port != 53)
+			continue;
+		for (let srv in (sec.options.server ?? [])) {
+			const parsed = parse_dnsmasq_server(srv);
+			if (parsed && loopback_host(parsed.host) && parsed.port == ag_port)
+				return {
+					layout: 'behind_dnsmasq',
+					reason: 'AdGuard Home sits behind dnsmasq and cannot tell devices apart.'
+				};
+		}
+	}
+	return { layout: 'ok' };
+};
+
+function add_mac_addr(map, mac, ip) {
+	const m = normalize_mac(mac);
+	const a = normalize_ip(ip);
+	if (!m || !a)
+		return;
+	if (!exists(map, m))
+		map[m] = {};
+	map[m][a] = true;
+};
+
+export function read_lease_map(opts) {
+	opts ??= {};
+	const paths = type(opts.lease_paths) == 'array' ? opts.lease_paths : LEASE_PATHS;
+	const map = {};
+	const now = time();
+	for (let path in paths) {
+		let text = '';
+		try {
+			text = fs.readfile(path, 262144) ?? '';
+		} catch (e) {
+			continue;
+		}
+		if (!length(text))
+			continue;
+		const trimmed = trim(text);
+		const first = substr(trimmed, 0, 1);
+		if (first == '{' || first == '[') {
+			let data = null;
+			try { data = json(trimmed); } catch (e) { data = null; }
+			if (data) {
+				let list = type(data) == 'array' ? data : (type(data.leases) == 'array' ? data.leases : []);
+				for (let item in list) {
+					if (type(item) != 'object')
+						continue;
+					const mac = item.mac ?? item.macaddr ?? item.hwaddr ?? item.lladdr;
+					if (!mac)
+						continue;
+					const vals = [ item.ip, item.ipaddr, item.address, item.ipv6 ];
+					if (type(item.ips) == 'array')
+						for (let a in item.ips) push(vals, a);
+					if (type(item.ipv6) == 'array')
+						for (let a in item.ipv6) push(vals, a);
+					for (let a in vals) {
+						if (type(a) == 'string')
+							add_mac_addr(map, mac, a);
+					}
+				}
+				continue;
+			}
+		}
+		for (let raw in split(text, '\n')) {
+			const line = trim(raw);
+			if (!length(line) || substr(line, 0, 1) == '#')
+				continue;
+			const tok = split(line, /[ \t]+/);
+			if (match(tok[0] ?? '', /^[0-9]+$/) && int(tok[0], 10) > 0 && int(tok[0], 10) < now)
+				continue;
+			let mac = null;
+			for (let t in tok) {
+				const m = normalize_mac(t);
+				if (m) { mac = m; break; }
+			}
+			if (!mac)
+				continue;
+			for (let t in tok) {
+				const a = normalize_ip(t);
+				if (a)
+					add_mac_addr(map, mac, a);
+			}
+		}
+	}
+	return map;
+};
+
+export function read_neigh_map(opts) {
+	opts ??= {};
+	let text = '';
+	if (opts.neigh_path != null) {
+		try { text = fs.readfile(opts.neigh_path, 262144) ?? ''; } catch (e) { text = ''; }
+	} else {
+		text = run_cmd(shq(opts.ip_bin ?? IP_BIN) + ' neigh show 2>/dev/null');
+	}
+	const map = {};
+	const filter = type(opts.lan_devices) == 'array';
+	const devices = {};
+	if (filter)
+		for (let d in opts.lan_devices) if (type(d) == 'string') devices[d] = true;
+	for (let raw in split(text, '\n')) {
+		const line = trim(raw);
+		if (!length(line))
+			continue;
+		const tok = split(line, /[ \t]+/);
+		if (!length(tok))
+			continue;
+		const addr = normalize_ip(tok[0]);
+		if (!addr)
+			continue;
+		let mac = null;
+		let dev = null;
+		let failed = false;
+		for (let i = 0; i < length(tok); i++) {
+			if (tok[i] == 'lladdr' && i + 1 < length(tok))
+				mac = normalize_mac(tok[i + 1]);
+			else if (tok[i] == 'dev' && i + 1 < length(tok))
+				dev = tok[i + 1];
+			else if (tok[i] == 'FAILED')
+				failed = true;
+		}
+		if (failed || !mac)
+			continue;
+		if (filter && (!dev || !exists(devices, dev)))
+			continue;
+		add_mac_addr(map, mac, addr);
+	}
+	return map;
+};
+
+export function read_router_addrs(opts) {
+	opts ??= {};
+	const set = {};
+	if (type(opts.router_addrs) == 'array') {
+		for (let a in opts.router_addrs) {
+			const n = normalize_ip(a);
+			if (n) set[n] = true;
+		}
+		return set;
+	}
+	let text = '';
+	if (opts.addr_path != null) {
+		try { text = fs.readfile(opts.addr_path, 262144) ?? ''; } catch (e) { text = ''; }
+	} else {
+		text = run_cmd(shq(opts.ip_bin ?? IP_BIN) + ' -o addr show 2>/dev/null');
+	}
+	for (let raw in split(text, '\n')) {
+		const tok = split(trim(raw), /[ \t]+/);
+		for (let i = 0; i < length(tok); i++) {
+			if ((tok[i] == 'inet' || tok[i] == 'inet6') && i + 1 < length(tok)) {
+				const a = normalize_ip(split(tok[i + 1], '/')[0]);
+				if (a) set[a] = true;
+			}
+		}
+	}
+	return set;
+};
+
+export function resolve_mac_ids(macs, opts) {
+	opts ??= {};
+	const leases = read_lease_map(opts);
+	const neigh = read_neigh_map(opts);
+	const routers = read_router_addrs(opts);
+	const out = {};
+	for (let raw in (type(macs) == 'array' ? macs : [])) {
+		const mac = normalize_mac(raw);
+		if (!mac)
+			continue;
+		if (!out[mac])
+			out[mac] = {};
+		for (let src in [ leases[mac], neigh[mac] ]) {
+			for (let a in keys(src ?? {})) {
+				if (!exists(routers, a))
+					out[mac][a] = true;
+			}
+		}
+	}
+	return out;
+};
+
+/*
+ * Build the complete AdGuard client id list for every DNS-enabled member:
+ * its MAC addresses (so a new device is matched as soon as it appears) plus
+ * every known address currently associated with those MACs.
+ */
+export function plan_ids(members, opts) {
+	opts ??= {};
+	const out = { ids: {}, desired: 0, known_address: 0, waiting: false };
+	const m_list = type(members) == 'array' ? members : [];
+	for (let m in m_list) {
+		if (type(m) != 'object' || !valid_id(m.id))
+			continue;
+		const preset = m.dns == null || m.dns === '' ? 'off' : m.dns;
+		if (preset == 'off' || !exact_match(preset, /^(standard|kids|strict)$/))
+			continue;
+		const macs = [];
+		const seen_mac = {};
+		for (let raw in (type(m.macs) == 'array' ? m.macs : [])) {
+			const mac = normalize_mac(raw);
+			if (mac && !seen_mac[mac]) {
+				seen_mac[mac] = true;
+				push(macs, mac);
+			}
+		}
+		if (!length(macs))
+			continue;
+		const resolved = resolve_mac_ids(macs, opts);
+		const ids = [];
+		const seen = {};
+		let has_addr = false;
+		for (let mac in macs) {
+			if (!seen[mac]) { seen[mac] = true; push(ids, mac); }
+			for (let a in sort(keys(resolved[mac] ?? {}))) {
+				if (!seen[a]) {
+					seen[a] = true;
+					push(ids, a);
+					if (normalize_ip(a))
+						has_addr = true;
+				}
+			}
+		}
+		sort(ids);
+		out.ids[client_name(m.id)] = ids;
+		out.desired++;
+		if (has_addr)
+			out.known_address++;
+	}
+	out.waiting = out.desired > 0 && out.known_address == 0;
+	return out;
+};
+
 /*
  * Build the AdGuard Home persistent-client payload for a member profile,
  * or null if dns is 'off' or the member has no valid MAC addresses.
  */
-export function build_client_payload(member, strict_services) {
+export function build_client_payload(member, strict_services, extra_ids) {
 	if (type(member) != 'object' || !valid_id(member.id))
 		return null;
 
@@ -388,6 +804,15 @@ export function build_client_payload(member, strict_services) {
 			}
 		}
 	}
+	for (let raw in (type(extra_ids) == 'array' ? extra_ids : [])) {
+		if (type(raw) != 'string' || !length(raw))
+			continue;
+		const low = lc(raw);
+		if (!seen[low]) {
+			seen[low] = true;
+			push(ids, low);
+		}
+	}
 	if (!length(ids))
 		return null;
 	sort(ids);
@@ -400,7 +825,7 @@ export function build_client_payload(member, strict_services) {
 		safebrowsing_enabled: true,
 		parental_enabled: false,
 		safe_search: { enabled: false },
-		use_global_blocked_services: false,
+		use_global_blocked_services: true,
 		blocked_services: [],
 		blocked_services_schedule: { time_zone: 'UTC' }
 	};
@@ -420,8 +845,10 @@ export function build_client_payload(member, strict_services) {
 		youtube: true
 	};
 
-	if (preset == 'strict')
+	if (preset == 'strict') {
+		base.use_global_blocked_services = false;
 		base.blocked_services = type(strict_services) == 'array' ? slice(strict_services) : slice(STRICT_SERVICES);
+	}
 
 	return base;
 };
@@ -527,6 +954,23 @@ export function probe(opts) {
  */
 export function sync_members(members, opts) {
 	opts ??= {};
+	const layout = detect_layout(opts);
+	if (layout.layout == 'behind_dnsmasq') {
+		return {
+			installed: true,
+			paired: true,
+			available: true,
+			synced: false,
+			error: 'layout',
+			layout: 'behind_dnsmasq',
+			message: layout.reason,
+			added: 0,
+			updated: 0,
+			deleted: 0,
+			preserved: 0,
+			waiting: false
+		};
+	}
 	const conn = resolve_connection(opts);
 	if (!conn.installed || !conn.paired) {
 		const out = {
@@ -557,7 +1001,7 @@ export function sync_members(members, opts) {
 			die('unsupported');
 
 		const managed_existing = {};
-		const foreign_macs = {};
+		const foreign_ids = {};
 		let preserved = 0;
 		for (let c in existing_list) {
 			if (type(c) != 'object' || type(c.name) != 'string')
@@ -568,7 +1012,7 @@ export function sync_members(members, opts) {
 				preserved++;
 				for (let id in (type(c.ids) == 'array' ? c.ids : [])) {
 					if (type(id) == 'string' && length(id))
-						foreign_macs[lc(id)] = c.name;
+						foreign_ids[lc(id)] = c.name;
 				}
 			}
 		}
@@ -588,16 +1032,18 @@ export function sync_members(members, opts) {
 			strict_services = resolve_strict_services(catalog);
 		}
 
+		const plan = plan_ids(m_list, opts);
 		const desired = {};
 		const conflicts = [];
 		for (let m in m_list) {
-			const payload = build_client_payload(m, strict_services);
+			const name = valid_id(m?.id) ? client_name(m.id) : null;
+			const payload = build_client_payload(m, strict_services, name ? plan.ids[name] : null);
 			if (!payload)
 				continue;
 			const kept = [];
 			for (let id in payload.ids) {
-				if (exists(foreign_macs, id))
-					push(conflicts, { profile: m.id, mac: id, client: foreign_macs[id] });
+				if (exists(foreign_ids, id))
+					push(conflicts, { profile: m.id, mac: id, client: foreign_ids[id] });
 				else
 					push(kept, id);
 			}
@@ -610,64 +1056,154 @@ export function sync_members(members, opts) {
 		let added = 0;
 		let updated = 0;
 		let deleted = 0;
+		const failures = [];
+		const still = {};
+		for (let name in keys(managed_existing))
+			still[name] = managed_existing[name];
 
-		/* Delete stale managed clients first so reassigned MACs do not collide */
-		for (let name in sort(keys(managed_existing))) {
+		/* Delete stale managed clients; a failure must not block the others. */
+		for (let name in sort(keys(still))) {
 			if (!is_managed_name(name))
 				continue;
 			if (!desired[name]) {
-				if (!api('clients/delete', { name: name }))
-					die('rejected');
-				deleted++;
+				try {
+					if (api('clients/delete', { name: name })) {
+						still[name] = null;
+						deleted++;
+					} else {
+						push(failures, { name: name, error: 'rejected' });
+					}
+				} catch (e) {
+					push(failures, { name: name, error: normalize_error(e) });
+				}
 			}
 		}
 
-		/* Update managed clients that drop MACs before clients that claim MACs */
-		const shrinking = [];
-		const growing = [];
+		/*
+		 * Release ids claimed by another profile before any client grows.
+		 * A MAC moving between profiles is removed from the old client first;
+		 * the old client keeps any other ids, or is deleted when none remain.
+		 */
+		const owners = {};
+		for (let name in sort(keys(still))) {
+			const ex = still[name];
+			if (!ex || type(ex) != 'object')
+				continue;
+			for (let id in (type(ex.ids) == 'array' ? ex.ids : [])) {
+				if (type(id) == 'string' && length(id))
+					owners[lc(id)] = name;
+			}
+		}
+		const contested = {};
+		for (let name in keys(desired)) {
+			for (let id in desired[name].ids) {
+				const owner = owners[lc(id)];
+				if (owner && owner != name)
+					contested[lc(id)] = true;
+			}
+		}
+		const released = {};
+		for (let name in sort(keys(still))) {
+			const ex = still[name];
+			if (!ex || type(ex) != 'object' || !desired[name])
+				continue;
+			const old_ids = type(ex.ids) == 'array' ? ex.ids : [];
+			const keep_ids = [];
+			let dropped = false;
+			for (let id in old_ids) {
+				if (type(id) == 'string' && exists(contested, lc(id)))
+					dropped = true;
+				else if (type(id) == 'string')
+					push(keep_ids, id);
+			}
+			if (!dropped)
+				continue;
+			if (!length(keep_ids)) {
+				try {
+					if (api('clients/delete', { name: name })) {
+						still[name] = null;
+						deleted++;
+					} else {
+						push(failures, { name: name, error: 'rejected' });
+					}
+				} catch (e) {
+					push(failures, { name: name, error: normalize_error(e) });
+				}
+				continue;
+			}
+			const temp = {};
+			for (let k in keys(desired[name]))
+				temp[k] = desired[name][k];
+			temp.ids = keep_ids;
+			try {
+				if (api('clients/update', { name: name, data: temp })) {
+					released[name] = true;
+				} else {
+					push(failures, { name: name, error: 'rejected' });
+				}
+			} catch (e) {
+				push(failures, { name: name, error: normalize_error(e) });
+			}
+		}
+
+		/* Apply each desired client independently. */
 		for (let name in sort(keys(desired))) {
 			const payload = desired[name];
-			if (managed_existing[name] && !client_matches(managed_existing[name], payload)) {
-				if (drops_any_id(managed_existing[name], payload))
-					push(shrinking, name);
-				else
-					push(growing, name);
+			const ex = still[name];
+			if (ex && type(ex) == 'object') {
+				if (!released[name] && client_matches(ex, payload))
+					continue;
+				try {
+					if (api('clients/update', { name: name, data: payload }))
+						updated++;
+					else
+						push(failures, { name: name, error: 'rejected' });
+				} catch (e) {
+					push(failures, { name: name, error: normalize_error(e) });
+				}
+			} else {
+				try {
+					if (api('clients/add', payload))
+						added++;
+					else
+						push(failures, { name: name, error: 'rejected' });
+				} catch (e) {
+					push(failures, { name: name, error: normalize_error(e) });
+				}
 			}
 		}
 
-		for (let name in shrinking) {
-			if (!api('clients/update', { name: name, data: desired[name] }))
-				die('rejected');
-			updated++;
-		}
-		for (let name in growing) {
-			if (!api('clients/update', { name: name, data: desired[name] }))
-				die('rejected');
-			updated++;
-		}
-
-		/* Add new managed clients */
-		for (let name in sort(keys(desired))) {
-			if (!managed_existing[name]) {
-				if (!api('clients/add', desired[name]))
-					die('rejected');
-				added++;
+		let waiting = false;
+		let has_addr = false;
+		for (let name in keys(desired)) {
+			for (let id in desired[name].ids) {
+				if (normalize_ip(id))
+					has_addr = true;
 			}
 		}
+		if (length(keys(desired)) && !has_addr)
+			waiting = true;
 
 		const out = {
 			installed: true,
 			paired: true,
 			available: true,
-			synced: length(conflicts) == 0,
+			synced: length(conflicts) == 0 && length(failures) == 0,
 			added: added,
 			updated: updated,
 			deleted: deleted,
-			preserved: preserved
+			preserved: preserved,
+			ids: plan.ids,
+			waiting: waiting
 		};
 		if (length(conflicts)) {
 			out.error = 'conflict';
 			out.conflicts = conflicts;
+		}
+		if (length(failures)) {
+			out.failures = failures;
+			if (!out.error)
+				out.error = failures[0].error ?? 'rejected';
 		}
 		return out;
 	} catch (e) {
