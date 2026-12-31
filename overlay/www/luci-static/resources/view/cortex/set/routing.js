@@ -10,7 +10,7 @@
 // Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
- * Settings > Policy Engine > Routing Table (UniFi Network 11.1): the routes
+ * Settings > Firewall > Routes (UniFi Network 11.1): the routes
  * the kernel holds, read like LuCI's Status › Routing does (ip route show
  * table all; without that, netifd's interface dump), typed Connected,
  * Static, Policy Based or VPN, with filters by type, IP version, interface

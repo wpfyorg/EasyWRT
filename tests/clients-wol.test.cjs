@@ -83,7 +83,7 @@ async function setupView(opts = {}) {
 					clients: { satisfied: true, readonly: !!opts.readonly },
 					ports: { satisfied: true },
 					network: { children: { dhcp: { satisfied: true, readonly: !!opts.readonly } } },
-					settings: { children: { wifi: { satisfied: true }, accesspoints: { satisfied: !!opts.aps } } }
+					wifi: { satisfied: true }, settings: { children: { accesspoints: { satisfied: !!opts.aps } } }
 				}
 			}
 		}
