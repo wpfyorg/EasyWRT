@@ -581,3 +581,11 @@ test('Channel AI hides the Channel Plan link when the Wi-Fi route is absent', as
   const box2 = view2.chanBox(radio, '5g', false);
   assert.ok(box2.querySelector('a[href^="/admin/settings/wifi"]'));
 });
+
+test('WiFi settings offer Channel AI only when installed and use one channel name', () => {
+  const wifi = read('www/luci-static/resources/view/cortex/set/wifi.js');
+  assert.match(wifi, /this\.aiPage \? \[ _\('Channel AI'\), L\.url\('admin\/settings\/wifi\/chanai'\) \] : null/);
+  assert.match(wifi, /\[ _\('Channel Analysis'\), L\.url\('admin\/status\/channel_analysis'\) \]/);
+  const menu = read('www/luci-static/resources/menu-easywrt.js');
+  assert.match(menu, /\[ 'airview', 'radio-tower', _\('Channel Analysis'\), 0 \]/);
+});

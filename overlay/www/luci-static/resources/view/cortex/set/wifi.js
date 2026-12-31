@@ -318,7 +318,11 @@ return view.extend({
 			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ !this.readOnly && devs.length && [ _('Create New'), () => this.edit(null) ], !this.readOnly && devs.length && set.wanZone() && [ _('Create Guest Network'), () => this.edit(null, 'guest') ], !this.readOnly && devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
 			devs.length ? this.plan(devs.filter((d) => d.type == 'mac80211' && [ '2g', '5g' ].includes(d.band))) : '',
 			devs.length ? this.globals(devs) : '',
-			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
+			set.links([
+				this.aiPage ? [ _('Channel AI'), L.url('admin/settings/wifi/chanai') ] : null,
+				[ _('Channel Analysis'), L.url('admin/status/channel_analysis') ],
+				[ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ]
+			].filter(Boolean))
 		]);
 	},
 

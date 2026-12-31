@@ -35,7 +35,7 @@ const RAIL = [
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'timeline', 'history', _('Timeline'), 0 ],
-	[ 'airview', 'radio-tower', _('Channels'), 0 ],
+	[ 'airview', 'radio-tower', _('Channel Analysis'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
 	[ 'ports', 'cpu', _('Hardware'), 0 ],
 	[ 'admins', 'users-round', _('Admins'), 0 ],
