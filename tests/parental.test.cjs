@@ -292,8 +292,13 @@ test('empty list has a clear message and create action', async () => {
   const c = setup({ status: baseStatus({ enabled: false, config: { profiles: [], windows: [] }, table: { exists: false, owned: false, error: null }, cron: { present: false }, checked: false }) });
   await c.mount();
   assert.match(c.text(), /No profiles yet/);
-  assert.ok(c.buttons(c.find('.ew-parental-status-card')).some((b) => b.textContent.includes('Create New')));
+  assert.ok(c.buttons(c.find('.ew-parental-status-card')).some((b) => b.textContent.includes('Add person or group')));
   assert.match(c.text(), /0 profiles saved/);
+  assert.match(c.text(), /Add a person, a group of devices, or a whole network/);
+  await c.click('Add person or group');
+  assert.equal(c.drawer.querySelector('input[type=radio][value="person"]').checked, true);
+  assert.equal(c.input('Name').placeholder, "e.g. a child's name");
+  assert.match(c.drawer.textContent, /Adding the first profile turns parental controls on/);
 });
 
 test('table lists profile state and keeps Pause separate from Remove', async () => {
@@ -621,7 +626,7 @@ test('device enrolment via #device= preselects a named device and keeps the limi
   c.document.defaultView.location.hash = '#device=02%3A00%3A00%3A00%3A00%3A06';
   await c.mount();
   assert.equal(c.drawerState.open, true);
-  assert.equal(c.drawerState.title, 'Create Profile');
+  assert.equal(c.drawerState.title, 'Add person or group');
   assert.equal(c.drawer.querySelector('input[aria-label="Applies to"]'), null);
   const scope = c.drawer.querySelector('input[type=radio][value="devices"]');
   assert.equal(scope.checked, true);
@@ -645,19 +650,18 @@ test('device enrolment via #device= preselects a named device and keeps the limi
 test('person profile hides network, picks known devices, allows typed MACs and warns on private addresses', async () => {
   const c = setup();
   await c.mount();
-  await c.click('Create New');
+  await c.click('Add person or group');
   c.input('Name').value = 'Alice';
   c.fire(c.input('Name'), 'input');
   const person = c.drawer.querySelector('input[type=radio][value="person"]');
   assert.ok(person);
+  assert.equal(person.checked, true);
+  assert.equal(c.drawer.querySelector('[role=group][aria-label="Their devices"]'), c.drawer.querySelector('.ew-parental-picker'));
+  assert.equal(c.input('Name').placeholder, "e.g. a child's name");
   assert.ok(c.drawer.querySelector('input[type=radio][value="network"]'));
   assert.match(c.drawer.textContent, /Devices on one network/);
   assert.match(c.drawer.textContent, /A person's devices/);
-  person.checked = true;
-  c.fire(person, 'change');
-  await tick();
-  assert.equal(c.row('Network').hidden, true);
-  const group = c.drawer.querySelector('[role=group][aria-label="Devices"]');
+  const group = c.drawer.querySelector('[role=group][aria-label="Their devices"]');
   assert.ok(group);
   assert.match(group.textContent, /Private address — this device may change it\./);
   assert.match(c.drawer.textContent, /whichever network they use/);
@@ -673,6 +677,7 @@ test('person profile hides network, picks known devices, allows typed MACs and w
   assert.equal(profile.scope, 'person');
   assert.equal(profile.network, '');
   assert.deepEqual(profile.macs, ['02:00:00:00:00:06', '02:00:00:00:00:aa']);
+  assert.match(c.modal().textContent, /Alice \(a person, on any network\): 02:00:00:00:00:06, 02:00:00:00:00:aa/);
 });
 
 test('person profile table shows Any network and saved protected warnings in read-only mode', async () => {
@@ -691,7 +696,7 @@ test('person profile table shows Any network and saved protected warnings in rea
 test('typed MAC fallback validates input and is only used when no device is picked', async () => {
   const c = setup();
   await c.mount();
-  await c.click('Create New');
+  await c.click('Add person or group');
   c.input('Name').value = 'Spare';
   c.fire(c.input('Name'), 'input');
   const scope = c.drawer.querySelector('input[type=radio][value="devices"]');
@@ -925,8 +930,8 @@ test('DNS filter select follows scope, explains levels and saves the chosen leve
   assert.equal(profile.dns, 'strict');
   assert.equal(c.calls.callerIps[0], '192.168.1.50');
 
-  await c.click('Create New');
-  assert.equal(c.row('DNS filter').hidden, true);
+  await c.click('Add person or group');
+  assert.equal(c.row('DNS filter').hidden, false);
   const devices = c.drawer.querySelector('input[type=radio][value="devices"]');
   devices.checked = true;
   c.fire(devices, 'change');
@@ -944,7 +949,7 @@ test('DNS filter is disabled with a reason and link when AdGuard is missing or u
   ]) {
     const c = setup({ status: baseStatus({ dns }) });
     await c.mount();
-    await c.click('Create New');
+    await c.click('Add person or group');
     const devices = c.drawer.querySelector('input[type=radio][value="devices"]');
     devices.checked = true;
     c.fire(devices, 'change');
