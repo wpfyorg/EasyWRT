@@ -1,5 +1,6 @@
 """Host tests for parental controls validation, schedules, nft batches and recovery."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -198,6 +199,10 @@ class Fixture:
             '/usr/libexec/easywrt-parental': str(self.root / 'usr/libexec/easywrt-parental'),
             '/etc/crontabs/root': str(self.crontab_target),
             '/var/lock/cortex-crontab.lock': str(self.root / 'var/lock/cortex-crontab.lock'),
+            '/sys/class/net': str(self.root / 'sys/class/net'),
+            '/etc/easywrt-aps': str(self.root / 'etc/easywrt-aps'),
+            '/tmp/easywrt-aps': str(self.root / 'tmp/easywrt-aps'),
+            '/proc/net/arp': str(self.root / 'proc/net/arp'),
         }
         for old, new in repl.items():
             src = src.replace(old, new)
@@ -253,6 +258,13 @@ else if (op == 'window_active') r = p.window_active(args[0], args[1]);
 else if (op == 'read_offload') r = p.read_offload();
 else if (op == 'read_networks') r = p.read_networks();
 else if (op == 'cron_line') r = p.cron_line();
+else if (op == 'normalize_mac') r = p.normalize_mac(args[0]);
+else if (op == 'is_private_mac') r = p.is_private_mac(args[0]);
+else if (op == 'router_macs') r = p.router_macs(args[0]);
+else if (op == 'enrolled_ap_macs') r = p.enrolled_ap_macs(args[0], args[1]);
+else if (op == 'arp_mac_for_ip') r = p.arp_mac_for_ip(args[0], args[1]);
+else if (op == 'check_protected_macs') r = p.check_protected_macs(args[0], args[1]);
+else if (op == 'lockout_blockers') r = p.lockout_blockers(args[0], args[1]);
 else { print('{"error":"op"}\n'); exit(1); }
 print(sprintf('%J\n', r));
 """)
@@ -457,6 +469,121 @@ class ParentalPureTest(unittest.TestCase):
         line = self.fx.run('cron_line')
         self.assertIn('[ -x ', line)
         self.assertIn(' cron >/dev/null 2>&1 # easywrt-parental', line)
+
+
+    def test_person_scope_validation_render_and_memberships(self):
+        person = {'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                  'macs': ['02:00:00:00:00:aa']}
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [person]
+        val = self.fx.run('validate', draft, NETWORKS, OFF, True)
+        self.assertTrue(val['ok'], val)
+        text = self.fx.run('render_config', val['config'])
+        self.assertIn('option scope "person"', text)
+        self.assertNotIn('option network', text)
+        parsed = self.fx.run('parse_config', text)
+        self.assertEqual(parsed['profiles'][0]['network'], '')
+        self.assertEqual(parsed['profiles'][0]['scope'], 'person')
+        self.assertEqual([m.lower() for m in parsed['profiles'][0]['macs']], ['02:00:00:00:00:aa'])
+
+        bad = self.fx.draft(windows=[])
+        bad['profiles'] = [dict(person, network='kids')]
+        self.assertIn('scope', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft(windows=[])
+        bad['profiles'] = [dict(person, macs=[])]
+        self.assertIn('scope', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft(windows=[])
+        bad['profiles'] = [dict(person), {'id': 'bob', 'name': 'Bob', 'network': 'kids',
+                                          'scope': 'devices', 'macs': ['02:00:00:00:00:aa']}]
+        self.assertIn('device', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+
+        overlap = self.fx.draft(windows=[])
+        overlap['profiles'] = [
+            {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
+            dict(person),
+        ]
+        self.assertTrue(self.fx.run('validate', overlap, NETWORKS, OFF, True)['ok'])
+        bad = self.fx.draft(windows=[])
+        bad['profiles'] = [
+            {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
+            {'id': 'bob', 'name': 'Bob', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:bb']},
+        ]
+        self.assertIn('duplicate_network', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+
+        now = 1767652200
+        cfg = {'enabled': True, 'profiles': [dict(person, network='')], 'windows': []}
+        states = self.fx.run('evaluate', cfg, now, {'alice': now + 600})
+        self.assertEqual(states[0]['scope'], 'person')
+        m = self.fx.run('memberships', cfg, NETWORKS, now, {'alice': now + 600})
+        self.assertEqual(sorted(x['device'] for x in m), ['br-lan', 'br-lan.20', 'br-lan.30'])
+        for x in m:
+            self.assertEqual(x['macs'], ['02:00:00:00:00:aa'])
+        combined = m + self.fx.run('memberships', self.fx.draft(windows=[]), NETWORKS, now, {'kids': now + 600})
+        table = self.fx.run('render_table', combined)
+        self.assertIn('"br-lan.20" timeout', table)
+        self.assertIn('"br-lan.20" . 02:00:00:00:00:aa timeout', table)
+        self.assertIn('"br-lan" . 02:00:00:00:00:aa timeout', table)
+
+    def test_device_identity_helpers_read_real_files(self):
+        root = self.fx.root
+        sysdir = root / 'sys/class/net'
+        (sysdir / 'eth0').mkdir(parents=True)
+        (sysdir / 'wlan0').mkdir(parents=True)
+        (sysdir / 'eth0/address').write_text('AA:BB:CC:DD:EE:01\n')
+        (sysdir / 'wlan0/address').write_text('02:00:00:00:00:02\n')
+        self.assertEqual(self.fx.run('router_macs', str(sysdir)),
+                         ['02:00:00:00:00:02', 'aa:bb:cc:dd:ee:01'])
+        self.assertEqual(self.fx.run('normalize_mac', 'AA:BB:CC:DD:EE:01'), 'aa:bb:cc:dd:ee:01')
+        self.assertIsNone(self.fx.run('normalize_mac', 'ff:00:00:00:00:00'))
+        self.assertTrue(self.fx.run('is_private_mac', '02:00:00:00:00:01'))
+        self.assertFalse(self.fx.run('is_private_mac', '00:11:22:33:44:55'))
+        self.assertFalse(self.fx.run('is_private_mac', 'bad'))
+
+        aps = root / 'aps'
+        cache = root / 'apscache'
+        (aps / '102233445567').mkdir(parents=True)
+        (aps / '102233445567/enabled').write_text('1')
+        cache.mkdir()
+        (cache / '102233445566.json').write_text(json.dumps({
+            'mac': '10:22:33:44:55:66',
+            'mesh_macs': ['10:22:33:44:55:77'],
+            'ports': [{'mac': '10:22:33:44:55:88'}],
+        }))
+        got = self.fx.run('enrolled_ap_macs', str(aps), str(cache))
+        self.assertEqual(got, ['10:22:33:44:55:66', '10:22:33:44:55:67',
+                               '10:22:33:44:55:77', '10:22:33:44:55:88'])
+
+        arp = root / 'arp'
+        arp.write_text(
+            'IP address       HW type     Flags       HW address            Mask     Device\n'
+            '192.168.1.50     0x1         0x2         02:00:00:00:00:99     *        br-lan\n'
+            '192.168.1.51     0x1         0x0         02:00:00:00:00:98     *        br-lan\n'
+            '192.168.1.52     0x1         0x2         02:00:00:00:00:97     *        br-lan\n'
+            '192.168.1.52     0x1         0x2         02:00:00:00:00:96     *        br-lan\n')
+        self.assertEqual(self.fx.run('arp_mac_for_ip', '192.168.1.50', str(arp)), '02:00:00:00:00:99')
+        self.assertIsNone(self.fx.run('arp_mac_for_ip', '192.168.1.51', str(arp)))
+        self.assertIsNone(self.fx.run('arp_mac_for_ip', '192.168.1.52', str(arp)))
+
+        base_opts = {'sys_net_dir': str(sysdir), 'aps_dir': str(aps), 'aps_cache_dir': str(cache)}
+        r = self.fx.run('check_protected_macs', ['aa:bb:cc:dd:ee:01'], base_opts)
+        self.assertTrue(r['protected'])
+        self.assertEqual(r['kind'], 'router')
+        self.assertIn('aa:bb:cc:dd:ee:01', r['reason'])
+        r = self.fx.run('check_protected_macs', ['10:22:33:44:55:66'], base_opts)
+        self.assertEqual(r['kind'], 'ap')
+        self.assertIn('10:22:33:44:55:66', r['reason'])
+        r = self.fx.run('check_protected_macs', ['02:00:00:00:00:99'],
+                        dict(base_opts, caller_ip='192.168.1.50', arp_path=str(arp)))
+        self.assertEqual(r['kind'], 'caller')
+        self.assertIn('02:00:00:00:00:99', r['reason'])
+        blockers = self.fx.run('lockout_blockers', {'profiles': [
+            {'id': 'alice', 'scope': 'person', 'macs': ['aa:bb:cc:dd:ee:01']},
+            {'id': 'bob', 'scope': 'devices', 'network': 'kids', 'macs': ['10:22:33:44:55:66']},
+            {'id': 'kids', 'scope': 'network', 'network': 'kids', 'macs': []},
+        ]}, base_opts)
+        self.assertEqual([b['code'] for b in blockers], ['protected_device', 'protected_device'])
+        self.assertEqual([b['mac'] for b in blockers], ['aa:bb:cc:dd:ee:01', '10:22:33:44:55:66'])
 
 
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
@@ -819,6 +946,121 @@ class ParentalRuntimeTest(unittest.TestCase):
         left = st['pauses']['kids'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
+
+    def _write_protected_fixture(self):
+        sysdir = self.fx.root / 'sys/class/net/eth0'
+        sysdir.mkdir(parents=True)
+        (sysdir / 'address').write_text('aa:bb:cc:dd:ee:01\n')
+        aps = self.fx.root / 'etc/easywrt-aps/102233445566'
+        aps.mkdir(parents=True)
+        (aps / 'enabled').write_text('1')
+
+    def test_person_blocks_on_every_network_and_follows_a_new_network(self):
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        self.fx.apply_draft(draft)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        table = self.fx.table_text()
+        for dev in ('br-lan', 'br-lan.20', 'br-lan.30'):
+            self.assertIn('"%s" . 02:00:00:00:00:aa timeout' % dev, table)
+        with open(self.fx.etc / 'config/network', 'a') as f:
+            f.write("\nconfig interface 'iot'\n\toption device 'br-lan.40'\n")
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertIn('"br-lan.40" . 02:00:00:00:00:aa timeout', self.fx.table_text())
+
+    def test_lockout_refuses_router_ap_and_reports_unknown_caller(self):
+        self._write_protected_fixture()
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['aa:bb:cc:dd:ee:01']}]
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertFalse(rev['ok'])
+        self.assertEqual(rev['blockers'][0]['code'], 'protected_device')
+        self.assertIn('aa:bb:cc:dd:ee:01', rev['blockers'][0]['message'])
+        draft['profiles'] = [{'id': 'bob', 'name': 'Bob', 'network': 'kids', 'scope': 'devices',
+                              'macs': ['10:22:33:44:55:66']}]
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertFalse(rev['ok'])
+        self.assertIn('10:22:33:44:55:66', rev['blockers'][0]['message'])
+
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        self.assertIn('caller_unknown', [n['code'] for n in rev['notices']])
+        applied = self.fx.run('apply', {'config': draft, 'enabled': True,
+                                        'confirm': True, 'fingerprint': rev['fingerprint']})
+        self.assertTrue(applied['ok'], applied)
+        self.assertIn('caller_unknown', [n['code'] for n in applied.get('notices', [])])
+
+    def test_lockout_refuses_the_device_showing_the_page(self):
+        arp = self.fx.root / 'proc/net/arp'
+        arp.parent.mkdir(parents=True)
+        arp.write_text(
+            'IP address       HW type     Flags       HW address            Mask     Device\n'
+            '192.168.1.50     0x1         0x2         02:00:00:00:00:aa     *        br-lan\n'
+            '192.168.1.51     0x1         0x2         02:00:00:00:00:bb     *        br-lan\n')
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        for ip in ('192.168.1.50', '::ffff:192.168.1.50'):
+            rev = self.fx.run('review', {'config': draft, 'enabled': True, 'caller_ip': ip})
+            self.assertFalse(rev['ok'])
+            self.assertEqual(rev['blockers'][0]['kind'], 'caller')
+            self.assertEqual(rev['notices'], [])
+        rev = self.fx.run('review', {'config': draft, 'enabled': True, 'caller_ip': '192.168.1.51'})
+        self.assertTrue(rev['ok'], rev)
+        self.assertEqual(rev['notices'], [])
+        r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                  'fingerprint': rev['fingerprint'], 'caller_ip': '192.168.1.51'})
+        self.assertTrue(r['ok'], r)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.50'})
+        self.assertEqual(r['error'], 'protected_device')
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.51'})
+        self.assertTrue(r['ok'], r)
+
+    def test_person_on_two_networks_with_one_interface_is_added_once(self):
+        with open(self.fx.etc / 'config/network', 'a') as f:
+            f.write("\nconfig interface 'lan_alias'\n\toption device 'br-lan'\n")
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        self.fx.apply_draft(draft)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.table_text().count('"br-lan" . 02:00:00:00:00:aa timeout'), 1)
+
+    def test_saved_protected_profile_warns_but_still_enforces(self):
+        self._write_protected_fixture()
+        normal = '02:00:00:00:00:aa'
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person', 'macs': [normal]}]
+        self.fx.apply_draft(draft)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        text = self.fx.config_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
+        self.fx.config_path.write_text(text)
+        state_path = self.fx.state_dir / 'state.json'
+        state = json.loads(state_path.read_text())
+        state['generation'] = hashlib.sha256(text.encode()).hexdigest()
+        state_path.write_text(json.dumps(state))
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertIn('"br-lan.20" . aa:bb:cc:dd:ee:01 timeout', self.fx.table_text())
+        st = self.fx.run('status')
+        self.assertTrue(st['enabled'])
+        self.assertIn('protected_device', [w['code'] for w in st['warnings']])
+        self.assertIn('aa:bb:cc:dd:ee:01', st['warnings'][0]['message'])
+        self.assertIn('Its restrictions still apply', st['warnings'][0]['message'])
+        self.assertNotIn('Cannot block', st['warnings'][0]['message'])
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['error'], 'protected_device')
+
+
 
 
 if __name__ == '__main__':

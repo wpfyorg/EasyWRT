@@ -13,12 +13,15 @@
  */
 
 const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status' });
-const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled' ] });
-const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint' ] });
-const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm' ] });
+const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ] });
+const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ] });
+const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
 const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'profile', 'confirm', 'minutes' ] });
 const callDisable = rpc.declare({ object: 'easywrt.parental', method: 'disable', params: [ 'confirm' ] });
 const callRecover = rpc.declare({ object: 'easywrt.parental', method: 'recover' });
+
+/* the address this page was served to, so the router can refuse to block it */
+const callerIp = () => document.querySelector('meta[name="cx-remote"]')?.content || undefined;
 
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
 const DAY_LABEL = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), thu: _('Thu'), fri: _('Fri'), sat: _('Sat') };
@@ -203,13 +206,17 @@ function reviewSummary(r, enabled, wasEnabled, okLabel) {
 	const byId = Object.create(null);
 	for (const p of profiles) byId[p.id] = p;
 	for (const p of profiles)
-		nodes.push(E('p', {}, [ _('%s on %s: %s').format(p.name, p.network,
-			p.scope === 'devices' ? (p.macs || []).join(', ') : _('Whole network')) ]));
+		nodes.push(E('p', {}, [ p.scope === 'person'
+			? _('%s: %s').format(p.name, (p.macs || []).join(', '))
+			: _('%s on %s: %s').format(p.name, p.network,
+				p.scope === 'devices' ? (p.macs || []).join(', ') : _('Whole network')) ]));
 	for (const w of windows) {
 		const p = byId[w.profile];
 		nodes.push(E('p', {}, [ _('%s: %s, %s to %s').format(p ? p.name : w.profile,
 			(w.days || []).map((d) => DAY_LABEL[d] || d).join(', '), w.start, w.end) ]));
 	}
+	for (const n of (r.notices || []))
+		nodes.push(E('p', { class: 'u-muted' }, [ text(n.message || n.code) ]));
 	nodes.push(E('p', { class: 'u-muted' }, [ _('A network pause blocks routed traffic both ways. Device rules only block outgoing requests. Saving ends temporary overrides. Other firewall rules still apply.') ]));
 	return confirmDialog(_('Review changes'), [ E('div', { class: 'ew-parental-review' }, nodes) ], okLabel);
 }
@@ -218,7 +225,9 @@ function pauseDialog(p, mode) {
 	const title = mode === 'pause' ? _('Pause access?') : _('Allow temporary access?');
 	const okLabel = mode === 'pause' ? _('Pause') : _('Allow');
 	const detailText = (label) => mode === 'pause'
-		? (p.scope === 'devices'
+		? (p.scope === 'person'
+			? _('Block requests from %s\'s devices for %s? This will not block all incoming traffic.').format(p.name, label)
+			: p.scope === 'devices'
 			? _('Block requests from %s on %s for %s? This will not block all incoming traffic.').format(p.name, p.network, label)
 			: _('Pause routed traffic on %s for %s? Devices on the same network can still reach each other.').format(p.name, label))
 		: _('Skip this schedule for %s for %s? Other firewall rules still apply.').format(p.name, label);
@@ -332,14 +341,14 @@ return view.extend({
 
 		const reviewAndApply = async (config, enabled, opts) => {
 			let r;
-			try { r = await callReview(config, enabled); }
+			try { r = await callReview(config, enabled, callerIp()); }
 			catch (e) { throw new Error(_('Could not review these changes.')); }
 			if (!r || r.ok !== true) throw new Error(errorText(r));
 			if (opts.unchanged && !opts.unchanged()) throw new Error(ERROR_TEXT.stale);
 			const ok = await reviewSummary(r, enabled, opts.wasEnabled, opts.okLabel);
 			if (!ok) return false;
 			let res;
-			try { res = await callApply(config, enabled, true, r.fingerprint); }
+			try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
 			catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
 			if (!res || res.ok !== true) throw new Error(errorText(res));
 			return true;
@@ -354,7 +363,7 @@ return view.extend({
 			state.message = '';
 			paint();
 			let r;
-			try { r = await callReview(config, true); }
+			try { r = await callReview(config, true, callerIp()); }
 			catch (e) {
 				state.error = _('Could not review these changes.');
 				state.busy = false;
@@ -373,7 +382,7 @@ return view.extend({
 				return;
 			const ok = await reviewSummary(r, true, false, _('Turn on parental controls'));
 			if (!ok) return;
-			await run(() => callApply(config, true, true, r.fingerprint), _('Parental controls are on.'));
+			await run(() => callApply(config, true, true, r.fingerprint, callerIp()), _('Parental controls are on.'));
 		};
 
 		const turnOff = async () => {
@@ -386,7 +395,7 @@ return view.extend({
 		const pauseProfile = async (p) => {
 			const minutes = await pauseDialog(p, 'pause');
 			if (!minutes) return;
-			await run(() => callPause(p.id, minutes, true), _('Applied the restriction for %s.').format(p.name));
+			await run(() => callPause(p.id, minutes, true, callerIp()), _('Applied the restriction for %s.').format(p.name));
 		};
 
 		const allowTemporarily = async (p) => {
@@ -437,7 +446,7 @@ return view.extend({
 				if (!initialMacs.includes(prefill)) initialMacs.push(prefill);
 			}
 
-			const chosen = (v) => v.scope === 'devices'
+			const chosen = (v) => (v.scope === 'devices' || v.scope === 'person')
 				? [ ...new Set((v.macs || []).concat(data.splitList(v.more || '')).map((m) => text(m).toLowerCase()).filter(Boolean)) ]
 				: [];
 
@@ -445,9 +454,12 @@ return view.extend({
 			f.input('name', _('Name'), p?.name || '', { placeholder: _('e.g. Kids Wi-Fi'), validate: (v) => text(v) ? null : _('Enter a name.') });
 			const nets = (s.networks || []).map((n) => [ n.name, n.device ? `${n.name} (${n.device})` : n.name ]);
 			if (p?.network && !nets.some(([ v ]) => v === p.network)) nets.push([ p.network, p.network ]);
-			f.select('network', _('Network'), p?.network || nets[0]?.[0] || '', nets, { validate: (v) => v ? null : _('Choose a network.') });
-			f.radios('scope', _('Applies to'), p?.scope || (prefill ? 'devices' : 'network'), [
-				[ 'network', _('Whole network') ], [ 'devices', _('Selected devices') ]
+			f.select('network', _('Network'), p?.network || nets[0]?.[0] || '', nets, {
+				show: (v) => v.scope !== 'person',
+				validate: (v, all) => all.scope === 'person' || v ? null : _('Choose a network.')
+			});
+			const scopeField = f.radios('scope', _('Applies to'), p?.scope || (prefill ? 'devices' : 'network'), [
+				[ 'network', _('Whole network') ], [ 'devices', _('Devices on one network') ], [ 'person', _('A person\'s devices') ]
 			]);
 			const selected = new Set(initialMacs);
 			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': _('Devices') });
@@ -466,11 +478,14 @@ return view.extend({
 						count.textContent = selected.size ? _('%d selected').format(selected.size) : _('None selected');
 						f.changed();
 					} });
+					const priv = (parseInt(d.mac.slice(0, 2), 16) & 2) !== 0;
 					return E('label', { class: `ew-parental-device${on ? ' sel' : ''}` }, [
 						box,
 						data.icon(`d-${deviceKind(d.name)}`, 'cx-icon u-glyph'),
 						E('span', { class: 'ew-parental-device-text' }, [
-							E('strong', {}, [ d.name ]), d.note ? E('small', {}, [ d.note ]) : ''
+							E('strong', {}, [ d.name ]),
+							d.note ? E('small', {}, [ d.note ]) : '',
+							priv ? E('small', {}, [ _('Private address — this device may change it.') ]) : ''
 						])
 					]);
 				}) : [ E('p', { class: 'u-muted' }, [ _('No matching devices.') ]) ]));
@@ -478,19 +493,27 @@ return view.extend({
 			};
 			search.addEventListener('input', paintPicker);
 			paintPicker();
+			const pickerHelp = E('p', { class: 'u-muted ew-parental-picker-help' });
+			const syncPickerHelp = () => {
+				const scope = f.values().scope;
+				pickerHelp.textContent = scope === 'person'
+					? _('Blocks this person\'s devices on whichever network they use. Only outgoing requests are blocked; incoming traffic may still get through. Private addresses may change.')
+					: _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through.');
+			};
 			picker.append(
 				E('div', { class: 'ew-parental-picker-head' }, [ E('strong', {}, [ _('Devices') ]), count ]),
-				search, list,
-				E('p', { class: 'u-muted ew-parental-picker-help' }, [ _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through.') ])
+				search, list, pickerHelp
 			);
+			syncPickerHelp();
+			scopeField.ctl.addEventListener('change', syncPickerHelp);
 			f.add({
 				key: 'macs', label: '', cls: 'ew-parental-devices-row', ctl: picker,
-				show: (v) => v.scope === 'devices',
+				show: (v) => v.scope === 'devices' || v.scope === 'person',
 				get: () => known.filter((d) => selected.has(d.mac)).map((d) => d.mac),
-				validate: (v, all) => all.scope !== 'devices' || chosen(all).length ? null : _('Select at least one device.')
+				validate: (v, all) => (all.scope !== 'devices' && all.scope !== 'person') || chosen(all).length ? null : _('Select at least one device.')
 			});
 			f.input('more', _('Other MAC addresses'), '', {
-				show: (v) => v.scope === 'devices', placeholder: '02:00:00:00:00:01',
+				show: (v) => v.scope === 'devices' || v.scope === 'person', placeholder: '02:00:00:00:00:01',
 				help: _('Use this only if the device is not listed. Separate addresses with spaces.'),
 				validate: (v) => data.splitList(v).every((m) => data.MAC.test(m)) ? null : _('Enter valid MAC addresses separated by spaces.')
 			});
@@ -581,14 +604,14 @@ return view.extend({
 				const base = configFromStatus(state.status);
 				let id = p ? p.id : '';
 				if (!id) {
-					const prefix = 'p_' + text(v.network).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 24);
+					const prefix = v.scope === 'person' ? 'p_person' : 'p_' + text(v.network).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 24);
 					id = prefix;
 					let n = 2;
 					while (base.profiles.some((x) => x.id === id)) { id = prefix + '_' + n; n++; }
 				}
 				const profile = {
-					id, name: text(v.name), network: text(v.network), scope: v.scope,
-					macs: v.scope === 'devices' ? chosen(v) : []
+					id, name: text(v.name), network: v.scope === 'person' ? '' : text(v.network), scope: v.scope,
+					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : []
 				};
 				const windows = (v.schedules || []).map((w) => ({
 					id: w.id || '', profile: id, days: (w.days || []).slice(),
@@ -633,11 +656,11 @@ return view.extend({
 						config.windows = config.windows.filter((w) => w.profile !== p.id);
 						const enabled = state.status.enabled === true;
 						let r;
-						try { r = await callReview(config, enabled); }
+						try { r = await callReview(config, enabled, callerIp()); }
 						catch (e) { throw new Error(_('Could not review these changes.')); }
 						if (!r || r.ok !== true) throw new Error(errorText(r));
 						let res;
-						try { res = await callApply(config, enabled, true, r.fingerprint); }
+						try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
 						catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
 						if (!res || res.ok !== true) throw new Error(errorText(res));
 						state.message = _('Removed %s.').format(p.name);
@@ -733,6 +756,8 @@ return view.extend({
 						: _('Access rules could not be verified. Check the network and schedule service.')
 				]));
 			}
+			for (const w of (s.warnings || []))
+				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [ text(w.message || w.code) ]));
 			if (s.table?.error === 'nft_missing') {
 				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [ _('Install nftables before turning on parental controls.') ]));
 			}
@@ -760,9 +785,9 @@ return view.extend({
 				return lease ? (text(lease.hostname) || text(lease.ipaddr) || lower) : lower;
 			};
 			const scopeLabel = (p) => {
-				if (p.scope !== 'devices') return _('Whole network');
+				if (p.scope !== 'devices' && p.scope !== 'person') return _('Whole network');
 				const names = (p.macs || []).map(deviceLabel).filter(Boolean);
-				if (!names.length) return _('Selected devices');
+				if (!names.length) return p.scope === 'person' ? _('Person\'s devices') : _('Selected devices');
 				return names.length <= 2 ? names.join(', ') : _('%s +%d').format(names[0], names.length - 1);
 			};
 			const statusCell = (p) => {
@@ -772,7 +797,7 @@ return view.extend({
 				if (allowed) { label = _('Allowed for %d more minutes').format(Math.max(1, Math.ceil((s.allows[p.id] - s.time) / 60))); cls = 'info'; icon = 'clock'; }
 				else if (active) {
 					if (s.checked === false) { label = _('Pause not verified'); cls = 'warn'; icon = 'triangle-alert'; }
-					else if (p.scope === 'devices') { label = _('Outgoing requests restricted'); cls = 'warn'; icon = 'ban'; }
+					else if (p.scope === 'devices' || p.scope === 'person') { label = _('Outgoing requests restricted'); cls = 'warn'; icon = 'ban'; }
 					else { label = _('Paused'); cls = 'warn'; icon = 'pause'; }
 				} else label = _('Active');
 				const main = cls ? E('span', { class: `u-chip ${cls}` }, [ data.icon(icon), label ])
@@ -806,9 +831,9 @@ return view.extend({
 				[ _('Name'), (p) => E('strong', {}, [ p.name ]), 'ew-p-name' ],
 				[ _('Status'), statusCell, 'ew-p-status' ],
 				[ _('Network'), (p) => E('div', { class: 'u-two' }, [
-					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), netLabel(p.network) ]),
+					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), p.scope === 'person' ? _('Any network') : netLabel(p.network) ]),
 					E('small', { class: 'ew-parental-line ew-parental-line-sub' }, [
-						p.scope === 'devices' ? data.icon('monitor-smartphone') : '', scopeLabel(p)
+						(p.scope === 'devices' || p.scope === 'person') ? data.icon('monitor-smartphone') : '', scopeLabel(p)
 					])
 				]), 'ew-p-net' ],
 				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]
