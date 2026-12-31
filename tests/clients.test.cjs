@@ -23,6 +23,7 @@ async function clients(snapshot, opts = {}) {
 		{ mac: 'C', online: true, port: 'lan2', via: 'LAN 2' }
 	];
 	const data = { CLASS_GROUP: {}, useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
+		apMacAddresses: ap => [ ap?.mac, ...(ap?.mesh_macs || []), ...(ap?.ports || []).map(p => p?.mac) ].filter(Boolean).map(m => String(m).toUpperCase()),
 		fmtBytes: n => `${n} B`, signalBars: () => null,
 		signalLevel: d => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Fair', tone: 'warn' }, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children,

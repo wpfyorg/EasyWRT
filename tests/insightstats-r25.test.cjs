@@ -70,10 +70,12 @@ function setup(opts = {}) {
 		},
 		labels: times => times.map((t, i) => [ i, `t${t}` ])
 	};
-	const data = {
+	const realData = Function('baseclass', 'rpc', '_', fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/data.js'), 'utf8'))(
+		{ extend: o => o }, { declare: () => () => {} }, s => s);
+	const data = Object.assign({}, realData, {
 		fmtRate: v => `${Math.round(v)} bps`,
 		fmtBytes: n => `${Math.round(n)} B`
-	};
+	});
 	const env = {
 		cui: {
 			client: c => E('img', { alt: '', 'data-name': c.display }),
@@ -84,7 +86,7 @@ function setup(opts = {}) {
 	};
 	env.icons = Function('baseclass', 'E', fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/serviceicons.js'), 'utf8'))(env.baseclass, E);
 	const mod = Function(...Object.keys(env), source)(...Object.values(env));
-	const inst = mod.create(opts.snap || {}, !opts.activity, opts.activity ? E('div', {}, 'Detailed activity') : null);
+	const inst = mod.create(opts.snap || {}, !opts.activity, opts.activity ? E('div', {}, 'Detailed activity') : null, opts.aps || []);
 	return { inst, node: inst.node, frames, created, calls, handlers, E, window, document };
 }
 
@@ -244,7 +246,7 @@ test('specific service artwork takes priority over parent sites and handles alte
 });
 
 test('detected service icons stay with the matching device; DNS icons use local assets only', async () => {
-	const ctx = setup({ snap: { clients: [ { mac: 'A', display: 'Phone', rx_bytes: 5 }, { mac: 'B', display: 'TV', rx_bytes: 3 } ] }, handlers: {
+	const ctx = setup({ snap: { clients: [ { mac: 'A', display: 'Phone', online: true, rx_bytes: 5 }, { mac: 'B', display: 'TV', online: true, rx_bytes: 3 } ] }, handlers: {
 		'easywrt.activity.snapshot': async () => ({ deviceApps: { A: ['YouTube', 'GitHub', 'Unlisted'] }, domains: [ { name: 'www.google.com', queries: 5 }, { name: 'private.test', queries: 1 } ] })
 	} });
 	await tick();
@@ -293,6 +295,26 @@ test('active clients rank by available snapshot traffic only', async () => {
 	assert.equal([...ctx.node.querySelectorAll('section')].some(s => text(s).includes('Active clients')), false);
 });
 
+test('active clients exclude managed access point MACs', async () => {
+	const ctx = setup({
+		noChart: true,
+		aps: [ { mac: 'aa:bb:cc:dd:ee:01', mesh_macs: ['aa:bb:cc:dd:ee:02'], ports: [{ mac: 'aa:bb:cc:dd:ee:03' }] } ],
+		snap: {
+			clients: [
+				{ mac: 'AA:BB:CC:DD:EE:01', display: 'Hall AP', online: true, rx_bytes: 900, tx_bytes: 0 },
+				{ mac: 'aa:bb:cc:dd:ee:02', display: 'Mesh', online: true, rx_bytes: 800, tx_bytes: 0 },
+				{ mac: 'AA:BB:CC:DD:EE:03', display: 'Port', online: true, rx_bytes: 700, tx_bytes: 0 },
+				{ mac: '11:22:33:44:55:66', display: 'Phone', online: true, rx_bytes: 100, tx_bytes: 50 }
+			]
+		}
+	});
+	await tick();
+	const card = [...ctx.node.querySelectorAll('section')].find(s => text(s).includes('Active clients'));
+	assert.ok(card);
+	assert.match(text(card), /Phone/);
+	assert.doesNotMatch(text(card), /Hall AP|Mesh|Port/);
+});
+
 test('refresh reloads history and activity and keeps the existing chart', async () => {
 	let queries = 5, now = 2000;
 	const ctx = setup({
@@ -319,7 +341,7 @@ test('refresh reloads history and activity and keeps the existing chart', async 
 });
 
 test('rankings switch between domains and clients and include traffic outside the top eight', async () => {
-	const clients = Array.from({ length: 10 }, (_, i) => ({ display: 'Device ' + i, rx_bytes: 100 }));
+	const clients = Array.from({ length: 10 }, (_, i) => ({ mac: 'AA:BB:CC:DD:EE:' + String(i).padStart(2, '0'), display: 'Device ' + i, online: true, rx_bytes: 100 }));
 	const ctx = setup({ snap: { clients }, handlers: {
 		'easywrt.activity.snapshot': async () => ({ domains: [ { name: 'example.org', queries: 42 } ] })
 	} });

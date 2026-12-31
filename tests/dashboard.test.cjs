@@ -428,3 +428,18 @@ test('usage label drops the restart note when cloud data exists for the period',
   assert.match(d.usageLabel(ram, periodStart, '/var/lib/nlbwmon', snapAt, false, null), /since restart/);
   assert.match(d.usageLabel(ram, periodStart, '/var/lib/nlbwmon', snapAt, false), /since restart/);
 });
+
+
+test('chain counts expose their meaning and number to assistive tech and touch', () => {
+  const env = { view: { extend: obj => obj }, rpc: { declare: () => () => {} }, dom: { content() {} }, _: s => s,
+    E: (tag, attrs, children) => ({ tag, attrs, children }), cui: { icon: () => ({}) }, data: {} };
+  const mod = Function(...Object.keys(env), code.replace('return view.extend({', 'return view.extend({ chainItem,'))(...Object.values(env));
+  const item = mod.chainItem('wifi', 2, 'Clients online');
+  assert.equal(item.attrs.tabindex, '0');
+  assert.match(item.attrs['aria-label'], /Clients online/);
+  assert.match(item.attrs['aria-label'], /2/);
+  assert.match(item.attrs['data-tip'], /Clients online/);
+  assert.match(item.attrs['data-tip'], /2/);
+  const css = fs.readFileSync(`${root}/../easywrt/cascade.css`, 'utf8');
+  assert.match(css, /\[data-tip\]:focus::after/);
+});

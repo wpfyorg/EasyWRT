@@ -79,14 +79,7 @@ function activityShare(value, total) {
 
 function activityMessage(s, key) {
 	if (activityModule && typeof activityModule.message == 'function') return activityModule.message(s, key);
-	if (!activityModule) return _('DNS Activity is not installed.');
-	if (!s) return _('DNS activity unavailable');
-	if (s.error) return _('Check the local activity database');
-	if (!s.enabled) return _('Set up DNS activity');
-	if (s.stale || s.unavailable) return _('Check the DNS source');
-	if (!s.available) return _('Starting collector…');
-	if (!s.total) return s.source === 'adguard' ? _('Waiting for AdGuard Home to write queries') : _('Waiting for dnsmasq query logs');
-	return key === 'apps' ? _('No recognized services yet') : _('No matching queries yet');
+	return _('DNS Activity is not installed.');
 }
 
 function activityTotals(stats, adguard) {
