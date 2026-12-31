@@ -78,7 +78,7 @@ return view.extend({
 			if (s.source === 'adguard' && s.updated) sourceInfo.push(E('p', {}, [_('Last log write: '), date(s.updated)]));
 			if (s.dropped || s.partial) sourceInfo.push(E('p', {}, [_('Partial data: the log or 2,000-domain memory limit was reached.')]));
 			if (!canEdit) sourceInfo.unshift(typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : E('p', { class: 'u-muted', 'data-readonly-note': '1' }, [ _('Read-only session. Changing settings requires write access.') ]));
-			const actions = [routes.storage && [_('Log Storage'), L.url('admin/settings/storage')], s.adguard && routes.protection && [_('AdGuard Home'), L.url('admin/settings/protection')],
+			const actions = [routes.storage && [_('Storage & Cloud'), L.url('admin/settings/storage')], s.adguard && routes.protection && [_('AdGuard Home'), L.url('admin/settings/protection')],
 				s.source !== 'adguard' && routes.dhcp && [_('DHCP and DNS settings'), L.url('admin/network/dhcp')],
 				canEdit && s.enabled && !s.available && !s.error && (s.source === 'dnsmasq' || s.adguard) && [_('Resume collection'), () => configure(s.source)],
 				canEdit && s.adguard && s.source !== 'adguard' && [_('Use AdGuard Home'), () => configure('adguard')],

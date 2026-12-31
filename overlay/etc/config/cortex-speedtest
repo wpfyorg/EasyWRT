@@ -12,6 +12,8 @@ config schedule 'schedule'
 	option time '03:00'
 	# weekly: 0 = Sunday .. 6 = Saturday
 	option weekday '0'
+	# speedtest.net server id; empty picks automatically
+	option server ''
 
 config engine 'engine'
 	# parallel TCP streams per direction

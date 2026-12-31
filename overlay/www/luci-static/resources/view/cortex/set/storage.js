@@ -3,7 +3,7 @@
 'require cortex.set as set';
 
 /*
- * Settings > Log Storage.
+ * Settings > Storage & Cloud.
  * Licensed to the public under the Apache License 2.0.
  */
 

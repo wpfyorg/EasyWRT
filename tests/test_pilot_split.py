@@ -164,6 +164,17 @@ SQM = {
     'usr/share/rpcd/acl.d/easywrt-sqm.json',
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
     'usr/share/ucode/cortex/sqm.uc',
+    'etc/init.d/easywrt-cake-autorate',
+    'usr/libexec/easywrt-cake-autorate',
+    'usr/lib/easywrt-cake-autorate/LICENCE.md',
+    'usr/lib/easywrt-cake-autorate/README.easywrt.md',
+    'usr/lib/easywrt-cake-autorate/cake-autorate.sh',
+    'usr/lib/easywrt-cake-autorate/defaults.sh',
+    'usr/lib/easywrt-cake-autorate/lib.sh',
+    'usr/share/rpcd/acl.d/easywrt-autorate.json',
+    'usr/share/rpcd/ucode/easywrt-autorate.uc',
+    'usr/share/ucode/cortex/autorate_scan.uc',
+    'usr/share/ucode/cortex/sqm_autorate.uc',
 }
 PARENTAL = {
     'etc/init.d/easywrt-parental',
@@ -323,9 +334,11 @@ class PilotSplitTest(unittest.TestCase):
             self.assertEqual(ap_menu['admin/settings/accesspoints']['action']['path'], 'cortex/set/accesspoints')
             self.assertEqual(ap_menu['admin/settings/accesspoints']['depends']['acl'],
                              ['easywrt-aps'])
-            self.assertEqual(wifi_menu['admin/settings/wifi']['action']['path'], 'cortex/set/wifi')
-            self.assertEqual(wifi_menu['admin/settings/wifi']['depends']['acl'],
+            self.assertEqual(wifi_menu['admin/wifi']['action']['path'], 'cortex/set/wifi')
+            self.assertEqual(wifi_menu['admin/wifi']['depends']['acl'],
                              ['easywrt-wifi'])
+            self.assertEqual(wifi_menu['admin/settings/wifi']['action'],
+                             {'type': 'alias', 'path': 'admin/wifi'})
             first = {name: (out / name).read_bytes() for name in (
                 'easywrt-core-files.tar.gz', 'easywrt-addon-speedtest-files.tar.gz',
                 'easywrt-multiap-files.tar.gz', 'easywrt-wifi-files.tar.gz',
