@@ -771,9 +771,7 @@ return view.extend({
 							if (state.status?.enabled) ev.target.checked = true;
 						}
 					} });
-				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [
-					E('span', {}, [ s.enabled ? _('On') : _('Off') ]), sw
-				]));
+				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [ sw ]));
 				statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
 					click: () => edit(null) }, [ data.icon('plus'), _('Create New') ]));
 				if (s.recovery || (s.enabled && s.boot !== false && (s.runtime?.last_error || !s.checked || !s.cron?.present)))
