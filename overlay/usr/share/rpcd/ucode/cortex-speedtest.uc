@@ -29,6 +29,10 @@ const CONF = 'cortex-speedtest';
 const RUN = st.RUN_DIR;
 const HISTORY = st.HISTORY;
 
+function shq(s) {
+	return "'" + replace('' + s, "'", "'\\''") + "'";
+}
+
 function alive(pid) {
 	const cmd = pid > 0 ? readfile(`/proc/${pid}/cmdline`) : null;
 
@@ -69,10 +73,10 @@ const methods = {
 		call: function(req) {
 			const sv = req.args?.server;
 
-			if (sv != null && sv != '' && !match('' + sv, /^[0-9]+$/))
+			if (sv != null && sv != '' && (match('' + sv, /[\r\n]/) || !match('' + sv, /^[0-9]+$/)))
 				return { ok: false, error: 'server must be a speedtest.net server id' };
 
-			const p = popen(`/usr/sbin/cortex-speedtest start --trigger manual${sv ? ` --server ${sv}` : ''}`);
+			const p = popen(`/usr/sbin/cortex-speedtest start --trigger manual${sv ? ` --server ${shq(sv)}` : ''}`);
 			const out = p ? p.read('all') : '';
 
 			p?.close();
