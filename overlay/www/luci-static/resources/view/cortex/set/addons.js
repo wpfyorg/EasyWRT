@@ -585,48 +585,13 @@ return view.extend({
 
 	bindReviewKeys() {
 		this.unbindReviewKeys();
-		const openModal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
-		if (openModal && typeof set.modalKeys === 'function') {
-			this.reviewCleanup = set.modalKeys(openModal, {
-				isBusy: () => this.applying,
-				onClose: () => this.closeReview()
-			});
-			return;
-		}
-		this.reviewKeys = (ev) => {
-			const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
-			if (!modal || !modal.isConnected || !document.body.classList.contains('modal-overlay-active')) {
-				this.unbindReviewKeys();
-				return;
-			}
-			if (ev.key === 'Escape') {
-				if (this.applying) return;
-				ev.preventDefault();
-				ev.stopPropagation();
-				this.closeReview();
-				return;
-			}
-			if (ev.key !== 'Tab') return;
-			const items = [ ...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ]
-				.filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
-			if (!items.length) { ev.preventDefault(); return; }
-			const first = items[0], last = items[items.length - 1];
-			if (ev.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
-				ev.preventDefault();
-				last.focus();
-			} else if (!ev.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
-				ev.preventDefault();
-				first.focus();
-			}
-		};
-		document.addEventListener('keydown', this.reviewKeys, true);
+		const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+		this.reviewCleanup = modal ? set.modalKeys(modal, { isBusy: () => this.applying, onClose: () => this.closeReview() }) : null;
 	},
 
 	unbindReviewKeys() {
 		if (this.reviewCleanup) this.reviewCleanup();
 		this.reviewCleanup = null;
-		if (this.reviewKeys) document.removeEventListener('keydown', this.reviewKeys, true);
-		this.reviewKeys = null;
 	},
 
 	closeReview() {

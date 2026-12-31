@@ -826,7 +826,7 @@ return baseclass.extend({
 	modalKeys(modal, opts = {}) {
 		const doc = modal?.ownerDocument || document;
 		const onKey = (ev) => {
-			if (!modal || !modal.isConnected) { cleanup(); return; }
+			if (!modal.isConnected || !doc.body.classList.contains('modal-overlay-active')) { cleanup(); return; }
 			if (ev.key === 'Escape') {
 				if (opts.isBusy && opts.isBusy()) return;
 				ev.preventDefault();
