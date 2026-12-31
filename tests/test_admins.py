@@ -1127,11 +1127,13 @@ let blank = make_env({ shadow: { root: { pwdp: '' } } });
 print(sprintf('%J', {
 	normal: admins.list({ ubus_rpc_session: sid }, normal.deps).can_confirm,
 	blank: admins.list({ ubus_rpc_session: sid }, blank.deps).can_confirm,
+	implicit: admins.list({ ubus_rpc_session: sid }, make_env({ uci: { rpcd: [], 'easywrt-admins': [] } }).deps).can_confirm,
 	create: admins.create({ ubus_rpc_session: sid, username: 'sister', password: 'SisterPass123!', role: 'viewer', current_password: '' }, blank.deps).error
 }));
 ''')
         self.assertIs(out['normal'], True)
         self.assertIs(out['blank'], False)
+        self.assertIs(out['implicit'], True)
         self.assertEqual(out['create'], 'invalid_password')
 
     def test_audit_log_emits_sanitized_events_without_secrets(self):

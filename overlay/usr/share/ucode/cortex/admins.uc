@@ -1361,12 +1361,14 @@ export function list(args, overrides) {
 		return { ok: false, error: 'session_list_failed' };
 	let counts = count_sessions_by_user(sessions_map);
 	let accounts = all_accounts(auth.state, counts, auth.caller.username, d);
+	// Without an rpcd login section root signs in with the system password.
+	let login = length(auth.login) || auth.caller.username != 'root' ? auth.login : [ {} ];
 	return {
 		ok: true,
 		accounts: accounts,
 		session_timeout: auth.state.session_timeout,
 		current_user: auth.caller.username,
-		can_confirm: has_usable_password(auth.caller.username, auth.login, auth.meta, d)
+		can_confirm: has_usable_password(auth.caller.username, login, auth.meta, d)
 	};
 };
 
