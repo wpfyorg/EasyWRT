@@ -33,7 +33,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { PROBE_TARGETS } from 'cortex.common';
+import { PROBE_TARGETS, has_linebreak } from 'cortex.common';
 
 export const MODES = [ 'off', 'failover' ];
 export const DEFAULT_MODE = 'off';
@@ -98,7 +98,7 @@ function hex(n) {
 }
 
 function valid_ip4(a) {
-	if (type(a) != 'string')
+	if (type(a) != 'string' || has_linebreak(a))
 		return false;
 
 	const m = match(a, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);

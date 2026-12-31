@@ -404,6 +404,31 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(parsed['profiles'][0]['network'], 'kids')
         self.assertEqual(parsed['windows'][0]['days'], ['mon', 'tue'])
 
+    def test_rejects_line_breaks_in_config_fields(self):
+        def breaks(value):
+            return [value + '\nx', value + '\n', '\n' + value]
+        for v in breaks('kids'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['id'] = v
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('profile_id', [b['code'] for b in r['blockers']])
+        for v in breaks('kids'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['network'] = v
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('network_required', [b['code'] for b in r['blockers']])
+        for v in breaks('02:00:00:00:00:21'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['scope'] = 'devices'
+            draft['profiles'][0]['macs'] = [v]
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('device', [b['code'] for b in r['blockers']])
+        for v in breaks('school'):
+            draft = self.fx.draft(windows=[{'id': v, 'profile': 'kids', 'days': ['mon'],
+                                            'start': '22:00', 'end': '07:00'}])
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('window_id', [b['code'] for b in r['blockers']])
+
     def test_rejects_bad_windows_networks_and_device_scope(self):
         bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '22:00'}])
         r = self.fx.run('validate', bad, NETWORKS, OFF, True)

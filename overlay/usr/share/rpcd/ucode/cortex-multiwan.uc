@@ -146,7 +146,7 @@ function set(req) {
 		const seen = {};
 
 		for (let w in a.wans) {
-			if (type(w?.name) != 'string' || !match(w.name, /^[A-Za-z0-9_]+$/))
+			if (type(w?.name) != 'string' || match(w.name, /[\r\n]/) || !match(w.name, /^[A-Za-z0-9_]+$/))
 				return err('wans: bad interface name');
 			if (seen[w.name]++)
 				return err(`wans: ${w.name} twice`);
