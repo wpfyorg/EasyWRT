@@ -451,6 +451,21 @@ test('a pause can run until the next morning by the router clock', async () => {
   assert.deepEqual(c.calls.find((x) => x[0] === 'pause'), ['pause', 'kids', 500, true]);
 });
 
+test('a morning pause is not sent when the router clock cannot be read', async () => {
+  let down = false;
+  const c = setup({ handlers: { status: async () => { if (down) throw new Error('offline'); return baseStatus(); } } });
+  await c.mount();
+  await c.click('Pause', c.find('.u-stbl'));
+  const select = c.modal().querySelector('select');
+  select.value = 'morning';
+  c.fire(select, 'change');
+  down = true;
+  await c.click('Pause', c.modal());
+  await tick(20);
+  assert.ok(!c.calls.some((x) => x[0] === 'pause'));
+  assert.match(c.text(), /The router did not answer/);
+});
+
 test('manual pause and resume require confirmation and explain a remaining schedule', async () => {
   const c = setup();
   await c.mount();

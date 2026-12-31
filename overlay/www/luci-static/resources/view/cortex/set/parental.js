@@ -428,25 +428,24 @@ return view.extend({
 		};
 
 		// The page's copy of the router clock can be old, so "until morning" asks again.
-		const askMinutes = async (p, mode) => {
-			const minutes = await pauseDialog(p, mode, state.status);
-			if (minutes !== 'morning') return minutes;
-			let now = null;
-			try { now = routerMinute(await callStatus()); } catch (e) {}
-			if (now === null) now = routerMinute(state.status);
+		// Without an answer nothing is sent: run() reports the error.
+		const toMinutes = async (choice) => {
+			if (choice !== 'morning') return choice;
+			const now = routerMinute(await callStatus());
+			if (now === null) throw new Error('no router clock');
 			return (MORNING_MINUTE - now + 1440) % 1440 || 1440;
 		};
 
 		const pauseProfile = async (p) => {
-			const minutes = await askMinutes(p, 'pause');
+			const minutes = await pauseDialog(p, 'pause', state.status);
 			if (!minutes) return;
-			await run(() => callPause(p.id, minutes, true, callerIp()), _('Applied the restriction for %s.').format(p.name));
+			await run(async () => callPause(p.id, await toMinutes(minutes), true, callerIp()), _('Applied the restriction for %s.').format(p.name));
 		};
 
 		const allowTemporarily = async (p) => {
-			const minutes = await askMinutes(p, 'allow');
+			const minutes = await pauseDialog(p, 'allow', state.status);
 			if (!minutes) return;
-			await run(() => callResume(p.id, true, minutes), _('Temporary access allowed.'));
+			await run(async () => callResume(p.id, true, await toMinutes(minutes)), _('Temporary access allowed.'));
 		};
 
 		const resumeProfile = async (p, allowed) => {
