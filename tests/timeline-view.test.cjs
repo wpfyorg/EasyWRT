@@ -385,7 +385,7 @@ test('ip device selection follows the client once a refreshed snapshot resolves 
 
 test('missing USB drive notice follows analytics status and stays hidden on errors', async () => {
 	const missing = { events: true, regions: false, usb: true, geoip: true, running: true, usbReady: false, pending: true };
-	const note = (root) => Array.from(root.querySelectorAll('.ew-tl-nohistory')).find((p) => /drive/.test(p.textContent));
+	const note = (root) => Array.from(root.querySelectorAll('.ew-tl-nohistory')).find((p) => p.getAttribute('role') === 'status');
 
 	const ctx = await setup({ analytics: missing });
 	await new Promise((r) => setTimeout(r, 0));
@@ -396,6 +396,12 @@ test('missing USB drive notice follows analytics status and stays hidden on erro
 	assert.match(el.textContent, /kept on the router/);
 	assert.match(el.textContent, /saved to the drive when it returns/);
 	assert.match(el.textContent, /power cut before then can lose a day or more/);
+
+	ctx.setAnalytics({ ...missing, usbState: 'unapproved' });
+	await ctx.polls[0].fn();
+	await new Promise((r) => setTimeout(r, 0));
+	assert.match(note(ctx.root).textContent, /needs your approval again.*never sent to EasyWRT Cloud/);
+	assert.ok(note(ctx.root).querySelector('a'));
 
 	// Existing refresh updates and hides it without a new timer.
 	ctx.setAnalytics({ ...missing, usbReady: true, pending: false });

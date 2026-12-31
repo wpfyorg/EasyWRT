@@ -403,6 +403,22 @@ class UsteerLifecycleTest(unittest.TestCase):
         self.assertEqual(fx.init_calls(), '')
         self.assertTrue(imp['result']['snapshot'])
 
+    def test_finished_transactions_record_completed_marker(self):
+        fx = Fixture(self.tmp, external=True)
+        self.assertTrue(fx.apply('import', 'import', {'confirm': True})['ok'])
+        self.assertIs(json.loads(fx.tx.read_text()).get('completed'), True)
+        self.assertTrue(fx.apply('configure', 'configure',
+            {'network': 'Home', 'confirm_coordination': True, 'confirm': True})['ok'])
+        self.assertIs(json.loads(fx.tx.read_text()).get('completed'), True)
+        self.assertTrue(fx.apply('restore', 'restore', {'confirm': True})['ok'])
+        self.assertIs(json.loads(fx.tx.read_text()).get('completed'), True)
+        self.assertTrue(fx.apply('remove', options={'confirm': True})['ok'])
+        self.assertFalse(fx.tx.exists())
+
+        fx2 = Fixture(self.tmp + '/installed')
+        self.assertTrue(fx2.apply('install', options={'confirm': True})['ok'])
+        self.assertIs(json.loads(fx2.tx.read_text()).get('completed'), True)
+
     def test_saved_config_alone_is_not_ownership_and_unknown_state_stays_external(self):
         fx = Fixture(self.tmp, external=True)
         # A saved EasyWRT panel marker/account is not ownership proof.

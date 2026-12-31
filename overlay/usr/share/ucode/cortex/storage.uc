@@ -103,13 +103,50 @@ function binding(inventory, id) {
 	return null;
 }
 
-function approved(id) {
+function approvalRecord() {
 	try {
-		if (fs.lstat(approval)?.type != 'file') return null;
+		let st = fs.lstat(approval);
+		if (st?.type != 'file' || st.size > 512) return null;
 		let a = json(fs.readfile(approval, 512));
-		if (type(a) != 'object' || a.id != id || type(a.identity) != 'string') return null;
-		return length(a.identity) <= 128 ? a.identity : null;
+		if (type(a) != 'object' || type(a.id) != 'string' || !match(a.id, /^[a-fA-F0-9-]{36}$/) ||
+		    type(a.identity) != 'string' || length(a.identity) > 128) return null;
+		return a;
 	} catch (e) { return null; }
+}
+
+function approved(id) {
+	let a = approvalRecord();
+	return a && a.id == id ? a.identity : null;
+}
+
+function analyticsUsb() {
+	try { return !!fs.lstat('/etc/easywrt-analytics/usb.enabled'); } catch (e) { return false; }
+}
+
+// The unsaved copies on the router name the drive they belong to. Read only
+// the header so a large history file is not parsed on a settings action.
+function unsavedDrive() {
+	let names;
+	try { names = fs.lsdir('/etc/easywrt-analytics'); } catch (e) { return null; }
+	for (let name in names || []) {
+		if (!match(name, /^unsaved-(events|regions|states)\.json$/)) continue;
+		try {
+			let head = fs.readfile('/etc/easywrt-analytics/' + name, 512) || '';
+			let m = match(head, /"drive"\s*:\s*"([^"]+)"/);
+			if (m && match(m[1], /^[ -~]{1,64}:\d+:(ext[234]|f2fs):[a-fA-F0-9-]{36}$/)) return m[1];
+		} catch (e) {}
+	}
+	return null;
+}
+
+// Saved history that differs from memory would be replaced by the next save.
+function otherHistory(point) {
+	for (let key in [ 'regions', 'events', 'states' ]) {
+		let saved = fs.lstat(point + '/' + key + '.json'), live = fs.lstat('/tmp/easywrt-analytics/' + key + '.json');
+		if (!saved || !live) continue;
+		if (saved.size != live.size || fs.readfile(point + '/' + key + '.json') !== fs.readfile('/tmp/easywrt-analytics/' + key + '.json')) return true;
+	}
+	return false;
 }
 
 function reattachToken(inventory, id, identity) {
@@ -134,6 +171,47 @@ function locked(action, mode) {
 			return { error: 'disable_analytics_usb_first' };
 		return atomic(approval, { id: cfg.mode, identity }) ? { ok: true } : { error: 'save' };
 	}
+	if (action == 'approveMounted') {
+		if (!analyticsUsb()) return { error: 'unused' };
+		let inventory = scan();
+		let id = null, identity = null;
+		if (inventory.managed && match(inventory.managed, /^\d+:\d+:\d+$/)) {
+			let p = split(inventory.managed, ':'), dev = p[1] + ':' + p[2];
+			for (let key, disk in inventory.media || {})
+				if (type(disk) == 'object' && disk.path == '/tmp/easywrt-log-drive/volume' &&
+				    disk.dev == dev && type(disk.identity) == 'string') {
+					let live = stable(disk.identity);
+					if (live) { id = key; identity = live; }
+					break;
+				}
+			if (!id) return { error: 'disk' };
+		} else {
+			let hint = unsavedDrive();
+			if (!hint) return { error: 'disk' };
+			let found = null;
+			for (let v in inventory.volumes || [])
+				if (type(v) == 'object' && type(v.id) == 'string' && type(v.token) == 'string' &&
+				    match(v.kind || '', /^(ext[234]|f2fs)$/) && stable(v.token) == hint) { found = v; break; }
+			if (!found) return { error: 'disk' };
+			let mount = change('attach', found.token);
+			if (!mount.ok) return mount;
+			let after = scan(), disk = after.media?.[found.id];
+			if (!disk || disk.path != '/tmp/easywrt-log-drive/volume' || stable(disk.identity) != hint) {
+				change('disconnect', found.token);
+				return { error: 'disk' };
+			}
+			id = found.id; identity = hint;
+		}
+		let existing = approvalRecord();
+		if (existing) {
+			if (existing.id != id || existing.identity != identity) return { error: 'approved' };
+			return { ok: true, id };
+		}
+		if (match(cfg.mode || '', /^[a-fA-F0-9-]{36}$/) && cfg.mode != id) return { error: 'approved' };
+		// Router copies name the drive that memory history came from.
+		if (unsavedDrive() != identity && otherHistory('/tmp/easywrt-log-drive/volume')) return { error: 'conflict' };
+		return atomic(approval, { id, identity }) ? { ok: true, id } : { error: 'save' };
+	}
 	if (action == 'attach') return change(action, mode);
 	if (action == 'disconnect') {
 		let result = change(action, mode);
@@ -155,7 +233,7 @@ function locked(action, mode) {
 			return { error: 'save' };
 		let wasMedia = cfg.mode != 'ram' && cfg.mode != 'online' && cfg.mode != 'flash';
 		let old = target(cfg, wasMedia ? (scan().media || {}) : {});
-		if (cfg.mode != 'cloud') fs.unlink(approval);
+		if (cfg.mode != 'cloud' && !analyticsUsb()) fs.unlink(approval);
 		if (sync) sync('forget');
 		let removed = cfg.mode == 'ram' || cfg.mode == 'online' || (old && (!fs.lstat(old.path) || fs.unlink(old.path)));
 		return { ok: true, orphan: !removed };
@@ -195,6 +273,19 @@ function locked(action, mode) {
 	if (connect && !cloud) return { error: 'unavailable' };
 	if (connect && (remote || cloud('status').configured)) return { error: 'already_connected' };
 	if (remote && action == 'clear') return { ok: true };
+	if (action == 'reattach' && analyticsUsb()) {
+		let inventory = scan();
+		if (inventory.managed && change('release', inventory.managed).ok) inventory = scan();
+		let a = approvalRecord();
+		if (!a) return {};
+		let disk = inventory.media?.[a.id];
+		if (disk && type(disk.identity) == 'string' && stable(disk.identity) == a.identity) return { ok: true };
+		let token = reattachToken(inventory, a.id, a.identity);
+		if (!token) return { retry: true };
+		let mount = change('attach', token);
+		if (!mount.ok) return mount.error == 'changed' ? { retry: true } : mount;
+		return { ok: true };
+	}
 	if (remote && (action == 'checkpoint' || action == 'restore' || action == 'reattach')) return {};
 	if (action == 'usbApply') {
 		let id = mode?.id, token = mode?.token;
@@ -248,7 +339,14 @@ function locked(action, mode) {
 			if (connect) cloud('disconnect');
 			return { error: 'save' };
 		}
-		if (mode != cfg.mode) fs.unlink(approval);
+		if (mode != cfg.mode) {
+			let keep = analyticsUsb();
+			if (keep && match(mode || '', /^[a-fA-F0-9-]{36}$/)) {
+				let a = approvalRecord();
+				keep = !!(a && a.id == mode && approved(mode) == binding(inventory, mode));
+			}
+			if (!keep) fs.unlink(approval);
+		}
 		if ((remote || connect) && sync) sync('forget');
 		let dc = remote && cloud ? cloud('disconnect') : null;
 		if (dc && !dc.ok) {
@@ -281,7 +379,7 @@ function locked(action, mode) {
 
 function once(action, mode) {
 	if (action == 'export') return { counts: aggregate(ram) };
-	if (action == 'usbApply' || action == 'connect' || action == 'save' || action == 'attach' || action == 'disconnect' || action == 'cloudPaired') fs.mkdir(dir, 0o700);
+	if (action == 'usbApply' || action == 'connect' || action == 'save' || action == 'attach' || action == 'disconnect' || action == 'cloudPaired' || action == 'approveMounted') fs.mkdir(dir, 0o700);
 	let st = fs.lstat(dir);
 	if (!st && (action == 'status' || action == 'cloudStatus' || action == 'cloudDisconnect')) return locked(action);
 	if (st?.type != 'directory' || st.uid != fs.stat('/etc').uid || st.perm.group_write || st.perm.other_write) return { error: 'directory' };

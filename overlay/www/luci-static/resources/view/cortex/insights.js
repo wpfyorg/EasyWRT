@@ -96,15 +96,17 @@ function withTimeout(promise, ms) {
 
 return view.extend({
 	async load() {
-		const [ nlbwMod, regions ] = await Promise.all([
+		const [ nlbwMod, regions, , apMod ] = await Promise.all([
 			optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null),
 			optionalModule('cortex.regions', m => typeof m.create == 'function'),
-			data.useStyles()
+			data.useStyles(),
+			optionalModule('cortex.accesspoints', m => typeof m.snapshot == 'function')
 		]);
 		const L = getLoader();
 		this.nlbw = nlbwMod;
 		this.traffic = !!nlbwMod;
 		this.regionModule = regions;
+		this.apMod = apMod;
 
 		const jobs = [
 			regions ? L.resolveDefault(analyticsStatus(), null) : null,
@@ -112,7 +114,8 @@ return view.extend({
 			Promise.resolve(null),
 			Promise.resolve({}),
 			Promise.resolve({ ok: true, missing: {} }),
-			Promise.resolve(false)
+			Promise.resolve(false),
+			apMod ? Promise.resolve().then(() => apMod.snapshot()).catch(() => null) : null
 		];
 		if (nlbwMod) {
 			jobs[2] = nlbwMod.periods();
@@ -140,10 +143,11 @@ return view.extend({
 		return page;
 	},
 
-	renderTables(page, [ analytics, snap, periods, protos, deps, writable ]) {
+	renderTables(page, [ analytics, snap, periods, protos, deps, writable, apSnap ]) {
 		this.analytics = analytics;
 		const nlbwMod = this.nlbw;
 		this.snap = snap;
+		this.aps = apSnap?.aps || [];
 		this.snapAt = Date.now();
 		this.nlbw = nlbwMod || (typeof nlbw != 'undefined' ? nlbw : null);
 		this.traffic = !!this.nlbw;
@@ -188,7 +192,7 @@ return view.extend({
 		this.body.hidden = !this.traffic;
 		let lists = '';
 		if (this.regionModule) {
-			this.rankings = stats.create(this.snap, false, combined ? this.body : null);
+			this.rankings = stats.create(this.snap, false, combined ? this.body : null, this.aps);
 			if (combined) {
 				const showActivity = () => this.rankings.showActivity();
 				this.sideBox.addEventListener('input', showActivity);
@@ -289,9 +293,13 @@ return view.extend({
 	},
 
 	async fetchRankings() {
-		const fresh = await L.resolveDefault(data.load(true, { bandwidth: this.traffic }), null);
+		const [ fresh, apSnap ] = await Promise.all([
+			L.resolveDefault(data.load(true, { bandwidth: this.traffic }), null),
+			this.apMod ? L.resolveDefault(this.apMod.snapshot(true), null) : null
+		]);
 		if (fresh) { this.snap = fresh; this.snapAt = Date.now(); }
-		return this.rankings.refresh(this.snap);
+		if (apSnap) this.aps = apSnap.aps || [];
+		return this.rankings.refresh(this.snap, this.aps);
 	},
 
 	async fetchFlows() {

@@ -261,12 +261,22 @@ function actionLabel(action) {
 	return { install: _('Install'), update: _('Update'), remove: _('Remove'), setup: _('Set up'), open: _('Open'), unavailable: _('Unavailable') }[action] || '';
 }
 
+function guidanceContent(text) {
+	const value = str(text);
+	const needle = 'Wi-Fi Optimization';
+	const at = value.indexOf(needle);
+	if (at < 0) return [ value ];
+	return [ value.slice(0, at),
+		E('a', { class: 'u-link', href: L.url('admin/settings/profiles') }, [ needle ]),
+		value.slice(at + needle.length) ];
+}
+
 function list(title, rows, cls) {
 	if (!rows.length) return '';
 	return E('div', { style: 'margin-top:12px' }, [
 		E('strong', { style: 'display:block;font-size:13px;color:var(--u-t1);margin-bottom:4px' }, [ title ]),
 		E('ul', { class: cls || null, style: 'margin:0;padding-left:18px;font-size:13px;line-height:20px' },
-			rows.map((row) => E('li', {}, [ row ])))
+			rows.map((row) => E('li', {}, guidanceContent(row))))
 	]);
 }
 
@@ -486,7 +496,7 @@ return view.extend({
 			p.installed && p.missing.length
 				? E('span', { class: 'u-warn', style: 'font-size:12px' }, [ data.icon('triangle-alert'), ' ', _('Needs %s to work.').format(p.missing.join(', ')) ]) : '',
 			p.remove_guidance && p.installed && p.can_remove !== true
-				? E('span', { class: 'u-warn', style: 'font-size:12px' }, [ p.remove_guidance ]) : ''
+				? E('span', { class: 'u-warn', style: 'font-size:12px' }, guidanceContent(p.remove_guidance)) : ''
 		]);
 		return E('div', { class: 'ew-addon', 'data-addon': p.id,
 			style: 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding:12px 0;border-top:1px solid var(--u-div)' }, [
