@@ -29,11 +29,12 @@ const DAY_NAMES = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('T
 const DAY_CHOICES = DAYS.map((d) => [ d, DAY_LABEL[d] ]);
 const PAUSE_CHOICES = [ 30, 60, 120, 240, 480, 720, 1440 ];
 const DNS_HELP = {
-	off: _('No DNS filtering for these devices.'),
+	off: _('No DNS filtering for these devices. Removes this profile\'s managed DNS clients.'),
 	standard: _('Blocks known malware and phishing sites.'),
 	kids: _('Blocks adult content, turns on Safe Search and blocks malware and phishing.'),
 	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
 };
+const DNS_DELAY = _('Changes apply within about a minute; a device needs an IP address first.');
 let nextId = 0;
 
 const ERROR_TEXT = {
@@ -531,9 +532,10 @@ return view.extend({
 			], {
 				show: (v) => v.scope === 'devices' || v.scope === 'person'
 			});
-			const dnsHelp = E('p', { class: 'u-fhelp' }, [ DNS_HELP[p?.dns || 'off'] || DNS_HELP.off ]);
+			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
+			const dnsHelp = E('p', { class: 'u-fhelp' }, [ dnsText(p?.dns || 'off') ]);
 			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
-			const syncDnsHelp = () => { dnsHelp.textContent = DNS_HELP[dnsField.ctl.value] || DNS_HELP.off; };
+			const syncDnsHelp = () => { dnsHelp.textContent = dnsText(dnsField.ctl.value); };
 			dnsField.ctl.addEventListener('change', syncDnsHelp);
 			const dnsState = s.dns || {};
 			if (!dnsState.installed || !dnsState.paired) {

@@ -867,6 +867,7 @@ test('DNS filter select follows scope, explains levels and saves the chosen leve
   assert.equal(c.row('DNS filter').hidden, false);
   assert.equal(c.input('DNS filter').value, 'off');
   assert.match(c.row('DNS filter').textContent, /No DNS filtering/);
+  assert.match(c.row('DNS filter').textContent, /within about a minute/);
 });
 
 test('DNS filter is disabled with a reason and link when AdGuard is missing or unpaired', async () => {
