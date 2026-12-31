@@ -1736,7 +1736,35 @@ function override(args, pause) {
 export function pause(args) { return override(args, true); };
 export function resume(args) { return override(args, false); };
 
+export function recover() {
+	return locked(function() {
+		let tx = read_tx('parental'), gen = current_generation();
+		if (tx && gen === tx.after && gen !== read_state()?.generation) {
+			let rb = rollback_config(tx.snapshot ? true : null, tx.snapshot, gen);
+			if (!rb.ok) return rb;
+		}
+		if (!config_owned()) return { ok: false, error: 'drift' };
+		let parsed = parse_config_text(read_config_text());
+		let boot = system([ INIT, 'enabled' ]) == 0;
+		if (!tx && parsed.enabled && !boot)
+			return { ok: false, error: 'not_enabled' };
+		/* same settings saved again: startup is on only if that save got as far as turning them on */
+		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot || boot);
+		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
+		if (!result.ok) return result;
+		if (!set_boot(active)) return { ok: false, error: 'startup' };
+		if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+		if (tx?.snapshot) delete_snapshot('parental', tx.snapshot);
+		return state_response(true);
+	});
+};
+
 export function reconcile() {
+	/* a save cut short by a power loss or crash: finish or undo it, as Repair does */
+	if (read_tx('parental')) {
+		let r = recover();
+		if (r.ok) return r;
+	}
 	return locked(function() {
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let raw = read_config_text();
@@ -1753,27 +1781,6 @@ export function reconcile() {
 };
 
 export function start() { return reconcile(); };
-
-export function recover() {
-	return locked(function() {
-		let tx = read_tx('parental'), gen = current_generation();
-		if (tx && gen === tx.after && gen !== read_state()?.generation) {
-			let rb = rollback_config(tx.snapshot ? true : null, tx.snapshot, gen);
-			if (!rb.ok) return rb;
-		}
-		if (!config_owned()) return { ok: false, error: 'drift' };
-		let parsed = parse_config_text(read_config_text());
-		if (!tx && parsed.enabled && system([ INIT, 'enabled' ]) != 0)
-			return { ok: false, error: 'not_enabled' };
-		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot);
-		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
-		if (!result.ok) return result;
-		if (!set_boot(active)) return { ok: false, error: 'startup' };
-		if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };
-		if (tx?.snapshot) delete_snapshot('parental', tx.snapshot);
-		return state_response(true);
-	});
-};
 
 export function stop() {
 	return locked(function() {
