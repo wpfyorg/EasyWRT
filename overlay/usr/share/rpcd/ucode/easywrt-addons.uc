@@ -75,6 +75,7 @@ const FEATURES = {
 	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop' ] },
 	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
 	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
+	sqm: { name: 'Smart Queues', packages: [ 'sqm-scripts' ] },
 	history: { name: 'Traffic history', packages: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ] },
 	measurements: { name: 'Internet measurements', packages: [ 'ucode-mod-socket', 'curl' ] },
 	channels: { name: 'Channel AI', packages: [ 'ucode-mod-uloop', 'ucode-mod-nl80211' ] },
@@ -83,6 +84,14 @@ const FEATURES = {
 	vpn: { name: 'VPN server', packages: [ 'luci-proto-wireguard', 'wireguard-tools' ] },
 	wifi_qr: { name: 'WiFi QR codes', packages: [ 'luci-lib-uqr' ] }
 };
+const FEATURE_FOR_ADDON = {
+	traffic: 'activity', latency: 'measurements', speedtest: 'measurements',
+	clientid: 'clients', chanai: 'channels', adguard: 'protection',
+	wifi: 'wifi_qr', 'dns-activity': 'blob-activity'
+};
+function feature_for_addon(id) {
+	return FEATURE_FOR_ADDON[id] ?? id;
+}
 const ADGUARD_CONFIG = '/etc/adguardhome/adguardhome.yaml';
 const ADGUARD_INIT = '/etc/init.d/adguardhome';
 const ADGUARD_BIN = '/usr/bin/AdGuardHome';
@@ -1561,6 +1570,11 @@ function build_inventory(cat) {
 			!busy && remove_blocker == null;
 
 		installed_by_id[def.id] = installed;
+		let missing_packages = [];
+		let fdef = FEATURES[feature_for_addon(def.id)];
+		if (installed && fdef)
+			for (let p in fdef.packages)
+				if (!package_state(mgr, p).installed) push(missing_packages, p);
 		push(packages, {
 			id: def.id,
 			name: def.name,
@@ -1576,6 +1590,7 @@ function build_inventory(cat) {
 			reason: reason,
 			remove_blocker: can_remove ? null : remove_blocker,
 			dependencies: slice(def.dependencies),
+			missing: missing_packages,
 			can_remove: can_remove
 		});
 	}
@@ -2567,6 +2582,23 @@ function feature_set_reload_pending(feature, pending) {
 	return writefile(path, feature + '\n') != null;
 }
 
+function feature_simulate(mgr, missing) {
+	if (!mgr || !length(missing)) return [];
+	let cmd = mgr.kind == 'apk'
+		? shq(mgr.path) + ' --simulate add ' + join(' ', missing) + ' 2>&1'
+		: shq(mgr.path) + ' --noaction install ' + join(' ', missing) + ' 2>&1';
+	let r = sh(cmd);
+	if (r.rc != 0) return [];
+	let changed = [];
+	for (let line in split(r.out ?? '', '\n')) {
+		line = trim(line);
+		if (match(line, /^(Upgrading|Downgrading|Removing|Purging|Replacing)\b/i)) push(changed, line);
+	}
+	if (!length(changed)) return [];
+	return [ 'Installing these packages would also change packages already on the router: ' +
+		join('; ', slice(changed, 0, 4)) + '. Update them separately first.' ];
+}
+
 function feature_preflight(feature, opts) {
 	let def = feature_def(feature);
 	if (!def) return null;
@@ -2590,6 +2622,7 @@ function feature_preflight(feature, opts) {
 	if (update_busy()) block('An update is in progress.');
 	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
 	if (!reload_only) {
+		for (let b in feature_simulate(mgr, missing)) add_blocker(blockers, b);
 		let storage = storage_path();
 		let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
 		let ov = free_kb(storage);

@@ -77,11 +77,14 @@ async function mount(handlers = {}, inventoryResult, options = {}) {
 	};
 	const shared = window.Function('baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', 'document', '_', 'E', setSource)(
 		{ extend: (x) => x }, {}, {}, ui, { declare: () => async () => ({}) }, {}, document, (s) => s, E);
-	const view = window.Function('view', 'rpc', 'set', 'data', 'ui', 'E', '_', 'L', 'document', 'window', 'requestAnimationFrame', source)(
+	const featureinstall = options.featureinstall || {
+		reviewInstall: async (feature, label) => { calls.push(['reviewInstall', feature, label]); return { ok: false }; }
+	};
+	const view = window.Function('view', 'rpc', 'set', 'data', 'ui', 'E', '_', 'L', 'document', 'window', 'requestAnimationFrame', 'featureinstall', source)(
 		{ extend: (x) => x }, rpc, { useStyles: async () => {}, modalKeys: shared.modalKeys },
 		{ icon: () => document.createElement('span'), loadCss: async () => {} },
 		ui, E, (s) => s, { url: (...parts) => '/luci/' + parts.join('/') },
-		document, injectedWindow, (fn) => window.queueMicrotask(fn)
+		document, injectedWindow, (fn) => window.queueMicrotask(fn), featureinstall
 	);
 	const result = await view.load();
 	const root = view.render(result);
@@ -1155,4 +1158,19 @@ test('add-on install keeps warnings from a successful OpenWrt package job', asyn
 	assert.match(m.root.textContent, /History installed/);
 	assert.match(m.root.textContent, /History setup could not be verified\./);
 	assert.doesNotMatch(m.root.textContent, /OpenWrt packages were not installed/);
+});
+
+
+test('installed add-on with a missing OpenWrt package says what it needs and opens the review', async () => {
+	const { root, calls } = await mount({}, fixture([
+		{ id: 'sqm', name: 'Smart Queue', summary: 'Limit traffic to reduce delays.', installed: true,
+			available: true, state: 'installed', version: '1.0', action: 'open', route: 'admin/settings/internet', missing: ['sqm-scripts'] }
+	]));
+	const row = root.querySelector('[data-addon="sqm"]');
+	assert.match(row.textContent, /Needs sqm-scripts to work\./);
+	const btn = button(row, 'Install sqm-scripts');
+	assert.ok(btn);
+	btn.click();
+	await tick();
+	assert.deepEqual(calls.at(-1), ['reviewInstall', 'sqm', 'sqm-scripts']);
 });
