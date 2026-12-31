@@ -800,7 +800,8 @@ test('successful add-on install without route changes still closes the modal, fo
 
 
 test('Settings pages share mobile heading clearance below the settings menu button', () => {
-	assert.ok(setCss.includes('.u-set, .u-set.ew-protection, .u-set.u-mgmt { padding: 68px 12px 0 16px; }'));
+	assert.ok(setCss.includes('.u-set, .u-set.ew-protection { padding: 68px 12px 0 16px; }'));
+	assert.ok(setCss.includes('.u-set.u-mgmt { padding: 68px 12px 0 16px; }'));
 	assert.doesNotMatch(setCss, /\.u-set\.u-mgmt \{ padding: 4px/);
 	assert.doesNotMatch(setCss, /\.u-mgmt-title \{[^}]*padding-left: 44px/);
 });

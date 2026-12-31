@@ -284,7 +284,7 @@ button.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
 .u-sbox.u-alert { border-color: var(--u-orange); }
 
 @media (max-width: 768px) {
-	.u-set, .u-set.ew-protection, .u-set.u-mgmt { padding: 68px 12px 0 16px; }
+	.u-set, .u-set.ew-protection { padding: 68px 12px 0 16px; }
 	.u-set .u-sbox { margin-inline: -16px 0; }
 	.u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
 	.u-flabel { padding: 0 0 4px; }
@@ -734,6 +734,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.u-mgmt-pw .btn { width: 100%; }
 }
 @media (max-width: 768px) {
+	.u-set.u-mgmt { padding: 68px 12px 0 16px; }
 	.u-mgmt-title { min-height: 48px; justify-content: center; flex-direction: column; }
 }
 
