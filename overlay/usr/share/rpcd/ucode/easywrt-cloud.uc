@@ -105,5 +105,7 @@ return { 'easywrt.cloud': {
 	set_passphrase: { args: { passphrase: '' }, call: req => cloud('set_passphrase', req.args) },
 	backup_now: { call: () => cloud('backup_now') },
 	backups: { call: () => cloud('backups') },
+	backup_install: { call: () => cloud('backup_install') },
+	backup_install_status: { call: () => cloud('backup_install_status') },
 	restore: { args: { id: 0 }, call: req => cloud('restore', req.args) }
 } };

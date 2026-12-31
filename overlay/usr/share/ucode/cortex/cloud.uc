@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as common from 'cortex.common';
+import * as update from 'cortex.update';
 
 const DIR = '/etc/easywrt-cloud';
 const FILE = DIR + '/config.json';
@@ -23,6 +24,15 @@ const UBUS = '/bin/ubus';
 const NLBW = '/usr/sbin/nlbw';
 const SERVICE = '/usr/libexec/easywrt-cloud.uc';
 const BACKUP_LIMIT = 2 * 1024 * 1024;
+const APK = '/usr/bin/apk';
+const OPKG = '/bin/opkg';
+const OPKG_ALT = '/usr/bin/opkg';
+const OPKG_LOCK = '/var/lock/opkg.lock';
+const APK_LOCK = '/lib/apk/db/lock';
+const ADDON_LOCK = '/var/lock/easywrt-addons.lock';
+const INSTALL_PKG = 'openssl-util';
+const INSTALL_MIN_KB = 4096;
+const INSTALL_FILE = DIR + '/install.json';
 const DAY = 86400;
 const TOTALS_MARKER = '{"scope":"totals"}';
 const USAGE_TABLE = "CREATE TABLE IF NOT EXISTS usage (period TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), segment TEXT NOT NULL, at INTEGER NOT NULL, rx INTEGER NOT NULL CHECK (rx >= 0), tx INTEGER NOT NULL CHECK (tx >= 0), PRIMARY KEY (period, segment)) STRICT";
@@ -1107,6 +1117,162 @@ function config_provider() {
 	return type(d) == 'object' ? d.provider : null;
 }
 
+
+/* ---- backup tool install (openssl-util) ---- */
+
+function current_pid() {
+	return +split(fs.readfile('/proc/self/stat') ?? '0', ' ')[0] || 0;
+}
+
+function pid_alive(p) {
+	return p > 0 && !!fs.stat('/proc/' + p + '/stat');
+}
+
+function install_read() {
+	return read_private(INSTALL_FILE, 4096);
+}
+
+function install_write(job) {
+	let tmp = INSTALL_FILE + '.new';
+	gentle_unlink(tmp);
+	if (!write_private(tmp, sprintf('%J', job))) return false;
+	if (fs.rename(tmp, INSTALL_FILE)) return true;
+	gentle_unlink(tmp);
+	return false;
+}
+
+function install_view(job) {
+	if (type(job) != 'object') return null;
+	let v = {
+		id: job.id, t0: job.t0, done: job.done === true,
+		ok: job.ok === true ? true : (job.ok === false ? false : null),
+		error: job.error ?? null, step: job.step ?? 'starting'
+	};
+	if (!v.done && job.pid && !pid_alive(+job.pid)) {
+		v.done = true;
+		v.ok = false;
+		v.error = 'stopped';
+	}
+	if (!v.done && !job.pid && time() - (job.t0 ?? 0) > 15) {
+		v.done = true;
+		v.ok = false;
+		v.error = 'stopped';
+	}
+	return v;
+}
+
+function install_guard(fn) {
+	let guard = fs.open(INSTALL_FILE + '.guard', 'a');
+	if (!guard) return 'storage';
+	if (!guard.lock('x')) { guard.close(); return 'busy'; }
+	let result = 'storage';
+	try { result = fn(); } catch (e) { result = 'storage'; }
+	guard.close();
+	return result;
+}
+
+function install_error(out, fallback) {
+	let s = lc(out ?? '');
+	if (match(s, /no space left|enospc|out of space|not enough (free )?space|disk full|alloc_pages/)) return 'space';
+	if (match(s, /unable to fetch|failed to download|download.*failed|could not resolve|bad address|network unreachable|network is unreachable|connection refused|connection timed out|timed out|temporary failure in name resolution|wget returned|unable to select packages|no such package|package.*not found|not found in repository|ssl connection|404 not found|403 forbidden|503 service/)) return 'source';
+	return fallback;
+}
+
+function install_plan_unsafe(out) {
+	for (let raw in split(out ?? '', '\n')) {
+		let l = trim(raw);
+		if (match(l, /^(\([0-9]+\/[0-9]+\)\s+)?(Upgrading|Downgrading|Removing|Replacing|Reinstalling|Deleting)\s+/i)) return true;
+	}
+	return false;
+}
+
+function install_plan_installs(out) {
+	return !!match(lc(out ?? ''), /(^|\n)\s*(\([0-9]+\/[0-9]+\)\s+)?installing\s+/);
+}
+
+function install_finish(job, ok, error, step) {
+	job.done = true;
+	job.ok = ok;
+	job.error = ok ? null : error;
+	job.step = step ?? job.step;
+	job.t1 = time();
+	install_write(job);
+}
+
+function install_execute(job) {
+	if (update.native_lock_busy(OPKG_LOCK) || update.native_lock_busy(APK_LOCK) || update.native_lock_busy(ADDON_LOCK))
+		return { ok: false, error: 'busy', step: 'check' };
+	let kind = update.package_kind({ apk: APK, opkg: OPKG, opkg2: OPKG_ALT });
+	if (!kind) return { ok: false, error: 'unsupported', step: 'check' };
+	let free = update.free_kb(update.storage_path({}));
+	if (free != null && free < INSTALL_MIN_KB) return { ok: false, error: 'space', step: 'check' };
+	let pm = kind == 'apk' ? APK : (fs.access(OPKG, 'x') ? OPKG : OPKG_ALT);
+	let dry = kind == 'apk'
+		? sh(pm + ' add --simulate ' + INSTALL_PKG + ' 2>&1')
+		: sh(pm + ' --noaction install ' + INSTALL_PKG + ' 2>&1');
+	if (dry.rc != 0) return { ok: false, error: install_error(dry.out, 'source'), step: 'check' };
+	if (install_plan_unsafe(dry.out)) return { ok: false, error: 'would_change', step: 'check' };
+	if (backup_available()) return { ok: true, step: 'done' };
+	if (!install_plan_installs(dry.out))
+		return { ok: false, error: backup_reason() == 'old' ? 'too_old' : 'install', step: 'check' };
+	job.step = 'install';
+	install_write(job);
+	let inst = sh(pm + (kind == 'apk' ? ' add ' : ' install ') + INSTALL_PKG + ' 2>&1');
+	job.step = 'verify';
+	install_write(job);
+	let reason = backup_reason();
+	if (reason === null) return { ok: true, step: 'done' };
+	if (reason == 'old') return { ok: false, error: 'too_old', step: 'verify' };
+	if (inst.rc != 0) return { ok: false, error: install_error(inst.out, 'install'), step: 'verify' };
+	return { ok: false, error: 'install', step: 'verify' };
+}
+
+function backup_install_start() {
+	if (backup_available()) return { ok: true, available: true, job: null };
+	let ucfg = update.config();
+	if (update.native_lock_busy(ucfg.opkg_lock) || update.native_lock_busy(ucfg.apk_lock) || update.native_lock_busy(ucfg.lock))
+		return { error: 'busy' };
+	let id = random_uuid();
+	if (!id) return { error: 'storage' };
+	let job = null;
+	let created = install_guard(() => {
+		let cur = install_view(install_read());
+		if (cur && !cur.done) return 'busy';
+		let j = { id: id, t0: time(), done: false, ok: null, pid: null, step: 'starting' };
+		if (!install_write(j)) return 'storage';
+		job = j;
+		return 'ok';
+	});
+	if (created != 'ok') return { error: created == 'busy' ? 'busy' : 'storage' };
+	let doc = {
+		name: 'easywrt-cloud-install-job',
+		instances: {
+			run: { command: [ '/bin/sh', '-c', `/usr/bin/ucode /usr/libexec/easywrt-cloud.uc install-backup ${id} </dev/null >/dev/null 2>&1` ] }
+		}
+	};
+	let text = sprintf('%J', doc);
+	system(`${UBUS} -t 5 call service delete ${shq(sprintf('%J', { name: 'easywrt-cloud-install-job' }))} >/dev/null 2>&1 </dev/null`);
+	system(`(${UBUS} -t 5 call service set ${shq(text)} >/dev/null 2>&1 </dev/null &) >/dev/null 2>&1`);
+	return { ok: true, available: false, job: install_view(job) };
+}
+
+export function backup_install_run(args) {
+	let id = args?.id;
+	if (type(id) != 'string' || !match(id, UUID)) return true;
+	let job = install_read();
+	if (!job || job.id != id) return true;
+	let lock = fs.open(INSTALL_FILE + '.lock', 'a');
+	if (!lock) return true;
+	if (!lock.lock('xn')) { lock.close(); return true; }
+	job.pid = current_pid();
+	job.step = 'check';
+	install_write(job);
+	let result = install_execute(job);
+	if (result) install_finish(job, result.ok, result.error, result.step);
+	lock.close();
+	return true;
+}
+
 export function cloud(action, args) {
 	let c = load_config(), curl = !!fs.access(CURL, 'x');
 	if (action == 'status') {
@@ -1122,6 +1288,9 @@ export function cloud(action, args) {
 			st.backup_available = backup_available();
 			st.backup_reason = backup_reason();
 			st.passphrase = !!passphrase_load();
+			st.nlbwmon = !!fs.access(NLBW, 'x');
+			let sync = read_private('/tmp/easywrt-activity/sync.json', 4096);
+			st.upload_scope = sync?.scope == 'totals' ? 'totals' : (sync?.scope == 'domains' ? 'domains' : null);
 			if (pair) st.pairing = { code: pair.code, url: pair.url, expires: pair.expires };
 		} else if (!c) {
 			let pair = pair_load();
@@ -1259,6 +1428,14 @@ export function cloud(action, args) {
 		if (action == 'backup' && !o.backups) return { ok: true, skipped: true };
 		if (!curl) return { error: 'curl_missing' };
 		return send_backup(c);
+	}
+	if (action == 'backup_install') {
+		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
+		return backup_install_start();
+	}
+	if (action == 'backup_install_status') {
+		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
+		return { ok: true, available: backup_available(), reason: backup_reason(), job: install_view(install_read()) };
 	}
 	if (action == 'backups') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };

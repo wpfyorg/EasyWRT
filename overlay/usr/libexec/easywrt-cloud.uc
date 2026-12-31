@@ -3,7 +3,12 @@
 import * as fs from 'fs';
 import { cloud } from 'cortex.cloud';
 import { storage } from 'cortex.storage';
-import { usage_sync } from 'cortex.cloud';
+import { usage_sync, backup_install_run } from 'cortex.cloud';
+
+if (ARGV[0] == 'install-backup') {
+	backup_install_run({ id: ARGV[1] });
+	exit(0);
+}
 
 if (ARGV[0] == 'checkin' || ARGV[0] == 'backup') {
 	if (!fs.access('/etc/easywrt-cloud/config.json')) exit(0);

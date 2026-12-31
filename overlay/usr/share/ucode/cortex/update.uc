@@ -509,12 +509,15 @@ export function installed_split(cfg) {
 };
 
 export function package_kind(cfg) {
-	if (fs.access('/usr/bin/apk')) {
-		let q = sh('apk info -e luci-base >/dev/null 2>&1');
+	let apk = cfg?.apk || '/usr/bin/apk';
+	let opkg = cfg?.opkg || '/bin/opkg';
+	let opkg2 = cfg?.opkg2 || '/usr/bin/opkg';
+	if (fs.access(apk)) {
+		let q = sh(shq(apk) + ' info -e luci-base >/dev/null 2>&1');
 		if (q.rc == 0) return 'apk';
 	}
-	if (fs.access('/bin/opkg') || fs.access('/usr/bin/opkg')) return 'ipk';
-	return fs.access('/usr/bin/apk') ? 'apk' : null;
+	if (fs.access(opkg) || fs.access(opkg2)) return 'ipk';
+	return fs.access(apk) ? 'apk' : null;
 };
 
 function health_path(cfg, rel) {
@@ -969,19 +972,19 @@ function parse_df(out) {
 	return found != null && found >= 0 ? found : null;
 }
 
-function free_kb(path) {
+export function free_kb(path) {
 	let r = sh('df -Pk ' + shq(path) + ' 2>/dev/null');
 	return r.rc == 0 ? parse_df(r.out) : null;
 }
 
-function storage_path(cfg) {
+export function storage_path(cfg) {
 	let root = cfg.root || '';
 	let ov = root ? root + '/overlay' : '/overlay';
 	if (fs.stat(ov)) return ov;
 	return root || '/';
 }
 
-function native_lock_busy(path) {
+export function native_lock_busy(path) {
 	let st = fs.lstat(path);
 	if (!st) return false;
 	if (st.type != 'file') return true;
