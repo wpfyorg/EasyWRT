@@ -158,7 +158,7 @@ async function domPanel(options = {}) {
 			node.replaceChildren(...[items].flat(Infinity).filter(x => x != null && x !== false && x !== '')
 				.map(x => x instanceof window.Node ? x : document.createTextNode(String(x))));
 		} },
-		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]) },
+		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]), status: (_, text) => text },
 		rpc: { declare: ({ method }) => handlers[method] || (async () => ({ ok: true })) }
 	};
 	const view = vm.runInNewContext(`String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); }; (function(){${source}})()`, env);

@@ -176,9 +176,14 @@ function reloadFailed(error, reason, job) {
 	return error === 'reload_failed' || job?.reloaded === false || job?.result?.reloaded === false ||
 		/rpcd|reload/i.test(text(reason) || '');
 }
-const button = (title, click, cls = 'btn', keep = false) => (readOnly && !keep) ? '' : E('button', { type: 'button', class: cls, click }, [title]);
+const button = (title, click, cls = 'btn', keep = false, ic = '') => {
+	if (readOnly && !keep) return '';
+	const mark = ic ? icon(ic) : '';
+	return E('button', { type: 'button', class: cls, click }, [ ...(mark ? [ mark ] : []), title ]);
+};
 const actions = (...items) => E('div', { class: 'ew-actions' }, items.filter(Boolean));
 const line = (...items) => E('div', { class: 'ew-setting' }, items);
+const icon = (name) => (typeof network.icon === 'function' ? network.icon(name) : '');
 const note = text => E('p', { class: 'ew-guard-note' }, [text]);
 const label = text => E('span', { class: 'ew-grow' }, [text]);
 
@@ -285,7 +290,7 @@ function listControls(lists, refresh) {
 			E('div', { class: 'ew-list-links' }, [
 				button(_('Rename'), rename, 'u-link'),
 				button(toggle, () => save('list_set', toggle + ' ' + list.name + '?', list.name, !list.enabled), 'u-link'),
-				button(_('Remove'), () => save('list_remove', _('Remove %s from block lists?').format(list.name)), 'u-link')
+				button(_('Remove'), () => save('list_remove', _('Remove %s from block lists?').format(list.name)), 'u-link u-bad', false, 'trash-2')
 			])
 		])));
 	}
@@ -1062,16 +1067,16 @@ return view.extend({
 			if (own) body.appendChild(own);
 			if (pairing) body.appendChild(pairing);
 			const controls = [
-				['filtering', _('Ad blocking'), _('Use filter lists and custom rules.')],
-				['search', _('Safe Search'), _('Use existing search engine selections.')],
-				['logging', _('Query log'), _('Records private DNS activity.')]
-			].map(([key, title, hint]) => {
+				['filtering', _('Ad blocking'), _('Use filter lists and custom rules.'), 'shield'],
+				['search', _('Safe Search'), _('Use existing search engine selections.'), 'search'],
+				['logging', _('Query log'), _('Records private DNS activity.'), 'scroll-text']
+			].map(([key, title, hint, glyph]) => {
 				const on = state[key], action = on ? _('Disable') : _('Enable');
-				return line(E('div', { class: 'ew-grow' }, [E('strong', {}, [title]), note(hint)]),
-					typeof on !== 'boolean' ? note(_('Unavailable')) : (on ? _('On') : _('Off')),
+				return line(E('div', { class: 'ew-grow' }, [E('strong', {}, [icon(glyph), title]), note(hint)]),
+					typeof on !== 'boolean' ? note(_('Unavailable')) : set.status(on, on ? _('On') : _('Off')),
 					typeof on !== 'boolean' ? '' : button(action, () => refresh(key, on ? 'off' : 'on', `${action} ${title}?\n${hint}`)));
 			});
-			body.appendChild(set.box(_('Protection'), null, [note(_('Changes take effect immediately.')), ...controls]));
+			body.appendChild(set.box(_('Protection'), 'shield', [note(_('Changes take effect immediately.')), ...controls]));
 			const allow = name => refresh('allow', name, _('Allow %s and its subdomains for all devices? This can override block lists.').format(name));
 			const activity = [];
 			if (state.logging === false) activity.push(note(_('Query logging is off.')));
@@ -1108,7 +1113,7 @@ return view.extend({
 				showBlocks();
 				activity.push(note(_('Expand a block to see the matching filter and rule.')), entries);
 			}
-			body.appendChild(set.box(_('Recent blocks'), null, activity));
+			body.appendChild(set.box(_('Recent blocks'), 'ban', activity));
 
 			const explain = _('Rules cover the domain and its subdomains, not individual pages. Advanced rules are hidden.');
 			const columns = E('div', { class: 'ew-protection-grid' });
@@ -1118,7 +1123,7 @@ return view.extend({
 				const names = allowed ? state.allowed : state.domains;
 				const title = allowed ? _('Allowed domains') : _('Blocked domains');
 				const input = E('input', { placeholder: _('Domain or URL'), 'aria-label': title, class: 'ew-grow' });
-				const rules = [E('strong', {}, [title])];
+				const rules = [E('strong', {}, [icon(allowed ? 'circle-check' : 'ban'), title])];
 				if (Array.isArray(names)) {
 					rules.push(actions(input, button(allowed ? _('Allow') : _('Block'), () => {
 						const name = hostname(input.value);
@@ -1127,14 +1132,14 @@ return view.extend({
 					})));
 					for (const name of new Set(names)) rules.push(line(label(name), button(_('Remove'), () =>
 						allowed ? refresh('unallow', name, _('Remove the exception for %s? Filters may block it again.').format(name))
-							: refresh('remove', name, _('Remove all exact copies of ||%s^? Other filters may still block it.').format(name)))));
+							: refresh('remove', name, _('Remove all exact copies of ||%s^? Other filters may still block it.').format(name)), 'btn u-bad', false, 'trash-2')));
 				} else rules.push(note(errors.unsupported));
 				columns.appendChild(E('div', {}, rules));
 			}
-			body.appendChild(set.box(_('Custom rules'), null, [...custom, columns]));
+			body.appendChild(set.box(_('Custom rules'), 'list-checks', [...custom, columns]));
 			const listTitle = E('div', { class: 'ew-actions' }, [label(_('Block lists')),
 				Array.isArray(state.lists) ? button(_('Refresh lists'), () => refresh('list_refresh', '', _('Download updates for all enabled block lists?')), 'u-link') : '']);
-			body.appendChild(set.box(listTitle, null, listControls(state.lists, refresh)));
+			body.appendChild(set.box(listTitle, 'list', listControls(state.lists, refresh)));
 			const devices = [];
 			if (!Array.isArray(state.clients)) devices.push(note(errors.unsupported));
 			else {
@@ -1149,23 +1154,23 @@ return view.extend({
 						[client.global ? _('Uses global settings.') : _('Uses custom settings.'),
 							client.globalServices === false ? _('Blocked services: %d.').format((client.services || []).length) : ''].filter(Boolean).join(' ');
 					devices.push(line(E('div', { class: 'ew-grow' }, [
-						E('strong', {}, [client.name]), note(hint),
+						E('strong', {}, [icon('monitor-smartphone'), client.name]), note(hint),
 						E('details', {}, [
 							E('summary', {}, [_('Device details')]),
 							note((client.ids || []).join(', ')),
 							...clientBlocks(client, state.blocks)
 						])
-					]), editable ? button(_('Blocked services'), () => editServices(client, state.protection)) : '', managed ? note(_('Managed by Parental controls')) : !client.paused && range ? note(_('Network range · manage in AdGuard Home')) : button(action, () => refresh(client.paused ? 'resume' : 'pause', client.name,
+					]), client.paused ? E('span', { class: 'u-chip warn' }, [icon('pause'), _('Paused')]) : '', editable ? button(_('Blocked services'), () => editServices(client, state.protection)) : '', managed ? note(_('Managed by Parental controls')) : !client.paused && range ? note(_('Network range · manage in AdGuard Home')) : button(action, () => refresh(client.paused ? 'resume' : 'pause', client.name,
 						client.paused ? _('Resume filtering for %s?').format(client.name) :
 							_('Pause filtering, Safe Search, parental controls, safe browsing and service blocks for %s until you manually resume protection?').format(client.name)))));
 				}
 			}
-			body.appendChild(set.box(_('Device filtering'), null, devices));
+			body.appendChild(set.box(_('Device filtering'), 'monitor-smartphone', devices));
 			const urls = E('textarea', { rows: 3, 'aria-label': _('DNS over HTTPS upstreams'), placeholder: 'https://dns.quad9.net/dns-query', style: 'width:100%' });
 			const picker = E('select', { 'aria-label': _('DNS provider'), change: ev => { urls.value = ev.target.value; } }, [
 				E('option', { value: '' }, [_('Custom provider')]), ...Object.entries(providers).map(([name, host]) => E('option', { value: `https://${host}/dns-query` }, [name]))
 			]);
-			body.appendChild(set.box(_('DNS over HTTPS upstreams'), null, typeof state.upstream !== 'number' ?
+			body.appendChild(set.box(_('DNS over HTTPS upstreams'), 'globe', typeof state.upstream !== 'number' ?
 				[note(_('Unavailable or managed by an upstream file.'))] : [
 					note(_('%d upstreams configured. Enter one HTTPS URL per line.').format(state.upstream)),
 					actions(picker), urls, actions(button(_('Replace upstreams'), () => {
