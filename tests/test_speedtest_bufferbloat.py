@@ -42,5 +42,45 @@ class SpeedtestBufferbloatTest(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout), {'iface': 'wan', 'gateway': 'fe80::1', 'src': '2001:db8:1::2'}, r.stderr)
 
 
+class SpeedtestServerChoiceTest(unittest.TestCase):
+    def test_server_choice_is_validated_and_has_no_shell_input(self):
+        config = (ROOT / 'overlay/etc/config/cortex-speedtest').read_text()
+        self.assertIn("option server ''", config)
+        helper = (ROOT / 'overlay/usr/share/ucode/cortex/speedtest.uc').read_text()
+        self.assertIn('server: s?.server == null', helper)
+        self.assertIn("match(out.server, /^[0-9]+$/)", helper)
+        cli = (ROOT / 'overlay/usr/sbin/cortex-speedtest').read_text()
+        self.assertIn("cmd == 'servers'", cli)
+        self.assertIn('const server = o.server ?? sched.server;', cli)
+        self.assertIn('match(server, /^[0-9]+$/)', cli)
+        self.assertIn('S.serverFallback', cli)
+        rpcd = (ROOT / 'overlay/usr/share/rpcd/ucode/cortex-speedtest.uc').read_text()
+        self.assertIn('servers: {', rpcd)
+        self.assertIn("a.server == null || a.server == '-' ? curServer : a.server", rpcd)
+
+    @unittest.skipIf(BIN is None, 'no native ucode build with socket.so in .work/ctest*')
+    def test_schedule_and_server_parsing(self):
+        assert BIN is not None
+        d = BIN.parent
+        script = Path(tempfile.mkdtemp()) / 'check.uc'
+        script.write_text(r'''
+import * as st from 'cortex.speedtest';
+const ok = st.check_schedule({ enabled: true, server: '15525' });
+assert(ok.server == '15525');
+const auto = st.check_schedule({ enabled: true });
+assert(auto.server == '');
+const bad = st.check_schedule({ enabled: true, server: '1;rm' });
+assert(bad.error == 'server');
+const list = st.parse_servers('[{"id":"15525","host":"a.example:8080","name":"City","sponsor":"ISP","distance":2}]');
+assert(length(list) == 1 && list[0].id == '15525' && list[0].distance == 2);
+print('ok');
+''')
+        r = subprocess.run([
+            str(BIN), '-L', f'{d}/*.so', '-L', f'{ROOT}/overlay/usr/share/ucode/*.uc', str(script),
+        ], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('ok', r.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

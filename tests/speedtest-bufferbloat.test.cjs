@@ -28,7 +28,8 @@ function load() {
   class Form {
     constructor() { this.v = {}; this.node = E('div'); }
     check(k, _l, v) { this.v[k] = v; }
-    select(k, _l, v) { this.v[k] = v; }
+    fold() {}
+    select(k, _l, v) { this.v[k] = v; return { ctl: E('select') }; }
     input(k, _l, v) { this.v[k] = v; }
     values() { return { ...this.v }; }
     validate() { return true; }

@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 const source = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/speedtest.js'), 'utf8');
 String.prototype.format ||= function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
 
-function load(serverSchedule) {
+function load(serverSchedule, servers) {
   const { window } = new JSDOM('<!doctype html><body></body>');
   const { document } = window;
   const E = (tag, attrs, children = []) => {
@@ -21,9 +21,10 @@ function load(serverSchedule) {
   const staged = [];
   const impl = {
     get_schedule: () => serverSchedule(),
-    set_schedule: (...args) => { staged.push(args); return { ok: true, staged: true }; }
+    set_schedule: (...args) => { staged.push(args); return { ok: true, staged: true }; },
+    servers: servers || (() => ({ servers: [ { id: '15525', name: 'Bhubaneswar', sponsor: 'Jio', distance: 2 }, { id: '29482', name: 'Bhubaneswar', sponsor: 'Wefe', distance: 0 } ] }))
   };
-  const rpc = { declare: ({ method }) => (...args) => Promise.resolve().then(() => impl[method]?.(...args)) };
+  const rpc = { declare: ({ method, expect }) => (...args) => Promise.resolve().then(() => impl[method]?.(...args)).then((r) => { const k = expect && Object.keys(expect)[0]; return k && k !== '' && r && typeof r === 'object' ? r[k] : r; }) };
   const dom = { content: (el, c) => el.replaceChildren(...[c].flat().filter((x) => x != null)) };
   const baseclass = { extend: (o) => o };
   const data = { fmtMbit: String, ago: String, fmtDateTime: String, vHHMM: () => true };
@@ -33,14 +34,15 @@ function load(serverSchedule) {
   class Form {
     constructor() { this.v = {}; this.node = E('div'); }
     check(k, _l, v) { this.v[k] = v; }
-    select(k, _l, v) { this.v[k] = v; }
+    fold() {}
+    select(k, _l, v, _choices, o) { const ctl = E('select'); ctl.value = v; this.ctls = { ...(this.ctls || {}), [k]: ctl }; this.v[k] = v; this.node.append(ctl); if (o?.help) this.node.append(o.help); return { ctl }; }
     input(k, _l, v) { this.v[k] = v; }
     values() { return { ...this.v }; }
     validate() { return true; }
     refresh() {}
   }
   let form;
-  const set = { Form: class extends Form { constructor() { super(); form = this; } }, info: () => E('div'), table: () => E('div') };
+  const set = { Form: class extends Form { constructor() { super(); form = this; } }, info: (c) => E('div', {}, [c]), table: () => E('div') };
   return { mod, set, staged, form: () => form, document };
 }
 
@@ -80,4 +82,35 @@ test('a damaged settings file is reported and Save does not stage over it', asyn
   await flush(); await flush();
   assert.equal(t.staged.length, 0);
   assert.match(nodes.find((n) => n && n.querySelector && n.querySelector('button')).textContent, /cannot be saved/);
+});
+
+test('server choice is under Advanced, saved with the schedule and survives reload', async () => {
+  const t = load(() => ({ ...base, server: '29482' }));
+  const nodes = t.mod.settings(t.set, { ...base, server: '29482' }, [], () => {});
+  await flush(); await flush();
+  const ctl = t.form().ctls.server;
+  assert.ok(ctl);
+  assert.equal(ctl.value, '29482');
+  assert.ok([...ctl.options].some((o) => o.value === '15525' && /Jio/.test(o.textContent) && /2 km/.test(o.textContent)));
+  t.form().v.time = '09:00';
+  const btn = nodes.find((n) => n && n.querySelector && n.querySelector('button')).querySelector('button');
+  btn.click();
+  await flush(); await flush();
+  assert.equal(t.staged.length, 1);
+  assert.equal(t.staged[0][5], '29482');
+});
+
+test('a saved server missing from the list falls back to Automatic with a note', async () => {
+  const t = load(() => ({ ...base, server: '99999' }));
+  const nodes = t.mod.settings(t.set, { ...base, server: '99999' }, [{ time: 1, down: 10, up: 5, serverFallback: '99999' }], () => {});
+  await flush(); await flush();
+  assert.match(nodes.map((n) => n?.textContent || '').join(' '), /not in the current list/);
+  assert.match(nodes.map((n) => n?.textContent || '').join(' '), /automatic server was used/);
+});
+
+test('server list failure is reported and only Automatic is offered', async () => {
+  const t = load(() => ({ ...base }), () => { throw new Error('offline'); });
+  t.mod.settings(t.set, { ...base }, [], () => {});
+  await flush(); await flush();
+  assert.match(t.form().node.textContent, /server list could not be loaded/);
 });

@@ -80,7 +80,7 @@ const protection = {
 };
 const speedTests = [318, 296, 311].map((down, i) => ({ time: now - 3600 - 86400 * i, down, up: 87 + i,
   latency: 9 + i, downLatency: 9 + i + (i ? 3 : 7), upLatency: 9 + i + (i ? 5 : 58),
-  server: { name: 'Metro', sponsor: 'Example Fiber' } }));
+  server: { id: '15525', name: 'Bhubaneswar', sponsor: 'Example Fiber', distance: 2 } }));
 let testStart = null;
 function speedStatus(time) {
   if (testStart == null) return { state: 'idle' };
