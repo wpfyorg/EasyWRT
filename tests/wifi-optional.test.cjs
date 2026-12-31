@@ -114,7 +114,7 @@ test('Wi-Fi package files, menu route and least-privilege ACL stay intact in the
   const coreMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt.json'));
   assert.equal(coreMenu['admin/wifi'], undefined);
   const wifiMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt-wifi.json'));
-  assert.deepEqual(Object.keys(wifiMenu).sort(), ['admin/settings/wifi', 'admin/wifi']);
+  assert.deepEqual(Object.keys(wifiMenu).sort(), ['admin/channels', 'admin/settings/wifi', 'admin/wifi']);
   const chanaiMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt-chanai.json'));
   assert.ok(chanaiMenu['admin/wifi/chanai']);
   assert.equal(wifiMenu['admin/wifi'].title, 'WiFi');
