@@ -806,7 +806,8 @@ button.u-link,
 /* tooltip bubble ([data-tip] on any element) */
 [data-tip] { position: relative; }
 
-[data-tip]:hover::after {
+[data-tip]:hover::after,
+[data-tip]:focus::after {
 	content: attr(data-tip);
 	position: absolute;
 	bottom: calc(100% + 6px);

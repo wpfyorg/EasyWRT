@@ -124,7 +124,8 @@ function chartEmpty(title, text) {
 }
 
 function chainItem(icon, n, label) {
-	return E('span', { 'class': 'u-chain-i', 'data-tip': label }, [ cui.icon(icon), String(n) ]);
+	const text = `${label}: ${n}`;
+	return E('span', { 'class': 'u-chain-i', 'role': 'img', 'tabindex': '0', 'aria-label': text, 'data-tip': text }, [ cui.icon(icon), String(n) ]);
 }
 
 const upLong = (s) => data.fmtDuration(s, { long: true });
