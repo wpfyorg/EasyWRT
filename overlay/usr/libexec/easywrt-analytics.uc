@@ -22,9 +22,15 @@ const failed = {};
 signal('TERM', () => { stopping = true; });
 signal('INT', () => { stopping = true; });
 
+function on(path) {
+	return fs.lstat(path)?.type == 'file';
+}
+function events_on() { return on(EVENTS); }
+
 function attempt(name, fn) {
 	let ok = false;
 	try { ok = fn() !== false; } catch (e) { ok = false; }
+	if (!ok && (name == 'events' || name == 'states') && !events_on()) return false;
 	if (ok) {
 		if (failed[name]) warn('easywrt-analytics: ' + name + ' recovered');
 		failed[name] = false;
@@ -36,10 +42,6 @@ function attempt(name, fn) {
 	return false;
 }
 
-function on(path) {
-	return fs.lstat(path)?.type == 'file';
-}
-function events_on() { return on(EVENTS); }
 function regions_on() { return on(REGIONS); }
 function enabled() { return events_on() || regions_on(); }
 function mode() { return on(USB) ? 'usb' : 'flash'; }
