@@ -1060,7 +1060,33 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'protected_device')
 
-
+    def test_several_saved_protected_profiles_can_be_cleaned_one_by_one(self):
+        self._write_protected_fixture()
+        one, two = 'aa:bb:cc:dd:ee:01', '10:22:33:44:55:66'
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [
+            {'id': 'alice', 'name': 'Alice', 'scope': 'person', 'macs': ['02:00:00:00:00:aa', '02:00:00:00:00:01']},
+            {'id': 'bob', 'name': 'Bob', 'scope': 'person', 'macs': ['02:00:00:00:00:bb', '02:00:00:00:00:02']}]
+        self.fx.apply_draft(draft)
+        text = self.fx.config_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
+        self.fx.config_path.write_text(text)
+        state_path = self.fx.state_dir / 'state.json'
+        state = json.loads(state_path.read_text())
+        state['generation'] = hashlib.sha256(text.encode()).hexdigest()
+        state_path.write_text(json.dumps(state))
+        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa']
+        draft['profiles'][1]['macs'] = ['02:00:00:00:00:bb', two]
+        self.fx.apply_draft(draft)
+        self.assertEqual([w['mac'] for w in self.fx.run('status')['warnings']], [two])
+        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa', one]
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertEqual([b.get('mac') for b in rev['blockers']], [one])
+        self.assertTrue(self.fx.run('disable', {'confirm': True})['ok'])
+        warning = self.fx.run('status')['warnings'][0]['message']
+        self.assertNotIn('still apply', warning)
+        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa']
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertEqual([b.get('mac') for b in rev['blockers']], [two])
 
 
 if __name__ == '__main__':
