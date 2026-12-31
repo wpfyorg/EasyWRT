@@ -40,6 +40,27 @@ const insecureLink = () => {
 	return secureUrl;
 };
 
+const dnsErrors = {
+	transport: () => _('Could not send DNS activity to EasyWRT Cloud. Check the router’s internet connection. It will retry automatically.'),
+	unauthorized: () => _('EasyWRT Cloud no longer accepts this router. Disconnect and connect again.'),
+	rejected: () => _('EasyWRT Cloud dropped the last DNS activity batch. That batch will not be sent again.'),
+	too_large: () => _('EasyWRT Cloud dropped the last DNS activity batch because it was too large. That batch will not be sent again.'),
+	invalid_snapshot: () => _('EasyWRT Cloud dropped the last DNS activity batch because it was not valid. That batch will not be sent again.'),
+	http: () => _('EasyWRT Cloud had a problem receiving DNS activity. It will retry automatically.'),
+	invalid_response: () => _('EasyWRT Cloud had a problem receiving DNS activity. It will retry automatically.')
+};
+function dnsFailure(info, h) {
+	const { note, warn, time } = h;
+	const reason = info.lastError;
+	const dropped = reason === 'rejected' || reason === 'too_large' || reason === 'invalid_snapshot';
+	const unauthorized = reason === 'unauthorized';
+	const text = dnsErrors[reason] ? dnsErrors[reason]() : _('Could not send DNS activity to EasyWRT Cloud. It will retry automatically.');
+	return h.el('div', 'ew-stack', [
+		warn(text, dropped || unauthorized),
+		info.lastUpload ? note(_('Last successful DNS upload: %s').format(time(info.lastUpload))) : null
+	].filter(Boolean));
+}
+
 function cloudHistory(h) {
 	const { E, button, note, warn, ranking, primary } = h;
 	const output = E('div', { role: 'status', class: 'ew-stack' });
@@ -167,7 +188,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 	);
 	if (!info.configured) root.append(warn(_('The cloud configuration is missing or invalid. Disconnect and connect again.'), true));
 	if (!info.curl) root.append(warn(_('Install curl on the router to resume check-ins and uploads.')));
-	if (info.lastError) root.append(warn(_('The last cloud request failed. Check the router’s internet connection.'), true));
+	if (info.lastError) root.append(dnsFailure(info, h));
 
 	const options = {
 		checkin: info.options?.checkin !== false,
