@@ -1366,31 +1366,47 @@ function adguard_removal_blocker() {
 	return null;
 }
 
-function service_ownership_blocker(service, label) {
-	let tx = TRANSACTION_DIR + '/' + service + '.json';
-	let tx_doc = null;
-	try { tx_doc = json(readfile(tx, 65536)); } catch (e) { tx_doc = null; }
+function transaction_finished(tx_doc, entry) {
+	if (type(tx_doc) != 'object') return false;
 	// A finished removal keeps a 'removed' record so a reinstall can reuse the kept config.
-	if (lstat(tx) && !(type(tx_doc) == 'object' && tx_doc.action == 'removed'))
-		return 'Cannot remove the ' + label + ' integration: an EasyWRT ' + label + ' operation did not finish. Finish or retry the operation, then remove this add-on again.';
+	if (tx_doc.action == 'removed' || tx_doc.completed == true) return true;
+	if (tx_doc.completed == false) return false;
+	// Baseline records written before the completed marker: import, install and
+	// configure keep snapshot and owned hashes once the managed ownership is saved.
+	if (type(entry) != 'object' || entry.mode != 'managed') return false;
+	let action = tx_doc.action;
+	if (action != 'import' && action != 'install' && action != 'reinstall' && action != 'configure') return false;
+	return type(tx_doc.snapshot) == 'string' && type(tx_doc.owned) == 'object' && tx_doc.rollback == null;
+}
+
+function service_ownership_blocker(service, label) {
+	let entry = null;
 	let state = lstat(OWNERSHIP_STATE);
-	if (!state) return null;
-	let parent = lstat(replace(OWNERSHIP_STATE, /\/[^\/]*$/, '') || '/');
-	if (state.type != 'file' || state.nlink != 1 || (state.mode & 0o077) || state.size > 65536 ||
-	    !parent || parent.type != 'directory' || parent.uid != state.uid || !access(OWNERSHIP_STATE, 'r'))
-		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
-	let raw = null;
-	try { raw = readfile(OWNERSHIP_STATE, 65536); } catch (e) { raw = null; }
-	if (raw == null)
-		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
-	let doc = null;
-	try { doc = json(raw); } catch (e) { doc = null; }
-	if (type(doc) != 'object' || doc.schema != 1 || type(doc.services) != 'object')
-		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
-	let entry = doc.services[service];
+	if (state) {
+		let parent = lstat(replace(OWNERSHIP_STATE, /\/[^\/]*$/, '') || '/');
+		if (state.type != 'file' || state.nlink != 1 || (state.mode & 0o077) || state.size > 65536 ||
+		    !parent || parent.type != 'directory' || parent.uid != state.uid || !access(OWNERSHIP_STATE, 'r'))
+			return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+		let raw = null;
+		try { raw = readfile(OWNERSHIP_STATE, 65536); } catch (e) { raw = null; }
+		if (raw == null)
+			return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+		let doc = null;
+		try { doc = json(raw); } catch (e) { doc = null; }
+		if (type(doc) != 'object' || doc.schema != 1 || type(doc.services) != 'object')
+			return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+		entry = doc.services[service];
+		if (entry != null && type(entry) != 'object')
+			return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
+	}
+	let tx = TRANSACTION_DIR + '/' + service + '.json';
+	if (lstat(tx)) {
+		let tx_doc = null;
+		try { tx_doc = json(readfile(tx, 65536)); } catch (e) { tx_doc = null; }
+		if (!transaction_finished(tx_doc, entry))
+			return 'Cannot remove the ' + label + ' integration: an EasyWRT ' + label + ' operation did not finish. Finish or retry the operation, then remove this add-on again.';
+	}
 	if (entry == null) return null;
-	if (type(entry) != 'object')
-		return 'Cannot remove the ' + label + ' integration: EasyWRT ownership state could not be checked.';
 	let mode = entry.mode;
 	if (mode == null || mode == 'unknown' || mode == 'external' || mode == 'none') return null;
 	if (mode != 'managed' && mode != 'connected')
@@ -1398,6 +1414,12 @@ function service_ownership_blocker(service, label) {
 	// Legacy unpair deleted the saved AdGuard login without clearing connected state.
 	if (mode == 'connected' && service == 'adguard' && entry.account_owned !== true && !lstat(ADGUARD_ACCESS))
 		return null;
+	if (service == 'usteer') {
+		let action = mode == 'managed' ? 'Remove' : 'Disconnect';
+		let kept = mode == 'managed'
+			? ' If EasyWRT imported your existing uSteer setup, Remove restores your own settings and keeps them.' : '';
+		return 'Cannot remove the uSteer integration while EasyWRT still manages the connection. Open Settings > Wi-Fi Optimization, choose ' + action + ', then remove this add-on.' + kept;
+	}
 	return 'Cannot remove the ' + label + ' integration while EasyWRT still manages the connection. Disconnect or remove the EasyWRT connection first.';
 }
 
