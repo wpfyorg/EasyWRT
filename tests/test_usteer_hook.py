@@ -201,6 +201,9 @@ class PilotUsteerHookTest(unittest.TestCase):
             '{"action":"install","snapshot":"abc","owned":{}}',
             baseline,
             '{"action":"configure","completed":true}',
+            '{"action":"configure","snapshot":"abc","owned":{},"rollback":null}',
+            # The router's own formatting.
+            '{ "action": "import", "origin": "import", "snapshot": "1-0", "owned": { "/etc/config/usteer": "ab" } }',
         ):
             with self.subTest(content=content):
                 root, log, env, wrapper = self.make_root()
@@ -225,6 +228,7 @@ class PilotUsteerHookTest(unittest.TestCase):
             '{"action":"configure","completed":false}',
             '{"action":"import","snapshot":"abc"}',
             '{"action":"import","snapshot":"abc","owned":{},"rollback":{}}',
+            '{ "action": "configure", "snapshot": "1-0", "owned": { }, "rollback": "1-1" }',
             '{}',
         ):
             with self.subTest(content=content):
@@ -239,7 +243,7 @@ class PilotUsteerHookTest(unittest.TestCase):
     def test_removed_transaction_and_released_ownership_allow_removal(self):
         root, log, env, wrapper = self.make_root()
         self.write_ownership(root, 'unknown')
-        self.write_tx(root, '{"action":"removed","retained_hash":"x"}')
+        self.write_tx(root, '{ "action": "removed", "retained_hash": "x" }')
         result = self.run_hook('remove', env, wrapper)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('reload', (log / 'rpcd.log').read_text())

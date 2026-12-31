@@ -45,13 +45,17 @@ check_removal() {
     if [ -e "$tx" ]; then
         finished=0
         if [ -f "$tx" ] && [ -r "$tx" ]; then
+            # The router writes this record with spaces around its keys and values.
             compact=
             while IFS= read -r line || [ -n "$line" ]; do
-                compact="$compact$line"
+                set -f
+                for word in $line; do compact="$compact$word"; done
+                set +f
             done < "$tx"
             case "$compact" in
                 *'"action":"removed"'*|*'"completed":true'*) finished=1 ;;
-                *'"action":"import"'*|*'"action":"install"'*|*'"action":"reinstall"'*)
+                *'"completed":false'*|*'"rollback":"'*|*'"rollback":{'*) ;;
+                *'"action":"import"'*|*'"action":"install"'*|*'"action":"reinstall"'*|*'"action":"configure"'*)
                     case "$compact" in
                         *'"snapshot"'*'"owned"'*|*'"owned"'*'"snapshot"'*)
                             [ "$mode" = managed ] && finished=1

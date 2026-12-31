@@ -1052,7 +1052,7 @@ function apply_configure(opts, own, steps) {
 	if (!committed) {
 		let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
 		let restored = !rollback_id || rr?.ok === true;
-		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: true });
+		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: restored });
 		return restore_failure('config_failed', restored
 			? 'The uSteer steering configuration could not be saved; the previous configuration was restored.'
 			: 'The uSteer steering configuration could not be saved and the previous configuration could not be restored.',
@@ -1068,7 +1068,7 @@ function apply_configure(opts, own, steps) {
 			let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
 			let restored = !rollback_id || rr?.ok === true;
 			if (restored) wireless_reload();
-			tx_update({ action: old.action ?? 'baseline', rollback: null, completed: true });
+			tx_update({ action: old.action ?? 'baseline', rollback: null, completed: restored });
 			return restore_failure('wireless_reload', restored
 				? 'Wi-Fi reload failed; EasyWRT restored the previous configuration.'
 				: 'Wi-Fi reload failed and the previous configuration could not be restored.',
@@ -1090,7 +1090,7 @@ function apply_configure(opts, own, steps) {
 				if (wireless_dirty) wireless_reload();
 				restore_service_state(before_service);
 			}
-			tx_update({ action: old.action ?? 'baseline', rollback: null, completed: true });
+			tx_update({ action: old.action ?? 'baseline', rollback: null, completed: restored });
 			return restore_failure('service_reload', restored
 				? 'uSteer reload failed; EasyWRT restored the previous configuration.'
 				: 'uSteer reload failed and the previous configuration could not be restored.',
@@ -1101,7 +1101,7 @@ function apply_configure(opts, own, steps) {
 		let rr = rollback_id ? restore_snapshot(SERVICE, rollback_id) : null;
 		let restored = !rollback_id || rr?.ok === true;
 		if (restored && wireless_dirty) wireless_reload();
-		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: true });
+		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: restored });
 		return restore_failure('service_reload', restored
 			? 'The uSteer service is unavailable; EasyWRT restored the previous configuration.'
 			: 'The uSteer service is unavailable and the previous configuration could not be restored.',
@@ -1117,7 +1117,7 @@ function apply_configure(opts, own, steps) {
 			restore_service_state(before_service);
 			if (reload_ok && before_service.running) init_run('reload');
 		}
-		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: true });
+		tx_update({ action: old.action ?? 'baseline', rollback: null, completed: restored });
 		return restore_failure('ownership_failed', restored
 			? 'The steering baseline could not be recorded; the previous configuration was restored.'
 			: 'The steering baseline could not be recorded and the previous configuration could not be restored.',
