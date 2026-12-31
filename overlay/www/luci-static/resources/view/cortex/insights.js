@@ -96,7 +96,7 @@ function withTimeout(promise, ms) {
 
 return view.extend({
 	async load() {
-		const [ nlbwMod, regions, apMod ] = await Promise.all([
+		const [ nlbwMod, regions, , apMod ] = await Promise.all([
 			optionalModule('cortex.nlbw', hasNlbw, typeof nlbw != 'undefined' ? nlbw : null),
 			optionalModule('cortex.regions', m => typeof m.create == 'function'),
 			data.useStyles(),

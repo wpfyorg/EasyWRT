@@ -388,7 +388,7 @@ return view.extend({
 		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
 		(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(true), null) : Promise.resolve(null))
-			.then((s) => { this.aps = s?.aps || []; dashw.draw(this); });
+			.then((s) => { this.aps = s?.aps || []; this.draw(); });
 		this.startLive();
 
 		data.poll(() => Promise.all([ data.load(true), this.chanaiRoute && this.chanai && chanaiModule?.status && dashw.layout().includes('channels') ? chanaiModule.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
@@ -418,7 +418,9 @@ return view.extend({
 				this.apRoute && apModule?.snapshot ? apModule.snapshot(true).catch(() => null) : null
 			]).then(([ activity, ap ]) => {
 				if (this.activityAvailable) this.activity = activity;
-				this.aps = ap?.aps || []; dashw.draw(this);
+				/* A failed poll must not turn access points back into clients. */
+				if (ap) this.aps = ap.aps || [];
+				this.draw();
 			}), 20);
 		if (this.latencyMod)
 			data.poll(() => Promise.all([ this.latencyMod.status(), data.isp(this.isp) ]).then(([ l, isp ]) => {
