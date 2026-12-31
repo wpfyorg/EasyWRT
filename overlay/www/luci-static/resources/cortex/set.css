@@ -866,20 +866,31 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .ew-parental-switch input.u-toggle { flex: none; margin: 0; }
 .ew-parental-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ew-parental .btn .cx-icon, .ew-parental-editor .btn .cx-icon, .ew-parental-editor .u-link .cx-icon { flex: none; width: 16px; height: 16px; }
-.ew-parental .u-chip { gap: 4px; }
+.ew-parental .u-chip { gap: 4px; color: var(--u-t1); }
 .ew-parental .u-chip .cx-icon { flex: none; width: 12px; height: 12px; }
-.ew-parental-active { display: inline-flex; align-items: center; gap: 6px; color: var(--u-green); font-size: 13px; font-weight: 500; }
+.ew-parental .u-fradios .u-fcheck > span { display: inline-flex; align-items: center; gap: 6px; }
+.ew-parental .u-fradios .cx-icon { flex: none; width: 14px; height: 14px; }
+.ew-parental-schedules-head strong, .ew-parental-schedule-head strong { display: inline-flex; align-items: center; gap: 6px; }
+.ew-parental-schedules-head .cx-icon, .ew-parental-schedule-head .cx-icon { flex: none; width: 14px; height: 14px; }
+.ew-parental-dns-hint { display: flex; align-items: flex-start; gap: 6px; padding-left: 8px; border-left: 2px solid var(--u-t3); color: var(--u-t2); }
+.ew-parental-dns-hint .cx-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; }
+.ew-parental-dns-off { border-left-color: var(--u-t3); }
+.ew-parental-dns-standard { border-left-color: var(--u-blue); }
+.ew-parental-dns-kids { border-left-color: var(--u-orange); }
+.ew-parental-dns-strict { border-left-color: var(--u-red); }
+.ew-parental-active { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); font-size: 13px; font-weight: 500; }
 .ew-parental-active .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-parental-line { display: inline-flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .ew-parental-line .cx-icon { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--u-t3); }
-.ew-parental-line-sub { font-size: 11px; }
+.ew-parental-line-sub { font-size: 11px; color: var(--u-t2); }
+.ew-parental .u-two small { color: var(--u-t2); }
 .ew-parental-line-sub .cx-icon { width: 12px; height: 12px; }
 .ew-parental .btn.ew-parental-btn-pause,
 .ew-parental .btn.ew-parental-btn-resume,
 .ew-parental .btn.ew-parental-btn-allow { --b-bd: var(--u-n04); }
-.ew-parental .btn.ew-parental-btn-pause { --b-fg: var(--u-orange); --b-bd: rgba(var(--u-orange-rgb), .45); }
-.ew-parental .btn.ew-parental-btn-resume { --b-fg: var(--u-green); --b-bd: rgba(var(--u-green-rgb), .45); }
-.ew-parental .btn.ew-parental-btn-allow { --b-fg: var(--u-blue); --b-bd: rgba(var(--u-blue-rgb), .45); }
+.ew-parental .btn.ew-parental-btn-pause { --b-fg: var(--u-t1); --b-bd: rgba(var(--u-orange-rgb), .45); }
+.ew-parental .btn.ew-parental-btn-resume { --b-fg: var(--u-t1); --b-bd: rgba(var(--u-green-rgb), .45); }
+.ew-parental .btn.ew-parental-btn-allow { --b-fg: var(--u-t1); --b-bd: rgba(var(--u-blue-rgb), .45); }
 .ew-parental .btn.ew-parental-btn-pause:hover { --b-bg: rgba(var(--u-orange-rgb), .08); --b-bd: rgba(var(--u-orange-rgb), .65); }
 .ew-parental .btn.ew-parental-btn-resume:hover { --b-bg: rgba(var(--u-green-rgb), .08); --b-bd: rgba(var(--u-green-rgb), .65); }
 .ew-parental .btn.ew-parental-btn-allow:hover { --b-bg: rgba(var(--u-blue-rgb), .08); --b-bd: rgba(var(--u-blue-rgb), .65); }

@@ -35,6 +35,7 @@ const DNS_HELP = {
 	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
 };
 const DNS_DELAY = _('Changes apply within about a minute; a device needs an IP address first.');
+const SCOPE_ICONS = { network: 'network', devices: 'monitor-smartphone', person: 'circle-user-round' };
 let nextId = 0;
 
 const ERROR_TEXT = {
@@ -468,6 +469,11 @@ return view.extend({
 			const scopeField = f.radios('scope', _('Applies to'), p?.scope || (prefill ? 'devices' : 'network'), [
 				[ 'network', _('Whole network') ], [ 'devices', _('Devices on one network') ], [ 'person', _('A person\'s devices') ]
 			]);
+			scopeField.ctl.querySelectorAll('label.u-fcheck').forEach((l) => {
+				const r = l.querySelector('input[type="radio"]');
+				const icon = r && SCOPE_ICONS[r.value];
+				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
+			});
 			const selected = new Set(initialMacs);
 			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': _('Devices') });
 			const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: _('Search devices'), 'aria-label': _('Search devices') });
@@ -532,10 +538,16 @@ return view.extend({
 			], {
 				show: (v) => v.scope === 'devices' || v.scope === 'person'
 			});
+			const DNS_ICONS = { off: 'circle-dashed', standard: 'shield', kids: 'users', strict: 'lock' };
 			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
-			const dnsHelp = E('p', { class: 'u-fhelp' }, [ dnsText(p?.dns || 'off') ]);
+			const dnsHelp = E('p', { class: 'u-fhelp ew-parental-dns-hint' });
+			const syncDnsHelp = () => {
+				const v = dnsField.ctl.value in DNS_ICONS ? dnsField.ctl.value : 'off';
+				dnsHelp.className = `u-fhelp ew-parental-dns-hint ew-parental-dns-${v}`;
+				dnsHelp.replaceChildren(data.icon(DNS_ICONS[v]), E('span', {}, [ dnsText(v) ]));
+			};
+			syncDnsHelp();
 			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
-			const syncDnsHelp = () => { dnsHelp.textContent = dnsText(dnsField.ctl.value); };
 			dnsField.ctl.addEventListener('change', syncDnsHelp);
 			const dnsState = s.dns || {};
 			if (!dnsState.installed || !dnsState.paired) {
@@ -595,7 +607,7 @@ return view.extend({
 					sf.check('enabled', '', w.enabled !== false, _('Enabled'));
 					return E('div', { class: 'ew-parental-schedule' }, [
 						E('div', { class: 'ew-parental-schedule-head' }, [
-							E('strong', {}, [ _('Schedule %d').format(idx + 1) ]),
+							E('strong', {}, [ data.icon('clock'), _('Schedule %d').format(idx + 1) ]),
 							E('button', { type: 'button', class: 'btn u-bad', 'aria-label': _('Remove schedule %d').format(idx + 1), click: () => {
 								schedules.splice(idx, 1);
 								paintSchedules();
@@ -611,7 +623,7 @@ return view.extend({
 					f.changed();
 				} }, [ data.icon('plus'), _('Add') ]);
 				schedBox.replaceChildren(
-					E('div', { class: 'ew-parental-schedules-head' }, [ E('strong', {}, [ _('Schedules') ]), add ]),
+					E('div', { class: 'ew-parental-schedules-head' }, [ E('strong', {}, [ data.icon('calendar-days'), _('Schedules') ]), add ]),
 					...(schedules.length ? blocks : [ E('p', { class: 'u-muted' }, [ _('No schedules. Access stays allowed until paused.') ]) ])
 				);
 			};
@@ -775,7 +787,7 @@ return view.extend({
 					E('strong', {}, [ s.enabled ? _('Parental controls are on') : _('Parental controls are off') ]),
 					E('div', { class: 'ew-parental-status-meta' }, [
 						E('span', {}, [ summary ]),
-						clk ? E('span', { class: 'u-muted' }, [ '· ' + clk ]) : ''
+						clk ? E('span', { class: 'ew-parental-line-sub' }, [ '· ' + clk ]) : ''
 					])
 				]),
 				statusActions.length ? E('div', { class: 'ew-parental-status-actions' }, statusActions) : ''
@@ -873,7 +885,7 @@ return view.extend({
 				[ _('Network'), (p) => E('div', { class: 'u-two' }, [
 					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), p.scope === 'person' ? _('Any network') : netLabel(p.network) ]),
 					E('small', { class: 'ew-parental-line ew-parental-line-sub' }, [
-						(p.scope === 'devices' || p.scope === 'person') ? data.icon('monitor-smartphone') : '', scopeLabel(p)
+						data.icon(SCOPE_ICONS[p.scope] || 'network'), scopeLabel(p)
 					])
 				]), 'ew-p-net' ],
 				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]
