@@ -165,6 +165,10 @@ async function setupInsights(opts = {}) {
 	};
 	const data = {
 		useStyles: async () => {},
+		onlineClients: (clients, aps) => {
+			const infra = new Set((aps || []).flatMap(a => [ a?.mac, ...(a?.mesh_macs || []), ...(a?.ports || []).map(p => p?.mac) ]).filter(Boolean).map(m => String(m).toUpperCase()));
+			return (clients || []).filter(c => c && c.online && !infra.has(String(c.mac || '').toUpperCase()));
+		},
 		load: opts.load || (async () => snap),
 		poll: (fn, interval) => polls.push(interval),
 		fmtBytes: n => `${n} B`,
@@ -563,7 +567,12 @@ async function setupDashboard(opts = {}) {
 	});
 	const getSnap = opts.snap || baseSnap;
 	const data = {
-		loadOpt: async () => [], useStyles: async () => {}, load: async (polling) => { calls.push({ method: 'data.load', polling }); return getSnap(); },
+		loadOpt: async () => [], useStyles: async () => {},
+		onlineClients: (clients, aps) => {
+			const infra = new Set((aps || []).flatMap(a => [ a?.mac, ...(a?.mesh_macs || []), ...(a?.ports || []).map(p => p?.mac) ]).filter(Boolean).map(m => String(m).toUpperCase()));
+			return (clients || []).filter(c => c && c.online && !infra.has(String(c.mac || '').toUpperCase()));
+		},
+		load: async (polling) => { calls.push({ method: 'data.load', polling }); return getSnap(); },
 		loadCss: opts.loadCss || (async () => {}), isp: async () => null, poll: (fn, interval) => polls.push(interval),
 		info: async () => getSnap().info || {}, netLabel: s => s, fmtDuration: String, fmtRate: String, fmtMs: String,
 		fmtBytes: n => `${n} B`, fmtMbit: String, DATETIME: {}, BAND: {},
@@ -1032,15 +1041,16 @@ test('Live connections above the cap show top rows, exact counts and the cap lin
 	ctx.view.analytics = { geoip: true };
 	await ctx.view.fetchFlows();
 	const conn = ctx.root.querySelector('.ew-conn');
-	assert.match(conn.textContent, /Showing the 2,000 busiest of 2,100 connections/);
+	assert.match(conn.textContent, /1–25 of the 2,000 busiest · 2,100 in total/);
 	const counts = [...conn.querySelectorAll('.ew-conn-route')].map(b => b.textContent.replace(/\s+/g, ' ').trim());
 	assert.deepEqual(counts, [ 'All routesAll2100', 'DirectDirect1200', 'VPNVPN600', 'UnknownUnknown300' ]);
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP2000/);
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
-	assert.match(conn.querySelector('.ew-conn-foot').textContent, /Showing 1–25 of 2000 connections/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /1–25 of the 2,000 busiest · 2,100 in total/);
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP600/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /1–25 of 800 matching · from the 2,000 busiest of 2,100/);
 	assert.doesNotMatch(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
 
 	const input = conn.querySelector('input[type="search"]');
@@ -1100,7 +1110,7 @@ test('Live connections keep the cap line when a filter has no retained rows', as
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 0);
-	assert.match(conn.querySelector('.ew-conn-note').textContent, /Showing the 1 busiest of 2,100 connections/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /No matches in the 1 busiest of 2,100/);
 });
 
 test('Live connections fall back to the old path when analytics flows is missing', async () => {
@@ -1120,4 +1130,28 @@ test('Live connections fall back to the old path when analytics flows is missing
 	ctx.calls.length = 0;
 	await ctx.view.fetchFlows();
 	assert.equal(rpcCalls(ctx, 'flows').length, 0);
+});
+
+test('Dashboard Top Apps links the query logging hint to DHCP and DNS settings', () => {
+	const { window, document, E, content } = makeDom();
+	const env = {
+		baseclass: { extend: obj => obj }, E, _: s => s, L: { url: s => '/luci/' + s },
+		dom: { content }, window, document,
+		rpc: { declare: () => async () => ({}) },
+		data: { BAND: {}, svgEl: (name, attrs) => E(name, attrs || {}) },
+		cui: { icon: () => E('span'), store: () => null },
+		recognition: { ranking: () => [], app: () => E('span') },
+		dnsActivity: {
+			message: s => s.queryLogging === false ? 'dnsmasq query logging is off. Turn it on in DHCP and DNS.' : 'Collector is not running. Resume collection to start it again.'
+		}
+	};
+	const widgets = Function(...Object.keys(env), source('cortex/dashw.js'))(...Object.values(env));
+	const card = extra => widgets.topCard(Object.assign({ snap: { clients: [], radios: [] }, activity: { enabled: true, queryLogging: false } }, extra), 'apps', [], { apps: 'Top Apps' });
+	const off = card({});
+	const link = off.querySelector('.u-wempty a');
+	assert.equal(link.getAttribute('href'), '/luci/admin/network/dhcp');
+	assert.match(link.textContent, /dnsmasq query logging is off/);
+	const stopped = card({ activity: { enabled: true, queryLogging: true, available: false, starting: false } });
+	assert.match(stopped.querySelector('.u-wempty a').textContent, /Collector is not running/);
+	assert.equal(stopped.querySelector('.u-wempty a').getAttribute('href'), '/luci/admin/settings/activity#apps');
 });

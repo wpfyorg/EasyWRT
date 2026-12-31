@@ -587,14 +587,16 @@ const Widget = baseclass.extend({
 		dom.content(r.name, [ t.name ]);
 		dom.content(r.sub, [ E('span', { 'class': 'u-lat-host' }, [ t.host ]) ]);
 
+		const idle = !this.st.enabled;
 		const tip = t.current != null || t.samples ?
-			_('Avg %s · Jitter %s · Loss %s').format(ms(t.avg), ms(t.jitter), pct(t.loss)) : _('Waiting for the first measurement');
+			_('Avg %s · Jitter %s · Loss %s').format(ms(t.avg), ms(t.jitter), pct(t.loss)) :
+			idle ? _('Periodic latency probes are off') : _('Waiting for the first measurement');
 
 		r.val.setAttribute('data-tip', tip);
 		dom.content(r.val, [
 			E('strong', { 'aria-hidden': 'true' }, [ t.current != null ? num(t.current) : '-' ]),
 			E('span', { 'aria-hidden': 'true' }, [ t.current != null ? ' ms' : '' ]),
-			E('span', { 'class': 'u-cx-sr' }, [ `${t.name}: ${t.current != null ? ms(t.current) : _('no answer')}, ${LEVEL[lv]}. ${tip}.` ])
+			E('span', { 'class': 'u-cx-sr' }, [ `${t.name}: ${t.current != null ? ms(t.current) : idle ? _('Off') : _('no answer')}, ${LEVEL[lv]}. ${tip}.` ])
 		]);
 		r.btn.setAttribute('aria-label', _('Details for %s').format(t.name));
 
@@ -608,7 +610,7 @@ const Widget = baseclass.extend({
 				dom.content(r.spark, r.chart.node);
 		}
 		else
-			dom.content(r.spark, E('span', { 'class': 'u-lat-wait' }, [ t.error && t.samples ? _('No answer') : _('Collecting…') ]));
+			dom.content(r.spark, E('span', { 'class': 'u-lat-wait' }, [ t.error && t.samples ? _('No answer') : idle ? _('Off') : _('Collecting…') ]));
 
 		if (this.open[t.id])
 			this.details(t, r);

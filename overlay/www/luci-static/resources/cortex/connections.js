@@ -136,7 +136,7 @@ function timelineUrl(id) {
 }
 
 return baseclass.extend({
-	create(renderDevice, onSearch) {
+	create(renderDevice, onSearch, countryNote) {
 		if (data && typeof data.loadCss === 'function') {
 			try { Promise.resolve(data.loadCss('connections')).catch(() => {}); } catch (e) {}
 		}
@@ -218,7 +218,7 @@ return baseclass.extend({
 		const footHost = E('div');
 		const main = E('section', { class: 'ew-conn-main' }, [
 			head, sortBar, listHost, footHost,
-			E('p', { class: 'ew-conn-note' }, [ _('Refreshes every 10 seconds.'), ' ',
+			E('p', { class: 'ew-conn-note' }, [ _('Refreshes every 10 seconds.'), ' ', countryNote ? countryNote + ' ' : '',
 				E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ])
 			])
 		]);
@@ -458,19 +458,31 @@ return baseclass.extend({
 				dom.content(footHost, '');
 				return;
 			}
-			const note = state.meta && state.meta.capped
-				? E('p', { class: 'ew-conn-note' }, [ _('Showing the %s busiest of %s connections').format(Number(state.rows.length).toLocaleString(), Number(state.meta.matched ?? state.meta.total).toLocaleString()) ])
-				: '';
-			if (!total) {
-				dom.content(footHost, note ? [ note ] : '');
-				return;
-			}
+			const fmt = (n) => Number(n).toLocaleString();
+			const capped = !!(state.meta && state.meta.capped);
 			const start = state.page * PAGE_SIZE;
 			const end = Math.min(start + PAGE_SIZE, total);
 			const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-			const status = total <= PAGE_SIZE
-				? _('Showing all %s connections').format(total)
-				: _('Showing %s–%s of %s connections').format(start + 1, end, total);
+			const range = end - start > 1 ? `${fmt(start + 1)}–${fmt(end)}` : fmt(end);
+			const rows = state.rows.length;
+			let status;
+			if (capped) {
+				const tracked = state.meta.total, matched = state.meta.matched ?? tracked;
+				const filtered = state.route !== 'all' || !!state.search.trim();
+				// The router searches all connections first, so the cap then applies to the matches.
+				const pool = matched < tracked ? _('%s search matches').format(fmt(matched)) : fmt(tracked);
+				status = !filtered ? _('%s of the %s busiest · %s in total').format(range, fmt(rows), fmt(tracked))
+					: total ? _('%s of %s matching · from the %s busiest of %s').format(range, fmt(total), fmt(rows), pool)
+						: _('No matches in the %s busiest of %s').format(fmt(rows), pool);
+			} else if (!total) {
+				status = rows ? _('No matching connections') : _('No connections');
+			} else if (total > PAGE_SIZE) {
+				status = _('%s of %s connections').format(range, fmt(total));
+			} else if (total === rows) {
+				status = total === 1 ? _('1 connection') : _('All %s connections').format(fmt(total));
+			} else {
+				status = _('%s of %s connections').format(fmt(total), fmt(rows));
+			}
 			const pager = total <= PAGE_SIZE ? '' : E('div', { class: 'ew-conn-pager' }, [
 				E('button', {
 					type: 'button', class: 'ew-conn-pager-btn', 'data-conn-focus': 'pager:prev',
@@ -492,9 +504,9 @@ return baseclass.extend({
 					}
 				}, [ _('Next') ])
 			]);
-			dom.content(footHost, [ note, E('div', { class: 'ew-conn-foot' }, [
+			dom.content(footHost, E('div', { class: 'ew-conn-foot' }, [
 				E('span', { role: 'status' }, [ status ]), pager || ''
-			]) ]);
+			]));
 		}
 
 		function restoreFocus(key) {
