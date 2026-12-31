@@ -217,7 +217,7 @@ return view.extend({
 		else if (!this.readOnly && hash == '#new') this.edit(null);
 
 		if (hash == '#plan')
-			requestAnimationFrame(() => document.getElementById('u-plan')?.scrollIntoView());
+			requestAnimationFrame(() => setTimeout(() => document.getElementById('u-plan')?.scrollIntoView({ block: 'start' }), 0));
 
 		return this.root;
 	},
