@@ -1032,15 +1032,16 @@ test('Live connections above the cap show top rows, exact counts and the cap lin
 	ctx.view.analytics = { geoip: true };
 	await ctx.view.fetchFlows();
 	const conn = ctx.root.querySelector('.ew-conn');
-	assert.match(conn.textContent, /Showing the 2,000 busiest of 2,100 connections/);
+	assert.match(conn.textContent, /1–25 of the 2,000 busiest · 2,100 in total/);
 	const counts = [...conn.querySelectorAll('.ew-conn-route')].map(b => b.textContent.replace(/\s+/g, ' ').trim());
 	assert.deepEqual(counts, [ 'All routesAll2100', 'DirectDirect1200', 'VPNVPN600', 'UnknownUnknown300' ]);
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP2000/);
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
-	assert.match(conn.querySelector('.ew-conn-foot').textContent, /Showing 1–25 of 2000 connections/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /1–25 of the 2,000 busiest · 2,100 in total/);
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP600/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /1–25 of 800 matching · from the 2,000 busiest of 2,100/);
 	assert.doesNotMatch(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
 
 	const input = conn.querySelector('input[type="search"]');
@@ -1100,7 +1101,7 @@ test('Live connections keep the cap line when a filter has no retained rows', as
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 0);
-	assert.match(conn.querySelector('.ew-conn-note').textContent, /Showing the 1 busiest of 2,100 connections/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /No matches in the 1 busiest of 2,100/);
 });
 
 test('Live connections fall back to the old path when analytics flows is missing', async () => {

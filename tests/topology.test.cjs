@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const source = require('node:fs').readFileSync(require('node:path').join(__dirname,
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname,
 	'../overlay/www/luci-static/resources/view/cortex/topology.js'), 'utf8');
+const appCss = fs.readFileSync(path.join(__dirname,
+	'../overlay/www/luci-static/resources/cortex/app.css'), 'utf8');
 
 async function topology(snapshot, rpc, more = []) {
 	const radio = { name: 'local', band: '5 GHz' };
@@ -370,4 +374,14 @@ test('batman-adv next hops chain through APs and end at a wired gateway AP or th
 	const direct = branches(view)['radio:local'].children.find((n) => n.id === 'ap:h1');
 	assert.equal(direct.link, 'Mesh · phy2-mesh0');
 	assert.deepEqual(ids(direct), [ 'ap:h2' ]);
+});
+
+
+test('junction tap area stays unpainted while the visible dot keeps the focus ring', () => {
+	assert.match(source, /'r': 22[^\n]*'class': 'u-junc-hit'|'class': 'u-junc-hit'[^\n]*'r': 22/);
+	assert.match(source, /'r': 10[^\n]*'class': 'u-junc-dot'|'class': 'u-junc-dot'[^\n]*'r': 10/);
+	assert.match(appCss, /\.u-junc-hit\s*\{[^}]*fill:\s*transparent[^}]*pointer-events:\s*all/);
+	assert.doesNotMatch(appCss, /\.u-junc\s+circle\s*\{[^}]*fill:/);
+	assert.doesNotMatch(appCss, /\.u-junc:(?:hover|focus)[^,{]*\s+circle\b/);
+	assert.match(appCss, /\.u-junc:focus-visible\s+\.u-junc-dot\s*\{[^}]*stroke:/);
 });
