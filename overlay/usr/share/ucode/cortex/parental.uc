@@ -242,7 +242,8 @@ export function lockout_blockers(config, opts) {
 	let out = [];
 	for (let p in (config?.profiles ?? [])) {
 		if (p.scope != 'person' && p.scope != 'devices') continue;
-		let r = check_protected_macs(p.macs ?? [], opts ?? {});
+		let kept = opts?.saved?.[p.id] ?? [];
+		let r = check_protected_macs(filter(p.macs ?? [], (m) => index(kept, m) < 0), opts ?? {});
 		if (r.protected)
 			push(out, blocker('protected_device', r.reason,
 				{ mac: r.mac, kind: r.kind, profile: p.id }));
@@ -1270,8 +1271,9 @@ export function status() {
 	let members = device_memberships(parsed, networks, now, rt.pauses, rt.allows);
 	let warnings = map(lockout_blockers(parsed, {}), (b) => {
 		let name = filter(parsed.profiles, (p) => p.id == b.profile)[0]?.name ?? b.profile;
-		b.message = sprintf('%s includes %s, which belongs to %s. Its restrictions still apply. Remove it from the profile.',
-			name, b.mac, b.kind == 'router' ? 'this router' : 'an enrolled access point');
+		b.message = sprintf('%s includes %s, which belongs to %s.%s Remove it from the profile.',
+			name, b.mac, b.kind == 'router' ? 'this router' : 'an enrolled access point',
+			parsed.enabled === true ? ' Its restrictions still apply.' : '');
 		return b;
 	});
 	let table = nft_list_table();
@@ -1327,7 +1329,12 @@ export function review(args) {
 	let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
 	let val = validate_config(input, networks, offload, enabled);
 	if (!config_owned()) push(val.blockers, blocker('drift', 'The saved profiles changed outside EasyWRT. Nothing was overwritten.'));
-	let caller = { caller_ip: args?.caller_ip };
+	// Devices already restricted stay editable, so several bad entries can be
+	// removed one by one. Turning the controls on checks every device again.
+	let saved = {};
+	if (parsed.enabled === true || !enabled)
+		for (let p in (parsed.profiles ?? [])) saved[p.id] = p.macs ?? [];
+	let caller = { caller_ip: args?.caller_ip, saved };
 	for (let b in lockout_blockers(val.config, caller)) push(val.blockers, b);
 	let notices = [];
 	let hasScoped = false;
