@@ -1691,7 +1691,7 @@ test('the hour rail shows one labelled chip per hour, led by the worst tone', as
 	assert.equal(chips[0].textContent, '2');
 	assert.equal(chips[0].className, 'ew-tl-chip warn');
 	assert.equal(chips[0].getAttribute('role'), 'img');
-	assert.equal(chips[0].getAttribute('aria-label'), '10:00: 2 events');
+	assert.equal(chips[0].getAttribute('aria-label'), '10:00: 2 groups');
 	assert.equal(chips[0].getAttribute('data-time'), String(at(10, 5, -1)));
 	assert.ok(chips[0].querySelector('i.icon.wifi-off'));
 });
@@ -1793,4 +1793,51 @@ test('an access point that keeps dropping out is one row, apart from its client 
 	const rows = view.foldRows([ row(0, 'Stopped reporting'), row(1, 'Reporting again'), row(2, 'Stopped reporting'), row(3, 'Reporting again'), row(4, 'Online', false) ]);
 	assert.deepEqual(rows.map((r) => r.action), [ 'Reports keep stopping', 'Online' ]);
 	assert.equal(rows[0].meta, '4 changes · ended reporting');
+});
+
+test('folded steps and access point rows say what really happened', async () => {
+	const { view } = await setup();
+	const port = (sec, action) => ({ time: at(9, 0) + sec, category: 'port', device: 'lan1', action, detail: '' });
+	const [ link ] = view.foldRows([ port(0, 'Link down'), port(3, 'Link up') ]);
+	assert.deepEqual(link.steps.map((s) => s.chip), [ 'ethernet-port', 'ethernet-port' ]);
+
+	const ap = (n) => ({ time: at(9, 0) + n, category: 'device', device: `AA:BB:CC:DD:EE:0${n}`, action: 'Stopped reporting', kind: 'ap_offline', ap: true });
+	const silent = view.foldRows([ 1, 2, 3, 4, 5 ].map(ap));
+	assert.deepEqual(new Set(silent.map((r) => r.action)), new Set([ 'Stopped reporting' ]), 'silent is not disconnected');
+	assert.equal(silent.length, 5);
+});
+
+test('folds use the kind of a change, not its translated text', async () => {
+	const { view } = await setup();
+	const mac = 'AA:BB:CC:DD:EE:0A';
+	const row = (sec, kind, action, extra) => ({ time: at(9, 0) + sec, category: 'device', device: mac, kind, action, detail: 'Garage', ...extra });
+	const [ drop, ...none ] = view.foldRows([ row(0, 'offline', 'Getrennt'), row(120, 'online', 'Verbunden') ]);
+	assert.equal(drop.folded, 'dropout');
+	assert.equal(none.length, 0);
+	const [ roam, ...rest ] = view.foldRows([ row(0, undefined, 'Disconnected'), row(5, 'roamed', 'Gewechselt', { roamFrom: 'Garage', roamTo: 'Hall' }) ]);
+	assert.equal(roam.folded, 'roam');
+	assert.equal(rest.length, 0);
+	const flap = [ 0, 400, 800, 1200 ].map((s, i) => row(s, i % 2 ? 'online' : 'offline', 'x'));
+	assert.deepEqual(view.foldRows([ ...flap, row(5000, 'offline', 'x'), row(5100, 'online', 'x') ]).map((r) => r.folded).sort(), [ 'dropout', 'flap' ]);
+});
+
+test('an hour chip points at the outage row in the list', async () => {
+	const vpn = (min, action) => ({ time: at(10, min, -1), category: 'vpn', device: 'wg0', action, detail: '', signal: '', source: 'netifd' });
+	const { root } = await setup({ events: { events: [ vpn(0, 'VPN down'), vpn(5, 'VPN up') ], persistent: true, truncated: false } });
+	root.querySelector('.ew-tl-more').click();
+	await settle();
+	const chips = root.querySelectorAll('.ew-tl-chip');
+	assert.equal(chips.length, 1);
+	assert.equal(chips[0].getAttribute('data-time'), String(at(10, 5, -1)));
+	assert.ok(root.querySelector(`[data-time="${at(10, 5, -1)}"]:not(.ew-tl-chip)`));
+});
+
+test('two devices with the same name, connection and address still get different labels', async () => {
+	const snap = sampleSnap();
+	const client = (n) => ({ mac: `AA:BB:CC:DD:EE:0${n}`, display: 'Camera', name: 'Camera', online: true, kind: 'generic', ip: '10.1.1.9', ipaddrs: [ '10.1.1.9' ], via: 'Wired' });
+	snap.clients = [ client(1), client(2) ];
+	const events = [ 1, 2 ].map((n) => ({ time: at(10, n), category: 'wifi', device: client(n).mac, action: 'Connected', detail: 'Home', signal: '', source: 'hostapd' }));
+	const ctx = await setup({ snap, events: { events } });
+	const labels = texts(ctx.root.querySelectorAll('.ew-tl-device')).filter((l) => l.startsWith('Camera'));
+	assert.deepEqual(labels.sort(), [ 1, 2 ].map((n) => `Camera · Wired · 10.1.1.9 · ${client(n).mac}`));
 });

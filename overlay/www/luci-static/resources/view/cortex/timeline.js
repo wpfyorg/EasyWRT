@@ -234,8 +234,10 @@ function connectionRows(events) {
 			if (steps.length === 1) return rows.push(down);
 		}
 		const row = { ...anchor, steps };
-		if (connected && !roam && (!change || change.kind === 'online'))
+		if (connected && !roam && (!change || change.kind === 'online')) {
 			row.action = down ? _('Reconnected') : _('Connected');
+			row.kind = 'online';
+		}
 		row.signal ||= steps.find(e => e.signal && e.action !== 'Disconnected')?.signal;
 		row.detail ||= connected?.detail || steps.find(e => e.category === 'wifi' && e.detail)?.detail;
 		rows.push(row);
@@ -309,8 +311,12 @@ const PRESENCE_ON = new Set([ 'Reporting again', 'Connected', 'Reconnected', 'On
 const PRESENCE_OFF = new Set([ 'Stopped reporting', 'Disconnected', 'Offline' ]);
 const eventKeyOf = (e) => [ e.time, e.category, e.device, e.action, e.detail ].join('|');
 
+// Recorded changes carry translated actions, so their kind decides.
+const isRoam = (row) => row.kind ? row.kind === 'roamed' : row.action === 'Roamed';
+
 function presenceKind(row) {
-	if (!row) return '';
+	if (!row || row.folded) return '';
+	if (row.kind) return /^(ap_)?online$/.test(row.kind) ? 'on' : /^(ap_)?offline$/.test(row.kind) ? 'off' : '';
 	if (PRESENCE_ON.has(row.action)) return 'on';
 	if (PRESENCE_OFF.has(row.action)) return 'off';
 	return '';
@@ -320,6 +326,7 @@ function foldChip(row) {
 	if (row.chip) return row.chip;
 	if (STEP_ICON[row.action]) return STEP_ICON[row.action];
 	if (row.category === 'vpn') return 'lock';
+	if (row.category === 'port') return 'ethernet-port';
 	if (row.category === 'system') return 'settings';
 	return presenceKind(row) === 'on' ? 'wifi' : 'wifi-off';
 }
@@ -435,7 +442,7 @@ function relatedDisconnect(off, roam) {
 function foldRoams(rows) {
 	const byDevice = new Map();
 	for (const row of rows) {
-		if (!row.device || (row.action !== 'Roamed' && row.action !== 'Disconnected')) continue;
+		if (!row.device || (!isRoam(row) && row.action !== 'Disconnected')) continue;
 		const key = cleanText(row.device).toUpperCase();
 		const list = byDevice.get(key) || [];
 		list.push(row);
@@ -446,7 +453,7 @@ function foldRoams(rows) {
 		list.sort((a, b) => a.time - b.time);
 		const used = new Set();
 		for (const roam of list) {
-			if (roam.action !== 'Roamed') continue;
+			if (!isRoam(roam)) continue;
 			let match = null, best = Infinity;
 			for (const other of list) {
 				if (other.action !== 'Disconnected' || used.has(other)) continue;
@@ -609,13 +616,14 @@ function foldPorts(rows) {
 	return mergeClusters(rows, marked);
 }
 
-/* Collapse five or more devices changing the same way inside one minute. */
+/* Collapse five or more devices changing the same way inside one minute.
+   A silent access point is not a disconnected device, so it keeps its row. */
 function foldMass(rows) {
 	const out = [];
 	const sorted = rows.slice().sort((a, b) => a.time - b.time);
 	const clusters = [];
 	for (const kind of [ 'off', 'on' ]) {
-		const list = sorted.filter((row) => presenceKind(row) === kind && cleanText(row.device));
+		const list = sorted.filter((row) => !row.ap && presenceKind(row) === kind && cleanText(row.device));
 		let i = 0;
 		while (i < list.length) {
 			const start = list[i];
@@ -1439,7 +1447,7 @@ return view.extend({
 		const dateEvents = this.days.flatMap((day) => this.dayEvents(day));
 		const devFiltered = this.deviceKey ? dateEvents.filter((e) => this.eventKey(e) === this.deviceKey) : dateEvents;
 		const shown = this.category ? devFiltered.filter((e) => hasCategory(e, this.category)) : devFiltered;
-		const folded = this.foldRows(shown);
+		const folded = this.folded = this.foldRows(shown);
 		const counts = { all: devFiltered.length };
 		CATS.forEach(([ id ]) => counts[id] = 0);
 		for (const e of devFiltered) {
@@ -1522,6 +1530,7 @@ return view.extend({
 			map.set(this.deviceKey, Object.assign({ raw, label: info.label || raw, labels: [] }, info, { key: this.deviceKey }));
 		}
 		const all = Array.from(map.values());
+		const originals = new Map(all.map((item) => [ item, item.label ]));
 		const labelCounts = new Map();
 		for (const item of all) labelCounts.set(item.label, (labelCounts.get(item.label) || 0) + 1);
 		const kindOf = (item) => {
@@ -1550,7 +1559,13 @@ return view.extend({
 				if (suffix) label = `${original} · ${suffix}`;
 			}
 			item.label = label;
-			if (label !== original) this.deviceLabels.set(item.key, label);
+		}
+		const finalCounts = new Map();
+		for (const item of all) finalCounts.set(item.label, (finalCounts.get(item.label) || 0) + 1);
+		for (const item of all) {
+			const mac = cleanText(item.client?.mac);
+			if (finalCounts.get(item.label) > 1 && mac && !item.label.endsWith(mac)) item.label += ` · ${mac}`;
+			if (item.label !== originals.get(item)) this.deviceLabels.set(item.key, item.label);
 		}
 		all.sort((a, b) => String(a.label).localeCompare(String(b.label), undefined, { numeric: true }));
 		const q = this.query;
@@ -1598,9 +1613,8 @@ return view.extend({
 		const now = nowSec();
 		const nodes = [];
 		for (const day of this.days) {
-			let list = this.dayEvents(day);
-			if (this.deviceKey) list = list.filter((e) => this.eventKey(e) === this.deviceKey);
-			if (this.category) list = list.filter((e) => hasCategory(e, this.category));
+			// The same rows as the list, so a chip always leads to its own row.
+			const list = this.folded.filter((e) => eventDay(e.time) === day);
 			const midnight = dayStart(day);
 			nodes.push(E('div', { class: 'ew-tl-day-h', 'data-day': day }, [ dayLabel(day) ]));
 
@@ -1616,7 +1630,7 @@ return view.extend({
 						if (TONE_RANK[tone] < TONE_RANK[worstTone]) { worst = e; worstTone = tone; }
 					}
 					const hour = `${pad(h)}:00`;
-					const label = `${hour}: ${countLabel(inHour.length)}`;
+					const label = `${hour}: ${groupCount(inHour.length)}`;
 					const icon = worst.chip || STEP_ICON[worst.action] || CAT_ICON[worst.category] || 'settings';
 					chip = E('span', { class: `ew-tl-chip ${worstTone}`, 'data-time': String(worst.time), role: 'img',
 						'aria-label': label, title: label }, [ data.icon(icon), String(inHour.length) ]);
