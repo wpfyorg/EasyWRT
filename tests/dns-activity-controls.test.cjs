@@ -38,7 +38,8 @@ function setup(state) {
 		activity: {
 			snapshot: async () => { calls.snapshot++; return typeof state === 'function' ? state() : state; },
 			configure: async source => { calls.configure.push(source); return { ok: true }; },
-			message: s => !s ? 'DNS activity unavailable' : !s.enabled ? 'Set up DNS activity' : !s.available ? 'Starting collector…' : 'No matching queries yet'
+			message: Function('baseclass', 'rpc', '_', read('cortex/activity.js'))({ extend: x => x },
+				{ declare: () => async () => null }, x => x).message
 		},
 		set: {
 			useStyles: async () => {},
@@ -86,7 +87,7 @@ test('DNS Activity explains dnsmasq, links to DHCP and DNS settings, and confirm
 });
 
 test('DNS Activity waiting state offers Refresh without writing configuration', async () => {
-	const ctx = setup({ enabled: true, source: 'dnsmasq', available: false, total: 0, unique: 0, apps: [], sites: [], domains: [] });
+	const ctx = setup({ enabled: true, source: 'dnsmasq', available: false, starting: true, total: 0, unique: 0, apps: [], sites: [], domains: [] });
 	const root = ctx.view.render(await ctx.view.load());
 	assert.match(root.textContent, /Starting collector…/);
 	const refresh = [...root.querySelectorAll('button')].find(b => b.textContent === 'Refresh');
@@ -95,4 +96,17 @@ test('DNS Activity waiting state offers Refresh without writing configuration', 
 	await new Promise(resolve => setImmediate(resolve));
 	assert.equal(ctx.calls.snapshot, 2);
 	assert.equal(ctx.calls.configure.length, 0);
+});
+
+test('DNS Activity tells why the collector has no data instead of starting forever', async () => {
+	const base = { enabled: true, source: 'dnsmasq', available: false, total: 0, unique: 0, apps: [], sites: [], domains: [] };
+	const ctx = setup({ ...base, queryLogging: false });
+	let root = ctx.view.render(await ctx.view.load());
+	assert.match(root.textContent, /dnsmasq query logging is off\. Turn it on in DHCP and DNS\./);
+	assert.doesNotMatch(root.textContent, /Starting collector…/);
+
+	const stopped = setup({ ...base, starting: false });
+	root = stopped.view.render(await stopped.view.load());
+	assert.match(root.textContent, /Collector is not running\. Resume collection to start it again\./);
+	assert.doesNotMatch(root.textContent, /Starting collector…/);
 });

@@ -357,6 +357,20 @@ function upper(mac) {
 	return String(mac || '').toUpperCase();
 }
 
+/* A managed access point's own MACs (mesh links and wired ports included)
+   are network infrastructure, not clients. Client Devices uses this rule. */
+function apMacAddresses(ap) {
+	return [ ap?.mac, ...(ap?.mesh_macs || []), ...(ap?.ports || []).map((p) => p?.mac) ]
+		.filter(Boolean).map(upper);
+}
+
+/* Online clients, excluding managed access points. */
+function onlineClients(clients, aps) {
+	const infra = new Set();
+	for (const ap of aps || []) for (const mac of apMacAddresses(ap)) infra.add(mac);
+	return (clients || []).filter((c) => c && c.online && !infra.has(upper(c.mac)));
+}
+
 /* IPv6 order: global first, then ULA, link-local last. */
 function rank6(a) {
 	return isLinkLocal(a) ? 2 : isULA(a) ? 1 : 0;
@@ -802,6 +816,7 @@ return baseclass.extend({
 	localProduct, clientDisplay,
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
+	apMacAddresses, onlineClients,
 	ip2n, ip4num: ip2n, n2ip, maskOf, netOf, inCidr, v6expand,
 	isLinkLocal, isULA, isCGNAT, isPrivate4, TAILNET4, TAILNET6, isTailnet,
 	splitList, isMainTable, RELAY_PROTO, relayed, BRIDGE_PROTO, bridgeOf, bridgedWan,

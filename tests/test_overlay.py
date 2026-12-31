@@ -118,7 +118,8 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(cloud['read']['ubus']['easywrt.cloud'], ['status', 'summary'])
         self.assertEqual(cloud['write']['ubus']['easywrt.cloud'],
                          ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'pair_start',
-                          'pair_poll', 'options', 'set_passphrase', 'backup_now', 'backups', 'restore'])
+                          'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore',
+                          'backup_install', 'backup_install_status'])
 
         notify_acl = json.loads((acl_dir / 'easywrt-notify.json').read_text())['easywrt-notify']
         self.assertEqual(notify_acl['read'], {'ubus': {'easywrt.notify': ['status']}})

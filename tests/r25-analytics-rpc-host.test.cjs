@@ -201,8 +201,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false,
-      traffic: { enabled: false, path: fx.trafficDir, present: true, size: 13, watchdog: true, lastRestart: null } });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false });
     assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
     assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);
@@ -430,6 +429,30 @@ test('analytics RPC waits for an async sampler stop before validating the destin
     assert.equal(fs.existsSync(path.join(fx.dir, 'events.enabled')), true);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8')), [ { time: 10 } ]);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.ram, 'events.json'), 'utf8')), [ { time: 99 } ]);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC keeps traffic details out of status and reads them on demand', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const st = fx.call('status');
+    assert.equal('traffic' in st, false);
+    assert.equal(fs.existsSync(fx.wdLog), false);
+    assert.equal(fs.existsSync(fx.trafficLog), false);
+    assert.deepEqual(fx.call('traffic_status'), { enabled: false, present: true, size: 13, watchdog: true, lastRestart: null });
+    assert.equal(fs.readFileSync(fx.wdLog, 'utf8').trim(), 'running');
+    fs.writeFileSync(fx.logfile, 'Thu Jan  1 01:23:45 2027 daemon.info easywrt-nlbwmon-watchdog: restarting service\n');
+    assert.equal(fx.call('traffic_status').lastRestart, 'Thu Jan  1 01:23:45 2027');
+    const on = fx.call('traffic_switch', { on: true });
+    assert.deepEqual(Object.keys(on), [ 'traffic' ]);
+    assert.equal(on.traffic.enabled, true);
+    assert.equal(fs.readFileSync(fx.trafficLog, 'utf8').trim(), 'enable');
+    assert.deepEqual(fx.call('traffic_switch', { on: 'yes' }), { error: 'invalid' });
+    fs.writeFileSync(fx.helperRc, '1');
+    fs.writeFileSync(fx.helperOut, 'Traffic history: Existing destination; not replacing it\n');
+    const failed = fx.call('traffic_switch', { on: false });
+    assert.deepEqual(failed, { error: 'failed', detail: 'Traffic history: Existing destination; not replacing it' });
   } finally { fx.cleanup(); }
 });
 

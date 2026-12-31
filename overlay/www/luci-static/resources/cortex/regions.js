@@ -87,8 +87,10 @@ function cleanRegions(reply) {
 
 const access = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], reject: true });
 const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb' ], reject: true });
+const approveDrive = rpc.declare({ object: 'easywrt.analytics', method: 'approve_drive', reject: true });
 const geoStatus = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_status', reject: true });
 const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_download', reject: true });
+const trafficStatus = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_status', reject: true });
 const trafficSwitch = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_switch', params: [ 'on' ], reject: true });
 
 function geoError(job) {
@@ -148,13 +150,15 @@ function trafficError(detail) {
 
 function collectionSettings(status, refresh) {
 	const note = E('p', { class: 'u-reg-note', role: 'status' });
+	const actionRow = E('div', {});
 	const settings = E('div', {});
 	const trafficBox = E('div', { class: 'u-traffic-persist' });
-	const box = E('div', {}, [ note, settings, trafficBox ]);
+	const box = E('div', {}, [ note, actionRow, settings, trafficBox ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
 	}
+	let canApprove = false;
 	function describe(s) {
 		const collecting = s.events || s.regions;
 		const missing = s.usb && s.usbReady === false;
@@ -162,7 +166,13 @@ function collectionSettings(status, refresh) {
 		if (!collecting) {
 			message = _('Nothing is being recorded. Turn on Keep timeline events or Sample regional traffic.');
 		} else if (missing) {
-			if (!s.running) message = _('The approved drive is missing and nothing is being recorded.');
+			if (s.usbState === 'unapproved')
+				message = s.running
+					? _('This drive needs your approval again. Until then, new history stays in memory and is lost if the router restarts.')
+					: _('This drive needs your approval again. Nothing is being recorded.');
+			else if (s.usbState === 'unusable')
+				message = _('The drive is plugged in but cannot be written to. Unplug it and plug it back in. New history may be lost if the router restarts.');
+			else if (!s.running) message = _('The approved drive is missing and nothing is being recorded.');
 			else if (typeof s.pending !== 'boolean') message = _('The approved drive is missing. History is not being saved.');
 			else message = _('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.');
 		} else if (s.running && s.usb && s.pending === true) {
@@ -178,9 +188,40 @@ function collectionSettings(status, refresh) {
 			!s.geoip ? _('Country data is not installed, so regions cannot be shown.') : ''
 		].filter(Boolean).join(' ');
 	}
+	function renderAction(s) {
+		while (actionRow.firstChild) actionRow.removeChild(actionRow.firstChild);
+		if (!canApprove || !(s.usb && s.usbReady === false && s.usbState === 'unapproved')) return;
+		const btn = E('button', { type: 'button', class: 'btn', click: async () => {
+			btn.disabled = true;
+			try {
+				const result = await approveDrive();
+				if (result && typeof result.events === 'boolean') {
+					status = result;
+					describe(status);
+					renderAction(status);
+					if (typeof refresh === 'function') refresh(status);
+				} else {
+					const err = result?.error;
+					if (err === 'disk' || err === 'changed') note.textContent = _('The drive could not be found or used. Check that it is plugged in, then try again.');
+					else if (err === 'conflict') note.textContent = _('This drive already holds different history, so it was not approved. Use an empty drive, or move that history off it first.');
+					else if (err === 'approved') note.textContent = _('Another drive is already approved. Disconnect it in Log Storage first.');
+					else if (err === 'service') note.textContent = _('The drive was approved, but collection could not be restarted. Reload to check it.');
+					else if (err === 'unused') note.textContent = _('Turn on Use the approved USB drive before approving a drive.');
+					else note.textContent = _('Could not use this drive again. Try again.');
+					btn.disabled = false;
+				}
+			} catch (e) {
+				note.textContent = _('Could not verify the change. Reload before retrying.');
+				btn.disabled = false;
+			}
+		} }, [ _('Use this drive again') ]);
+		actionRow.append(btn);
+	}
 	describe(status);
 	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
 		if (reply !== true && reply?.access !== true) return;
+		canApprove = true;
+		renderAction(status);
 		if (!status.geoip) settings.append(E('p', {}, [ countryDownload(() => {
 			status = { ...status, geoip: true };
 			describe(status);
@@ -204,8 +245,9 @@ function collectionSettings(status, refresh) {
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
 				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }
 				else {
+					status = result;
 					inputs.forEach((input, i) => { saved[i] = input.checked; });
-					describe(result); if (typeof refresh === 'function') refresh(result);
+					describe(status); renderAction(status); if (typeof refresh === 'function') refresh(status);
 				}
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }
@@ -221,14 +263,14 @@ function collectionSettings(status, refresh) {
 		const state = E('p', { class: `u-traffic-state ${t.enabled ? 'on' : 'off'}`, role: 'status' });
 		const mark = E('span', { class: 'u-traffic-mark', 'aria-hidden': 'true' }, [ data.icon(t.enabled ? 'check' : 'info') ]);
 		let line;
-		if (t.enabled) line = size ? _('On. Saved on router storage at %s (%s).').format(t.path, size) : _('On. Saved on router storage at %s.').format(t.path);
-		else if (t.present) line = size ? _('Off. Saved copy at %s (%s) is kept.').format(t.path, size) : _('Off. Saved copy at %s is kept.').format(t.path);
+		if (t.enabled) line = size ? _('On. Saved on router storage (%s).').format(size) : _('On. Saved on router storage.');
+		else if (t.present) line = size ? _('Off. Saved copy on router storage (%s) is kept.').format(size) : _('Off. Saved copy on router storage is kept.');
 		else line = _('Off. No saved traffic history on the router.');
 		state.append(mark, E('span', {}, [ line ]));
 		const tradeoff = E('p', { class: 'u-reg-note' }, [ _('Keeping history on router flash means regular writes, which wear the flash memory over time.') ]);
-		const wd = E('p', { class: 'u-reg-note' }, [ t.watchdog
-			? (t.lastRestart ? _('Watchdog is running. It last restarted traffic accounting on %s.').format(t.lastRestart) : _('Watchdog is running. It has not restarted traffic accounting yet.'))
-			: _('Watchdog is not running.') ]);
+		const wd = t.lastRestart ? E('p', { class: 'u-reg-note' }, [ t.watchdog
+			? _('Watchdog is running. It last restarted traffic accounting on %s.').format(t.lastRestart)
+			: _('Watchdog is not running. It last restarted traffic accounting on %s.').format(t.lastRestart) ]) : null;
 		const msg = E('p', { class: 'u-reg-note u-traffic-msg', role: 'status' });
 		const setMsg = (text, kind) => {
 			msg.className = 'u-reg-note u-traffic-msg' + (kind ? ' ' + kind : '');
@@ -261,7 +303,7 @@ function collectionSettings(status, refresh) {
 			}).catch(() => { setBusy(false); setMsg(trafficError(''), 'error'); });
 		};
 		confirm.append(
-			E('p', {}, [ _('Turning this off keeps new traffic history in memory, so it is lost when the router restarts. The saved copy at %s stays on the router and is not deleted.').format(t.path) ]),
+			E('p', {}, [ _('Turning this off keeps new traffic history in memory, so it is lost when the router restarts. The saved copy on router storage stays on the router and is not deleted.') ]),
 			E('div', { class: 'button-row' }, [
 				E('button', { type: 'button', class: 'btn', click: () => apply(false) }, [ _('Turn off') ]),
 				E('button', { type: 'button', class: 'btn', click: () => { confirm.hidden = true; if (toggle) toggle.checked = true; } }, [ _('Cancel') ])
@@ -279,9 +321,9 @@ function collectionSettings(status, refresh) {
 				trafficBox.insertBefore(E('label', { class: 'u-traffic-switch' }, [ toggle, ' ', _('Keep traffic history after restart') ]), trafficBox.firstChild);
 			}
 		}).catch(() => {});
-		trafficBox.append(state, tradeoff, wd, msg, confirm);
+		trafficBox.append(...[ state, tradeoff, wd, msg, confirm ].filter(Boolean));
 	}
-	drawTraffic(status?.traffic);
+	trafficStatus().then((t) => { if (t && typeof t.enabled === 'boolean') drawTraffic(t); }).catch(() => {});
 	return box;
 }
 

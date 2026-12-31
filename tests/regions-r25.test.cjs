@@ -320,6 +320,11 @@ test('collection settings describe missing drive, pending and last save', async 
 	assert.match(copy, /drive is missing and nothing is being recorded/);
 	assert.doesNotMatch(copy, /memory|Collection is running/);
 
+	copy = read({ ...base, usbState: 'unapproved' });
+	assert.match(copy, /needs your approval again/);
+	assert.match(copy, /lost if the router restarts/);
+	assert.match(read({ ...base, usbState: 'unusable' }), /cannot be written to/);
+
 	copy = read({ ...base, usbReady: true, pending: true });
 	assert.match(copy, /Waiting to add history kept in memory to the drive/);
 	assert.doesNotMatch(copy, /Collection is running/);
@@ -398,28 +403,32 @@ test('regional routes require a known origin and exclude domestic and unknown de
 });
 
 test('collection settings: saved traffic history switch', { timeout: 5000 }, async () => {
-	const trafficOn = { enabled: true, path: '/etc/easywrt/nlbwmon', present: true, size: 14000, watchdog: true, lastRestart: 'Thu Jan  1 01:23:45 2027' };
+	const trafficOn = { enabled: true, present: true, size: 14000, watchdog: true, lastRestart: 'Thu Jan  1 01:23:45 2027' };
 	const trafficOff = { ...trafficOn, enabled: false, lastRestart: null };
 	const base = { events: false, regions: false, usb: false, geoip: true, running: false };
 	let deny = false;
 	let refreshed = null;
+	let trafficReply = trafficOn;
 	const methods = [];
 	responder = async () => {
 		const method = calls.at(-1).opts.method;
 		methods.push(method);
 		if (method === 'access') return deny ? { access: false } : { access: true };
+		if (method === 'traffic_status') return trafficReply;
 		return base;
 	};
-	const box = mod.collectionSettings({ ...base, traffic: trafficOn }, (r) => { refreshed = r; });
+	const box = mod.collectionSettings({ ...base }, (r) => { refreshed = r; });
 	await tick(); await tick();
 	const sec = box.querySelector('.u-traffic-persist');
 	assert.match(text(sec), /Keep traffic history after restart/);
-	assert.match(text(sec), /On\. Saved on router storage at \/etc\/easywrt\/nlbwmon \(14\.0 KB\)\./);
+	assert.match(text(sec), /On\. Saved on router storage \(14\.0 KB\)\./);
+	assert.doesNotMatch(text(sec), /\/etc\/easywrt\/nlbwmon/);
 	assert.match(text(sec), /regular writes, which wear the flash memory over time\./);
 	assert.match(text(sec), /Watchdog is running\. It last restarted traffic accounting on Thu Jan 1 01:23:45 2027\./);
 	assert.ok(sec.querySelector('.u-traffic-state.on .cx-icon[data-icon="check"]'));
 	const toggle = sec.querySelector('input[type="checkbox"]');
 	assert.equal(toggle.checked, true);
+	assert.equal(methods.includes('traffic_status'), true);
 
 	// Turning off asks first, keeps the checkbox on until confirmed and names the saved copy.
 	toggle.checked = false;
@@ -428,7 +437,7 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	assert.equal(confirm.hidden, false);
 	assert.equal(toggle.checked, true);
 	assert.match(text(confirm), /lost when the router restarts/);
-	assert.match(text(confirm), /saved copy at \/etc\/easywrt\/nlbwmon stays on the router and is not deleted/);
+	assert.match(text(confirm), /saved copy on router storage stays on the router and is not deleted/);
 	assert.equal(methods.includes('traffic_switch'), false);
 	const cancel = [...confirm.querySelectorAll('button')][1];
 	cancel.click();
@@ -455,8 +464,8 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	assert.deepEqual(refreshed.traffic, trafficOff);
 	const sec2 = box.querySelector('.u-traffic-persist');
 	assert.equal(sec2.querySelector('input').checked, false);
-	assert.match(text(sec2), /Off\. Saved copy at \/etc\/easywrt\/nlbwmon \(14\.0 KB\) is kept\./);
-	assert.match(text(sec2), /Watchdog is running\. It has not restarted traffic accounting yet\./);
+	assert.match(text(sec2), /Off\. Saved copy on router storage \(14\.0 KB\) is kept\./);
+	assert.doesNotMatch(text(sec2), /Watchdog/);
 	assert.ok(sec2.querySelector('.u-traffic-state.off .cx-icon[data-icon="info"]'));
 
 	// Turning on calls the RPC directly and shows the saved size.
@@ -497,23 +506,26 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	responder = async () => {
 		const method = calls.at(-1).opts.method;
 		if (method === 'access') return deny ? { access: false } : { access: true };
+		if (method === 'traffic_status') return trafficReply;
 		return base;
 	};
 	deny = true;
-	const readOnly = mod.collectionSettings({ ...base, traffic: trafficOn });
+	const readOnly = mod.collectionSettings({ ...base });
 	await tick(); await tick();
 	assert.equal(readOnly.querySelector('.u-traffic-persist input'), null);
 	assert.match(text(readOnly.querySelector('.u-traffic-persist')), /On\. Saved on router storage/);
 	assert.match(text(readOnly.querySelector('.u-traffic-persist')), /wear the flash memory/);
 
-	// Watchdog stopped and no saved history are stated plainly.
+	// A stopped watchdog with a restart is shown quietly; never-restarted is omitted.
 	deny = false;
-	const stopped = mod.collectionSettings({ ...base, traffic: { enabled: false, path: '/etc/easywrt/nlbwmon', present: false, size: null, watchdog: false, lastRestart: null } });
+	trafficReply = { enabled: false, present: false, size: null, watchdog: false, lastRestart: 'Thu Jan  1 01:23:45 2027' };
+	const stopped = mod.collectionSettings({ ...base });
 	await tick(); await tick();
 	assert.match(text(stopped.querySelector('.u-traffic-persist')), /Off\. No saved traffic history on the router\./);
-	assert.match(text(stopped.querySelector('.u-traffic-persist')), /Watchdog is not running\./);
+	assert.match(text(stopped.querySelector('.u-traffic-persist')), /Watchdog is not running\. It last restarted traffic accounting on Thu Jan 1 01:23:45 2027\./);
 
 	// Older backend without traffic details shows no traffic section.
+	trafficReply = null;
 	const old = mod.collectionSettings(base);
 	await tick(); await tick();
 	assert.equal(text(old.querySelector('.u-traffic-persist')), '');

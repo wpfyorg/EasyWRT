@@ -21,8 +21,6 @@ function rewrite(src, mapping) {
   return src;
 }
 
-const traffic = { enabled: false, path: '/etc/easywrt/nlbwmon', present: false, size: null, watchdog: false, lastRestart: null };
-
 function fixture({ usbInfo = true } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-analytics-'));
   const etc = path.join(tmp, 'etc');
@@ -87,8 +85,8 @@ function fixture({ usbInfo = true } = {}) {
 
 test('analytics ACL keeps read and write methods separate', () => {
   const acl = JSON.parse(fs.readFileSync(aclPath, 'utf8'))['easywrt-analytics'];
-  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status' ] } });
-  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'geoip_download', 'traffic_switch' ] } });
+  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status', 'traffic_status' ] } });
+  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'geoip_download', 'approve_drive', 'traffic_switch' ] } });
 });
 
 test('analytics RPC argument declarations use typed defaults', () => {
@@ -104,7 +102,7 @@ test('analytics RPC status reports flags, geoip and running state', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = fixture();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: true, running: true, traffic });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: true, running: true });
     fs.writeFileSync(fx.running, '0');
     assert.equal(fx.call('status').running, false);
   } finally { fx.cleanup(); }
@@ -117,16 +115,16 @@ test('analytics RPC reports pending and saved state when the store provides it',
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true, traffic
+      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: true, saved: 1700003600 }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true, traffic,
+      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true,
       pending: true, saved: 1700003600
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: false, saved: 'bad' }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true, traffic,
+      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true,
       pending: false
     });
   } finally { fx.cleanup(); }
@@ -139,7 +137,7 @@ test('analytics RPC still works when the store lacks usbInfo', (t) => {
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true, traffic
+      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true
     });
   } finally { fx.cleanup(); }
 });
