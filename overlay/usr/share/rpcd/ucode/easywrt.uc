@@ -10,7 +10,8 @@ const features = {
     measurements: ['ucode-mod-socket', 'curl'],
     channels: ['ucode-mod-uloop', 'ucode-mod-nl80211'],
     protection: ['ucode-mod-socket'],
-    protection_pairing: ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl']
+    protection_pairing: ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'],
+    wol: ['etherwake']
 };
 const modules = {
     'ucode-mod-uloop': 'uloop',
@@ -105,6 +106,7 @@ function package_ok(name) {
     if (name == 'luci-proto-wireguard') return present('/www/luci-static/resources/protocol/wireguard.js');
     if (name == 'luci-lib-uqr') return present('/www/luci-static/resources/uqr.js');
     if (name == 'wireguard-tools') return executable('/usr/bin/wg');
+    if (name == 'etherwake') return executable('/usr/bin/etherwake') || executable('/usr/sbin/etherwake');
     return false;
 }
 function package_checked(name, cache) {

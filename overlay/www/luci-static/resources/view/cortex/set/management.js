@@ -33,7 +33,7 @@ const FEATURE_NAMES = {
 	live: _('Live traffic stream'), clients: _('Client identification'), activity: _('Traffic accounting'),
 	history: _('Historical throughput'), measurements: _('Speed tests and latency'), channels: _('Channel AI'),
 	protection: _('AdGuard Home connection packages'), protection_pairing: _('AdGuard Home router sign-in packages'),
-	vpn: _('VPN server'), wifi_qr: _('WiFi QR codes')
+	vpn: _('VPN server'), wifi_qr: _('WiFi QR codes'), wol: _('Wake-on-LAN')
 };
 
 const RELOAD_HINT = _('Run /etc/init.d/rpcd reload in a router terminal, or restart the router, then refresh this page.');

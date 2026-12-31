@@ -39,6 +39,7 @@ EXPECTED_FEATURES = {
     'protection_pairing': ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'],
     'vpn': ['luci-proto-wireguard', 'wireguard-tools'],
     'wifi_qr': ['luci-lib-uqr'],
+    'wol': ['etherwake'],
 }
 HOST_REQUIRES = 'requires .work/ctest25 ucode with real socket.so and fs.so'
 
@@ -364,6 +365,7 @@ class DependencyReportFixture:
         self.luci_statistics = tmp / 'luci_statistics'
         self.collectd_interface = tmp / 'collectd-interface.so'
         self.collectd_rrdtool = tmp / 'collectd-rrdtool.so'
+        self.etherwake = tmp / 'etherwake'
         mapping = {
             '/usr/share/rpcd/ucode/easywrt-protection.uc': self.protection,
             '/usr/bin/AdGuardHome': self.adguard,
@@ -379,6 +381,8 @@ class DependencyReportFixture:
             '/usr/bin/rrdtool': self.rrdtool,
             '/usr/lib/collectd/interface.so': self.collectd_interface,
             '/usr/lib/collectd/rrdtool.so': self.collectd_rrdtool,
+            '/usr/bin/etherwake': self.etherwake,
+            '/usr/sbin/etherwake': self.etherwake,
         }
         src = rewrite_paths(EASYWRT.read_text(), mapping)
         src = src.replace("return { 'easywrt':", "const __exported = { 'easywrt':")
@@ -407,7 +411,7 @@ print(sprintf('%J', __exported['easywrt'].dependencies.call({ args: {} })));
         for path in (self.python, self.bcrypt_marker, self.stat, self.curl,
                      self.nlbwmon, self.rrdtool, self.nlbwmon_action,
                      self.luci_statistics, self.collectd_interface,
-                     self.collectd_rrdtool):
+                     self.collectd_rrdtool, self.etherwake):
             if path.exists():
                 path.unlink()
         if 'python3-light' in names:
@@ -422,7 +426,7 @@ print(sprintf('%J', __exported['easywrt'].dependencies.call({ args: {} })));
             self.stat.write_text('#!/bin/sh\nexit 0\n')
             self.stat.chmod(0o755)
         for name, path in (('curl', self.curl), ('nlbwmon', self.nlbwmon),
-                           ('rrdtool1', self.rrdtool)):
+                           ('rrdtool1', self.rrdtool), ('etherwake', self.etherwake)):
             if name in names:
                 path.write_text('#!/bin/sh\nexit 0\n')
                 path.chmod(0o755)
@@ -450,7 +454,7 @@ class DependencyReportTest(unittest.TestCase):
     NON_MODULE_PACKAGES = (
         'curl', 'python3-light', 'python3-bcrypt', 'coreutils-stat',
         'nlbwmon', 'luci-app-nlbwmon', 'luci-app-statistics', 'rrdtool1',
-        'collectd-mod-interface', 'collectd-mod-rrdtool',
+        'collectd-mod-interface', 'collectd-mod-rrdtool', 'etherwake',
     )
 
     def setUp(self):

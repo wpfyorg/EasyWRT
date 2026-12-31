@@ -22,6 +22,7 @@ let activityDeps = { ok: true, missing: {} };
 let nlbwModule = null;
 let clientidAvailable = true;
 let wolAvailable = false;
+let wolKnown = false;
 
 function missingActivity(deps) {
 	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
@@ -213,13 +214,13 @@ function clientHistory(mac, range) {
 let callWolStatus = null;
 function wolStatus() {
 	if (typeof rpc?.declare !== 'function')
-		return Promise.resolve({ available: false });
+		return Promise.resolve({ available: false, known: false });
 	callWolStatus ??= rpc.declare({ object: 'easywrt', method: 'wol_status' });
 	if (typeof callWolStatus !== 'function')
-		return Promise.resolve({ available: false });
+		return Promise.resolve({ available: false, known: false });
 	return Promise.resolve().then(() => callWolStatus()).then(
-		(r) => ({ available: r?.available === true }),
-		() => ({ available: false })
+		(r) => ({ available: r?.available === true, known: true }),
+		() => ({ available: false, known: false })
 	);
 }
 
@@ -231,6 +232,26 @@ function wolWake(mac, iface) {
 	if (typeof callWolWake !== 'function')
 		return Promise.resolve({ ok: false, error: _('Wake-on-LAN is unavailable.') });
 	return Promise.resolve().then(() => callWolWake(mac, iface || undefined));
+}
+
+let callFeatureReview = null, callFeatureApply = null, callFeatureJob = null;
+function featureReview(id) {
+	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
+	callFeatureReview ??= rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ] });
+	if (typeof callFeatureReview !== 'function') return Promise.resolve(null);
+	return Promise.resolve().then(() => callFeatureReview(id));
+}
+function featureApply(id, confirm) {
+	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
+	callFeatureApply ??= rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: [ 'feature', 'confirm' ] });
+	if (typeof callFeatureApply !== 'function') return Promise.resolve(null);
+	return Promise.resolve().then(() => callFeatureApply(id, confirm));
+}
+function featureJob(id) {
+	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
+	callFeatureJob ??= rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ] });
+	if (typeof callFeatureJob !== 'function') return Promise.resolve(null);
+	return Promise.resolve().then(() => callFeatureJob(id));
 }
 
 function validUnicastMac(mac) {
@@ -330,7 +351,7 @@ function wolIface(c, snap, fallbackIp) {
 	const byFallbackIp = matchSubnet(fallbackIps);
 	if (byFallbackIp !== undefined)
 		return byFallbackIp;
-	if (isApClient(c))
+	if (isApClient(c) || c?.wireless)
 		return null;
 	return pick(snap?.lan) || pick(ifaces.find((i) => i?.interface === 'lan')) || undefined;
 }
@@ -413,10 +434,11 @@ return view.extend({
 			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
 			: { ok: true, missing: {} };
 		activityDeps = deps || { ok: true, missing: {} };
-		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false }) ]).then((r) => {
+		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }) ]).then((r) => {
 			const snap = r[1];
 			clientidAvailable = snap.clientidAvailable === true || (snap.clientidAvailable === undefined && snap.identify === true);
 			wolAvailable = r[2]?.available === true;
+			wolKnown = r[2]?.known === true;
 			return snap;
 		});
 	},
@@ -425,6 +447,7 @@ return view.extend({
 		this.snap = snap;
 		this.clientidAvailable = clientidAvailable;
 		this.wolAvailable = wolAvailable;
+		this.wolKnown = wolKnown;
 		this.trafficAvailable = !!nlbwModule;
 		this.nlbwMissing = missingActivity(activityDeps);
 		this.activityDeps = activityDeps;
@@ -1322,7 +1345,8 @@ return view.extend({
 			return Promise.all(tasks).then(() => host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
 		};
 
-		const wolEligible = this.wolAvailable === true && clientWritable && !c.gateway && validUnicastMac(c.mac);
+		const offline = c.online !== true;
+		const wolEligible = this.wolAvailable === true && clientWritable && offline && !c.gateway && validUnicastMac(c.mac);
 		const targetIface = wolEligible ? wolIface(c, this.snap, hostIps) : null;
 		const canWake = wolEligible && targetIface !== null;
 		let waking = false;
@@ -1365,18 +1389,117 @@ return view.extend({
 					ui.hideModal();
 					restoreFocus();
 				});
-			} }, [ _('Wake') ]);
+			} }, [ _('Send packet') ]);
 
 			ui.showModal(_('Wake %s?').format(c.display || c.mac), [
 				E('p', {}, [ targetIface
 					? _('Send a Wake-on-LAN magic packet to %s on %s.').format(c.mac, targetIface)
 					: _('Send a Wake-on-LAN magic packet to %s.').format(c.mac) ]),
+				E('p', { 'class': 'u-muted' }, [ _('The device must have Wake-on-LAN turned on. WiFi devices usually cannot be woken. A sent packet does not confirm that the device is awake.') ]),
 				E('div', { 'class': 'right' }, [ cancelBtn, ' ', confirmBtn ])
 			]);
 		};
 
 		if (canWake)
-			wakeTile = cui.quick('power', _('Wake'), wake);
+			wakeTile = cui.quick('power', _('Wake device'), wake);
+
+		const wolMissing = clientWritable && this.wolKnown === true && this.wolAvailable !== true && offline &&
+			!c.gateway && validUnicastMac(c.mac) && wolIface(c, this.snap, hostIps) !== null;
+		let wolInstalling = false;
+		const installWol = () => {
+			if (!clientWritable || wolInstalling)
+				return;
+			wolInstalling = true;
+			const setStatus = (text, tone) => { dom.content(status, text); status.className = `u-acts-msg ${tone || ''}`; };
+			setStatus(_('Checking required packages…'));
+			const stop = (text, tone) => { wolInstalling = false; setStatus(text, tone); };
+			Promise.resolve().then(() => featureReview('wol')).then((raw) => {
+				if (!raw || typeof raw !== 'object')
+					return stop(_('Could not check the required packages. Check the router connection and try again.'), 'u-bad');
+				if (raw.ok === false || raw.can_apply !== true) {
+					const reason = raw.reason || (raw.blockers || [])[0] || _('Installing these packages is not available right now.');
+					return stop(reason, 'u-bad');
+				}
+				const list = (Array.isArray(raw.missing) ? raw.missing : []).concat(Array.isArray(raw.packages) ? raw.packages : []);
+				const packages = [ ...new Set(list.map((p) => typeof p === 'string' ? p : (p?.name || p?.package || p?.id)).filter(Boolean)) ];
+				const warnings = (Array.isArray(raw.warnings) ? raw.warnings : []).filter((w) => typeof w === 'string' && w.trim());
+				wolInstalling = false;
+				ui.showModal(_('Install required packages?'), [
+					E('p', {}, [ packages.length ? _('Only these packages will be installed: %s.').format(packages.join(', '))
+						: _('Only the missing packages for this feature will be installed.') ]),
+					E('p', {}, [ _('No settings or services will be changed.') ]),
+					...warnings.map((w) => E('p', { 'class': 'u-warn' }, [ w ])),
+					E('div', { 'class': 'button-row' }, [
+						E('button', { 'type': 'button', 'class': 'btn', 'click': () => ui.hideModal() }, [ _('Cancel') ]),
+						E('button', { 'type': 'button', 'class': 'btn cbi-button-positive',
+							'click': () => { ui.hideModal(); applyWol(); } }, [ _('Install packages') ])
+					])
+				]);
+			}, () => stop(_('Could not check the required packages. Check the router connection and try again.'), 'u-bad'));
+		};
+		const applyWol = () => {
+			if (!clientWritable || wolInstalling)
+				return;
+			wolInstalling = true;
+			const setStatus = (text, tone) => { dom.content(status, text); status.className = `u-acts-msg ${tone || ''}`; };
+			setStatus(_('Installing packages…'));
+			Promise.resolve().then(() => featureApply('wol', true)).then(async (raw) => {
+				let failure = null;
+				if (!raw || raw.ok !== true) {
+					failure = raw?.reason || (raw?.blockers || [])[0] || _('The router could not install these packages.');
+				}
+				else if (raw.accepted === true) {
+					const job = raw.job && typeof raw.job === 'object' ? raw.job : null;
+					if (!job || !job.id) {
+						failure = _('The router accepted the change but did not return a job to follow. Refresh the page to check the result.');
+					}
+					else {
+						let finished = false;
+						for (let i = 0; i < 120; i++) {
+							const reply = await featureJob(job.id).catch(() => null);
+							if (!reply) { failure = _('Could not check the progress of this change. Check the router connection.'); break; }
+							const current = reply.job && typeof reply.job === 'object' ? reply.job : reply;
+							if (current.done === true || [ 'done', 'completed', 'complete', 'failed', 'error' ].includes(current.status)) {
+								finished = true;
+								if (current.ok !== true)
+									failure = current.reason || (current.blockers || [])[0] || _('The packages were not installed.');
+								break;
+							}
+							await new Promise((resolve) => setTimeout(resolve, 1000));
+						}
+						if (!failure && !finished)
+							failure = _('The installation did not finish in time. Refresh the page to check the result.');
+					}
+				}
+				else if (raw.applied !== true) {
+					failure = _('The router did not confirm that the packages were installed.');
+				}
+				if (!failure) {
+					const st = await wolStatus();
+					wolAvailable = st.available === true;
+					this.wolAvailable = wolAvailable;
+					this.wolKnown = st.known === true;
+					if (!wolAvailable)
+						failure = _('Install finished, but Wake-on-LAN is still not available.');
+				}
+				wolInstalling = false;
+				if (failure) {
+					setStatus(failure, 'u-bad');
+					return;
+				}
+				setStatus(_('Wake-on-LAN installed.'), 'u-ok');
+				this.draw();
+				this.open(c.mac, true);
+			}).catch(() => {
+				wolInstalling = false;
+				setStatus(_('Could not reach the router. Check the connection and try again.'), 'u-bad');
+			});
+		};
+		const wolNote = wolMissing ? E('div', { 'class': 'u-acts-row u-mt8' }, [
+			E('p', { 'class': 'u-muted' }, [ _('Wake-on-LAN needs the etherwake package on the router.') ]),
+			E('button', { 'type': 'button', 'class': 'btn', 'disabled': wolInstalling ? '' : null, 'click': installWol },
+				[ _('Install Wake-on-LAN support') ])
+		]) : '';
 
 		const quickActions = [
 			cui.quick('unplug', _('Disconnect'), kick, kickDisabled, kickWhy),
@@ -1392,7 +1515,7 @@ return view.extend({
 				save,
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
-			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions) ], { id: 'client.quick' }),
+			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions), wolNote ], { id: 'client.quick' }),
 			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',

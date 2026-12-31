@@ -24,6 +24,7 @@ FEATURE_PACKAGES = {
     'protection_pairing': ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'],
     'vpn': ['luci-proto-wireguard', 'wireguard-tools'],
     'wifi_qr': ['luci-lib-uqr'],
+    'wol': ['etherwake'],
 }
 
 

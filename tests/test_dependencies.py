@@ -46,10 +46,12 @@ PATHS = [
     '/www/luci-static/resources/cortex/wg.js',
     '/www/luci-static/resources/protocol/wireguard.js',
     '/usr/bin/wg',
+    '/usr/bin/etherwake',
+    '/usr/sbin/etherwake',
     '/www/luci-static/resources/view/cortex/set/wifi.js',
     '/www/luci-static/resources/uqr.js',
 ]
-KEYS = {'live', 'clients', 'activity', 'history', 'measurements', 'channels', 'protection', 'protection_pairing', 'vpn'}
+KEYS = {'live', 'clients', 'activity', 'history', 'measurements', 'channels', 'protection', 'protection_pairing', 'vpn', 'wol'}
 PAIRING = {'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'}
 STAT_SCRIPT = """#!/bin/sh
 [ "$1" = "-c" ] && [ "$2" = "%u:%a" ] || exit 1
@@ -119,6 +121,7 @@ class DependenciesTest(unittest.TestCase):
                      '/www/luci-static/resources/protocol/wireguard.js'):
             self.add(path)
         self.add('/usr/bin/wg', True)
+        self.add('/usr/bin/etherwake', True)
         if protection:
             self.add('/usr/share/rpcd/ucode/easywrt-protection.uc')
         if adguard:
@@ -200,6 +203,12 @@ class DependenciesTest(unittest.TestCase):
                 self.assertEqual(missing['live'], [])
                 self.assertEqual(missing['channels'], [])
                 self.assertEqual(missing['clients'], [])
+                self.remove('/usr/bin/etherwake')
+                missing = self.run_deps(exe, lib)['missing']
+                self.assertEqual(missing['wol'], ['etherwake'])
+                self.add('/usr/sbin/etherwake', True)
+                missing = self.run_deps(exe, lib)['missing']
+                self.assertEqual(missing['wol'], [])
 
     def test_non_executable_tool_is_missing(self):
         for exe in BINS:
