@@ -61,21 +61,18 @@ const ROLES = [
 		id: 'admin',
 		label: _('Administrator'),
 		icon: 'shield',
-		chip: 'u-chip info',
 		desc: _('Full access to router settings, backups, updates, and accounts.')
 	},
 	{
 		id: 'network_admin',
 		label: _('Network Admin'),
 		icon: 'network',
-		chip: 'u-chip ok',
 		desc: _('Manage networks, Wi-Fi, firewall, and VPN. No system backups, updates, or accounts.')
 	},
 	{
 		id: 'viewer',
 		label: _('Viewer'),
 		icon: 'eye',
-		chip: 'u-chip off',
 		desc: _('Read-only access to status, clients, and timeline. Can change own password.')
 	}
 ];
@@ -145,6 +142,9 @@ const SCOPED_CSS = `
 .ew-adm-user strong { color: var(--u-t1); font-weight: 500; }
 .ew-adm .u-two small { color: var(--u-t2); }
 .ew-adm-tabs button.active { background: var(--u-blue-tint); color: var(--u-t1); }
+.ew-adm-you { color: var(--u-t2); font-size: 12px; }
+.ew-adm-role { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); }
+.ew-adm-role .cx-icon { flex: none; width: 14px; height: 14px; color: var(--u-t2); }
 .ew-adm-num { font-variant-numeric: tabular-nums; }
 .ew-adm-act .u-slinks { margin: 0; justify-content: flex-end; gap: 0; }
 .ew-adm-act .u-link:disabled { color: var(--u-t4); cursor: not-allowed; }
@@ -154,7 +154,7 @@ const SCOPED_CSS = `
 .ew-adm-timeout-msg { font-size: 12px; color: var(--u-t3); }
 .ew-adm-timeout-msg.u-ok { color: var(--u-green); }
 .ew-adm-timeout-msg.u-bad { color: var(--u-red); }
-.ew-adm-role-desc, .ew-adm-note { margin: 2px 0 0; color: var(--u-t3); font-size: 12px; line-height: 17px; }
+.ew-adm-role-desc, .ew-adm-note { margin: 2px 0 0; color: var(--u-t2); font-size: 12px; line-height: 17px; }
 .ew-adm-static { color: var(--u-t1); font-size: 13px; font-weight: 500; }
 .ew-adm-check { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--u-t1); font-size: 13px; cursor: pointer; }
 .ew-adm-check.dis { color: var(--u-t3); cursor: default; }
@@ -200,12 +200,12 @@ function injectStyles() {
 }
 
 function roleInfo(role) {
-	return ROLES.find((r) => r.id == role) || { id: role, label: role || '-', chip: 'u-chip off', desc: '' };
+	return ROLES.find((r) => r.id == role) || { id: role, label: role || '-', desc: '' };
 }
 
 function roleBadge(role, fallbackLabel) {
 	const info = roleInfo(role);
-	return E('span', { 'class': info.chip }, [
+	return E('span', { 'class': 'ew-adm-role' }, [
 		info.icon ? data.icon(info.icon) : '', info.label || fallbackLabel || role
 	]);
 }
@@ -600,7 +600,7 @@ return view.extend({
 			[ _('Account'), (a) => E('div', { 'class': 'u-two' }, [
 				E('span', { 'class': 'ew-adm-user' }, [
 					E('strong', {}, [ a.username ]),
-					a.is_current ? E('span', { 'class': 'u-chip off' }, [ _('You') ]) : ''
+					a.is_current ? E('span', { 'class': 'ew-adm-you' }, [ _('You') ]) : ''
 				]),
 				a.display_name ? E('small', {}, [ a.display_name ]) : ''
 			]) ],
