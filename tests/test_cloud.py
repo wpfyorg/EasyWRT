@@ -289,8 +289,8 @@ print(Path('code').read_text(), end='')
                 calls.unlink()
                 now = int(time.time())
                 (local/'enabled').write_text('adguard')
-                counts = dict(since=now-360, ts=now, domains={'example.org':3}, dropped=0, position=789,
-                              guard={'blocked':1}, client='sensitive')
+                counts: dict = {'since': now-360, 'ts': now, 'domains': {'example.org': 3}, 'dropped': 0,
+                                'position': 789, 'guard': {'blocked': 1}, 'client': 'sensitive'}
                 state = ram/'state.json'
                 state.write_text(json.dumps(counts))
                 self.assertIn('error', store('save', 'cloud'))
@@ -1213,11 +1213,21 @@ if Path('use_opkg').exists():
     sys.exit(1)
 if a[:2] == ['info', '-e']:
     sys.exit(0)
+if a[:1] == ['update']:
+    with open('pm_calls', 'a') as f: f.write('apk update\n')
+    if Path('index_fail').exists():
+        print('ERROR: unable to fetch package lists'); sys.exit(1)
+    sys.exit(0)
 if a[:2] == ['add', '--simulate']:
+    with open('pm_calls', 'a') as f: f.write('apk simulate\n')
     if Path('plan_source').exists():
         print('ERROR: unable to fetch package'); sys.exit(1)
+    if Path('plan_not_offered').exists():
+        print('ERROR: unable to select packages:\n  openssl-util (no such package)'); sys.exit(1)
     if Path('plan_unsafe').exists():
         print('(1/2) Upgrading libopenssl (3.0.0-r1)'); print('(2/2) Installing openssl-util (3.0.0-r1)'); sys.exit(0)
+    if Path('plan_real_unsafe').exists():
+        print('(1/2) Upgrading libopenssl (3.5.0-r0 -> 3.5.1-r1)'); print('(2/2) Installing openssl-util (3.5.1-r1)'); sys.exit(0)
     print('(1/1) Installing openssl-util (3.0.0-r1)'); sys.exit(0)
 if a[:1] == ['add']:
     if Path('install_fail').exists():
@@ -1233,11 +1243,21 @@ sys.exit(2)
 import os, sys
 from pathlib import Path
 a = sys.argv[1:]
+if a[:1] == ['update']:
+    with open('pm_calls', 'a') as f: f.write('opkg update\n')
+    if Path('index_fail').exists():
+        print('Collected errors:\n * opkg_download: Failed to download'); sys.exit(1)
+    sys.exit(0)
 if a[:1] == ['--noaction']:
+    with open('pm_calls', 'a') as f: f.write('opkg simulate\n')
     if Path('plan_source').exists():
         print('Collected errors:\n * opkg_download: Failed to download'); sys.exit(1)
+    if Path('plan_not_offered').exists():
+        print("Unknown package 'openssl-util'.\nCollected errors:\n * opkg_install_cmd: Cannot install package openssl-util."); sys.exit(1)
     if Path('plan_unsafe').exists():
         print('Upgrading libopenssl from 1 to 2'); print('Installing openssl-util (3.0.0-1)'); sys.exit(0)
+    if Path('plan_real_unsafe').exists():
+        print('Upgrading libopenssl on root from 3.5.0-r0 to 3.5.1-r1...'); print('Installing openssl-util (3.5.1-r1) to root...'); sys.exit(0)
     print('Installing openssl-util (3.0.0-1)'); sys.exit(0)
 if a[:1] == ['install']:
     if Path('install_fail').exists():
@@ -1626,14 +1646,19 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
         cases = [
             ('low_space', 'space'),
+            ('index_fail', 'source'),
             ('plan_source', 'source'),
+            ('plan_not_offered', 'not_offered'),
             ('plan_unsafe', 'would_change'),
+            ('plan_real_unsafe', 'would_change'),
             ('install_fail', 'install'),
         ]
+        markers = [m for m, _ in cases]
         for marker, error in cases:
             with self.subTest(marker=marker):
-                for f in ('low_space', 'plan_source', 'plan_unsafe', 'install_fail'):
+                for f in markers:
                     (self.base / f).unlink(missing_ok=True)
+                (self.base / 'pm_calls').unlink(missing_ok=True)
                 missing.unlink(missing_ok=True)
                 (self.base / marker).write_text('yes')
                 started = self.uc('backup_install')
@@ -1645,8 +1670,14 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
                 self.assertEqual(job['job']['error'], error)
                 self.assertFalse(job['available'])
                 self.assertEqual(self.uc('status')['backup_reason'], 'missing')
-        for f in ('low_space', 'plan_source', 'plan_unsafe', 'install_fail'):
+                if marker != 'low_space':
+                    calls = (self.base / 'pm_calls').read_text().splitlines()
+                    self.assertTrue(calls and calls[0].endswith(' update'), calls)
+                    if marker != 'index_fail':
+                        self.assertTrue(calls[1].endswith(' simulate'), calls)
+        for f in markers:
             (self.base / f).unlink(missing_ok=True)
+        (self.base / 'pm_calls').unlink(missing_ok=True)
         # native package manager lock held
         (self.base / 'opkg.lock').mkdir()
         self.assertEqual(self.uc('backup_install'), {'error': 'busy'})
@@ -1670,7 +1701,7 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertIn('backup_install_status: { call: () => cloud(\'backup_install_status\') }', rpc_src)
         acl = json.loads((ROOT / 'overlay/usr/share/rpcd/acl.d/easywrt-cloud.json').read_text())['easywrt-cloud']
         self.assertIn('backup_install', acl['write']['ubus']['easywrt.cloud'])
-        self.assertIn('backup_install_status', acl['read']['ubus']['easywrt.cloud'])
+        self.assertIn('backup_install_status', acl['write']['ubus']['easywrt.cloud'])
 
     def test_rpcd_options_ignores_session(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})

@@ -538,14 +538,6 @@ function passphrase_load() {
 	return s;
 }
 
-function openssl_major() {
-	if (!fs.access(OPENSSL, 'x')) return 0;
-	let r = sh(OPENSSL + ' version 2>/dev/null');
-	if (r.rc != 0) return 0;
-	let m = match(r.out, /OpenSSL ([0-9]+)\./);
-	return m ? int(m[1]) : 0;
-}
-
 function backup_reason() {
 	if (!fs.access(OPENSSL, 'x')) return 'missing';
 	let r = sh(OPENSSL + ' version 2>/dev/null');
@@ -1174,7 +1166,8 @@ function install_guard(fn) {
 function install_error(out, fallback) {
 	let s = lc(out ?? '');
 	if (match(s, /no space left|enospc|out of space|not enough (free )?space|disk full|alloc_pages/)) return 'space';
-	if (match(s, /unable to fetch|failed to download|download.*failed|could not resolve|bad address|network unreachable|network is unreachable|connection refused|connection timed out|timed out|temporary failure in name resolution|wget returned|unable to select packages|no such package|package.*not found|not found in repository|ssl connection|404 not found|403 forbidden|503 service/)) return 'source';
+	if (match(s, /unable to select packages|unknown package|cannot install package|no such package|package.*not found|not found in repository/)) return 'not_offered';
+	if (match(s, /unable to fetch|failed to download|download.*failed|could not resolve|bad address|network unreachable|network is unreachable|connection refused|connection timed out|timed out|temporary failure in name resolution|wget returned|ssl connection|404 not found|403 forbidden|503 service/)) return 'source';
 	return fallback;
 }
 
@@ -1207,6 +1200,15 @@ function install_execute(job) {
 	let free = update.free_kb(update.storage_path({}));
 	if (free != null && free < INSTALL_MIN_KB) return { ok: false, error: 'space', step: 'check' };
 	let pm = kind == 'apk' ? APK : (fs.access(OPKG, 'x') ? OPKG : OPKG_ALT);
+	job.step = 'index';
+	install_write(job);
+	let index = sh(pm + ' update 2>&1');
+	if (index.rc != 0) {
+		let reason = install_error(index.out, 'source');
+		return { ok: false, error: reason == 'space' ? 'space' : 'source', step: 'index' };
+	}
+	job.step = 'check';
+	install_write(job);
 	let dry = kind == 'apk'
 		? sh(pm + ' add --simulate ' + INSTALL_PKG + ' 2>&1')
 		: sh(pm + ' --noaction install ' + INSTALL_PKG + ' 2>&1');
@@ -1287,6 +1289,7 @@ export function cloud(action, args) {
 			st.dns = o.dns;
 			st.backup_available = backup_available();
 			st.backup_reason = backup_reason();
+			st.install = install_view(install_read());
 			st.passphrase = !!passphrase_load();
 			st.nlbwmon = !!fs.access(NLBW, 'x');
 			let sync = read_private('/tmp/easywrt-activity/sync.json', 4096);
