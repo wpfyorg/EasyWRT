@@ -816,6 +816,13 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-lat-eon > input { margin: 0; }
 .u-lat-eacts { display: flex; margin-top: 18px; }
 .u-lat-ebtn { width: 32px; height: 32px; }
+.u-lat-adv { grid-column: 2 / -1; min-width: 0; color: var(--u-t2); font-size: 11px; line-height: 16px; }
+.u-lat-adv > summary { display: inline-block; cursor: pointer; color: var(--u-t2); }
+.u-lat-adv > summary:hover, .u-lat-adv > summary:focus-visible { color: var(--u-blue); }
+.u-lat-advb { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-top: 4px; }
+.u-lat-advb > label { color: var(--u-t2); }
+.u-lat-advb > select { width: auto; min-width: 0; max-width: 100%; }
+.u-lat-advb > p { flex-basis: 100%; margin: 0; color: var(--u-t3); }
 .u-lat-ebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
 .u-lat-add { display: inline-flex; align-items: center; gap: 6px; }
 .u-lat-add .cx-icon { width: 16px; height: 16px; }
