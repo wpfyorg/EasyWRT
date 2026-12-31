@@ -269,7 +269,10 @@ function pauseDialog(p, mode, status) {
 		const choices = PAUSE_CHOICES.map((m) => ({ value: String(m), minutes: m, label: pauseLabel(m), when: _('for %s').format(pauseLabel(m)) }));
 		if (now !== null) {
 			const morning = clockLabel(MORNING_MINUTE);
-			choices.push({ value: 'morning', minutes: (MORNING_MINUTE - now + 1440) % 1440 || 1440,
+			const opened = Date.now();
+			choices.push({ value: 'morning',
+				// counted when read: the dialog may have been open for a while
+				get minutes() { return ((MORNING_MINUTE - now - Math.floor((Date.now() - opened) / 60000)) % 1440 + 1440) % 1440 || 1440; },
 				label: _('Until %s (router time)').format(morning), when: _('until %s').format(morning) });
 		}
 		const select = E('select', { class: 'cbi-input-select', 'aria-label': _('Pause length'), id }, choices.map((c) =>

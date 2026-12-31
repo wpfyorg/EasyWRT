@@ -823,16 +823,27 @@ return baseclass.extend({
 	},
 
 	/* Open a LuCI modal that takes keyboard focus and closes with Escape.
-	 * onClose replaces the plain hideModal when the caller waits for an answer. */
+	 * onClose replaces the plain hideModal when the caller waits for an answer.
+	 * However it closes, its key handler goes and focus returns to the opener. */
 	openModal(title, children, cls, onClose) {
+		this.releaseModal?.();
 		const opener = document.activeElement;
 		ui.showModal(title, children, ...(cls ? [ cls ] : []));
 		const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
 		if (!modal) return;
-		this.modalKeys(modal, { onClose: () => {
-			(onClose || ui.hideModal)();
-			if (opener?.isConnected) opener.focus?.();
-		} });
+		const dropKeys = this.modalKeys(modal, { onClose: onClose || ui.hideModal });
+		const closed = new window.MutationObserver(() => {
+			if (document.body.classList.contains('modal-overlay-active')) return;
+			this.releaseModal?.();
+			const at = document.activeElement;
+			if (opener?.isConnected && (!at || at === document.body || modal.contains(at))) opener.focus?.();
+		});
+		closed.observe(document.body, { attributes: true, attributeFilter: [ 'class' ] });
+		this.releaseModal = () => {
+			dropKeys();
+			closed.disconnect();
+			this.releaseModal = null;
+		};
 		modal.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])')?.focus();
 	},
 

@@ -414,6 +414,27 @@ test('dialogs take focus and Escape answers no', async () => {
   assert.ok(!c.calls.some((x) => x[0] === 'pause'));
 });
 
+test('a cancelled dialog returns focus and never answers for the next one', async () => {
+  const c = setup();
+  await c.mount();
+  const pause = () => c.buttons(c.find('.u-stbl')).find((b) => b.textContent.includes('Pause'));
+  pause().focus();
+  pause().click();
+  const doc = c.modal().ownerDocument;
+  await c.click('Cancel', c.modal());
+  await tick(20);
+  assert.equal(doc.activeElement, pause());
+  pause().click();
+  const esc = new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  doc.dispatchEvent(esc);
+  await tick(20);
+  assert.equal(c.modal(), null);
+  assert.equal(doc.activeElement, pause());
+  await c.click('Pause', c.find('.u-stbl'));
+  await c.click('Pause', c.modal());
+  assert.ok(c.calls.some((x) => x[0] === 'pause'), 'the page still answers after both dialogs closed');
+});
+
 test('a pause can run until the next morning by the router clock', async () => {
   const c = setup();
   await c.mount();
