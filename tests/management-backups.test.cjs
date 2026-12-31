@@ -125,7 +125,7 @@ function setup(opts = {}) {
 		},
 		baseclass: { extend: (x) => x.__init__ ? Object.assign(function (...args) { x.__init__.apply(this, args); }, { prototype: x }) : x },
 		dom: { content: (el, children) => el.replaceChildren(...[children].flat()) },
-		data: { icon: () => '', store: () => null, fmtBytes: (n) => `${n} B` },
+		data: { icon: (name) => { const span = document.createElement('span'); span.className = 'cx-icon'; span.dataset.icon = name; return span; }, store: () => null, fmtBytes: (n) => `${n} B` },
 		uci: { sections: () => [], get: () => null },
 		L: {
 			env: { cgi_base: '/cgi-bin' },
@@ -452,7 +452,14 @@ test('busy guards block double-clicks and show operation-specific labels during 
 
 test('Restore inspects first, shows details and warnings, and requires confirmation', async () => {
 	const h = setup({
-		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Initial setup' } ]
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Initial setup' } ],
+		handlers: { inspect: () => ({ ok: true, snapshot: {
+			id: '20261228-200000', created: 1798488000, size: 12345, note: 'Initial setup',
+			model: 'jiorouter,ax6000-jidu6811', model_name: 'JioRouter AX6000',
+			version: 'OpenWrt 24.10.0', address: '192.168.8.1',
+			files: [ 'etc/config/network', 'etc/config/system', 'etc/config/._hidden' ],
+			prune: { id: '20261228-180000', created: 1798480800, note: 'Old one' }
+		} }) }
 	});
 	await flush();
 	const sec = h.document.querySelector('[data-sec="backups"]');
@@ -467,12 +474,22 @@ test('Restore inspects first, shows details and warnings, and requires confirmat
 	assert.match(dialog.textContent, /JioRouter AX6000/);
 	assert.match(dialog.textContent, /OpenWrt 24\.10\.0/);
 	assert.match(dialog.textContent, /http:\/\/192\.168\.8\.1/);
-	assert.match(dialog.textContent, /\/etc\/config\/network/);
-	assert.match(dialog.textContent, /\/etc\/config\/system/);
+	const details = dialog.querySelector('details.u-snap-files');
+	assert.ok(details);
+	assert.equal(details.hasAttribute('open'), false);
+	assert.match(details.querySelector('summary').textContent, /Show the 2 files that will be replaced/);
+	assert.match(details.textContent, /\/etc\/config\/network/);
+	assert.match(details.textContent, /\/etc\/config\/system/);
+	assert.doesNotMatch(details.textContent, /_hidden/);
 	assert.match(dialog.textContent, /Changes made after this snapshot will be lost/);
 	assert.match(dialog.textContent, /router restarts/);
 	assert.match(dialog.textContent, /password and router address may go back/);
 	assert.match(dialog.textContent, /saved first/);
+	assert.match(dialog.textContent, /oldest other snapshot from .* will be removed to make room/);
+	const warn = dialog.querySelector('.u-sinfo.warn');
+	assert.ok(warn);
+	assert.equal(warn.querySelector('.cx-icon').dataset.icon, 'triangle-alert');
+	assert.ok(Array.from(dialog.children).indexOf(warn) < Array.from(dialog.children).indexOf(dialog.querySelector('.u-snap-review')));
 	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
 	await flush();
 	assert.equal(h.document.querySelector('dialog'), null);
@@ -485,6 +502,27 @@ test('Restore inspects first, shows details and warnings, and requires confirmat
 	await flush();
 	assert.deepEqual(h.calls.restore, [ '20261228-200000' ]);
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\. Open http:\/\/192\.168\.8\.1 in a minute and sign in\./);
+});
+
+test('Restore never guesses the router address when the snapshot has none', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'No address' } ],
+		handlers: { inspect: () => ({ ok: true, snapshot: {
+			id: '20261228-200000', created: 1798488000, size: 12345, note: 'No address',
+			model: 'jiorouter,ax6000-jidu6811', model_name: 'JioRouter AX6000',
+			version: 'OpenWrt 24.10.0', address: '', files: [ 'etc/config/system' ]
+		} }) }
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	assert.ok(dialog);
+	assert.match(dialog.textContent, /router's address/);
+	assert.doesNotMatch(dialog.textContent, /127\.0\.0\.1|localhost/);
+	assert.doesNotMatch(dialog.textContent, /http:\/\//);
+	assert.equal(dialog.querySelector('.u-sinfo.warn .cx-icon').dataset.icon, 'triangle-alert');
 });
 
 test('Restore reports inspection errors without opening the dialog or restoring', async () => {

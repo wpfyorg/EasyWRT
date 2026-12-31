@@ -531,7 +531,7 @@ return backup.create(DATA.args, o);
         count = self.base / 'restore.count'
         script = (
             '#!/bin/sh\n'
-            f'printf \'%s\\n\' "$*" >> "{self.argv_log}"\n'
+            f'printf \'%s\\n\' "$@" >> "{self.argv_log}"\n'
             'if [ "$1" = "-b" ]; then\n'
             f'  if [ "{1 if fail_backup else 0}" = "1" ]; then exit 1; fi\n'
             f'  cp "{fixture}" "$2" && chmod 600 "$2" || exit 1\n'
@@ -565,15 +565,15 @@ return backup.create(DATA.args, o);
         opts.update(overrides)
         return opts
 
-    def create_for_restore(self, exe, archive, opts):
+    def create_for_restore(self, exe, archive, opts, now=1798480000, note='seed'):
         fixture = self.base / 'seed-fixture.tar.gz'
         fixture.write_bytes(archive)
         seed = self.base / 'seed-sysupgrade'
         seed.write_text(f'#!/bin/sh\nif [ "$1" = "-b" ]; then cp "{fixture}" "$2" && chmod 600 "$2"; exit 0; fi\nexit 1\n')
         seed.chmod(0o755)
-        seed_opts = dict(opts, sysupgrade=str(seed), now=1798480000)
+        seed_opts = dict(opts, sysupgrade=str(seed), now=now)
         res = self.run_uc(exe, 'return backup.create(DATA.args, DATA.opts);',
-                          {'args': {'note': 'seed'}, 'opts': seed_opts})
+                          {'args': {'note': note}, 'opts': seed_opts})
         self.assertTrue(res['ok'], res)
         return res['snapshot']
 
@@ -714,7 +714,7 @@ return backup.create(DATA.args, o);
                 res = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
                                   {'args': {'id': snap['id']}, 'opts': opts})
                 self.assertTrue(res['ok'], res)
-                self.assertIn('etc/collectd.conf', res['files'])
+                self.assertIn('etc/collectd.conf', res['snapshot']['files'])
 
     def test_restore_refuses_bad_and_hostile_archives(self):
         valid = self.good_archive()
@@ -816,6 +816,67 @@ return backup.create(DATA.args, o);
                 self.assertFalse(restore_log.exists())
                 self.assertFalse(reboot_log.exists())
                 self.assertEqual(list((self.base / 'tmp').iterdir()), [])
+
+    def test_inspect_reads_lan_address_variants(self):
+        cases = [
+            ('option_prefix', "config interface 'lan'\n\toption proto 'static'\n\toption ipaddr '192.168.8.1/24'\n", '192.168.8.1'),
+            ('list_ipaddr', "config interface 'lan'\n\toption proto 'static'\n\tlist ipaddr '192.168.8.2'\n", '192.168.8.2'),
+            ('list_prefix', "config interface 'lan'\n\toption proto 'static'\n\tlist ipaddr '192.168.8.3/24'\n", '192.168.8.3'),
+            ('bad_prefix', "config interface 'lan'\n\toption proto 'static'\n\toption ipaddr '192.168.8.1/33'\n", ''),
+            ('bad_octet', "config interface 'lan'\n\toption proto 'static'\n\toption ipaddr '192.168.8.300'\n", ''),
+            ('dhcp', "config interface 'lan'\n\toption proto 'dhcp'\n\toption ipaddr '192.168.8.1'\n", ''),
+            ('other_iface', "config interface 'wan'\n\toption proto 'static'\n\toption ipaddr '10.0.0.1'\n", ''),
+        ]
+        for exe in BUILDS:
+            for idx, (name, network, expected) in enumerate(cases):
+                with self.subTest(ucode=exe.parent.name, case=name):
+                    bdir = self.base / f'addr-{exe.parent.name}-{idx}'
+                    if bdir.exists():
+                        shutil.rmtree(bdir)
+                    sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                    opts = self.restore_opts(sysup, reboot, bdir)
+                    archive = self.make_archive([
+                        ('etc/', None, 'dir'),
+                        ('etc/config/', None, 'dir'),
+                        ('etc/config/network', network.encode()),
+                        ('etc/config/system', b"config system\n\toption hostname 'router'\n"),
+                    ])
+                    snap = self.create_for_restore(exe, archive, opts)
+                    res = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                      {'args': {'id': snap['id']}, 'opts': opts})
+                    self.assertTrue(res['ok'], res)
+                    self.assertEqual(res['snapshot']['address'], expected, name)
+
+    def test_restore_keeps_target_and_prunes_oldest_other(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'prune-{exe.parent.name}'
+                if bdir.exists():
+                    shutil.rmtree(bdir)
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir, now=1798480200)
+                snaps = [
+                    self.create_for_restore(exe, self.good_archive(), opts,
+                                            now=1798480000 + i, note=f'snap-{i}')
+                    for i in range(5)
+                ]
+                target = snaps[0]['id']
+                inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                        {'args': {'id': target}, 'opts': opts})
+                self.assertTrue(inspected['ok'], inspected)
+                self.assertEqual(inspected['snapshot']['prune']['id'], snaps[1]['id'])
+
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': target}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertNotEqual(res['backup_id'], target)
+                ids = sorted(p.name[:-len('.tar.gz')] for p in bdir.glob('*.tar.gz'))
+                self.assertEqual(len(ids), 5)
+                self.assertIn(target, ids)
+                self.assertIn(res['backup_id'], ids)
+                self.assertNotIn(snaps[1]['id'], ids)
+                for s in snaps[2:]:
+                    self.assertIn(s['id'], ids)
 
     def test_default_download_size_cap_fits_ubus_limit(self):
         cap = 700 * 1024

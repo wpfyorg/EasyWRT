@@ -961,8 +961,10 @@ return view.extend({
 		const note = cleanText(snap.note);
 		const version = cleanText(snap.version) || _('Not recorded');
 		const modelName = cleanText(snap.model_name) || cleanText(snap.model) || _('This router');
-		const address = cleanText(snap.address) || window.location.hostname || _('router address');
-		const files = Array.isArray(snap.files) ? snap.files : [];
+		const address = cleanText(snap.address);
+		const files = (Array.isArray(snap.files) ? snap.files : [])
+			.filter(f => typeof f === 'string' && !f.split('/').some(seg => seg.startsWith('._')));
+		const prune = snap.prune && typeof snap.prune === 'object' ? snap.prune : null;
 		const close = () => {
 			ui.hideModal();
 			const target = Array.from(this.snapBody.querySelectorAll('[data-snap-action="restore"]'))
@@ -970,20 +972,31 @@ return view.extend({
 			(target || opener)?.focus?.();
 		};
 		const cancel = E('button', { type: 'button', class: 'btn', click: close }, [ _('Cancel') ]);
+		const afterRestart = address
+			? _('After the restart, open http://%s and sign in.').format(address)
+			: _('After the restart, open the router\'s address (shown on the router label) and sign in.');
 		ui.showModal(_('Restore snapshot?'), [
 			E('p', {}, [ note
 				? _('Restore the snapshot "%s" from %s?').format(note, dateLabel)
 				: _('Restore the snapshot from %s?').format(dateLabel) ]),
+			E('div', { class: 'u-sinfo warn' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ _('Changes made after this snapshot will be lost. The router restarts. The sign-in password and router address may go back to the old ones.') ])
+			]),
 			E('div', { class: 'u-snap-review' }, [
 				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Router model: ') ]), modelName ]),
 				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Software version: ') ]), version ]),
-				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Address after restart: ') ]), 'http://' + address ])
+				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Address after restart: ') ]), address ? 'http://' + address : _('The router\'s address (shown on the router label)') ])
 			]),
-			E('p', {}, [ _('Changes made after this snapshot will be lost. The router restarts. The sign-in password and router address may go back to the old ones.') ]),
-			E('p', {}, [ _('After the restart, open http://%s and sign in.').format(address) ]),
-			E('p', { class: 'u-muted' }, [ _('These settings files will be replaced:') ]),
-			E('ul', { class: 'u-snap-files' }, files.map((f) => E('li', {}, [ '/' + f ]))),
+			E('p', {}, [ afterRestart ]),
+			E('details', { class: 'u-snap-files' }, [
+				E('summary', {}, [ _('Show the %d files that will be replaced').format(files.length) ]),
+				files.length
+					? E('ul', {}, files.map((f) => E('li', {}, [ '/' + f ])))
+					: E('p', { class: 'u-muted' }, [ _('No files listed.') ])
+			]),
 			E('p', { class: 'u-muted' }, [ _('A snapshot of the current settings is saved first.') ]),
+			prune ? E('p', { class: 'u-muted' }, [ _('The oldest other snapshot from %s will be removed to make room.').format(this.snapDate(prune.created, prune.id)) ]) : null,
 			E('div', { class: 'button-row' }, [
 				cancel,
 				E('button', { type: 'button', class: 'btn cbi-button-negative important', click: async (ev) => {
@@ -1006,7 +1019,9 @@ return view.extend({
 		try {
 			const res = await callBackupRestore(id);
 			if (res && res.ok === true) {
-				this.snap.status = _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address);
+				this.snap.status = address
+					? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
+					: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
 			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
 				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
 			} else if (res?.error === 'restore_failed') {
@@ -1015,7 +1030,9 @@ return view.extend({
 				this.snap.error = this.restoreError(res?.error);
 			}
 		} catch {
-			this.snap.error = _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address);
+			this.snap.error = address
+				? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
+				: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 		} finally {
 			this.finishSnapshot();
 		}

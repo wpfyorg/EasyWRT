@@ -424,6 +424,7 @@ export function create(args, opts) {
 	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
 	let min_free_kb = type(opts.min_free_kb) == 'int' && opts.min_free_kb >= 0 ? opts.min_free_kb : MIN_FREE_KB;
 	let note = clean_note(args.note);
+	let keep_id = valid_id(args.keep_id) ? args.keep_id : '';
 
 	if (would_recurse(dir, opts)) {
 		return { ok: false, error: 'recursive_config' };
@@ -570,10 +571,14 @@ export function create(args, opts) {
 	}
 
 	// Prune oldest snapshots only after the new snapshot is validated and in place.
-	// Keep the newly created snapshot even if the router clock jumped backwards.
-	let others = filter(scan_snapshots(dir, uid), (s) => s.id != id);
+	// Keep the newly created snapshot and any snapshot being restored.
+	let all = scan_snapshots(dir, uid);
+	let keep = keep_id && keep_id != id && length(filter(all, (s) => s.id == keep_id)) ? 1 : 0;
+	let others = filter(all, (s) => s.id != id && s.id != keep_id);
 	sort(others, (a, b) => a.id == b.id ? 0 : (a.id < b.id ? -1 : 1));
-	while (length(others) >= max_snapshots) {
+	let allowed = max_snapshots - 1 - keep;
+	if (allowed < 0) allowed = 0;
+	while (length(others) > allowed) {
 		let old = shift(others);
 		let ap = dir + '/' + old.id + '.tar.gz';
 		let ast = fs.lstat(ap);
@@ -829,9 +834,19 @@ function validate_archive(path, opts) {
 	return { ok: true, files };
 };
 
+function valid_ipv4(s) {
+	let m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+	if (!m) return false;
+	for (let i = 1; i <= 4; i++) {
+		let n = int(m[i]);
+		if (n < 0 || n > 255) return false;
+	}
+	return true;
+};
+
 function archive_lan_address(path, opts) {
 	opts ??= {};
-	let tar = type(opts.tar) == 'string' && length(opts.tar) ? opts.tar : TAR;
+	let tar = type(opts.tar) == 'string' && length(opts.tar) ? opts.tar : (fs.access(TAR, 'x') ? TAR : 'tar');
 	let r = run_capture([ tar, '-xzOf', path, 'etc/config/network' ], 65536);
 	if (!r || r.rc !== 0 || r.too_big) return '';
 	let proto = '', ipaddr = '';
@@ -846,14 +861,21 @@ function archive_lan_address(path, opts) {
 			continue;
 		}
 		if (!in_lan) continue;
-		let m = match(s, /^option[ \t]+(proto|ipaddr)[ \t]+'?([^' \t]+)'?/);
+		let m = match(s, /^(option|list)[ \t]+(proto|ipaddr)[ \t]+'?([^' \t]+)'?/);
 		if (!m) continue;
-		if (m[1] == 'proto') proto = m[2];
-		if (m[1] == 'ipaddr') ipaddr = m[2];
+		if (m[2] == 'proto' && m[1] == 'option') proto = m[3];
+		if (m[2] == 'ipaddr' && !length(ipaddr)) {
+			let addr = m[3];
+			let slash = index(addr, '/');
+			if (slash >= 0) {
+				let prefix = substr(addr, slash + 1);
+				if (!match(prefix, /^[0-9]{1,2}$/) || int(prefix) > 32) continue;
+				addr = substr(addr, 0, slash);
+			}
+			if (valid_ipv4(addr)) ipaddr = addr;
+		}
 	}
-	if (length(ipaddr) && (proto == '' || proto == 'static') &&
-	    match(ipaddr, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/))
-		return ipaddr;
+	if (length(ipaddr) && (proto == '' || proto == 'static')) return ipaddr;
 	return '';
 };
 
@@ -910,6 +932,10 @@ export function inspect(args, opts) {
 	if (!length(snap.meta.model)) return { ok: false, error: 'model_unknown' };
 	if (snap.meta.model != model.id)
 		return { ok: false, error: 'model_mismatch', model: snap.meta.model, current: model.id };
+	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
+	let others = filter(scan_snapshots(dir, uid), (s) => s.id != id);
+	sort(others, (a, b) => a.id == b.id ? 0 : (a.id < b.id ? -1 : 1));
+	let prune = length(others) > max_snapshots - 2 ? others[0] : null;
 	return {
 		ok: true,
 		snapshot: {
@@ -921,7 +947,8 @@ export function inspect(args, opts) {
 			model_name: length(snap.meta.model_name) ? snap.meta.model_name : snap.meta.model,
 			version: snap.meta.version,
 			address: archive_lan_address(snap.path, opts),
-			files: check.files
+			files: check.files,
+			prune: prune ? { id: prune.id, created: prune.created, note: prune.note } : null
 		}
 	};
 };
@@ -975,7 +1002,7 @@ export function restore(args, opts) {
 	let reboot = restore_target(opts);
 	if (!fs.access(reboot, 'x')) { cleanup(); return { ok: false, error: 'reboot_missing' }; }
 
-	let fresh = create({ note: 'Before restore' }, opts);
+	let fresh = create({ note: 'Before restore', keep_id: id }, opts);
 	if (!fresh || fresh.ok !== true || !fresh.snapshot?.id) {
 		cleanup();
 		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
