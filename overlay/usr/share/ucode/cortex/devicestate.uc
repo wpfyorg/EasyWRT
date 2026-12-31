@@ -143,13 +143,27 @@ function stateAt(doc, t) {
 	return s;
 }
 
+let docCache = null;
+
+function docStamp() {
+	let file = statSig(STATES), dir = statSig(RAM_DIR, true);
+	return file != null && dir != null ? dir + '|' + file : null;
+}
+
 function readDoc() {
+	let stamp = docStamp();
+	if (docCache && stamp != null && docCache.stamp == stamp) return docCache.doc;
+	docCache = null;
 	try {
 		let d = store.read('states');
 		if (type(d) == 'object' && d && d.v == 1 &&
 		    type(d.key) == 'object' && d.key &&
 		    type(d.key.clients) == 'object' && type(d.key.aps) == 'object' &&
-		    type(d.d) == 'array') return d;
+		    type(d.d) == 'array') {
+			let after = docStamp();
+			if (after != null && after == stamp) docCache = { stamp: after, doc: d, prev: null };
+			return d;
+		}
 	} catch (e) {}
 	return null;
 }
@@ -473,7 +487,12 @@ export function capture(now) {
 		doc = prune(doc, store.limit('states'));
 		return store.write('states', doc);
 	}
-	let prev = lastState(doc);
+	let prev = null;
+	if (docCache && docCache.doc === doc && docCache.prev) prev = docCache.prev;
+	else {
+		prev = lastState(doc);
+		if (docCache && docCache.doc === doc) docCache.prev = prev;
+	}
 	for (let mac, p in prev.clients) {
 		if (exists(snap.clients, mac)) continue;
 		let c = copyClient(p);
@@ -520,6 +539,7 @@ export function capture(now) {
 		}
 	}
 	if (!dirty) return true;
+	docCache = null;
 	push(doc.d, { t: now, c: dc, a: da });
 	doc.last = now;
 	doc = prune(doc, store.limit('states'));
@@ -670,9 +690,10 @@ export function changes(args) {
 		if (d.t > to && !a.ticks) break;
 		for (let mac, c in d.c || {}) {
 			let p = cur.clients[mac];
+			let x = copyClient(c);
 			if (d.t >= from && d.t <= to && (!fmac || mac == fmac))
-				add(diff(mac, p, copyClient(c), d.t), d.t);
-			cur.clients[mac] = copyClient(c);
+				add(diff(mac, p, x, d.t), d.t);
+			cur.clients[mac] = x;
 		}
 		for (let id, ap in d.a || {}) {
 			if (ap == null) {
@@ -717,8 +738,8 @@ export function enrich(events) {
 	for (let i in idxs) {
 		let e = events[i];
 		while (di < length(doc.d) && doc.d[di].t <= e.time) {
-			applyDelta(cur, doc.d[di]);
-			di++;
+			let d = doc.d[di++];
+			for (let mac, c in d.c || {}) cur.clients[mac] = c;
 		}
 		let c = cur.clients[normMac(e.device)];
 		if (c) {

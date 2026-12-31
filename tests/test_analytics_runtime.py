@@ -336,6 +336,38 @@ print(sprintf('%J', {
         self.assertEqual([e['action'] for e in json.loads(flash.read_text())],
                          ['Connected', 'WAN up'])
 
+    def test_idle_events_not_rewritten_and_same_second_line_captured(self):
+        fast_service(self.fx)
+        self.fx.etc_dir.mkdir(mode=0o700)
+        marker_path = self.fx.etc_dir / 'events.enabled'
+        marker_path.write_text('1\n')
+        marker_path.chmod(0o600)
+        self.fx.log_fixture.write_text(
+            'Mon Jan  1 10:00:00 2026 daemon.notice netifd: Interface \'wan\' is up\n')
+        ram = self.fx.ram_dir / 'events.json'
+        flash = self.fx.etc_dir / 'events.json'
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: ram.exists() and len(json.loads(ram.read_text())) == 1)
+            before = ram.stat()
+            time.sleep(0.35)
+            after = ram.stat()
+            self.assertEqual((before.st_ino, before.st_mtime_ns),
+                             (after.st_ino, after.st_mtime_ns))
+            self.fx.log_fixture.write_text(
+                'Mon Jan  1 10:00:00 2026 daemon.notice netifd: Interface \'wan\' is up\n'
+                'Mon Jan  1 10:00:00 2026 daemon.notice netifd: Interface \'wan\' has lost the connection\n')
+            self.fx.wait_for(lambda: len(json.loads(ram.read_text())) == 2)
+            self.fx.stop_service(proc, marker_path)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        self.assertEqual([e['action'] for e in json.loads(ram.read_text())],
+                         ['WAN up', 'WAN down'])
+        self.assertEqual([e['action'] for e in json.loads(flash.read_text())],
+                         ['WAN up', 'WAN down'])
+
     def test_regional_sample_and_regions_only_service(self):
         self.fx.etc_dir.mkdir(mode=0o700)
         make_geoip(self.fx.etc_dir)

@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as store from 'cortex.analyticsstore';
 import * as history from 'cortex.eventhistory';
+import * as timeline from 'cortex.timeline';
 import * as regional from 'cortex.regional';
 import * as devicestate from 'cortex.devicestate';
 
@@ -41,7 +42,6 @@ function attempt(name, fn) {
 	warn('easywrt-analytics: ' + name + ' failed');
 	return false;
 }
-
 function regions_on() { return on(REGIONS); }
 function enabled() { return events_on() || regions_on(); }
 function mode() { return on(USB) ? 'usb' : 'flash'; }
@@ -79,6 +79,8 @@ while (!stopping && enabled()) {
 	sleep(1000);
 }
 let ready = false;
+let lastEvents = null;
+let lastEventsStamp;
 
 while (!stopping && enabled()) {
 	if (!ready) {
@@ -92,8 +94,20 @@ while (!stopping && enabled()) {
 	}
 	if (regions_on()) attempt('regions', () => regional.sample());
 	if (events_on()) {
-		attempt('events', () => history.capture());
+		let recent = null;
+		try { recent = timeline.recent(); } catch (e) {}
+		let sig = recent ? sprintf('%J', recent) : null;
+		let stamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
+		if (sig == null || sig != lastEvents || stamp != lastEventsStamp) {
+			if (attempt('events', () => history.capture())) {
+				lastEvents = sig;
+				lastEventsStamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
+			}
+		}
 		attempt('states', () => devicestate.capture());
+	} else {
+		lastEvents = null;
+		lastEventsStamp = null;
 	}
 	let saved = ready && attempt('checkpoint', () => {
 		let r = store.checkpoint();
