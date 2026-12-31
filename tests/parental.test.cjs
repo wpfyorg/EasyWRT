@@ -833,3 +833,75 @@ test('drift, recovery and repair are surfaced', async () => {
   await recovery.click('Repair');
   assert.ok(recovery.calls.some((x) => x[0] === 'recover'));
 });
+
+test('DNS filter select follows scope, explains levels and saves the chosen level', async () => {
+  const status = baseStatus({
+    dns: { installed: true, paired: true, available: true, applied: true, state: 'ok' },
+    config: { profiles: [{ id: 'tablet', name: 'Kids tablet', network: 'lan', scope: 'devices',
+      macs: ['02:00:00:00:00:06'], dns: 'kids' }], windows: [] }
+  });
+  const c = setup({ status });
+  await c.mount();
+  c.find('.u-stbl tbody tr').click();
+  await tick(20);
+  const select = c.input('DNS filter');
+  assert.ok(select);
+  assert.equal(select.disabled, false);
+  assert.equal(select.value, 'kids');
+  assert.match(c.row('DNS filter').textContent, /adult content/);
+  select.value = 'strict';
+  c.fire(select, 'change');
+  await tick();
+  assert.match(c.row('DNS filter').textContent, /social media and video/);
+  await c.click('Apply Changes', c.drawer);
+  const profile = c.calls.find((x) => x[0] === 'review')[1].profiles[0];
+  assert.equal(profile.dns, 'strict');
+  assert.equal(c.calls.callerIps[0], '192.168.1.50');
+
+  await c.click('Create New');
+  assert.equal(c.row('DNS filter').hidden, true);
+  const devices = c.drawer.querySelector('input[type=radio][value="devices"]');
+  devices.checked = true;
+  c.fire(devices, 'change');
+  await tick();
+  assert.equal(c.row('DNS filter').hidden, false);
+  assert.equal(c.input('DNS filter').value, 'off');
+  assert.match(c.row('DNS filter').textContent, /No DNS filter for this profile/);
+  assert.match(c.row('DNS filter').textContent, /within about a minute/);
+});
+
+test('DNS filter is disabled with a reason and link when AdGuard is missing or unpaired', async () => {
+  for (const [dns, pattern] of [
+    [{ installed: false, paired: false, applied: false, state: 'not_installed' }, /not installed/],
+    [{ installed: true, paired: false, applied: false, state: 'not_paired' }, /not connected/]
+  ]) {
+    const c = setup({ status: baseStatus({ dns }) });
+    await c.mount();
+    await c.click('Create New');
+    const devices = c.drawer.querySelector('input[type=radio][value="devices"]');
+    devices.checked = true;
+    c.fire(devices, 'change');
+    await tick();
+    const select = c.input('DNS filter');
+    assert.equal(select.disabled, true);
+    const row = c.row('DNS filter');
+    assert.match(row.textContent, pattern);
+    const link = row.querySelector('a');
+    assert.ok(link);
+    assert.equal(link.getAttribute('href'), '/admin/settings/protection');
+  }
+});
+
+test('DNS filter status warning is visible in read-only mode without edit controls', async () => {
+  const status = baseStatus({
+    dns: { installed: true, paired: true, applied: false, state: 'failed', error: 'conflict',
+      message: 'DNS filtering was not applied: 02:00:00:00:00:01 is already used by AdGuard client "My Tablet".' },
+    config: { profiles: [{ id: 'kid', name: 'Kid', network: 'kids', scope: 'devices',
+      macs: ['02:00:00:00:00:01'], dns: 'kids' }], windows: [] }
+  });
+  const c = setup({ status, readonly: true });
+  await c.mount();
+  assert.match(c.text(), /already used by AdGuard client "My Tablet"/);
+  assert.equal(c.find('button'), null);
+  assert.equal(c.find('.u-set input, .u-set select'), null);
+});

@@ -147,6 +147,7 @@ const errors = {
 	unsupported: _('This option is not available here. Use AdGuard Home directly.'),
 	domain: _('Enter a domain or an HTTP(S) URL, not an IP address or a filter expression.'),
 	duplicate: _('That entry already exists.'), missing: _('Entry no longer exists. Refresh this page.'),
+	managed: _('Parental controls manages this entry. Change its DNS filter level there.'),
 	paused: _('Filtering is paused for this device. Resume it before changing blocked services.'),
 	service: _('AdGuard Home no longer offers one of these services. Refresh this page, then try again.'),
 	upstream: _('Enter up to eight HTTPS resolver URLs with a hostname and path, one per line, without credentials or query strings.')
@@ -1142,7 +1143,8 @@ return view.extend({
 				for (const client of state.clients) {
 					const action = client.paused ? _('Resume') : _('Pause');
 					const range = client.ids?.some(id => id.includes('/'));
-					const editable = !client.paused && !range && typeof client.globalServices === 'boolean';
+					const managed = client.name.startsWith('easywrt-parental:');
+					const editable = !managed && !client.paused && !range && typeof client.globalServices === 'boolean';
 					const hint = client.paused ? _('Paused until you resume filtering. Blocked services can’t be changed while paused.') :
 						[client.global ? _('Uses global settings.') : _('Uses custom settings.'),
 							client.globalServices === false ? _('Blocked services: %d.').format((client.services || []).length) : ''].filter(Boolean).join(' ');
@@ -1153,7 +1155,7 @@ return view.extend({
 							note((client.ids || []).join(', ')),
 							...clientBlocks(client, state.blocks)
 						])
-					]), editable ? button(_('Blocked services'), () => editServices(client, state.protection)) : '', !client.paused && range ? note(_('Network range · manage in AdGuard Home')) : button(action, () => refresh(client.paused ? 'resume' : 'pause', client.name,
+					]), editable ? button(_('Blocked services'), () => editServices(client, state.protection)) : '', managed ? note(_('Managed by Parental controls')) : !client.paused && range ? note(_('Network range · manage in AdGuard Home')) : button(action, () => refresh(client.paused ? 'resume' : 'pause', client.name,
 						client.paused ? _('Resume filtering for %s?').format(client.name) :
 							_('Pause filtering, Safe Search, parental controls, safe browsing and service blocks for %s until you manually resume protection?').format(client.name)))));
 				}

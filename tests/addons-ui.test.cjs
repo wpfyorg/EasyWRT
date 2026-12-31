@@ -444,6 +444,22 @@ test('accepted removal closes the review, restores focus, shows the outcome and 
 	assert.match(injectedWindow.sessionStorage.getItem('easywrt.addons.outcome'), /Speed Test removed/);
 });
 
+test('a warning from a finished removal is shown with the outcome', async () => {
+	const { root, document } = await mount({
+		inventory: async () => fixture(packages()),
+		review: async () => ({ ok: true, ids: ['speed'], operation: 'remove', items: [], blockers: [], warnings: [], can_apply: true, reason: '' }),
+		apply: async () => ({ ok: true, accepted: true, job: { id: 'job-w', done: false } }),
+		job_status: async () => ({ ok: true, id: 'job-w', done: true, warnings: ['Delete its clients by hand.'] })
+	});
+	button(root.querySelector('[data-addon="speed"]'), 'Remove').click();
+	await tick();
+	await tick();
+	button(document.getElementById('test-modal'), 'Remove Speed Test').click();
+	for (let i = 0; i < 12; i++) await tick();
+	assert.match(root.textContent, /Speed Test removed/);
+	assert.match(root.textContent, /Delete its clients by hand\./);
+});
+
 test('review modal focuses confirm and returns focus to the opener on cancel', async () => {
 	const { root, document } = await mount({
 		review: async () => ({ ok: true, ids: ['newtool'], items: [], blockers: [], warnings: [], can_apply: true, reason: '' })

@@ -499,6 +499,7 @@ const ADDONS = [
 			'/etc/init.d/easywrt-parental',
 			'/usr/libexec/easywrt-parental',
 			'/usr/share/ucode/cortex/parental.uc',
+			'/usr/share/ucode/cortex/parental_adguard.uc',
 			RPCD + '/ucode/easywrt-parental.uc',
 			RPCD + '/acl.d/easywrt-parental.json',
 			'/usr/share/luci/menu.d/easywrt-parental.json',
@@ -2328,6 +2329,7 @@ function start_apply(args) {
 }
 
 function run_apply_job(job) {
+	let warnings = [];
 	let id = job.service;
 	let operation = job.operation;
 	let step = type(job.steps) == 'array' && length(job.steps) ? job.steps[0] : null;
@@ -2454,7 +2456,8 @@ function run_apply_job(job) {
 			if (after.installed || integ != 'none') {
 				why = def.name + ' is still installed after removal.';
 				err = 'postcondition_failed';
-			}
+			} else if (id == 'parental' && index(r.out, 'EasyWRT: AdGuard Home could not be reached') >= 0)
+				push(warnings, 'AdGuard Home could not be reached, so DNS filters may still apply. Delete its clients named easywrt-parental:* in AdGuard Home.');
 		}
 	}
 	if (why) {
@@ -2498,7 +2501,7 @@ function run_apply_job(job) {
 	if (id == 'history' && operation != 'remove' && access(HISTORY_HOOK, 'r'))
 		sh('ACTION=setup /bin/sh ' + shq(HISTORY_HOOK) + ' >/dev/null 2>&1');
 	finish_job(job, {
-		ok: true, error: null, reason: null, blockers: [], warnings: [],
+		ok: true, error: null, reason: null, blockers: [], warnings: warnings,
 		operation: operation, ids: [ id ], applied: true,
 		results: [ { id: id, action: operation, ok: true } ]
 	}, job.owner);

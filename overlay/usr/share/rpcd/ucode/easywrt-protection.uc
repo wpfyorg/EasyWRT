@@ -325,8 +325,11 @@ function devices(info) {
 				services: type(device.blocked_services) == 'array' ? device.blocked_services : [] });
 	return out;
 }
+// The minute sync of Parental controls owns these clients and would undo a change here.
+const PARENTAL_CLIENT = 'easywrt-parental:';
 function findDevice(api, name) {
 	if (!name || length(name) > 256 || match(name, /[[:cntrl:]]/)) die('invalid');
+	if (index(name, PARENTAL_CLIENT) == 0) die('managed');
 	let clients = api('clients')?.clients;
 	if (type(clients) != 'array') die('unsupported');
 	let device = filter(clients, item => item.name === name)[0];
@@ -538,7 +541,7 @@ function run(args, write, read) {
 		return write ? change(api, args.action, args.value || '') : (read || inspect)(api);
 	} catch (e) {
 		if (e.message == 'dependency') return dependencyError();
-		let errors = ['listener','credentials','offline','response','auth','limited','rejected','unsupported','domain','upstream','duplicate','missing','invalid','paused','service'];
+		let errors = ['listener','credentials','offline','response','auth','limited','rejected','unsupported','domain','upstream','duplicate','missing','invalid','paused','service','managed'];
 		return { error: index(errors, e.message) >= 0 ? e.message : 'response' };
 	}
 }

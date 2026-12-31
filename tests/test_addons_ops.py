@@ -549,6 +549,8 @@ class Fixture:
             self.etc / 'init.d/easywrt-parental',
             self.usr_libexec / 'easywrt-parental',
             self.usr_share / 'ucode/cortex/parental.uc',
+            self.usr_share / 'ucode/cortex/parental_adguard.uc',
+            self.usr_share / 'ucode/cortex/parental_adguard.uc',
             self.rpcd / 'ucode/easywrt-parental.uc',
             self.rpcd / 'acl.d/easywrt-parental.json',
             self.usr_share / 'luci/menu.d/easywrt-parental.json',
@@ -697,6 +699,7 @@ if block:
     deadline = time.time() + 10
     while not Path(block['go']).exists() and time.time() < deadline:
         time.sleep(0.02)
+print(control().get('output', ''))
 mode = control().get('mutation')
 fail_pkg = control().get('fail_package')
 if mode == 'fail':
@@ -2589,8 +2592,10 @@ class AddonsOpsTest(unittest.TestCase):
         self.assertEqual(log.read_text().splitlines(), ['stop', 'start'])
         init.write_text('#!/bin/sh\n[ "$1" = stop ]\n')
         self.assertEqual(fx.run(self.exe, 'apply', **args)['error'], 'partial')
-        fx.control.unlink()
-        self.assertTrue(fx.run(self.exe, 'apply', **args)['ok'])
+        fx.control.write_text(json.dumps({'output': 'EasyWRT: AdGuard Home could not be reached. Delete'}))
+        removed = fx.run(self.exe, 'apply', **args)
+        self.assertTrue(removed['ok'], removed)
+        self.assertIn('easywrt-parental:*', ' '.join(removed['warnings']))
         self.assertNotIn('easywrt-addon-parental', fx.packages())
 
     def test_failed_parental_removal_restores_active_pause_state(self):

@@ -8,7 +8,7 @@
 
 /*
  * Settings > Parental Controls.
- * Network pause policy only; DNS and firewall settings are not edited here.
+ * Network pause policy and per-profile DNS filtering; firewall settings are not edited here.
  * Licensed under the GNU General Public License v2.0 only.
  */
 
@@ -28,6 +28,13 @@ const DAY_LABEL = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), 
 const DAY_NAMES = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('Thursday'), _('Friday'), _('Saturday') ];
 const DAY_CHOICES = DAYS.map((d) => [ d, DAY_LABEL[d] ]);
 const PAUSE_CHOICES = [ 30, 60, 120, 240, 480, 720, 1440 ];
+const DNS_HELP = {
+	off: _('No DNS filter for this profile. AdGuard Home\'s own settings still apply.'),
+	standard: _('Blocks known malware and phishing sites.'),
+	kids: _('Blocks adult content, turns on Safe Search and blocks malware and phishing.'),
+	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
+};
+const DNS_DELAY = _('Changes apply within about a minute; a device needs an IP address first.');
 let nextId = 0;
 
 const ERROR_TEXT = {
@@ -88,7 +95,7 @@ function configFromStatus(s) {
 	return {
 		profiles: (s?.config?.profiles || []).map((p) => ({
 			id: p.id, name: p.name || '', network: p.network || '',
-			scope: p.scope || 'network', macs: (p.macs || []).slice()
+			scope: p.scope || 'network', macs: (p.macs || []).slice(), dns: p.dns || ''
 		})),
 		windows: (s?.config?.windows || []).map(cloneWindow)
 	};
@@ -517,6 +524,30 @@ return view.extend({
 				help: _('Use this only if the device is not listed. Separate addresses with spaces.'),
 				validate: (v) => data.splitList(v).every((m) => data.MAC.test(m)) ? null : _('Enter valid MAC addresses separated by spaces.')
 			});
+			const dnsField = f.select('dns', _('DNS filter'), p?.dns || 'off', [
+				[ 'off', _('Off') ],
+				[ 'standard', _('Standard') ],
+				[ 'kids', _('Kids') ],
+				[ 'strict', _('Strict') ]
+			], {
+				show: (v) => v.scope === 'devices' || v.scope === 'person'
+			});
+			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
+			const dnsHelp = E('p', { class: 'u-fhelp' }, [ dnsText(p?.dns || 'off') ]);
+			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
+			const syncDnsHelp = () => { dnsHelp.textContent = dnsText(dnsField.ctl.value); };
+			dnsField.ctl.addEventListener('change', syncDnsHelp);
+			const dnsState = s.dns || {};
+			if (!dnsState.installed || !dnsState.paired) {
+				dnsField.ctl.disabled = true;
+				dnsField.row.querySelector('.u-fctl').appendChild(E('p', { class: 'u-muted' }, [
+					dnsState.installed
+						? _('AdGuard Home is not connected. Connect it in ')
+						: _('AdGuard Home is not installed. Set it up in '),
+					E('a', { href: L.url('admin/settings/protection') }, [ _('Protection') ]),
+					_(' to use DNS filtering.')
+				]));
+			}
 
 			const schedBox = E('div', { class: 'ew-parental-schedules' });
 			const paintSchedules = () => {
@@ -611,7 +642,8 @@ return view.extend({
 				}
 				const profile = {
 					id, name: text(v.name), network: v.scope === 'person' ? '' : text(v.network), scope: v.scope,
-					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : []
+					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : [],
+					dns: (v.scope === 'devices' || v.scope === 'person') ? text(v.dns) : ''
 				};
 				const windows = (v.schedules || []).map((w) => ({
 					id: w.id || '', profile: id, days: (w.days || []).slice(),
@@ -766,6 +798,14 @@ return view.extend({
 					_('Flow offloading is on. Turn off software and hardware flow offloading in '),
 					E('a', { href: L.url('admin/network/firewall') }, [ _('Firewall settings') ]),
 					_(' before using parental controls.')
+				]));
+			}
+			if (s.dns && !s.dns.applied && s.dns.message) {
+				const link = s.dns.state === 'not_installed' || s.dns.state === 'not_paired';
+				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [
+					s.dns.message,
+					link ? ' ' : '',
+					link ? E('a', { href: L.url('admin/settings/protection') }, [ _('Open Protection') ]) : ''
 				]));
 			}
 			if (state.error) nodes.push(E('p', { class: 'alert-message error', role: 'alert' }, [ state.error ]));

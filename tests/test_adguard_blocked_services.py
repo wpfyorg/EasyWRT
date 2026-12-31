@@ -148,6 +148,14 @@ class BlockedServicesTest(unittest.TestCase):
                 self.assertEqual(self.configure('client_services', raw), {'error': 'invalid'})
         self.assertEqual(self.agh.updates, [])
 
+    def test_parental_controls_clients_are_not_changed_here(self):
+        name = 'easywrt-parental:kid'
+        self.agh.clients.append({**PHONE, 'name': name, 'ids': ['02:00:00:00:00:01', '192.0.2.9']})
+        self.assertEqual(self.configure('pause', name), {'error': 'managed'})
+        self.assertEqual(self.configure('resume', name), {'error': 'managed'})
+        self.assertEqual(self.save(name=name, **{'global': True}), {'error': 'managed'})
+        self.assertEqual(self.agh.updates, [])
+
     def test_paused_client_is_rejected_and_resume_restores_its_services(self):
         self.assertEqual(self.save(name='Phone', **{'global': False}, services=['tiktok']), {'ok': True})
         before = copy.deepcopy(self.agh.clients[0])

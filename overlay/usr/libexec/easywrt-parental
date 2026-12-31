@@ -8,16 +8,18 @@ if (cmd == 'start') result = parental.start();
 else if (cmd == 'stop') result = parental.stop();
 else if (cmd == 'reconcile' || cmd == 'cron') result = parental.reconcile();
 else if (cmd == 'recover') result = parental.recover();
+else if (cmd == 'dns-sync') result = parental.dns_sync();
+else if (cmd == 'dns-cleanup') result = parental.dns_cleanup();
 else if (cmd == 'status') {
 	print(sprintf('%J\n', parental.status()));
 	exit(0);
 } else {
-	print('usage: easywrt-parental start|stop|reconcile|cron|recover|status\n');
+	print('usage: easywrt-parental start|stop|reconcile|cron|recover|status|dns-sync|dns-cleanup\n');
 	exit(2);
 }
 if (!result || result.ok !== true) {
 	print(sprintf('%J\n', result ?? { error: 'failed' }));
 	exit(1);
 }
-if (cmd == 'start' || cmd == 'stop' || cmd == 'recover') print(sprintf('%J\n', result));
+if (cmd == 'start' || cmd == 'stop' || cmd == 'recover' || cmd == 'dns-sync' || cmd == 'dns-cleanup') print(sprintf('%J\n', result));
 exit(0);
