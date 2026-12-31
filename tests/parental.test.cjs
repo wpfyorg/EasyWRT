@@ -621,30 +621,58 @@ test('device picker keeps saved offline devices and offers a typed MAC fallback'
   assert.equal(c.input('Other MAC addresses').type, 'text');
 });
 
-test('device enrolment via #device= preselects a named device and keeps the limited scope through review', async () => {
+test('device enrolment via #device= opens a person profile with the device ticked and keeps that scope through review', async () => {
   const c = setup();
   c.document.defaultView.location.hash = '#device=02%3A00%3A00%3A00%3A00%3A06';
   await c.mount();
   assert.equal(c.drawerState.open, true);
   assert.equal(c.drawerState.title, 'Add person or group');
   assert.equal(c.drawer.querySelector('input[aria-label="Applies to"]'), null);
-  const scope = c.drawer.querySelector('input[type=radio][value="devices"]');
+  const scope = c.drawer.querySelector('input[type=radio][value="person"]');
   assert.equal(scope.checked, true);
-  const group = c.drawer.querySelector('[role=group][aria-label="Devices"]');
+  const group = c.drawer.querySelector('[role=group][aria-label="Their devices"]');
   const tablet = [ ...group.querySelectorAll('label') ].find((l) => /Kids tablet/.test(l.textContent));
   assert.equal(tablet.querySelector('input').checked, true);
-  assert.match(c.drawer.textContent, /Only requests sent from these devices are blocked/);
+  assert.match(c.drawer.textContent, /whichever network they use/);
   c.input('Name').value = 'Tablet';
   c.fire(c.input('Name'), 'input');
   await c.click('Add profile', c.drawer);
   const profile = c.calls.find((x) => x[0] === 'review')[1].profiles.at(-1);
-  assert.equal(profile.scope, 'devices');
+  assert.equal(profile.scope, 'person');
+  assert.equal(profile.network, '');
   assert.equal(profile.macs[0], '02:00:00:00:00:06');
+  assert.match(c.modal().textContent, /Tablet \(a person, on any network\): 02:00:00:00:00:06/);
   assert.ok(!c.calls.some((x) => x[0] === 'apply'));
   await c.click('Add profile', c.modal());
   const apply = c.calls.find((x) => x[0] === 'apply');
   assert.ok(apply);
   assert.equal(apply[4], 'f'.repeat(64));
+});
+
+test('device already in a profile opens that profile and offers adding it to an existing person', async () => {
+  const status = baseStatus({ config: { profiles: [
+    { id: 'tablet', name: 'Tablet rules', network: 'lan', scope: 'devices', macs: ['02:00:00:00:00:06'] },
+    { id: 'alice', name: 'Alice', network: '', scope: 'person', macs: ['02:00:00:00:00:02'] }
+  ], windows: [] } });
+  const c = setup({ status });
+  c.document.defaultView.location.hash = '#device=02%3A00%3A00%3A00%3A00%3A06';
+  await c.mount();
+  assert.equal(c.drawerState.open, true);
+  assert.equal(c.drawerState.title, 'Tablet rules');
+  assert.match(c.drawer.textContent, /This device is already in Tablet rules/);
+  const offer = c.buttons(c.drawer).find((b) => b.textContent.includes('Add to Alice'));
+  assert.ok(offer);
+  offer.click();
+  await tick();
+  assert.equal(c.drawerState.title, 'Alice');
+  assert.equal(c.drawer.querySelector('input[type=radio][value="person"]').checked, true);
+  const group = c.drawer.querySelector('[role=group][aria-label="Their devices"]');
+  const tablet = [ ...group.querySelectorAll('label') ].find((l) => /Kids tablet/.test(l.textContent));
+  assert.equal(tablet.querySelector('input').checked, true);
+  await c.click('Apply Changes', c.drawer);
+  const config = c.calls.find((x) => x[0] === 'review')[1];
+  assert.equal(config.profiles.length, 2);
+  assert.deepEqual(config.profiles.find((p) => p.id === 'alice').macs, ['02:00:00:00:00:06', '02:00:00:00:00:02']);
 });
 
 test('person profile hides network, picks known devices, allows typed MACs and warns on private addresses', async () => {

@@ -458,7 +458,7 @@ return view.extend({
 				: _('Resumed %s.').format(p.name));
 		};
 
-		const edit = (p, prefillMac) => {
+		const edit = (p, prefillMac, addMac) => {
 			if (state.readOnly || !state.status) return;
 			const s = state.status;
 			const creating = !p;
@@ -481,20 +481,25 @@ return view.extend({
 				known.push({ mac, name: mac, note: _('Offline') });
 			}
 			const initialMacs = savedMacs.slice();
-			const prefill = text(prefillMac).toLowerCase();
-			if (creating && prefill && data.MAC.test(prefill)) {
-				if (!seen.has(prefill)) {
-					seen.add(prefill);
-					known.push({ mac: prefill, name: prefill, note: _('Selected device') });
+			let offerChanged = false;
+			const extraMacs = [ creating ? text(prefillMac).toLowerCase() : '', text(addMac).toLowerCase() ]
+				.filter((m) => data.MAC.test(m));
+			for (const mac of extraMacs) {
+				if (!seen.has(mac)) {
+					seen.add(mac);
+					known.push({ mac, name: mac, note: _('Selected device') });
 				}
-				if (!initialMacs.includes(prefill)) initialMacs.push(prefill);
+				if (!initialMacs.includes(mac)) {
+					initialMacs.push(mac);
+					if (!creating) offerChanged = true;
+				}
 			}
 
 			const chosen = (v) => (v.scope === 'devices' || v.scope === 'person')
 				? [ ...new Set((v.macs || []).concat(data.splitList(v.more || '')).map((m) => text(m).toLowerCase()).filter(Boolean)) ]
 				: [];
 
-			const defaultScope = p ? (p.scope || 'network') : (prefill ? 'devices' : 'person');
+			const defaultScope = p ? (p.scope || 'network') : 'person';
 			const wordsFor = (scope) => scope === 'person'
 				? { placeholder: _('e.g. a child\'s name'), devices: _('Their devices') }
 				: { placeholder: scope === 'devices' ? _('e.g. Kids\' tablets') : _('e.g. Kids Wi-Fi'), devices: _('Devices') };
@@ -518,6 +523,20 @@ return view.extend({
 				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
 			});
 			const selected = new Set(initialMacs);
+			const offerPeople = (p && addMac) ? (s.config?.profiles || []).filter((x) => x.scope === 'person'
+				&& x.id !== p.id && !(x.macs || []).some((m) => text(m).toLowerCase() === text(addMac).toLowerCase())) : [];
+			if (p && addMac && offerPeople.length) {
+				f.add({
+					key: 'offer', label: '', ctl: E('div', {}, [
+						E('p', { class: 'u-muted' }, [ data.icon('info'), ' ',
+							_('This device is already in %s. To add it to an existing person instead:').format(p.name) ]),
+						E('div', { class: 'u-acts-row' }, offerPeople.map((person) => E('button', {
+							type: 'button', class: 'btn', click: () => edit(person, null, addMac)
+						}, [ data.icon('user'), _('Add to %s').format(person.name) ])))
+					]),
+					get: () => '', validate: () => null
+				});
+			}
 			const pickerTitle = E('strong', {}, [ words.devices ]);
 			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': words.devices });
 			const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: _('Search devices'), 'aria-label': _('Search devices') });
@@ -773,6 +792,10 @@ return view.extend({
 					})() : null
 				});
 				editor.classList.add('ew-parental-editor');
+				if (offerChanged) {
+					f.markClean({ ...f.values(), macs: savedMacs });
+					f.changed();
+				}
 				const removeBtn = editor.querySelector('.u-frow .u-link.u-bad');
 				if (removeBtn) removeBtn.prepend(data.icon('trash-2'));
 				return editor;
@@ -984,7 +1007,12 @@ return view.extend({
 		observedTimer = window.setInterval(updateObserved, 30000);
 
 		paint();
-		if (selected && !state.readOnly && state.status) edit(null, selected);
+		if (selected && !state.readOnly && state.status) {
+			const owner = (state.status.config?.profiles || []).find((p) =>
+				(p.macs || []).some((m) => text(m).toLowerCase() === selected));
+			if (owner) edit(owner, null, selected);
+			else edit(null, selected);
+		}
 		return root;
 	},
 

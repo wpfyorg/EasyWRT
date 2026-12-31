@@ -361,3 +361,9 @@ test('Block stages a rule for every protocol ahead of the rules that accept', as
 	}
 	finally { delete globalThis.L; String.prototype.format = format; }
 });
+
+test('client drawer links to adding the device to parental controls', () => {
+	assert.ok(source.includes("_('Add to parental controls')"));
+	assert.ok(source.includes("'#device=' + encodeURIComponent(c.mac)"));
+	assert.ok(!source.includes("[ _('Parental controls') ] : ''"));
+});
