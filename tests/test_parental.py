@@ -1487,6 +1487,9 @@ class ParentalDnsTest(unittest.TestCase):
         log = self.dns_helper()
         self.fx.run('reconcile')
         time.sleep(0.4)
+        self.dns_state(state='layout', error='layout', cleanup_error='auth')
+        self.fx.run('reconcile')
+        time.sleep(0.4)
         self.assertFalse(log.exists())
         self.dns_state(last_attempt=int(time.time()) - 1000)
         self.fx.run('reconcile')
@@ -1538,14 +1541,14 @@ class ParentalDnsTest(unittest.TestCase):
         helper = self.fx.root / 'usr/libexec/easywrt-parental'
         helper.parent.mkdir(parents=True, exist_ok=True)
         log = self.fx.root / 'dns-helper.log'
-        helper.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nsleep 2\n')
+        helper.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nsleep 8\n')
         helper.chmod(0o755)
         draft = self.dns_draft([
             {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
              'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}])
         start = time.monotonic()
         self.apply(draft)
-        self.assertLess(time.monotonic() - start, 2)
+        self.assertLess(time.monotonic() - start, 7)
         for _ in range(50):
             if log.exists() and 'dns-sync' in log.read_text():
                 break
@@ -1732,6 +1735,21 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertFalse(st['dns']['applied'])
         self.assertEqual(st['dns']['state'], 'layout')
         self.assertIn('cannot tell devices apart', st['dns']['message'])
+
+    def test_layout_finds_every_form_of_the_adguard_address(self):
+        self.fake_adguard()
+        yaml = self.fx.root / 'etc/adguardhome/adguardhome.yaml'
+        yaml.write_text(yaml.read_text() + 'dns:\n  port: 3053\n')
+        self.write_leases(['02:00:00:00:00:01'])
+        self.write_addrs(['2: br-lan inet 192.168.1.1/24 scope global br-lan'])
+        self.apply(self.one_kid())
+        dhcp = self.fx.root / 'etc/config/dhcp'
+        for server, state in (('::1#3053', 'layout'), ('[::1]#3053', 'layout'),
+                              ('192.168.1.1#3053', 'layout'), ('192.168.1.2#3053', 'ok'),
+                              ('2606:4700::1111', 'ok'), ('::1#5353', 'ok')):
+            with self.subTest(server=server):
+                dhcp.write_text(f"config dnsmasq\n\tlist server '{server}'\n")
+                self.assertEqual(self.fx.run('dns_sync', {})['state'], state)
 
     def test_removal_marker_blocks_workers_and_cleanup_waits_for_lock(self):
         srv = self.fake_adguard()

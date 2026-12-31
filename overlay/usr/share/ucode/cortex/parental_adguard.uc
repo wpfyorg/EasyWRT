@@ -491,6 +491,11 @@ function parse_dnsmasq_server(value) {
 	}
 	if (match(v, /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/))
 		return { host: v, port: 53 };
+	const v6 = match(v, /^([0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)(#([0-9]+))?$/);
+	if (v6 && iptoarr(v6[1])) {
+		const port = v6[3] ? int(v6[3], 10) : 53;
+		return { host: lc(v6[1]), port: port > 0 && port < 65536 ? port : 53 };
+	}
 	if (v == 'localhost')
 		return { host: 'localhost', port: 53 };
 	return null;
@@ -518,48 +523,6 @@ function parse_adguard_dns_port(yaml) {
 
 function loopback_host(host) {
 	return host == '127.0.0.1' || host == '::1' || host == 'localhost';
-};
-
-/*
- * AdGuard Home can only attribute clients when it owns LAN port 53 directly.
- * If dnsmasq listens on 53 and forwards to AdGuard Home, every LAN query
- * arrives from the router and per-device filtering is impossible.
- */
-export function detect_layout(opts) {
-	opts ??= {};
-	let dhcp_text = '';
-	try {
-		dhcp_text = fs.readfile(opts.dhcp_config ?? DHCP_CONFIG, 65536) ?? '';
-	} catch (e) {
-		dhcp_text = '';
-	}
-	if (!length(dhcp_text))
-		return { layout: 'ok' };
-	let yaml = '';
-	try {
-		yaml = fs.readfile(opts.config_path ?? CONFIG_PATH, 65536) ?? '';
-	} catch (e) {
-		yaml = '';
-	}
-	const ag_port = parse_adguard_dns_port(yaml);
-	const sections = parse_uci_sections(dhcp_text);
-	for (let sec in sections) {
-		if (sec?.type != 'dnsmasq')
-			continue;
-		const port_raw = option_one(sec, 'port');
-		const port = port_raw != null && match(trim(port_raw), /^[0-9]+$/) ? int(trim(port_raw), 10) : 53;
-		if (port != 53)
-			continue;
-		for (let srv in (sec.options.server ?? [])) {
-			const parsed = parse_dnsmasq_server(srv);
-			if (parsed && loopback_host(parsed.host) && parsed.port == ag_port)
-				return {
-					layout: 'behind_dnsmasq',
-					reason: 'AdGuard Home sits behind dnsmasq and cannot tell devices apart.'
-				};
-		}
-	}
-	return { layout: 'ok' };
 };
 
 function add_mac_addr(map, mac, ip) {
@@ -705,6 +668,49 @@ export function read_router_addrs(opts) {
 		}
 	}
 	return set;
+};
+
+/*
+ * AdGuard Home can only attribute clients when it owns LAN port 53 directly.
+ * If dnsmasq listens on 53 and forwards to AdGuard Home, every LAN query
+ * arrives from the router and per-device filtering is impossible.
+ */
+export function detect_layout(opts) {
+	opts ??= {};
+	let dhcp_text = '';
+	try {
+		dhcp_text = fs.readfile(opts.dhcp_config ?? DHCP_CONFIG, 65536) ?? '';
+	} catch (e) {
+		dhcp_text = '';
+	}
+	if (!length(dhcp_text))
+		return { layout: 'ok' };
+	let yaml = '';
+	try {
+		yaml = fs.readfile(opts.config_path ?? CONFIG_PATH, 65536) ?? '';
+	} catch (e) {
+		yaml = '';
+	}
+	const ag_port = parse_adguard_dns_port(yaml);
+	const sections = parse_uci_sections(dhcp_text);
+	for (let sec in sections) {
+		if (sec?.type != 'dnsmasq')
+			continue;
+		const port_raw = option_one(sec, 'port');
+		const port = port_raw != null && match(trim(port_raw), /^[0-9]+$/) ? int(trim(port_raw), 10) : 53;
+		if (port != 53)
+			continue;
+		for (let srv in (sec.options.server ?? [])) {
+			const parsed = parse_dnsmasq_server(srv);
+			if (parsed && parsed.port == ag_port &&
+			    (loopback_host(parsed.host) || exists(read_router_addrs(opts), normalize_ip(parsed.host) ?? '')))
+				return {
+					layout: 'behind_dnsmasq',
+					reason: 'AdGuard Home sits behind dnsmasq and cannot tell devices apart.'
+				};
+		}
+	}
+	return { layout: 'ok' };
 };
 
 export function resolve_mac_ids(macs, opts) {

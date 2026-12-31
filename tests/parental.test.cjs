@@ -866,7 +866,7 @@ test('DNS filter select follows scope, explains levels and saves the chosen leve
   await tick();
   assert.equal(c.row('DNS filter').hidden, false);
   assert.equal(c.input('DNS filter').value, 'off');
-  assert.match(c.row('DNS filter').textContent, /No DNS filtering/);
+  assert.match(c.row('DNS filter').textContent, /No DNS filter for this profile/);
   assert.match(c.row('DNS filter').textContent, /within about a minute/);
 });
 

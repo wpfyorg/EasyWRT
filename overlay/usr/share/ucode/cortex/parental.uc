@@ -1231,7 +1231,8 @@ function dns_sync_needed() {
 	let config = raw == null ? { enabled: false, profiles: [], windows: [] } : parse_config_text(raw);
 	let st = dns_state_read();
 	/* repeated wrong logins would lock the router out of AdGuard Home */
-	if ((st?.error == 'auth' || st?.error == 'limited') && st.generation == current_generation()) {
+	let refused = st?.cleanup_error ?? st?.error;
+	if ((refused == 'auth' || refused == 'limited') && st.generation == current_generation()) {
 		let age = time() - (st.last_attempt ?? 0);
 		if (age >= 0 && age < DNS_AUTH_RETRY_SECONDS) return false;
 	}
@@ -1349,7 +1350,7 @@ export function dns_cleanup(opts) {
 	let lock = null;
 	for (let i = 0; i < 5; i++) {
 		lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'we');
-		if (lock && lock.lock('x'))
+		if (lock && lock.lock('xn'))
 			break;
 		if (lock) { lock.close(); lock = null; }
 		if (i < 4)

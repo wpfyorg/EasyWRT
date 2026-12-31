@@ -29,7 +29,7 @@ const DAY_NAMES = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('T
 const DAY_CHOICES = DAYS.map((d) => [ d, DAY_LABEL[d] ]);
 const PAUSE_CHOICES = [ 30, 60, 120, 240, 480, 720, 1440 ];
 const DNS_HELP = {
-	off: _('No DNS filtering for these devices. Removes this profile\'s managed DNS clients.'),
+	off: _('No DNS filter for this profile. AdGuard Home\'s own settings still apply.'),
 	standard: _('Blocks known malware and phishing sites.'),
 	kids: _('Blocks adult content, turns on Safe Search and blocks malware and phishing.'),
 	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
