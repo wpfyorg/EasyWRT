@@ -66,7 +66,7 @@ function dnsFailure(info, h) {
 }
 
 function cloudHistory(h, info = {}) {
-	const { E, el, note, warn, ranking, data } = h;
+	const { E, el, note, warn, ranking } = h;
 	const output = E('div', { role: 'status', class: 'ew-stack' });
 	const group = n => Number(n).toLocaleString();
 	const periods = [1, 7, 30, 90, 365];
@@ -108,11 +108,7 @@ function cloudHistory(h, info = {}) {
 	const range = el('div', 'u-cap u-cap-sm', [...buttons.values()]);
 	range.setAttribute('role', 'group');
 	range.setAttribute('aria-label', _('History range'));
-	const root = el('div', 'ew-stack', [
-		E('h4', {}, [data.icon('history'), ' ', _('Uploaded history')]),
-		range, output
-	]);
-	return root;
+	return set.box(_('Uploaded history'), 'history', [range, output]);
 }
 
 function pairPanel(info, retry, h, state) {
@@ -357,8 +353,9 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		setInstalling(true);
 		installStatus.replaceChildren(note(_('Installing openssl-util…')));
 		let misses = 0;
-		for (let i = 0; i < 1200; i++) {
-			await new Promise(resolve => window.setTimeout(resolve, 500));
+		for (let i = 0; i < 300; i++) {
+			await new Promise(resolve => window.setTimeout(resolve, 2000));
+			if (!root.isConnected) return;
 			let st = null;
 			try { st = await backupInstallStatus(); } catch { st = null; }
 			if (!st) {
@@ -370,7 +367,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			if (st.available) { finishInstall(true, null, turnOn); return; }
 			const current = st.job || job;
 			if (current?.done) { finishInstall(!!current.ok, current.error || null, turnOn); return; }
-			if (i === 20) installStatus.replaceChildren(note(_('Still installing openssl-util…')));
+			if (i === 5) installStatus.replaceChildren(note(_('Still installing openssl-util…')));
 		}
 		installStatus.replaceChildren(note(_('Installation is still running. Reload the page to check again.')));
 	}
@@ -443,6 +440,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			note(info.passphrase ? _('A backup passphrase is saved on this router. It is not included in backups.') : _('Set a passphrase to encrypt backups before they leave the router.'))
 		);
 		if (backupsOn) {
+			const actions = el('div', 'ew-row', []);
 			if (!entryOk) {
 				backupBody.push(warn(_('Open settings over HTTPS before entering your backup passphrase.')),
 					E('a', { href: insecureLink().href }, [_('Open settings over HTTPS')]));
@@ -472,11 +470,13 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 						_('Backup passphrase'), passInput, passError,
 						note(_('Keep this passphrase somewhere safe. Without it, backups cannot be restored.'))
 					]),
-					savePass
+					actions
 				);
+				actions.append(savePass);
 			}
 			if (info.passphrase) {
-				backupBody.push(button(_('Back up now'), () => commit(() => backupNow(),
+				if (!backupBody.includes(actions)) backupBody.push(actions);
+				actions.append(button(_('Back up now'), () => commit(() => backupNow(),
 					_('Creating and uploading an encrypted backup…'),
 					_('Could not upload the backup. Check the passphrase and connection.')), primary));
 			} else {
