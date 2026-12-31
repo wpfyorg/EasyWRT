@@ -118,16 +118,14 @@ const methods = {
 	},
 
 	servers: {
-		call: function() {
-			if (!access('/usr/sbin/cortex-speedtest', 'x'))
-				return { servers: [] };
+		/* asks speedtest.net, so it must not hold up rpcd and every other page */
+		call: function(req) {
+			return ubus.defer('file', 'exec', { command: '/usr/sbin/cortex-speedtest', params: [ 'servers' ] }, (rc, r) => {
+				let list = [];
 
-			const p = popen('/usr/sbin/cortex-speedtest servers 2>/dev/null');
-			const out = p ? p.read('all') : '';
-
-			p?.close();
-
-			try { return { servers: st.parse_servers(out) }; } catch (e) { return { servers: [] }; }
+				try { list = rc == 0 && r?.code == 0 ? st.parse_servers(r.stdout) : []; } catch (e) { list = []; }
+				req.reply({ servers: list });
+			});
 		}
 	},
 

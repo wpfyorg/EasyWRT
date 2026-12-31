@@ -34,7 +34,7 @@ function load(serverSchedule, servers) {
   class Form {
     constructor() { this.v = {}; this.node = E('div'); }
     check(k, _l, v) { this.v[k] = v; }
-    fold() {}
+    fold() { this.foldButton = document.createElement('button'); }
     select(k, _l, v, _choices, o) { const ctl = E('select'); ctl.value = v; this.ctls = { ...(this.ctls || {}), [k]: ctl }; this.v[k] = v; this.node.append(ctl); if (o?.help) this.node.append(o.help); return { ctl }; }
     input(k, _l, v) { this.v[k] = v; }
     values() { return { ...this.v }; }
@@ -87,6 +87,7 @@ test('a damaged settings file is reported and Save does not stage over it', asyn
 test('server choice is under Advanced, saved with the schedule and survives reload', async () => {
   const t = load(() => ({ ...base, server: '29482' }));
   const nodes = t.mod.settings(t.set, { ...base, server: '29482' }, [], () => {});
+  t.form().foldButton.click();
   await flush(); await flush();
   const ctl = t.form().ctls.server;
   assert.ok(ctl);
@@ -103,6 +104,7 @@ test('server choice is under Advanced, saved with the schedule and survives relo
 test('a saved server missing from the list falls back to Automatic with a note', async () => {
   const t = load(() => ({ ...base, server: '99999' }));
   const nodes = t.mod.settings(t.set, { ...base, server: '99999' }, [{ time: 1, down: 10, up: 5, serverFallback: '99999' }], () => {});
+  t.form().foldButton.click();
   await flush(); await flush();
   assert.match(nodes.map((n) => n?.textContent || '').join(' '), /not in the current list/);
   assert.match(nodes.map((n) => n?.textContent || '').join(' '), /automatic server was used/);
@@ -111,6 +113,20 @@ test('a saved server missing from the list falls back to Automatic with a note',
 test('server list failure is reported and only Automatic is offered', async () => {
   const t = load(() => ({ ...base }), () => { throw new Error('offline'); });
   t.mod.settings(t.set, { ...base }, [], () => {});
+  t.form().foldButton.click();
   await flush(); await flush();
   assert.match(t.form().node.textContent, /server list could not be loaded/);
 });
+
+test('the server list is not requested until Advanced is opened', async () => {
+  let asked = 0;
+  const t = load(() => ({ ...base }), () => { asked++; return { servers: [] }; });
+  t.mod.settings(t.set, { ...base }, [], () => {});
+  await flush();
+  assert.equal(asked, 0);
+  t.form().foldButton.click();
+  t.form().foldButton.click();
+  await flush();
+  assert.equal(asked, 1);
+});
+

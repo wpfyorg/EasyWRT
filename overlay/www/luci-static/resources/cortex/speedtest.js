@@ -287,7 +287,7 @@ return baseclass.extend({
 	history: (n) => callHistory(n || 0).catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
 	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
-	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday, o.server ?? ''),
+	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday, o.server),
 	DAYS: DAYS,
 	fmt: { mbps, ago, when, server, path, engine, delay: delayInfo, DELAY: { low: DELAY_LOW_MS, high: DELAY_HIGH_MS } },
 
@@ -335,7 +335,8 @@ return baseclass.extend({
 			dom.content(srvNote, failed || !list.length ? _('The server list could not be loaded. Tests use Automatic.') :
 				missing ? _('The saved server is not in the current list. Tests use Automatic instead.') : '');
 		};
-		callServers().then((list) => showServers(Array.isArray(list) ? list : [], false), () => showServers([], true));
+		/* the list comes from the internet: ask for it only when Advanced is opened */
+		f.foldButton.addEventListener('click', () => callServers().then((list) => showServers(Array.isArray(list) ? list : [], false), () => showServers([], true)), { once: true });
 
 		const init = JSON.stringify(f.values());
 
