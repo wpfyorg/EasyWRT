@@ -1093,6 +1093,9 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 
 /* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
 .u-set.ew-wifi { max-width: none; }
+@media (max-width: 768px) {
+	.u-set.ew-wifi { padding: 10px 12px 0; }
+}
 .u-cp-sub { margin: 0 0 12px; font-size: 12px; line-height: 18px; }
 .u-cp { display: grid; grid-template-columns: minmax(0, 378px) minmax(0, 1fr); gap: 24px 32px; }
 .u-cp-h { display: flex; align-items: center; gap: 12px; height: 16px; margin-bottom: 8px; font-size: 11px; line-height: 16px; }
