@@ -1130,10 +1130,39 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 /* G04/C12: phone list keeps its column widths (the table scrolls), band chips on one line */
 .u-wf-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .u-wfc-b .u-chips-ro { flex-wrap: nowrap; }
+.u-wf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.u-wf-actbtn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.u-wf-actbtn .cx-icon { width: 14px; height: 14px; }
+.u-wf-radio { padding: 10px 0; border-bottom: 1px solid var(--u-div); }
+.u-wf-radio:first-child { padding-top: 4px; }
+.u-wf-radio:last-child { padding-bottom: 0; border-bottom: 0; }
+.u-wf-rhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 4px; }
+.u-wf-rhead > .u-two { flex: 1; min-width: 120px; }
+.u-wf-rhead .u-two strong { color: var(--u-t1); font-weight: 600; }
+.u-wf-rstat { display: inline-flex; align-items: center; gap: 6px; }
+.u-wf-rstate { display: inline-flex; align-items: center; gap: 4px; color: var(--u-t2); font-size: 12px; }
+.u-wf-rstate .cx-icon, .u-wf-warn .cx-icon { width: 16px; height: 16px; }
+.u-wf-warn { display: inline-flex; color: var(--u-orange); }
+.u-wf-rkv { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 16px; }
+.u-wf-rkv .u-kv { min-height: 28px; }
+.u-wf-tool { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--u-div); }
+.u-wf-tool:first-child { padding-top: 4px; }
+.u-wf-tool:last-child { padding-bottom: 0; border-bottom: 0; }
+.u-wf-tool-i { display: grid; place-items: center; color: var(--u-blue); }
+.u-wf-tool-i .cx-icon { width: 18px; height: 18px; }
+.u-wf-tool .u-two strong { color: var(--u-t1); font-weight: 600; }
+.u-wf-tool .u-two small { line-height: 17px; }
+.u-wf-tool-a { white-space: nowrap; font-size: 13px; }
 @media (max-width: 768px) {
-	/* fixed layout: the columns keep these widths, a longer header runs into the next cell's padding */
-	.u-stbl:has(> thead .u-wfc-n) { width: 0; table-layout: fixed; }
-	.u-wfc-n { width: 128px; } .u-wfc-net { width: 90px; } .u-wfc-ap { width: 110px; } .u-wfc-b { width: 120px; } .u-wfc-c { width: 90px; } .u-wfc-s { width: 80px; }
+	/* phone: each network is a card, so nothing scrolls sideways */
+	.u-wf-nets .u-stbl thead { display: none; }
+	.u-wf-nets .u-stbl, .u-wf-nets .u-stbl tbody, .u-wf-nets .u-stbl tr, .u-wf-nets .u-stbl td { display: block; width: auto; }
+	.u-wf-nets .u-stbl tr { padding: 12px 0; border-bottom: 1px solid var(--u-div); }
+	.u-wf-nets .u-stbl td { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; height: auto; padding: 3px 0; border: 0; text-align: right; white-space: normal; }
+	.u-wf-nets .u-stbl td::before { content: attr(data-label); flex: none; color: var(--u-t3); font-size: 12px; text-align: left; }
+	.u-wf-nets .u-stbl td.u-wfc-n, .u-wf-nets .u-stbl td.u-wfc-a { display: block; padding-top: 6px; padding-bottom: 6px; text-align: left; }
+	.u-wf-nets .u-stbl td.u-wfc-n::before, .u-wf-nets .u-stbl td.u-wfc-a::before { display: none; }
+	.u-wf-nets .u-stbl td.u-wfc-a { padding-bottom: 0; }
 }
 
 /* Settings › WiFi › Channel AI (view/cortex/set/chanai.js) */
