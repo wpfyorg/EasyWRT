@@ -20,6 +20,7 @@ def rewrite(module, base, ram, flash, activity, point):
             .replace('/etc/easywrt-activity', str(activity))
             .replace('/tmp/easywrt-log-drive/volume', str(point))
             .replace('/sys/class/block/', str(base / 'sys/class/block') + '/')
+            .replace("fs.readfile('/proc/uptime', 32)", "'5000.00 1.0'")
             .replace('st.uid == 0', f'st.uid == {os.getuid()}')
             .replace('st.uid != 0', f'st.uid != {os.getuid()}'))
 
@@ -259,9 +260,16 @@ class AnalyticsStoreTest(unittest.TestCase):
                 unsaved = flash / 'unsaved-events.json'
                 unsaved.write_text(json.dumps({'drive': stable, 'pending': True, 'data': [{'b': 2}]}))
                 os.chmod(unsaved, 0o600)
+                merge = '{events: function(a, b) { return [...a, ...b]; }}'
+                # A copy written since boot came from this RAM history already.
+                self.assertEqual(run(f's.loadUnsaved({merge})'), {'ok': True})
+                self.assertEqual(run('s.read("events")'), [{'a': 1}])
+                os.utime(unsaved, (1, 1))
                 self.assertEqual(run('s.loadUnsaved({events: function(a, b) { let out = []; for (let x in a) push(out, x); for (let x in b) push(out, x); return out; }})'), {'ok': True})
                 self.assertEqual(run('s.read("events")'), [{'b': 2}, {'a': 1}])
-                self.assertTrue(run('s.write("events", [{"b": 2}, {"a": 1}])'))
+                # Restarting the collector must not add the same copy twice.
+                self.assertEqual(run(f's.loadUnsaved({merge})'), {'ok': True})
+                self.assertEqual(run('s.read("events")'), [{'b': 2}, {'a': 1}])
 
                 (usb / 'events.json').write_text(json.dumps([{'c': 3}]))
                 os.chmod(usb / 'events.json', 0o600)

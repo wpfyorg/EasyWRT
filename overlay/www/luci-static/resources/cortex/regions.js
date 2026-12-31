@@ -139,28 +139,19 @@ function collectionSettings(status, refresh) {
 	function describe(s) {
 		const collecting = s.events || s.regions;
 		const missing = s.usb && s.usbReady === false;
-		const local = _('Timeline history is stored on the router or drive and is not uploaded to EasyWRT Cloud.');
 		let message;
 		if (!collecting) {
 			message = _('Nothing is being recorded. Turn on Keep timeline events or Sample regional traffic.');
 		} else if (missing) {
-			if (s.usbState === 'unapproved') {
+			if (s.usbState === 'unapproved')
 				message = s.running
-					? _('The connected drive is no longer approved. New history is kept on the router, if there is room. Choose Use this drive again to approve this drive and add the history kept on the router to it.')
-					: _('The connected drive is no longer approved and nothing is being recorded. Choose Use this drive again to approve this drive again.');
-				message += ' ' + local;
-			} else if (s.usbState === 'unusable') {
-				message = s.running
-					? _('The connected drive could not be used. New history is kept on the router, if there is room. Check that the drive is plugged in and writable, then reconnect it.')
-					: _('The connected drive could not be used and nothing is being recorded. Check that the drive is plugged in and writable, then reconnect it.');
-				message += ' ' + local;
-			} else if (!s.running) {
-				message = _('The approved drive is missing and nothing is being recorded. It is not plugged in.') + ' ' + local;
-			} else if (typeof s.pending !== 'boolean') {
-				message = _('The approved drive is missing. History is not being saved. It is not plugged in.') + ' ' + local;
-			} else {
-				message = _('The approved drive is missing. It is not plugged in. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.') + ' ' + local;
-			}
+					? _('This drive needs your approval again. Until then, new history stays in memory and is lost if the router restarts.')
+					: _('This drive needs your approval again. Nothing is being recorded.');
+			else if (s.usbState === 'unusable')
+				message = _('The drive is plugged in but cannot be written to. Unplug it and plug it back in. New history may be lost if the router restarts.');
+			else if (!s.running) message = _('The approved drive is missing and nothing is being recorded.');
+			else if (typeof s.pending !== 'boolean') message = _('The approved drive is missing. History is not being saved.');
+			else message = _('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.');
 		} else if (s.running && s.usb && s.pending === true) {
 			message = _('Waiting to add history kept in memory to the drive.');
 		} else if (s.running) {

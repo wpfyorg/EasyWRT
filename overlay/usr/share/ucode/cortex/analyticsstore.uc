@@ -594,6 +594,32 @@ export function restore(mergers) {
 	return result;
 };
 
+// Keys whose router copy is already part of RAM history. This lives in RAM, so
+// it is lost together with the history it describes.
+function keptRead() {
+	let path = RAM_DIR + '/kept.json';
+	if (!private(fs.lstat(RAM_DIR)) || !privateFile(fs.lstat(path), 512)) return {};
+	try {
+		let v = json(fs.readfile(path, 513));
+		return type(v) == 'object' && v ? v : {};
+	} catch (e) { return {}; }
+}
+
+function keptWrite(key) {
+	let kept = keptRead();
+	if (kept[key] === true) return true;
+	kept[key] = true;
+	return ramWrite('kept.json', encode(kept, 512), 512);
+}
+
+// Merging adds byte totals, so a copy taken from this RAM history must never be
+// added to it again. A copy written since boot came from the same history.
+function inRam(key, st) {
+	if (keptRead()[key] === true) return true;
+	let up = +split(fs.readfile('/proc/uptime', 32) || '', ' ')[0];
+	return up > 0 && st.mtime >= time() - up;
+}
+
 // While the drive cannot be saved to, copy RAM history to the router once a day
 // and on stop, so a reboot does not lose it. It belongs to the approved drive.
 export function keepUnsaved(force) {
@@ -611,7 +637,7 @@ export function keepUnsaved(force) {
 		let entry = p.entries[key];
 		let data = encode({ drive: pinnedDrive,
 			pending: entry != null && (entry == '' || entry == stamp(key)), data: val }, max);
-		if (data == null || !hasSpace(FLASH_DIR, length(data)) ||
+		if (data == null || !hasSpace(FLASH_DIR, length(data)) || !keptWrite(key) ||
 		    !atomicWrite(FLASH_DIR, 'unsaved-' + key + '.json', data, max)) ok = false;
 	}
 	return ok;
@@ -633,6 +659,7 @@ export function loadUnsaved(mergers) {
 		if (copy.drive != pinnedDrive) continue;
 		let ram = read(key);
 		if (ram != null) {
+			if (inRam(key, st)) continue;
 			let fn = type(mergers) == 'object' && mergers ? mergers[key] : null;
 			if (type(fn) != 'function') continue;
 			let merged;
@@ -645,7 +672,7 @@ export function loadUnsaved(mergers) {
 				delete p.entries[key];
 				if (!pendingWrite(p.entries)) return { error: 'pending' };
 			}
-			if (!write(key, merged)) return { error: 'write' };
+			if (!keptWrite(key) || !write(key, merged)) return { error: 'write' };
 			continue;
 		}
 		if (copy.pending) {
@@ -655,7 +682,7 @@ export function loadUnsaved(mergers) {
 			delete p.entries[key];
 			if (!pendingWrite(p.entries)) return { error: 'pending' };
 		}
-		if (!write(key, copy.data)) return { error: 'write' };
+		if (!keptWrite(key) || !write(key, copy.data)) return { error: 'write' };
 	}
 	return result;
 };
