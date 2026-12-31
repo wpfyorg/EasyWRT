@@ -1745,9 +1745,11 @@ export function recover() {
 		}
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let parsed = parse_config_text(read_config_text());
-		if (!tx && parsed.enabled && system([ INIT, 'enabled' ]) != 0)
+		let boot = system([ INIT, 'enabled' ]) == 0;
+		if (!tx && parsed.enabled && !boot)
 			return { ok: false, error: 'not_enabled' };
-		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot);
+		/* same settings saved again: startup is on only if that save got as far as turning them on */
+		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot || boot);
 		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
 		if (!result.ok) return result;
 		if (!set_boot(active)) return { ok: false, error: 'startup' };

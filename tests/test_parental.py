@@ -910,6 +910,29 @@ class ParentalRuntimeTest(unittest.TestCase):
                 self.assertTrue(self.fx.apply_draft(self.fx.draft())['ok'], 'saving works again')
                 self.assertEqual(self.fx.config_path.read_text(), old)
 
+    def test_turning_unchanged_controls_back_on_survives_a_power_loss(self):
+        module = self.fx.mod / 'parental.uc'
+        source = module.read_text()
+        self.assertTrue(self.fx.apply_draft()['ok'])
+        for line, on in {
+            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": False,
+            "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": True,
+        }.items():
+            with self.subTest(on=on):
+                (self.fx.root / 'fake-init.on').unlink()
+                rev = self.fx.run('review', {'config': self.fx.draft(), 'enabled': True})
+                module.write_text(source.replace(line, 'exit(9);\n' + line))
+                with self.assertRaisesRegex(AssertionError, 'rc=9'):
+                    self.fx.run('apply', {'config': self.fx.draft(), 'enabled': True, 'confirm': True,
+                                          'fingerprint': rev['fingerprint']})
+                module.write_text(source)
+                self.assertTrue(self.fx.run('start')['ok'])
+                status = self.fx.run('status')
+                self.assertFalse(status['recovery'])
+                self.assertEqual((self.fx.root / 'fake-init.on').exists(), on)
+                self.assertEqual(status['table']['exists'], on)
+                self.assertTrue(self.fx.apply_draft()['ok'])
+
     def test_absent_config_is_safe_noop(self):
         st = self.fx.run('status')
         self.assertFalse(st['present'])
