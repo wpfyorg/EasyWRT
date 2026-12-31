@@ -29,6 +29,7 @@ const HELPER_PATH = '/usr/libexec/easywrt-parental';
 const CRON_TAG = '# easywrt-parental';
 const CRONTAB_PATH = '/etc/crontabs/root';
 const CRONTAB_LOCK = '/var/lock/cortex-crontab.lock';
+const CRON_INIT = '/etc/init.d/cron';
 const CRONTAB_INSTALL = 'crontab -';
 const NFT_PATHS = [ '/usr/sbin/nft', '/sbin/nft', '/usr/bin/nft' ];
 const UBUS_PATHS = [ '/sbin/ubus', '/usr/bin/ubus', '/bin/ubus' ];
@@ -934,8 +935,15 @@ export function cron_line() {
 
 function cron_update(on, opts) {
 	let line = on ? (opts?.line ?? cron_line()) : null;
-	return common.crontab_update(line, CRON_TAG, opts?.path ?? CRONTAB_PATH,
+	let w = common.crontab_update(line, CRON_TAG, opts?.path ?? CRONTAB_PATH,
 		opts?.install ?? CRONTAB_INSTALL, opts?.lockdir ?? CRONTAB_LOCK);
+	/* crond does not start at boot without a crontab, so the first line must start it */
+	if (w.ok && on && fs.access(CRON_INIT, 'x')) {
+		if (system([ CRON_INIT, 'enabled' ]) != 0) system([ CRON_INIT, 'enable' ]);
+		if (system([ CRON_INIT, 'running' ]) != 0 && system([ CRON_INIT, 'start' ]) != 0)
+			w.ok = false;
+	}
+	return w;
 };
 
 function cron_present(path) {

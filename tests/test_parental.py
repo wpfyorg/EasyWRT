@@ -221,6 +221,7 @@ class Fixture:
             '/tmp/easywrt-parental': str(self.root / 'tmp/easywrt-parental'),
             '/usr/libexec/easywrt-parental': str(self.root / 'usr/libexec/easywrt-parental'),
             '/etc/crontabs/root': str(self.crontab_target),
+            '/etc/init.d/cron': str(self.root / 'fake-cron'),
             '/var/lock/cortex-crontab.lock': str(self.root / 'var/lock/cortex-crontab.lock'),
             '/sys/class/net': str(self.root / 'sys/class/net'),
             '/etc/easywrt-aps': str(self.root / 'etc/easywrt-aps'),
@@ -1508,6 +1509,16 @@ class ParentalDnsTest(unittest.TestCase):
         fd = os.open(self.fx.root / 'tmp/easywrt-parental', os.O_RDONLY)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_first_schedule_starts_a_stopped_crond(self):
+        cron, log, up = (self.fx.root / n for n in ('fake-cron', 'fake-cron.log', 'fake-cron.up'))
+        cron.write_text('#!/bin/sh\n'
+                        f'case "$1" in running) [ -e "{up}" ];; '
+                        f'start) echo start >> "{log}"; : > "{up}";; esac\n')
+        cron.chmod(0o755)
+        self.apply(self.one_kid())
+        self.fx.run('reconcile')
+        self.assertEqual(log.read_text().split(), ['start'])
 
     def test_live_neighbour_beats_an_old_lease_for_the_same_address(self):
         srv = self.fake_adguard()
