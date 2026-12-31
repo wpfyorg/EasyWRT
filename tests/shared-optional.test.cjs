@@ -499,6 +499,7 @@ test('Storage renders without its helper and hides missing cloud controls while 
   const cloudMode = await storageView({ modules: { __storage: true }, state: { mode: 'cloud' } });
   assert.equal(cloudMode.calls.editor, 0);
   assert.match(cloudMode.root.textContent, /Cloud storage controls require the Cloud module\. Existing storage settings are kept\./);
+  assert.equal(cloudMode.root.querySelector('a[href="/admin/settings/addons"]')?.textContent, 'Open Add-ons');
   assert.equal(cloudMode.calls.cloudStatus, 0);
   assert.equal(cloudMode.calls.save, 0);
   assert.equal(cloudMode.calls.cloudDisconnect, 0);
