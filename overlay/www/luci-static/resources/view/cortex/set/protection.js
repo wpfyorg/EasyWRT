@@ -1150,7 +1150,7 @@ return view.extend({
 					const range = client.ids?.some(id => id.includes('/'));
 					const managed = client.name.startsWith('easywrt-parental:');
 					const editable = !managed && !client.paused && !range && typeof client.globalServices === 'boolean';
-					const hint = client.paused ? _('Paused until you resume filtering. Blocked services can’t be changed while paused.') :
+					const hint = client.paused ? _('Blocked services can’t be changed while paused.') :
 						[client.global ? _('Uses global settings.') : _('Uses custom settings.'),
 							client.globalServices === false ? _('Blocked services: %d.').format((client.services || []).length) : ''].filter(Boolean).join(' ');
 					devices.push(line(E('div', { class: 'ew-grow' }, [
