@@ -184,32 +184,36 @@ test('device list consequence only shows when traffic counting is missing', asyn
   assert.doesNotMatch(installed.document.body.textContent, /nlbwmon/);
 });
 
-test('history groups numbers, uses singular, explains totals-only and loads on demand', async () => {
+test('history loads seven days by default, groups numbers, uses singular and explains totals-only', async () => {
   const responses = { 'easywrt.cloud.history': days => ({ days, windows: 1, total: 15982, dropped: 0, domains: [] }) };
   const { node, calls } = render(easyInfo({ upload_scope: 'totals' }), { responses });
   await flush();
-  assert.equal(calls.some(c => c[1] === 'history'), false);
-  const pressed = [...node.querySelectorAll('.u-cap button')];
-  assert.ok(pressed.every(b => b.getAttribute('aria-pressed') === 'false'));
-  pressed.find(b => b.textContent === '7 days').click();
-  await flush();
   assert.deepEqual(calls.find(c => c[1] === 'history')?.slice(2), [7]);
+  const pressed = [...node.querySelectorAll('.u-cap button')];
   assert.equal(pressed.find(b => b.getAttribute('aria-pressed') === 'true')?.textContent, '7 days');
   assert.ok(pressed.every(b => b.classList.contains('active') === (b.getAttribute('aria-pressed') === 'true')));
-  assert.match(node.textContent, /15,982 queries · 1 reporting period/);
+  assert.match(node.textContent, /15,982 queries/);
+  assert.match(node.textContent, /1 reporting period/);
   assert.match(node.textContent, /only totals were uploaded for this range/);
+  pressed.find(b => b.textContent === '30 days').click();
+  await flush();
+  assert.deepEqual(calls.filter(c => c[1] === 'history').at(-1).slice(2), [30]);
+  assert.equal(pressed.find(b => b.getAttribute('aria-pressed') === 'true')?.textContent, '30 days');
   const domains = render(easyInfo(), { responses: { 'easywrt.cloud.history': days => ({ days, windows: 1, total: 7, dropped: 0, domains: [{ name: 'example.com', queries: 7 }] }) } });
   await flush();
-  domains.node.querySelector('.u-cap button:nth-child(2)').click();
+  domains.node.querySelector('.u-cap button:nth-child(3)').click();
   await flush();
   assert.match(domains.node.textContent, /example\.com/);
   assert.doesNotMatch(domains.node.textContent, /undefined/);
   const plural = render(easyInfo(), { responses: { 'easywrt.cloud.history': days => ({ days, windows: 3, total: 15982, dropped: 0, domains: [] }) } });
   await flush();
-  plural.node.querySelector('.u-cap button:nth-child(2)').click();
+  plural.node.querySelector('.u-cap button:nth-child(3)').click();
   await flush();
   assert.match(plural.node.textContent, /3 reporting periods/);
   assert.doesNotMatch(plural.node.textContent, /only totals were uploaded/);
+  const empty = render(easyInfo(), { responses: { 'easywrt.cloud.history': () => ({ days: 7, windows: 0, total: 0, dropped: 0, domains: [] }) } });
+  await flush();
+  assert.match(empty.node.textContent, /No DNS activity has been uploaded for this period yet\./);
 });
 
 test('disconnect is a destructive link with confirmation', async () => {

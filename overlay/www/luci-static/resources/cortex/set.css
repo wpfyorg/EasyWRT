@@ -1048,6 +1048,9 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .ew-cloud-dependent[aria-disabled="true"] :is(input, label) { cursor: default; }
 .ew-cloud-backup-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .ew-cloud-backup-row .btn { margin-left: auto; }
+.ew-cloud-history-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.ew-cloud-history-summary .ew-muted { font-size: 13px; }
+.ew-cloud-history-summary .ew-muted::before { content: '· '; }
 .ew-cloud .u-sbox-inner > * + * { margin-top: 16px; }
 .ew-cloud .u-sbox-inner > .ew-row { justify-content: flex-start; gap: 8px 12px; }
 @media (max-width: 768px) {

@@ -81,11 +81,11 @@ function cloudHistory(h, info = {}) {
 		try {
 			const result = await history(days);
 			if (!Array.isArray(result?.domains) || !Number.isSafeInteger(result.windows) || !Number.isSafeInteger(result.total)) throw new Error();
-			if (!result.windows) output.replaceChildren(note(_('No uploaded history for this period.')));
+			if (!result.windows) output.replaceChildren(note(_('No DNS activity has been uploaded for this period yet.')));
 			else {
-				const summary = E('strong', {}, [
-					_('%s queries').format(group(result.total)), ' · ',
-					result.windows === 1 ? _('1 reporting period') : _('%s reporting periods').format(group(result.windows))
+				const summary = el('div', 'ew-cloud-history-summary', [
+					E('strong', {}, [group(result.total), ' ', result.total === 1 ? _('query') : _('queries')]),
+					note(result.windows === 1 ? _('1 reporting period') : _('%s reporting periods').format(group(result.windows)))
 				]);
 				output.replaceChildren(summary);
 			}
@@ -108,7 +108,9 @@ function cloudHistory(h, info = {}) {
 	const range = el('div', 'u-cap u-cap-sm', [...buttons.values()]);
 	range.setAttribute('role', 'group');
 	range.setAttribute('aria-label', _('History range'));
-	return set.box(_('Uploaded history'), 'history', [range, output]);
+	const box = set.box(_('Uploaded history'), 'history', [range, output]);
+	load(7);
+	return box;
 }
 
 function pairPanel(info, retry, h, state) {
