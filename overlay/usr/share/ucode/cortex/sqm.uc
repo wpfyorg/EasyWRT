@@ -10,6 +10,7 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import { autorate_state, ifb_name, autorate_for_iface } from 'cortex.autorate_scan';
+import { review as review_autorate, apply as apply_autorate } from 'cortex.sqm_autorate';
 import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
 	restore_snapshot, begin_tx, update_tx, finish_tx, read_tx, TX_DIR
@@ -489,9 +490,12 @@ export const review = function(action, options) {
 				ar_match = autorate_for_iface(ar, before.interface, before_ifb);
 				matchIface = before.interface;
 			}
-			if (ar_match?.managed)
-				add_blocker(blockers, 'Automatic speed is on for ' + matchIface + '. Turn off Automatic speed before changing or turning off its Smart Queue.');
-			else if (ar_match)
+			if (ar_match?.managed) {
+				let can_off = action == 'disable' && type(options.wan) == 'string' &&
+					review_autorate('disable', { wan: options.wan })?.can_apply === true;
+				if (!can_off)
+					add_blocker(blockers, 'Automatic speed is on for ' + matchIface + '. Turn off Automatic speed before changing or turning off its Smart Queue.');
+			} else if (ar_match)
 				add_blocker(blockers, 'The Smart Queue on ' + matchIface + ' is dynamically managed by cake-autorate (' + ar_match.instance + '). Manage rate bounds in cake-autorate instead of setting fixed rates here.');
 			else if (restart_conflict)
 				add_blocker(blockers, 'The Smart Queue on ' + restart_conflict.queue.interface + ' is dynamically managed by cake-autorate (' + restart_conflict.autorate.instance + '). Changing Smart Queues restarts SQM and would reset its dynamic rates. Stop cake-autorate first, then start it again afterwards.');
@@ -782,7 +786,23 @@ export const apply = function(action, options) {
 	return with_lock(() => apply_locked(action, options));
 };
 
+function disable_managed_autorate(options) {
+	if (type(options) != 'object' || !options || type(options.wan) != 'string') return { ok: true };
+	let rv = review_autorate('disable', { wan: options.wan });
+	if (!rv?.can_apply) return { ok: true };
+	let r = apply_autorate('disable', { wan: options.wan, base: rv.base, confirm: true });
+	if (r?.ok) return { ok: true };
+	return {
+		ok: false,
+		error: r?.error ?? 'autorate',
+		reason: r?.blockers?.[0] ?? 'Automatic speed could not be turned off. Try again.'
+	};
+}
+
 export const disable = function(options) {
+	let off = disable_managed_autorate(options);
+	if (!off.ok)
+		return fail_result('disable', options, [ off.reason ], [], [], { error: off.error });
 	return apply('disable', options);
 };
 

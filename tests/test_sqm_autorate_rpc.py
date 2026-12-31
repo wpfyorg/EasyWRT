@@ -218,8 +218,8 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(sr['can_apply'])
         self.assertTrue(any('Automatic speed is on' in b for b in sr['blockers']), sr)
         sd = self.fx.run('review', 'disable', {'wan': 'wan'})
-        self.assertFalse(sd['can_apply'])
-        self.assertTrue(any('Automatic speed is on' in b for b in sd['blockers']), sd)
+        self.assertTrue(sd['can_apply'], sd)
+        self.assertFalse(any('Automatic speed is on' in b for b in sd['blockers']), sd)
         # update keeps one section and changes generated config
         self.apply('update', opts(dl=('20', '80', '100'), ul=('4', '15', '25')))
         gen2 = (self.fx.our_conf_dir / 'config.ew_wan.sh').read_text()
@@ -262,6 +262,19 @@ class SqmAutorateTest(unittest.TestCase):
         # sqm can now be changed and turned off again
         sr = self.fx.run('review', 'update', {'wan': 'wan', 'download': '80', 'upload': '16'})
         self.assertTrue(sr['can_apply'], sr)
+
+    def test_sqm_disable_turns_off_managed_autorate(self):
+        self.enable()
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        a = self.fx.run('disable', {'wan': 'wan', 'base': sr['base'], 'confirm': True})
+        self.assertTrue(a['ok'], a)
+        self.assertFalse((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+        st = self.fx.run_autorate('status')
+        self.assertFalse(st['enabled'])
+        self.assertFalse(st['running'])
+        cfg = self.fx.autorate_config.read_text()
+        self.assertIn("option enabled '0'", cfg)
 
     def test_turn_off_when_crashed_and_status_not_running(self):
         self.enable()
