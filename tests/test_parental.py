@@ -1414,9 +1414,114 @@ class ParentalDnsTest(unittest.TestCase):
         r = self.fx.run('apply', {'config': self.dns_draft([], enabled=False), 'enabled': False,
                                   'confirm': True, 'fingerprint': rev['fingerprint']})
         self.assertTrue(r['ok'], r)
-        c = self.fx.run('dns_cleanup', {})
-        self.assertFalse(c['ok'])
-        self.assertEqual(c['error'], 'not_installed')
+        # Nothing was ever created, so there is nothing to warn about.
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.run('status')['dns']['state'], 'off')
+        self.assertIsNone(self.fx.run('status')['dns']['message'])
+        self.assertTrue(self.fx.run('dns_cleanup', {})['ok'])
+
+    def one_kid(self):
+        return self.dns_draft([
+            {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
+             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'}])
+
+    def dns_state(self, **change):
+        path = self.fx.root / 'tmp/easywrt-parental/dns.json'
+        data = json.loads(path.read_text())
+        data.update(change)
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+
+    def dns_helper(self, body=''):
+        helper = self.fx.root / 'usr/libexec/easywrt-parental'
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        log = self.fx.root / 'dns-helper.log'
+        helper.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n{body}\n')
+        helper.chmod(0o755)
+        return log
+
+    def test_failed_cleanup_keeps_retrying_after_controls_are_off(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        self.apply(self.one_kid())
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        access = self.fx.root / 'etc/easywrt-protection/access.json'
+        saved = access.read_text()
+        access.unlink()
+        self.apply(self.dns_draft([], enabled=False))
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        st = self.fx.run('status')
+        self.assertIn('could not be removed', st['dns']['message'])
+        self.assertTrue(st['cron']['present'])
+        self.assertFalse(self.fx.run('dns_cleanup', {})['ok'])
+        (self.fx.root / 'etc/easywrt-parental/dns-removed').unlink()
+        access.write_text(saved)
+        access.chmod(0o600)
+        self.assertTrue(self.fx.run('reconcile')['ok'])
+        self.assertTrue(self.fx.run('status')['cron']['present'])
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        self.assertEqual(srv.clients, [])
+        self.assertTrue(self.fx.run('reconcile')['ok'])
+        self.assertFalse(self.fx.run('status')['cron']['present'])
+
+    def test_old_result_is_not_reported_as_applied(self):
+        self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        self.apply(self.one_kid())
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        self.assertTrue(self.fx.run('status')['dns']['applied'])
+        self.dns_state(last_attempt=int(time.time()) - 600)
+        dns = self.fx.run('status')['dns']
+        self.assertFalse(dns['applied'])
+        self.assertEqual(dns['state'], 'stale')
+
+    def test_refused_login_is_not_retried_every_minute(self):
+        self.fake_adguard()
+        self.apply(self.one_kid())
+        access = self.fx.root / 'etc/easywrt-protection/access.json'
+        access.write_text(access.read_text().replace('secret', 'wrong'))
+        self.assertEqual(self.fx.run('dns_sync', {})['error'], 'auth')
+        log = self.dns_helper()
+        self.fx.run('reconcile')
+        time.sleep(0.4)
+        self.assertFalse(log.exists())
+        self.dns_state(last_attempt=int(time.time()) - 1000)
+        self.fx.run('reconcile')
+        for _ in range(50):
+            if log.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(log.exists())
+
+    def test_background_sync_does_not_hold_the_save_lock(self):
+        log = self.dns_helper('sleep 3')
+        self.apply(self.one_kid())
+        for _ in range(50):
+            if log.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(log.exists())
+        with open(self.fx.root / 'tmp/easywrt-parental/dns.lock', 'w'):
+            pass
+        fd = os.open(self.fx.root / 'tmp/easywrt-parental', os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_live_neighbour_beats_an_old_lease_for_the_same_address(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        self.write_neigh(['192.168.1.10 dev br-lan.30 lladdr 02:00:00:00:00:02 REACHABLE'])
+        draft = self.one_kid()
+        draft['profiles'].append({'id': 'teen', 'name': 'Teen', 'network': '', 'scope': 'person',
+                                  'macs': ['02:00:00:00:00:02'], 'dns': 'standard'})
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c['ids'] for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid'], ['02:00:00:00:00:01'])
+        self.assertEqual(by['easywrt-parental:teen'], ['02:00:00:00:00:02', '192.168.1.10'])
 
     def test_apply_spawns_background_sync_and_reconcile_retries_limited(self):
         helper = self.fx.root / 'usr/libexec/easywrt-parental'

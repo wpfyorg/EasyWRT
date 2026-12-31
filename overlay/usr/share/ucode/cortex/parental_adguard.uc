@@ -712,6 +712,10 @@ export function resolve_mac_ids(macs, opts) {
 	const leases = read_lease_map(opts);
 	const neigh = read_neigh_map(opts);
 	const routers = read_router_addrs(opts);
+	/* a live neighbour entry outranks an old lease for the same address */
+	const holder = {};
+	for (let mac in keys(neigh))
+		for (let a in keys(neigh[mac])) holder[a] = mac;
 	const out = {};
 	for (let raw in (type(macs) == 'array' ? macs : [])) {
 		const mac = normalize_mac(raw);
@@ -721,7 +725,7 @@ export function resolve_mac_ids(macs, opts) {
 			out[mac] = {};
 		for (let src in [ leases[mac], neigh[mac] ]) {
 			for (let a in keys(src ?? {})) {
-				if (!exists(routers, a))
+				if (!exists(routers, a) && (holder[a] ?? mac) == mac)
 					out[mac][a] = true;
 			}
 		}

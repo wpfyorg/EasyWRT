@@ -41,10 +41,13 @@ const MAX_WINDOWS_PER_PROFILE = 8;
 const MAX_PAUSE_MINUTES = 1440;
 const REFRESH_SECONDS = 180;
 const DNS_LEVELS = [ 'standard', 'kids', 'strict' ];
-const DNS_RETRY_SECONDS = 300;
+const DNS_STALE_SECONDS = 300;
+const DNS_AUTH_RETRY_SECONDS = 900;
 const DNS_STATE_PATH = RUNTIME_DIR + '/dns.json';
 const DNS_LOCK_PATH = RUNTIME_DIR + '/dns.lock';
 const DNS_REMOVAL_MARKER = STATE_DIR + '/dns-removed';
+/* present while AdGuard Home may still hold clients created by this add-on */
+const DNS_CLIENTS_MARKER = STATE_DIR + '/dns-clients';
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
 const DAY_INDEX = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_]{0,31}$/;
@@ -1096,6 +1099,27 @@ function dns_clear_removal() {
 	} catch (e) {}
 };
 
+function dns_clients_pending() {
+	return fs.lstat(DNS_CLIENTS_MARKER) != null;
+};
+
+/* a cleanup that had nothing to talk to is only a failure if clients were created */
+function dns_cleanup_clients(opts) {
+	let c = adguard.cleanup_all(opts);
+	/* AdGuard Home and its settings are both gone, so its clients are too */
+	let gone = !c.installed && !fs.lstat(adguard.CONFIG_PATH);
+	if (c.cleaned === true || gone) {
+		c.cleaned = true;
+		if (gone) delete c.error;
+		if (dns_clients_pending()) fs.unlink(DNS_CLIENTS_MARKER);
+	} else if (!dns_clients_pending()) {
+		c.cleaned = true;
+		c.unused = true;
+		delete c.error;
+	}
+	return c;
+};
+
 function dns_status(config) {
 	let wanted = dns_wanted(config);
 	let conn = dns_connection();
@@ -1155,6 +1179,14 @@ function dns_status(config) {
 		out.message = 'Waiting for the device to get an address before DNS filtering can apply.';
 		return out;
 	}
+	/* the sync runs every minute: an old result says nothing about filtering now */
+	let age = time() - (st?.last_attempt ?? 0);
+	if (fresh && st.state == 'ok' && st.synced === true && (age < 0 || age > DNS_STALE_SECONDS)) {
+		out.state = 'stale';
+		out.error = 'stale';
+		out.message = 'DNS filtering has not been checked recently, so it may not be applied.';
+		return out;
+	}
 	if (fresh && st.state == 'ok' && st.synced === true) {
 		out.applied = true;
 		out.state = 'ok';
@@ -1189,11 +1221,13 @@ function dns_sync_needed() {
 	if (fs.lstat(DNS_REMOVAL_MARKER)) return false;
 	let raw = read_config_text();
 	let config = raw == null ? { enabled: false, profiles: [], windows: [] } : parse_config_text(raw);
-	if (dns_wanted(config)) return true;
 	let st = dns_state_read();
-	if (!st) return false;
-	if (st.state == 'off' && st.wanted === false) return false;
-	return true;
+	/* repeated wrong logins would lock the router out of AdGuard Home */
+	if ((st?.error == 'auth' || st?.error == 'limited') && st.generation == current_generation()) {
+		let age = time() - (st.last_attempt ?? 0);
+		if (age >= 0 && age < DNS_AUTH_RETRY_SECONDS) return false;
+	}
+	return dns_wanted(config) || dns_clients_pending();
 };
 
 function spawn_dns_sync() {
@@ -1204,7 +1238,7 @@ function spawn_dns_sync() {
 
 export function dns_sync(opts) {
 	opts = opts ?? {};
-	let lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'w');
+	let lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'we');
 	if (!lock || !lock.lock('x')) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock' };
@@ -1224,7 +1258,7 @@ export function dns_sync(opts) {
 		let st = dns_state_read();
 		let out;
 		if (!wanted) {
-			let c = adguard.cleanup_all(opts);
+			let c = dns_cleanup_clients(opts);
 			out = {
 				installed: !!c.installed, paired: !!c.paired, available: !!c.available,
 				synced: c.cleaned === true, cleaned: c.cleaned === true,
@@ -1243,7 +1277,7 @@ export function dns_sync(opts) {
 					lock.close();
 					return result;
 				}
-				let c = adguard.cleanup_all(opts);
+				let c = dns_cleanup_clients(opts);
 				out = {
 					installed: !!c.installed, paired: !!c.paired, available: !!c.available,
 					synced: false, cleaned: c.cleaned === true,
@@ -1265,7 +1299,12 @@ export function dns_sync(opts) {
 					sopts[k] = opts[k];
 				sopts.lan_devices = lan_devices;
 				let members = map(dns_profiles(config), (p) => ({ id: p.id, dns: p.dns, macs: p.macs ?? [] }));
+				if (!dns_clients_pending() && !atomic_write(DNS_CLIENTS_MARKER, '1', 0o600))
+					die('marker');
 				out = adguard.sync_members(members, sopts);
+				delete out.ids;
+				if (out.conflicts) out.conflicts = slice(out.conflicts, 0, 10);
+				if (out.failures) out.failures = slice(out.failures, 0, 10);
 				if (out.waiting === true && out.synced === true && !out.error) {
 					out.state = 'waiting';
 					out.error = 'waiting';
@@ -1301,7 +1340,7 @@ export function dns_cleanup(opts) {
 	} catch (e) { marker_set = false; }
 	let lock = null;
 	for (let i = 0; i < 5; i++) {
-		lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'w');
+		lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'we');
 		if (lock && lock.lock('x'))
 			break;
 		if (lock) { lock.close(); lock = null; }
@@ -1316,12 +1355,13 @@ export function dns_cleanup(opts) {
 	}
 	let result;
 	try {
-		let c = adguard.cleanup_all(opts ?? {});
+		let c = dns_cleanup_clients(opts ?? {});
 		result = {
 			ok: c.cleaned === true,
 			installed: !!c.installed, paired: !!c.paired, available: !!c.available,
 			cleaned: c.cleaned === true, deleted: c.deleted ?? 0, preserved: c.preserved ?? 0,
-			error: c.error ?? (!c.installed ? 'not_installed' : (!c.paired ? 'not_paired' : null))
+			error: c.cleaned === true ? null :
+				(c.error ?? (!c.installed ? 'not_installed' : (!c.paired ? 'not_paired' : 'failed')))
 		};
 	} catch (e) {
 		result = { ok: false, error: 'exception', cleaned: false, deleted: 0, preserved: 0 };
@@ -1351,7 +1391,6 @@ function fingerprint_of(draft, generation) {
 export function status() {
 	let raw = read_config_text();
 	let parsed = raw == null ? { enabled: false, profiles: [], windows: [] } : parse_config_text(raw);
-	dns_clear_removal();
 	let networks = read_networks(NETWORK_CONFIG);
 	let offload = offload_status();
 	let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
@@ -1549,7 +1588,8 @@ function rollback_config(oldRaw, snapId, afterHash) {
 function cleanup_disabled() {
 	let d = delete_table();
 	if (!d.ok) return d;
-	if (!cron_update(false).ok) return { ok: false, error: 'cron' };
+	/* keep the minute check until the AdGuard Home clients are gone; reconcile() drops it */
+	if (!cron_update(dns_clients_pending()).ok) return { ok: false, error: 'cron' };
 	if (!clear_runtime().ok) return { ok: false, error: 'runtime' };
 	spawn_dns_sync();
 	return { ok: true };
@@ -1561,7 +1601,7 @@ function set_boot(enabled) {
 };
 
 function locked(fn, allow_removal) {
-	let lock = ensure_runtime_dir() && fs.open(RUNTIME_DIR, 'r');
+	let lock = ensure_runtime_dir() && fs.open(RUNTIME_DIR, 're');
 	if (!lock || !lock.lock('x')) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock' };
@@ -1579,6 +1619,7 @@ function save_policy(config, gen) {
 	let text = render_config(config), after = sha256_text(text);
 	if (!after || !config_owned() || current_generation() !== gen) return { ok: false, error: 'drift' };
 	if (read_tx('parental')) return { ok: false, error: 'recovery' };
+	dns_clear_removal();
 	let snap = old == null ? { ok: true } : snapshot('parental', 'before edit', [ CONFIG_PATH ]);
 	if (!snap.ok) return { ok: false, error: 'snapshot' };
 	let tx = { generation: gen, snapshot: snap.id, after, boot: system([ INIT, 'enabled' ]) == 0 };
@@ -1693,7 +1734,10 @@ export function reconcile() {
 		let raw = read_config_text();
 		if (raw == null) return { ok: true, present: false };
 		if (system([ INIT, 'enabled' ]) != 0) {
-			if (dns_sync_needed()) spawn_dns_sync();
+			if (dns_clients_pending()) {
+				if (dns_sync_needed()) spawn_dns_sync();
+			} else if (cron_present() && !cron_update(false).ok)
+				return { ok: false, error: 'cron' };
 			return { ok: true, enabled: false };
 		}
 		return reconcile_inner(parse_config_text(raw), {});

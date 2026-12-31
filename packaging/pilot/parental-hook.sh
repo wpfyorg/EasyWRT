@@ -16,6 +16,7 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
     # OPKG also calls postinst configure on upgrade. Never enable a retained profile.
     install|upgrade)
         rc=0
+        rm -f "$ROOT/etc/easywrt-parental/dns-removed"
         if [ -x "$init" ] && "$init" enabled; then
             "$init" reload || rc=$?
         fi
@@ -27,7 +28,8 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
             "$ROOT/usr/libexec/easywrt-parental" stop >/dev/null && "$init" disable || exit 1
         fi
         if [ -x "$ROOT/usr/libexec/easywrt-parental" ]; then
-            "$ROOT/usr/libexec/easywrt-parental" dns-cleanup >/dev/null 2>&1 || true
+            "$ROOT/usr/libexec/easywrt-parental" dns-cleanup >/dev/null 2>&1 ||
+                echo "EasyWRT: AdGuard Home could not be reached. Delete its clients named easywrt-parental:* by hand, or reinstall this add-on and remove it again." >&2
         fi
         ;;
     *) echo "EasyWRT: unknown action" >&2; exit 2 ;;
