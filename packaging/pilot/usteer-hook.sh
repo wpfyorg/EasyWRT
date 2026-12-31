@@ -20,12 +20,8 @@ action=${EASYWRT_PILOT_ACTION:-${1:-}}
 say() { echo "EasyWRT: $*" >&2; }
 
 check_removal() {
-    if [ -e "$ROOT/etc/easywrt/transactions/usteer.json" ]; then
-        say 'cannot remove the uSteer add-on: an EasyWRT uSteer operation did not finish.'
-        say 'Open Settings -> Wi-Fi Optimization, finish or retry the operation, then remove this add-on again.'
-        return 1
-    fi
     state="$ROOT/etc/easywrt/service-ownership.json"
+    mode=
     if [ -e "$state" ]; then
         if [ ! -f "$state" ] || [ ! -r "$state" ]; then
             say 'cannot remove the uSteer add-on: EasyWRT ownership state could not be checked.'
@@ -41,17 +37,52 @@ check_removal() {
                     mode=${mode#*:}
                     mode=${mode#*\"}
                     mode=${mode%%\"*}
-                    case "$mode" in
-                        managed|connected)
-                            say 'cannot remove the uSteer add-on while EasyWRT still manages the connection.'
-                            say 'Open Settings -> Wi-Fi Optimization and use Remove or Disconnect first.'
-                            return 1
-                            ;;
-                    esac
                 fi
                 ;;
         esac
     fi
+    tx="$ROOT/etc/easywrt/transactions/usteer.json"
+    if [ -e "$tx" ]; then
+        finished=0
+        if [ -f "$tx" ] && [ -r "$tx" ]; then
+            # The router writes this record with spaces around its keys and values.
+            compact=
+            while IFS= read -r line || [ -n "$line" ]; do
+                set -f
+                for word in $line; do compact="$compact$word"; done
+                set +f
+            done < "$tx"
+            # A record cut short by a power loss is not a finished one.
+            case "$compact" in '{'*'}') ;; *) compact= ;; esac
+            case "$compact" in
+                *'"action":"removed"'*|*'"completed":true'*) finished=1 ;;
+                *'"completed":false'*|*'"rollback":"'*|*'"rollback":{'*) ;;
+                *'"action":"import"'*|*'"action":"install"'*|*'"action":"reinstall"'*|*'"action":"configure"'*)
+                    case "$compact" in
+                        *'"snapshot"'*'"owned"'*|*'"owned"'*'"snapshot"'*)
+                            [ "$mode" = managed ] && finished=1
+                            ;;
+                    esac
+                    ;;
+            esac
+        fi
+        if [ "$finished" -ne 1 ]; then
+            say 'cannot remove the uSteer add-on: an EasyWRT uSteer operation did not finish.'
+            say 'Open Settings > Wi-Fi Optimization, finish or retry the operation, then remove this add-on again.'
+            return 1
+        fi
+    fi
+    case "$mode" in
+        managed|connected)
+            say 'cannot remove the uSteer add-on while EasyWRT still manages the connection.'
+            if [ "$mode" = managed ]; then
+                say 'Open Settings > Wi-Fi Optimization, choose Remove, then remove this add-on. If EasyWRT imported your existing uSteer setup, Remove restores your own settings and keeps them.'
+            else
+                say 'Open Settings > Wi-Fi Optimization, choose Disconnect, then remove this add-on.'
+            fi
+            return 1
+            ;;
+    esac
     return 0
 }
 

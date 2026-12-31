@@ -139,6 +139,15 @@ function usbInfo() {
 	} catch (e) { return null; }
 }
 
+function usbStatusInfo() {
+	let mod = optional('cortex.analyticsstore');
+	if (!mod || type(mod.usbStatus) != 'function') return null;
+	try {
+		let info = mod.usbStatus();
+		return type(info) == 'object' && info ? info : null;
+	} catch (e) { return null; }
+}
+
 function status() {
 	let state = snapshot();
 	let out = {
@@ -150,8 +159,11 @@ function status() {
 	};
 	if (providersAvailable()) out.providers = true;
 	if (state.usb) {
-		let info = usbInfo();
+		let full = usbStatusInfo();
+		let info = full || usbInfo();
 		out.usbReady = type(info?.ready) == 'bool' ? info.ready : usbReady();
+		if (full && type(full.state) == 'string' && match(full.state, /^(ready|missing|unapproved|unusable)$/))
+			out.usbState = full.state;
 		if (info) {
 			if (type(info.pending) == 'bool') out.pending = info.pending;
 			if (type(info.saved) == 'int' && info.saved > 0) out.saved = info.saved;
@@ -232,6 +244,36 @@ function configure(req) {
 	return result;
 }
 
+function approveDriveLocked() {
+	let state = snapshot();
+	if (!state.usb) return { error: 'usb' };
+	let mod = optional('cortex.storage');
+	if (!mod || type(mod.storage) != 'function') return { error: 'unavailable' };
+	let result;
+	try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
+	if (!result || result.ok !== true) return result || { error: 'storage' };
+	if (active(state) || serviceRunning()) {
+		// Recording must come back whatever happens after the stop.
+		let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
+		if (sampler) sampler.close();
+		if (!runService(state) || !sampler) return { error: 'service' };
+	}
+	return status();
+}
+
+function approveDrive() {
+	if (!ensureDir()) return { error: 'write' };
+	let lock = fs.open(dir + '/.lock', 'a', 0o600);
+	if (!lock) return { error: 'lock' };
+	let locked = false;
+	try { locked = lock.lock('x'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'lock' }; }
+	let result;
+	try { result = approveDriveLocked(); } catch (e) { result = { error: 'storage' }; }
+	lock.close();
+	return result;
+}
+
 function summary(req) {
 	let days = req?.args?.days;
 	if (type(days) != 'int' || index(allowedDays, days) < 0) return { error: 'invalid' };
@@ -296,6 +338,7 @@ return { 'easywrt.analytics': {
 	status: { call: status },
 	routes: { call: function() { return { routes: regional.liveRoutes() }; } },
 	configure: { args: { events: false, regions: false, usb: false }, call: configure },
+	approve_drive: { call: approveDrive },
 	summary: { args: { days: 0 }, call: summary },
 	lookup: { args: { ips: [] }, call: lookup },
 	flows: { args: { q: '', geoip: false, providers: false, filters: {} }, call: flows },

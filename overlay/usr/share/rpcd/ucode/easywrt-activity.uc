@@ -58,16 +58,30 @@ function rank(state) {
 	return { apps: top(apps), sites: top(sites), domains: top(domains), total, matched,
 		unique: length(domains), since: state.since, ts: state.ts, dropped: state.dropped || 0 };
 }
+function dnsmasq_logging() {
+	try {
+		let on = false;
+		require('uci').cursor().foreach('dhcp', 'dnsmasq', (s) => {
+			if (s.logqueries == '1' || s.logqueries === true) on = true;
+		});
+		return on;
+	} catch (e) { return null; }
+}
 function snapshot() {
 	let source = fs.lstat(marker)?.type == 'file' ? trim(fs.readfile(marker, 32) || '') : '';
 	if (source != 'adguard' && source != 'dnsmasq') source = '';
 	let enabled = !!source;
 	let out = { enabled, source, adguard: fs.lstat(agh)?.type == 'file', available: false, sites: [], domains: [], apps: [] };
+	if (source == 'dnsmasq') out.queryLogging = dnsmasq_logging();
 	try {
 		catalog();
 		out.services = db.count;
 		out.suffixes = length(db.services);
-		if (!enabled || fs.lstat(path)?.type != 'file') return out;
+		if (!enabled) return out;
+		if (fs.lstat(path)?.type != 'file') {
+			out.starting = time() - fs.stat(marker).mtime < 60;
+			return out;
+		}
 		let state = json(fs.readfile(path, 600000));
 		if (type(state?.domains) != 'object' || type(state.ts) != 'int') return out;
 		out.stale = time() - state.ts > 90 || state.ts > time() + 10;

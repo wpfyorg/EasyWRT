@@ -35,8 +35,8 @@ const FEATURE_BY_ADDON = {
 const EXTRA_FEATURES = { adguard: [ 'protection_pairing' ] };
 const FEATURE_TITLE = {
 	activity: _('Traffic accounting'), history: _('Historical throughput'), measurements: _('Speed tests and latency'),
-	clients: _('Client identification'), channels: _('Channel AI'), protection: _('AdGuard Home connection'),
-	protection_pairing: _('AdGuard Home router sign-in')
+	clients: _('Client identification'), channels: _('Channel AI'), protection: _('AdGuard Home connection packages'),
+	protection_pairing: _('AdGuard Home router sign-in packages')
 };
 const ADDON_DEPS = { usteer: [ 'wifi' ], chanai: [ 'wifi' ], cloud: [ 'storage' ] };
 const MODE_TITLE = { single: _('Single AP'), multiap: _('Multi AP'), router: _('Router only') };

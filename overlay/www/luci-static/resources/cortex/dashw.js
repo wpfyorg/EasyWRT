@@ -376,7 +376,8 @@ return baseclass.extend({
 			const rows = recognition.ranking(v.activity, 'apps').slice(0, 7);
 			if (!rows.length) {
 				const text = typeof act.message === 'function' ? act.message(v.activity, 'apps') : _('No recognized services yet');
-				return empty(v.activityRoute === false ? text : E('a', { href: link }, [ text ]));
+				const href = v.activity?.enabled && v.activity.queryLogging === false ? L.url('admin/network/dhcp') : link;
+				return empty(v.activityRoute === false ? text : E('a', { href }, [ text ]));
 			}
 			return rows.map(a => tile(link, `${a.name} · ${a.queries.toLocaleString()} ${_('DNS queries')}`,
 				recognition.app(a.app || a.name, 24), a.name, a.queries === 1 ? _('1 query') : _('%s queries').format(a.queries.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 }))));

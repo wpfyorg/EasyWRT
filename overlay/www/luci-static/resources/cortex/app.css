@@ -559,9 +559,11 @@ a.u-port:hover { color: #fff; filter: brightness(1.1); }
 .u-tlink-l { text-anchor: start; }
 .u-tnode.off .u-tnode-g, .u-tnode.off .u-tnode-img { opacity: .45; }
 .u-junc { cursor: pointer; }
-.u-junc circle { fill: var(--u-blue); }
+.u-junc-hit { fill: transparent; stroke: none; pointer-events: all; }
+.u-junc-dot { fill: var(--u-blue); }
 .u-junc text { fill: #fff; font-size: 11px; font-weight: 600; text-anchor: middle; pointer-events: none; }
-.u-junc:hover circle, .u-junc:focus circle { fill: var(--u-blue-2); stroke: var(--u-blue); stroke-opacity: .3; stroke-width: 6; outline: none; }
+.u-junc:hover .u-junc-dot, .u-junc:focus .u-junc-dot { fill: var(--u-blue-2); stroke: var(--u-blue); stroke-opacity: .3; stroke-width: 6; }
+.u-junc:focus-visible .u-junc-dot { stroke: var(--u-t1); stroke-opacity: 1; stroke-width: 2; }
 .u-zoom { position: absolute; left: 20px; bottom: 0; display: flex; flex-direction: column; gap: 8px; padding: 4px; border-radius: 4px; background: var(--u-card); box-shadow: var(--u-sh-low); }
 .u-zoom button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--u-t2); font-size: 18px; cursor: pointer; }
 .u-zoom button:hover { background: var(--u-hover); color: var(--u-blue); }

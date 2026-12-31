@@ -4,6 +4,7 @@
 'require fs';
 'require ui';
 'require cortex.data as data';
+'require cortex.set as set';
 
 const status = rpc.declare({ object: 'easywrt.storage', method: 'status' });
 const save = rpc.declare({ object: 'easywrt.storage', method: 'save', params: ['mode'] });
@@ -95,6 +96,7 @@ function editor(state, modal = false, opts = {}) {
 	function closePrompt() {
 		++scan;
 		root.replaceChildren();
+		if (state?.first) opts.onNotNow?.();
 		ui.hideModal();
 	}
 	const dismiss = () => el('div', 'button-row', [button(state?.first ? _('Not now') : _('Close'), closePrompt, 'ew-link')]);
@@ -622,7 +624,9 @@ function transfer(opts = {}) {
 return baseclass.extend({ status, styles, editor, transfer,
 	async prompt() {
 		try {
-			if (window.sessionStorage.getItem('easywrt-storage-prompt')) return;
+			const key = 'easywrt-storage-prompt';
+			const remembered = (() => { try { return window.localStorage.getItem(key) === '1'; } catch { return false; } })();
+			if (remembered || window.sessionStorage.getItem(key)) return;
 			if (ui.menu && typeof ui.menu.load == 'function') {
 				const tree = await ui.menu.load();
 				const node = [ 'admin', 'settings', 'storage' ].reduce((n, k) => n?.children?.[k], tree);
@@ -632,8 +636,12 @@ return baseclass.extend({ status, styles, editor, transfer,
 			if (!state?.first) return;
 			await styles();
 			if (window.document.body.classList.contains('modal-overlay-active')) return;
-			window.sessionStorage.setItem('easywrt-storage-prompt', '1');
-			ui.showModal(_('Where should DNS history be saved?'), [editor(state, true)]);
+			window.sessionStorage.setItem(key, '1');
+			const notNow = () => { try { window.localStorage.setItem(key, '1'); } catch { /* The session guard still applies. */ } };
+			set.openModal(_('Keep a copy of your browsing history?'), [
+				note(_('The router can keep a list of websites visited on your network. Choose where to save it. You can change this later.')),
+				editor(state, true, { onNotNow: notNow })
+			], null, () => { notNow(); ui.hideModal(); });
 		} catch { /* Optional; never block dashboard startup. */ }
 	}
 });

@@ -917,6 +917,16 @@ return view.extend({
 		if (!this.usbNote) return;
 		const show = !!reply && reply.events === true && reply.running === true &&
 			reply.usb === true && reply.usbReady === false && typeof reply.pending === 'boolean';
+		if (show) {
+			const local = ' ' + _('Timeline history is never sent to EasyWRT Cloud.');
+			const settings = E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]);
+			if (reply.usbState === 'unapproved')
+				dom.content(this.usbNote, [ _('Your history drive needs your approval again. Until then, new history stays in memory and is lost if the router restarts. Choose Use this drive again in '), settings, '.', local ]);
+			else if (reply.usbState === 'unusable')
+				dom.content(this.usbNote, [ _('Your history drive cannot be written to. Unplug it and plug it back in. New history may be lost if the router restarts.'), local ]);
+			else
+				dom.content(this.usbNote, [ _('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.'), local ]);
+		}
 		this.usbNote.hidden = !show;
 		this.noHistory.hidden = show || this.first != null;
 	},
@@ -1330,9 +1340,7 @@ return view.extend({
 			this.rail
 		]);
 		this.atBox = E('section', { class: 'ew-tl-at', hidden: '' });
-		this.usbNote = E('p', { class: 'ew-tl-nohistory', role: 'status', hidden: '' }, [
-			_('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.')
-		]);
+		this.usbNote = E('p', { class: 'ew-tl-nohistory', role: 'status', hidden: '' });
 		this.noHistory = E('p', { class: 'ew-tl-nohistory', hidden: '' }, [
 			_('To see past device states, turn on Keep timeline events in '),
 			E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]), '.'
