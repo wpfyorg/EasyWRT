@@ -9,7 +9,12 @@
 		"depends": {
 			"acl": [
 				"easywrt-wifi"
-			]
+			],
+			"uci": {
+				"wireless": {
+					"@wifi-device": true
+				}
+			}
 		}
 	},
 	"admin/settings/wifi": {

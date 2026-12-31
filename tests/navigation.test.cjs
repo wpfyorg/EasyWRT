@@ -27,7 +27,7 @@ function menu(optional) {
   ])]);
 }
 
-async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }, onboardingState = 'none', radios = { radio0: {} }, requireFn = null) {
+async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }, onboardingState = 'none') {
   function index(node) {
     for (const child of node.children) {
       node.children[child.name] = child;
@@ -59,11 +59,9 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   const L = { env: { dispatchpath: route.split('/'), media: '/luci-static/easywrt' },
     probeSystemFeatures: probe,
     url: (...parts) => prefix + parts.join('/') };
-  if (requireFn) L.require = requireFn;
   const onboardingCalls = [];
   const rpc = { declare: ({ method }) => method === 'status' ? async () => updateStatus
-    : method === 'onboarding' ? async () => { onboardingCalls.push(1); return { state: onboardingState }; }
-    : method === 'getWirelessDevices' ? async () => radios : null };
+    : method === 'onboarding' ? async () => { onboardingCalls.push(1); return { state: onboardingState }; } : null };
   const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'rpc', source)(
     { extend: obj => obj }, ui, L, E, s => s, rpc);
   await module.__init__();
@@ -175,7 +173,6 @@ test('native settings links follow the dispatcher in the sidebar and overview', 
     for (const [name, title] of Object.entries(titles)) {
       const selector = `a[href="${prefix}admin/settings/${name}"]`;
       assert.equal($(side + ' ' + selector)?.textContent.trim(), allowed ? title : undefined);
-      assert.equal(page.querySelector(selector)?.textContent, allowed ? title : undefined);
     }
     if (allowed) {
       const input = $('#u-snav-q');
@@ -449,8 +446,8 @@ test('WiFi sidebar entry follows add-on and radio presence and marks its pages a
   }
   const missing = await mount('admin/dashboard', true, menu(true));
   assert.equal(missing.$('#u-railtop a[data-label="WiFi"]'), null);
-  const noRadio = await mount('admin/dashboard', true, tree, undefined, undefined, undefined, {});
-  assert.equal(noRadio.$('#u-railtop a[data-label="WiFi"]'), null);
+  assert.deepEqual(JSON.parse(read('usr/share/luci/menu.d/easywrt-wifi.json'))['admin/wifi'].depends.uci,
+    { wireless: { '@wifi-device': true } }, 'hidden without a radio');
 
   const search = async (t) => {
     const { $, window } = await mount('admin/settings/overview', true, t);
@@ -572,6 +569,7 @@ function fullSettingsTree() {
     { name: 'overview', title: 'Overview', satisfied: true, children: [] },
     { name: 'networks', title: 'Networks', satisfied: true, children: [] },
     { name: 'internet', title: 'Internet', satisfied: true, children: [] },
+    { name: 'multiwan', title: 'WAN Failover', satisfied: true, children: [] },
     { name: 'policy', title: 'Firewall', satisfied: true, children: [
       { name: 'zones', title: 'Zones', satisfied: true, children: [] },
       { name: 'objects', title: 'Objects', satisfied: true, children: [] },
@@ -593,13 +591,12 @@ function fullSettingsTree() {
 }
 
 test('settings navigation follows the decided groups and order, with Overview alone', async () => {
-  const { $ } = await mount('admin/settings/overview', true, fullSettingsTree(), undefined, undefined, undefined, undefined,
-    () => Promise.reject(new Error('missing')));
+  const { $ } = await mount('admin/settings/overview', true, fullSettingsTree());
   const list = $(side);
   assert.equal(list.children[0].textContent.trim(), 'Overview');
   assert.equal(list.children[0].classList.contains('u-snav-cap'), false);
   const labels = [...list.querySelectorAll('a, button')].map((el) => el.textContent.trim()).filter(Boolean);
-  assert.deepEqual(labels, [ 'Overview', 'Internet', 'Networks', 'Access Points', 'WiFi Optimization', 'AdGuard Home',
+  assert.deepEqual(labels, [ 'Overview', 'Internet', 'Networks', 'Access Points', 'WAN Failover', 'WiFi Optimization', 'AdGuard Home',
     'DNS Activity', 'VPN', 'Firewall', 'Zones', 'Objects', 'Rules', 'Routes', 'Management', 'Admins', 'Notifications',
     'Storage & Cloud', 'Hardware', 'Add-ons', 'Advanced (LuCI)' ]);
   const caps = [...list.querySelectorAll('.u-snav-cap')].map((el) => el.textContent.trim());
@@ -607,12 +604,14 @@ test('settings navigation follows the decided groups and order, with Overview al
 });
 
 test('WAN Failover sits under Network only when the add-on is installed', async () => {
-  const absent = await mount('admin/settings/overview', true, fullSettingsTree(), undefined, undefined, undefined, undefined,
-    () => Promise.reject(new Error('missing')));
-  assert.equal(absent.routes(side + ' a').includes('admin/settings/internet#multiwan'), false);
-  const mw = { status: async () => ({}), settings: async () => '' };
-  const present = await mount('admin/settings/overview', true, fullSettingsTree(), undefined, undefined, undefined, undefined,
-    (name) => name == 'cortex/multiwan' ? Promise.resolve(mw) : Promise.reject(new Error('missing')));
+  const without = fullSettingsTree();
+  without.children[0].children.find((n) => n.name == 'settings').children =
+    without.children[0].children.find((n) => n.name == 'settings').children.filter((n) => n.name != 'multiwan');
+  const absent = await mount('admin/settings/overview', true, without);
+  assert.equal([...absent.$(side).querySelectorAll('a')].some((a) => a.textContent.trim() == 'WAN Failover'), false);
+  assert.deepEqual(JSON.parse(read('usr/share/luci/menu.d/easywrt.json'))['admin/settings/multiwan'].depends.fs,
+    { '/usr/sbin/cortex-multiwan': 'executable' });
+  const present = await mount('admin/settings/overview', true, fullSettingsTree());
   const links = [...present.$(side).querySelectorAll('a')];
   const wan = links.find((a) => a.textContent.trim() == 'WAN Failover');
   assert.ok(wan);
@@ -623,9 +622,7 @@ test('WAN Failover sits under Network only when the add-on is installed', async 
 });
 
 test('every sidebar and settings entry has its own icon', async () => {
-  const mw = { status: async () => ({}), settings: async () => '' };
-  const { window } = await mount('admin/settings/overview', true, fullSettingsTree(), undefined, undefined, undefined, undefined,
-    (name) => name == 'cortex/multiwan' ? Promise.resolve(mw) : Promise.reject(new Error('missing')));
+  const { window } = await mount('admin/settings/overview', true, fullSettingsTree());
   const hrefs = [...window.document.querySelectorAll('#u-railtop a use, #u-snav-list a use')]
     .map((u) => u.getAttribute('href').split('#i-')[1]);
   assert.ok(hrefs.length > 15);

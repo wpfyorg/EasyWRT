@@ -151,6 +151,19 @@
 			]
 		}
 	},
+	"admin/settings/multiwan": {
+		"title": "WAN Failover",
+		"order": 45,
+		"action": {
+			"type": "alias",
+			"path": "admin/settings/internet"
+		},
+		"depends": {
+			"acl": ["easywrt-network"],
+			"fs": { "/usr/sbin/cortex-multiwan": "executable" }
+		}
+	},
+
 	"admin/settings/internet": {
 		"title": "Internet",
 		"order": 6,

@@ -606,3 +606,36 @@ test('Remove WiFi warns of immediate schedule deletion and aborts uci.remove if 
   assert.ok(h.uci.get('wireless', 'wif_kids'), 'wireless section must remain intact when schedule deletion fails');
   assert.equal(h.uci.saves, 0);
 });
+
+test('Turn Off asks first, then really saves and applies with rollback', async () => {
+  const h = makeHarness();
+  const root = await h.mount();
+  const row = (name) => [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === name);
+
+  findButton(row('Home'), 'Turn Off').click();
+  assert.match(h.calls.modal.textContent, /No devices are connected to it now/);
+  assert.equal(h.uci.saves, 0);
+  findButton(h.calls.modal, 'Cancel').click();
+  assert.equal(h.uci.get('wireless', 'wif_home', 'disabled'), null, 'cancel changes nothing');
+
+  findButton(row('Home'), 'Turn Off').click();
+  findButton(h.calls.modal, 'Turn Off').click();
+  await tick();
+  assert.equal(h.uci.get('wireless', 'wif_home', 'disabled'), '1');
+  assert.equal(h.uci.saves, 1);
+  assert.deepEqual(h.calls.apply, [true]);
+
+  findButton(row('Guest'), 'Turn On').click();
+  findButton(h.calls.modal, 'Turn On').click();
+  await tick();
+  assert.equal(h.uci.get('wireless', 'wif_guest', 'disabled'), null);
+});
+
+test('a network whose radio is off says so and still offers Turn Off', async () => {
+  const h = makeHarness();
+  h.uci.set('wireless', 'radio0', 'disabled', '1');
+  const root = await h.mount();
+  const home = [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === 'Home');
+  assert.match(home.querySelector('td.u-wfc-st').textContent, /Radio off/);
+  assert.ok(findButton(home, 'Turn Off'));
+});

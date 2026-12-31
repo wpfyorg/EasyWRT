@@ -16,7 +16,6 @@
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status', params: [ 'badge' ] });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
 const callWhoami = rpc.declare({ object: 'easywrt.admins', method: 'whoami' });
-const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 function encodeURIComponentBytes(s) {
 	return encodeURIComponent(s).replace(/%[0-9A-F]{2}|./g, 'x').length;
 }
@@ -469,19 +468,8 @@ return baseclass.extend({
 		if (!admin)
 			return;
 
-		const radios = typeof callWireless == 'function' ? await Promise.resolve().then(() => callWireless()).catch(() => null) : null;
-		this.hasRadio = !!(radios && Object.keys(radios).length);
 		this.wifiNode = admin.children?.wifi && admin.children.wifi.satisfied !== false && admin.children.wifi.title ? admin.children.wifi : null;
 		this.parentalNode = admin.children?.settings?.children?.parental && admin.children.settings.children.parental.satisfied !== false && admin.children.settings.children.parental.title ? admin.children.settings.children.parental : null;
-		this.hasMultiwan = true;
-		if (typeof L.require === 'function') {
-			try {
-				const mw = await Promise.resolve(L.require('cortex/multiwan')).catch(() => null);
-				this.hasMultiwan = !!(mw && typeof mw.status === 'function' && typeof mw.settings === 'function');
-			}
-			catch (e) { this.hasMultiwan = false; }
-		}
-
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
 		const pages = this.settingsPages(cats);
@@ -550,7 +538,7 @@ return baseclass.extend({
 					key: `${key}/${k.name}`, name: k.name, url: L.url('admin', cat.name, kid.name, k.name), title: _(k.title) })) : [];
 
 				if (!NOT_SETTINGS[key])
-					out.push({ key: key, cat: cat.name, url: L.url('admin', cat.name, kid.name), title: _(kid.title), kids: sub.length ? sub : null });
+					out.push({ key: key, cat: cat.name, url: key == 'settings/multiwan' ? L.url('admin/settings/internet') + '#multiwan' : L.url('admin', cat.name, kid.name), title: _(kid.title), kids: sub.length ? sub : null });
 			});
 		});
 
@@ -601,7 +589,7 @@ return baseclass.extend({
 		RAIL.forEach(([ name, ic, label, group ]) => {
 			let href, active;
 
-			if (name == 'wifi' && (!this.hasRadio || !this.wifiNode))
+			if (name == 'wifi' && !this.wifiNode)
 				return;
 
 			if (name == 'parental') {
@@ -665,7 +653,7 @@ return baseclass.extend({
 			const nodes = [];
 
 			q = (q || '').trim().toLowerCase();
-			const wifiHit = q && this.wifiNode && this.hasRadio && /wi-?fi/.test(q)
+			const wifiHit = q && this.wifiNode && /wi-?fi/.test(q)
 				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/wifi') }, [ icon('wifi'), E('span', {}, [ _(this.wifiNode.title) ]) ]))
 				: null;
 			const parental = this.parentalNode;
@@ -782,9 +770,6 @@ return baseclass.extend({
 
 			sections[NATIVE_SECTION[name] ?? 1].push(Object.assign({ name }, p));
 		});
-
-		if (this.hasMultiwan && native.some((p) => p.key == 'settings/internet'))
-			sections[1].push({ name: 'multiwan', key: 'settings/internet', url: L.url('admin/settings/internet') + '#multiwan', title: _('WAN Failover') });
 
 		sections.forEach((sec, i) => {
 			const order = NATIVE_ORDER[i] || [];

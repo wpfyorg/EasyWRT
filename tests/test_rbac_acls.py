@@ -276,6 +276,7 @@ class RbacAclTest(unittest.TestCase):
             'admin/settings/overview': ['easywrt-network'],
             'admin/settings/networks': ['easywrt-network'],
             'admin/settings/internet': ['easywrt-network'],
+            'admin/settings/multiwan': ['easywrt-network'],
             'admin/settings/security': ['easywrt-network'],
             'admin/settings/policy/zones': ['easywrt-network'],
             'admin/settings/policy/objects': ['easywrt-network'],
@@ -315,7 +316,7 @@ class RbacAclTest(unittest.TestCase):
                       'admin/insights', 'admin/status/logs/events'}
         viewer = monitoring | {'admin/timeline'}
         network = (monitoring | {'admin/timeline', 'admin/settings/overview',
-                   'admin/settings/networks', 'admin/settings/internet',
+                   'admin/settings/networks', 'admin/settings/internet', 'admin/settings/multiwan',
                    'admin/settings/security', 'admin/settings/policy/zones',
                    'admin/settings/policy/objects', 'admin/settings/policy/table',
                    'admin/settings/policy/routing', 'admin/settings/policy/policies',
@@ -350,7 +351,7 @@ class RbacAclTest(unittest.TestCase):
         leaf = {k: v for k, v in menu.items() if v.get('action', {}).get('type') != 'firstchild'}
         old_cortex_only = {
             'admin/clients', 'admin/dashboard', 'admin/devices', 'admin/hardware', 'admin/insights', 'admin/ports',
-            'admin/settings/internet', 'admin/settings/management', 'admin/settings/networks',
+            'admin/settings/internet', 'admin/settings/multiwan', 'admin/settings/management', 'admin/settings/networks',
             'admin/settings/overview', 'admin/settings/policy/objects',
             'admin/settings/policy/policies', 'admin/settings/policy/routing',
             'admin/settings/policy/table', 'admin/settings/policy/zones',
