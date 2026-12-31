@@ -56,8 +56,14 @@ const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeli
 
 /* Extra words people search for, by installed page key. */
 const KEYWORDS = {
-	'settings/parental': [ 'dns filter', 'adult', 'kids', 'block', 'parental', 'family', 'content' ],
-	'settings/protection': [ 'dns filter', 'adult', 'kids', 'block', 'adguard', 'ads', 'tracking' ]
+	'settings/parental': [ 'dns filter', 'adult', 'kids', 'block', 'parental', 'family', 'content', 'person', 'people', 'child', 'bedtime', 'screen time', 'block device' ],
+	'settings/protection': [ 'dns filter', 'adult', 'kids', 'block', 'adguard', 'ads', 'tracking' ],
+	'settings/internet': [ 'sqm', 'smart queue', 'smart queues', 'qos', 'cake', 'autorate', 'auto rate', 'bufferbloat', 'lag', 'wan' ],
+	'settings/storage': [ 'cloud', 'usb', 'drive', 'backup to cloud', 'easywrt cloud', 'log storage', 'logs' ],
+	'settings/management': [ 'backup', 'restore', 'password', 'setup wizard', 'router name', 'hostname', 'management' ],
+	'settings/policy': [ 'firewall', 'port forward', 'port forwarding', 'rules', 'zones', 'security' ],
+	'settings/profiles': [ 'roaming', 'usteer', 'band steering', 'wifi optimization' ],
+	'settings/wifi': [ 'guest wifi', 'guest wi-fi', 'guest network', 'wireless', 'ssid' ]
 };
 
 function pageHit(q, p) {
