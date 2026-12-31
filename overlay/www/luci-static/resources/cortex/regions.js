@@ -87,6 +87,7 @@ function cleanRegions(reply) {
 
 const access = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], reject: true });
 const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb' ], reject: true });
+const approveDrive = rpc.declare({ object: 'easywrt.analytics', method: 'approve_drive', reject: true });
 const geoStatus = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_status', reject: true });
 const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_download', reject: true });
 
@@ -128,21 +129,38 @@ function countryDownload(done) {
 
 function collectionSettings(status, refresh) {
 	const note = E('p', { class: 'u-reg-note', role: 'status' });
-	const box = E('div', {}, [ note ]);
+	const actionRow = E('div', {});
+	const box = E('div', {}, [ note, actionRow ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
 	}
+	let canApprove = false;
 	function describe(s) {
 		const collecting = s.events || s.regions;
 		const missing = s.usb && s.usbReady === false;
+		const local = _('Timeline history is stored on the router or drive and is not uploaded to EasyWRT Cloud.');
 		let message;
 		if (!collecting) {
 			message = _('Nothing is being recorded. Turn on Keep timeline events or Sample regional traffic.');
 		} else if (missing) {
-			if (!s.running) message = _('The approved drive is missing and nothing is being recorded.');
-			else if (typeof s.pending !== 'boolean') message = _('The approved drive is missing. History is not being saved.');
-			else message = _('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.');
+			if (s.usbState === 'unapproved') {
+				message = s.running
+					? _('The connected drive is no longer approved. New history is kept on the router, if there is room. Choose Use this drive again to approve this drive and add the history kept on the router to it.')
+					: _('The connected drive is no longer approved and nothing is being recorded. Choose Use this drive again to approve this drive again.');
+				message += ' ' + local;
+			} else if (s.usbState === 'unusable') {
+				message = s.running
+					? _('The connected drive could not be used. New history is kept on the router, if there is room. Check that the drive is plugged in and writable, then reconnect it.')
+					: _('The connected drive could not be used and nothing is being recorded. Check that the drive is plugged in and writable, then reconnect it.');
+				message += ' ' + local;
+			} else if (!s.running) {
+				message = _('The approved drive is missing and nothing is being recorded. It is not plugged in.') + ' ' + local;
+			} else if (typeof s.pending !== 'boolean') {
+				message = _('The approved drive is missing. History is not being saved. It is not plugged in.') + ' ' + local;
+			} else {
+				message = _('The approved drive is missing. It is not plugged in. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.') + ' ' + local;
+			}
 		} else if (s.running && s.usb && s.pending === true) {
 			message = _('Waiting to add history kept in memory to the drive.');
 		} else if (s.running) {
@@ -156,9 +174,39 @@ function collectionSettings(status, refresh) {
 			!s.geoip ? _('Country data is not installed, so regions cannot be shown.') : ''
 		].filter(Boolean).join(' ');
 	}
+	function renderAction(s) {
+		while (actionRow.firstChild) actionRow.removeChild(actionRow.firstChild);
+		if (!canApprove || !(s.usb && s.usbReady === false && s.usbState === 'unapproved')) return;
+		const btn = E('button', { type: 'button', class: 'btn', click: async () => {
+			btn.disabled = true;
+			try {
+				const result = await approveDrive();
+				if (result && typeof result.events === 'boolean') {
+					status = result;
+					describe(status);
+					renderAction(status);
+					if (typeof refresh === 'function') refresh(status);
+				} else {
+					const err = result?.error;
+					if (err === 'disk' || err === 'changed') note.textContent = _('The drive could not be found or used. Check that it is plugged in, then try again.');
+					else if (err === 'approved') note.textContent = _('Another drive is already approved. Disconnect it in Log Storage first.');
+					else if (err === 'service') note.textContent = _('The drive was approved, but collection could not be restarted. Reload to check it.');
+					else if (err === 'unused') note.textContent = _('Turn on Use the approved USB drive before approving a drive.');
+					else note.textContent = _('Could not use this drive again. Try again.');
+					btn.disabled = false;
+				}
+			} catch (e) {
+				note.textContent = _('Could not verify the change. Reload before retrying.');
+				btn.disabled = false;
+			}
+		} }, [ _('Use this drive again') ]);
+		actionRow.append(btn);
+	}
 	describe(status);
 	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
 		if (reply !== true && reply?.access !== true) return;
+		canApprove = true;
+		renderAction(status);
 		if (!status.geoip) note.after(E('p', {}, [ countryDownload(() => {
 			status = { ...status, geoip: true };
 			describe(status);
@@ -182,8 +230,9 @@ function collectionSettings(status, refresh) {
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
 				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }
 				else {
+					status = result;
 					inputs.forEach((input, i) => { saved[i] = input.checked; });
-					describe(result); if (typeof refresh === 'function') refresh(result);
+					describe(status); renderAction(status); if (typeof refresh === 'function') refresh(status);
 				}
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }

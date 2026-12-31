@@ -222,6 +222,55 @@ class AnalyticsStoreTest(unittest.TestCase):
                 self.assertEqual(run('s.checkpoint(true)'), {'error': 'marker'})
                 marker.unlink()
 
+    def test_unsaved_merge_preserves_drive_and_router_history(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram = base / 'ram'
+                flash = base / 'flash'
+                flash.mkdir(mode=0o700)
+                usb = base / 'usb'
+                usb.mkdir(mode=0o700)
+                activity = base / 'activity'
+                activity.mkdir(mode=0o700)
+                state = base / 'usbstate.json'
+                (base / 'cortex').mkdir()
+                (base / 'cortex/usb.uc').write_text(
+                    "import * as fs from 'fs';\n"
+                    f"export function scan() {{ let raw = fs.readfile('{state}', 4096); return raw ? json(raw) : null; }};\n")
+                module = rewrite(SOURCE.read_text(), base, ram, flash, activity, usb)
+                (base / 'analyticsstore.uc').write_text(module)
+                simple_sysfs(base)
+                run = runner(binary, base)
+
+                dev = usb.stat().st_dev
+                devstr = f'{os.major(dev)}:{os.minor(dev)}'
+                identifier = '11111111-2222-3333-4444-555555555555'
+                identity = f'sda1:{devstr}:42:200000:ext4:{identifier}'
+                stable = f'drive-1:200000:ext4:{identifier}'
+                state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+                    identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}}}))
+                approval = activity / 'reattach.json'
+                approval.write_text(json.dumps({'id': identifier, 'identity': stable}))
+                os.chmod(approval, 0o600)
+                (flash / 'usb.enabled').write_text('')
+
+                self.assertTrue(run('s.write("events", [{a: 1}])'))
+                unsaved = flash / 'unsaved-events.json'
+                unsaved.write_text(json.dumps({'drive': stable, 'pending': True, 'data': [{'b': 2}]}))
+                os.chmod(unsaved, 0o600)
+                self.assertEqual(run('s.loadUnsaved({events: function(a, b) { let out = []; for (let x in a) push(out, x); for (let x in b) push(out, x); return out; }})'), {'ok': True})
+                self.assertEqual(run('s.read("events")'), [{'b': 2}, {'a': 1}])
+                self.assertTrue(run('s.write("events", [{"b": 2}, {"a": 1}])'))
+
+                (usb / 'events.json').write_text(json.dumps([{'c': 3}]))
+                os.chmod(usb / 'events.json', 0o600)
+                self.assertEqual(run('s.restore({events: function(a, b) { let out = []; for (let x in a) push(out, x); for (let x in b) push(out, x); return out; }})'), {'ok': True})
+                self.assertEqual(run('s.read("events")'), [{'c': 3}, {'b': 2}, {'a': 1}])
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(json.loads((usb / 'events.json').read_text()), [{'c': 3}, {'b': 2}, {'a': 1}])
+                self.assertFalse(unsaved.exists())
+
     def test_checkpoint_interval_is_per_key(self):
         for binary in BINS:
             with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:

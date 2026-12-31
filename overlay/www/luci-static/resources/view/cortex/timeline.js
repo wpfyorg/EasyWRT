@@ -719,6 +719,18 @@ return view.extend({
 		if (!this.usbNote) return;
 		const show = !!reply && reply.events === true && reply.running === true &&
 			reply.usb === true && reply.usbReady === false && typeof reply.pending === 'boolean';
+		if (show) {
+			const local = _('Timeline history is stored on the router or drive and is not uploaded to EasyWRT Cloud.');
+			let text;
+			if (reply.usbState === 'unapproved') {
+				text = _('The connected drive is no longer approved. New history is kept on the router, if there is room. Open Insights › Collection settings and choose Use this drive again to add the history kept on the router to the drive.') + ' ' + local;
+			} else if (reply.usbState === 'unusable') {
+				text = _('The connected drive could not be used. New history is kept on the router, if there is room. Check the drive and reconnect it, or open Insights › Collection settings.') + ' ' + local;
+			} else {
+				text = _('The approved drive is missing. It is not plugged in. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.') + ' ' + local;
+			}
+			this.usbNote.textContent = text;
+		}
 		this.usbNote.hidden = !show;
 		this.noHistory.hidden = show || this.first != null;
 	},
@@ -1132,7 +1144,7 @@ return view.extend({
 		]);
 		this.atBox = E('section', { class: 'ew-tl-at', hidden: '' });
 		this.usbNote = E('p', { class: 'ew-tl-nohistory', role: 'status', hidden: '' }, [
-			_('The approved drive is missing. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it.')
+			_('The approved drive is missing. It is not plugged in. New history is kept on the router, if there is room, and saved to the drive when it returns. A power cut before then can lose a day or more of it. Timeline history is stored on the router or drive and is not uploaded to EasyWRT Cloud.')
 		]);
 		this.noHistory = E('p', { class: 'ew-tl-nohistory', hidden: '' }, [
 			_('To see past device states, turn on Keep timeline events in '),

@@ -681,6 +681,86 @@ export function scan() {{"""
                 restore()
             self.assertTrue(marker.exists())
 
+    def test_mode_changes_keep_drive_approval_only_while_analytics_uses_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env = self.make_env(base, enabled='dnsmasq')
+            run = env['run']
+            (base / 'cortex/cloud.uc').write_text(
+                "export function cloud(action) {\n"
+                "  if (action == 'status') return { configured: true, provider: 'easywrt', options: { dns: true }, curl: true };\n"
+                "  if (action == 'connect') return { ok: true };\n"
+                "  if (action == 'disconnect') return { ok: true };\n"
+                "  return {};\n"
+                "}\n")
+            token = run('status')['volumes'][0]['token']
+            self.assertTrue(run('usbApply', dict(token=token, id=env['identifier']))['ok'])
+            self.assertTrue(run('approveReattach')['ok'])
+            marker = env['conf'] / 'reattach.json'
+            analytics = base / 'analytics'
+            analytics.mkdir(mode=0o700)
+            flag = analytics / 'usb.enabled'
+            flag.touch()
+
+            for action, mode in [('save', 'ram'), ('save', 'flash'), ('cloudPaired', '')]:
+                result = run(action, mode)
+                self.assertTrue(result.get('ok'), (action, mode, result))
+                self.assertTrue(marker.exists(), (action, mode))
+            self.assertEqual(json.loads((env['conf'] / 'storage.json').read_text())['mode'], 'cloud')
+
+            # Reattach still mounts the approved drive when DNS storage is not on it.
+            env['mounts'].write_text('')
+            (base / 'private/owner').unlink()
+            env['point'].rmdir()
+            self.assertEqual(run('reattach'), {'ok': True})
+            self.assertIn(str(env['point']), env['mounts'].read_text())
+
+            # Turning analytics off releases the drive on the next DNS mode change.
+            flag.unlink()
+            self.assertTrue(run('save', 'flash')['ok'])
+            self.assertFalse(marker.exists())
+
+            # Deliberate disconnect always removes the approval.
+            self.set_mode(env)
+            self.assertTrue(run('approveReattach')['ok'])
+            self.assertTrue(run('disconnect', run('status')['managed'])['ok'])
+            self.assertFalse(marker.exists())
+
+    def test_broken_state_requires_explicit_approval_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env = self.make_env(base, enabled='dnsmasq')
+            store = base / 'store.uc'
+            store.write_text(store.read_text().replace('/tmp/easywrt-log-drive/volume', str(env['disk'])))
+            run = env['run']
+            token = run('status')['volumes'][0]['token']
+            self.assertTrue(run('usbApply', dict(token=token, id=env['identifier']))['ok'])
+            marker = env['conf'] / 'reattach.json'
+            self.assertTrue(run('approveReattach')['ok'])
+            marker.unlink()
+            # Cloud mode with analytics still using the mounted drive and router copies.
+            (env['conf'] / 'storage.json').write_text(json.dumps(
+                {'mode': 'cloud', 'key': str(uuid.uuid4()), 'scope': 'totals'}))
+            analytics = base / 'analytics'
+            analytics.mkdir(mode=0o700)
+            flag = analytics / 'usb.enabled'
+            flag.touch()
+            identity = f"drive-1:200000:ext4:{env['identifier']}"
+            (analytics / 'unsaved-events.json').write_text(json.dumps(
+                {'drive': identity, 'pending': False,
+                 'data': {'since': int(time.time()), 'domains': {'example.org': 2}, 'total': 2, 'dropped': 0}}))
+            self.assertEqual(run('reattach'), {})
+            self.assertFalse(marker.exists())
+
+            approved = run('approveMounted')
+            self.assertEqual(approved, {'ok': True, 'id': env['identifier']})
+            record = json.loads(marker.read_text())
+            self.assertEqual(record, {'id': env['identifier'], 'identity': identity})
+            self.assertEqual(run('approveMounted'), {'ok': True, 'id': env['identifier']})
+            flag.unlink()
+            marker.unlink()
+            self.assertEqual(run('approveMounted'), {'error': 'unused'})
+
     def test_reattach_waits_for_a_busy_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = self.make_env(Path(tmp))

@@ -295,6 +295,18 @@ export function usbReady() {
 	return t.mode == 'usb';
 };
 
+function approvalRecord() {
+	try {
+		if (!private(fs.lstat(STORAGE_DIR))) return null;
+		let st = fs.lstat(APPROVAL);
+		if (!privateFile(st, 512)) return null;
+		let a = json(fs.readfile(APPROVAL, 513));
+		if (type(a) != 'object' || type(a.id) != 'string' || !match(a.id, /^[a-fA-F0-9-]{36}$/) ||
+		    type(a.identity) != 'string' || length(a.identity) > 128) return null;
+		return a;
+	} catch (e) { return null; }
+}
+
 // Everything the status RPC shows, from one drive scan.
 export function usbInfo() {
 	let t = usbTarget(true);
@@ -314,6 +326,46 @@ export function usbInfo() {
 	} catch (e) {}
 	if (t.fd) t.fd.close();
 	return out;
+};
+
+// Say why the drive is not ready without changing the approved record.
+export function usbStatus() {
+	let info = usbInfo();
+	if (info.ready) { info.state = 'ready'; return info; }
+	let usb = optional('cortex.usb');
+	if (!usb || type(usb.scan) != 'function') { info.state = 'unusable'; return info; }
+	let inv;
+	try { inv = usb.scan(); } catch (e) { info.state = 'unusable'; return info; }
+	if (!inv || type(inv) != 'object') { info.state = 'unusable'; return info; }
+	let a = approvalRecord();
+	if (type(inv.managed) == 'string' && match(inv.managed, /^[0-9]+:[0-9]+:[0-9]+$/)) {
+		let m = split(inv.managed, ':'), dev = m[1] + ':' + m[2];
+		let disk = null, id = null;
+		for (let key, d in inv.media || {})
+			if (type(d) == 'object' && d.path == USB_POINT && d.dev == dev && type(d.identity) == 'string') {
+				disk = d; id = key; break;
+			}
+		let live = disk ? stable(disk.identity) : null;
+		if (!live) info.state = 'unusable';
+		else if (!a || a.id != id || a.identity != live) info.state = 'unapproved';
+		else info.state = 'unusable';
+		return info;
+	}
+	let present = [];
+	for (let v in inv.volumes || [])
+		if (type(v) == 'object' && type(v.id) == 'string' && match(v.kind || '', /^(ext[234]|f2fs)$/))
+			push(present, v);
+	if (!length(present)) {
+		info.state = length(inv.volumes || []) ? 'unusable' : 'missing';
+		return info;
+	}
+	let matched = false;
+	if (a) for (let v in present) {
+		let tok = type(v.token) == 'string' ? stable(v.token) : null;
+		if (v.id == a.id && tok && tok == a.identity) { matched = true; break; }
+	}
+	info.state = matched ? 'unusable' : 'unapproved';
+	return info;
 };
 
 // Sampler processes pin their storage mode at startup so a marker change
@@ -566,7 +618,7 @@ export function keepUnsaved(force) {
 };
 
 // After a reboot, put the router copy back in RAM before anything is captured.
-export function loadUnsaved() {
+export function loadUnsaved(mergers) {
 	if (pin() != 'usb' || !pinnedDrive) return { ok: true };
 	if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
 	let p = pendingRead();
@@ -574,13 +626,33 @@ export function loadUnsaved() {
 	let result = { ok: true };
 	for (let key in KEYS) {
 		let path = unsavedPath(key), st = fs.lstat(path);
-		if (!st || read(key) != null) continue;
+		if (!st) continue;
 		if (clockUnset(st)) return { error: 'clock' };
 		let copy = loadSaved(path, st, unsavedMax(key));
 		if (copy == null) { result = { error: 'data' }; continue; }
 		if (copy.drive != pinnedDrive) continue;
+		let ram = read(key);
+		if (ram != null) {
+			let fn = type(mergers) == 'object' && mergers ? mergers[key] : null;
+			if (type(fn) != 'function') continue;
+			let merged;
+			try { merged = fn(copy.data, ram); } catch (e) { merged = null; }
+			if (merged == null) { result = { error: 'data' }; continue; }
+			if (copy.pending) {
+				p.entries[key] = '';
+				if (!pendingWrite(p.entries)) return { error: 'pending' };
+			} else if (exists(p.entries, key)) {
+				delete p.entries[key];
+				if (!pendingWrite(p.entries)) return { error: 'pending' };
+			}
+			if (!write(key, merged)) return { error: 'write' };
+			continue;
+		}
 		if (copy.pending) {
 			p.entries[key] = '';
+			if (!pendingWrite(p.entries)) return { error: 'pending' };
+		} else if (exists(p.entries, key)) {
+			delete p.entries[key];
 			if (!pendingWrite(p.entries)) return { error: 'pending' };
 		}
 		if (!write(key, copy.data)) return { error: 'write' };
