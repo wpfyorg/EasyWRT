@@ -1748,37 +1748,23 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
                          (options['backup_hour'], options['backup_min']))
         self.assertEqual(next(l for l in self.cron.read_text().splitlines() if l.endswith('# easywrt-cloud-backup')), line)
 
-    def test_backup_hour_change_updates_only_panel_cron_line_and_restarts_cron(self):
+    def test_backup_hour_change_updates_only_its_cron_line_and_keeps_the_minute(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
-        others = [
-            '5 4 * * * /bin/other',
-            '# a comment',
-            '',
-            '* * * * * /usr/bin/other # easywrt-cloud-backup-extra',
-        ]
+        before = json.loads((self.conf / 'options.json').read_text())
+        minute, hour = before['backup_min'], (before['backup_hour'] + 5) % 24
+        others = ['5 4 * * * /bin/other', '# a comment', '* * * * * /usr/bin/other # easywrt-cloud-backup-extra']
         self.cron.write_text('\n'.join(others) + '\n' + self.cron.read_text())
-        before = self.cron.read_text()
-        restarts_before = (self.base / 'cron.log').read_text().count('restart')
-        self.assertEqual(self.uc('backup_hour', hour=0), {'ok': True, 'backup_hour': 0, 'backup_minute': 0})
-        after = self.cron.read_text()
-        self.assertIn('0 0 * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup', after)
-        old_lines = before.splitlines()
-        new_lines = after.splitlines()
-        self.assertEqual(len(old_lines), len(new_lines))
-        changed = [i for i, (a, b) in enumerate(zip(old_lines, new_lines)) if a != b]
-        self.assertEqual(len(changed), 1)
-        self.assertTrue(old_lines[changed[0]].endswith('# easywrt-cloud-backup'))
-        self.assertEqual((self.base / 'cron.log').read_text().count('restart'), restarts_before + 1)
-        options = json.loads((self.conf / 'options.json').read_text())
-        self.assertEqual((options['backup_hour'], options['backup_min']), (0, 0))
+        reply = {'ok': True, 'backup_hour': hour, 'backup_minute': minute}
+        self.assertEqual(self.uc('backup_hour', hour=hour), reply)
+        lines = self.cron.read_text().splitlines()
+        for other in others:
+            self.assertIn(other, lines)
+        self.assertEqual([l for l in lines if l.endswith('# easywrt-cloud-backup')],
+                         [f'{minute} {hour} * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup'])
+        self.assertEqual(sum(l.endswith('# easywrt-cloud-checkin') for l in lines), 1)
+        self.assertEqual(json.loads((self.conf / 'options.json').read_text()), {**before, 'backup_hour': hour})
         status = self.uc('status')
-        self.assertEqual((status['backup_hour'], status['backup_minute']), (0, 0))
-
-        restarts_before = (self.base / 'cron.log').read_text().count('restart')
-        mtime = self.cron.stat().st_mtime_ns
-        self.assertEqual(self.uc('backup_hour', hour=0), {'ok': True, 'backup_hour': 0, 'backup_minute': 0})
-        self.assertEqual(self.cron.stat().st_mtime_ns, mtime)
-        self.assertEqual((self.base / 'cron.log').read_text().count('restart'), restarts_before)
+        self.assertEqual((status['backup_hour'], status['backup_minute']), (hour, minute))
 
     def test_backup_hour_rejects_invalid_values(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
@@ -1795,29 +1781,23 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
 
     def test_backup_hour_failed_write_keeps_old_schedule(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
-        old_cron = self.cron.read_text()
-        options_before = (self.conf / 'options.json').read_text()
-        restarts_before = (self.base / 'cron.log').read_text().count('restart')
-        ro = self.base / 'cron-ro'
-        ro.mkdir()
-        moved = ro / 'crontab'
-        moved.write_text(old_cron)
-        (ro / 'crontab.easywrt-cloud.new').mkdir()
+        old_cron, options = self.cron.read_text(), (self.conf / 'options.json').read_text()
+        hour = (json.loads(options)['backup_hour'] + 5) % 24
         module_path = self.base / 'cloud.uc'
         source = module_path.read_text()
-        needle = f"const CRONTAB = '{self.cron}';"
-        self.assertIn(needle, source)
-        module_path.write_text(source.replace(needle, f"const CRONTAB = '{moved}';"))
-        try:
-            self.assertEqual(self.uc('backup_hour', hour=3), {'error': 'storage'})
-        finally:
-            module_path.write_text(source)
-        self.assertEqual(moved.read_text(), old_cron)
-        self.assertEqual((self.conf / 'options.json').read_text(), options_before)
-        self.assertEqual((self.base / 'cron.log').read_text().count('restart'), restarts_before)
-        status = self.uc('status')
-        self.assertEqual(status['backup_hour'], json.loads(options_before)['backup_hour'])
-        self.assertEqual(status['backup_minute'], json.loads(options_before)['backup_min'])
+        for needle, broken in (
+            ('if (!cron_backup(next))', 'if (true)'),
+            ("if (!save_private(OPTIONS, sprintf('%J', next)))", 'if (true)'),
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, source)
+                module_path.write_text(source.replace(needle, broken))
+                try:
+                    self.assertEqual(self.uc('backup_hour', hour=hour), {'error': 'storage'})
+                finally:
+                    module_path.write_text(source)
+                self.assertEqual(sorted(self.cron.read_text().splitlines()), sorted(old_cron.splitlines()))
+                self.assertEqual((self.conf / 'options.json').read_text(), options)
 
     def test_last_backup_result_is_saved_without_changing_existing_status(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})

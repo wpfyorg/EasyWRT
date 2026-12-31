@@ -466,26 +466,14 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		);
 		if (backupsOn) {
 			if (Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
-				const currentMinute = Number.isInteger(info.backup_minute) ? info.backup_minute : 0;
+				const minute = String(Number.isInteger(info.backup_minute) ? info.backup_minute : 0).padStart(2, '0');
 				const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
-				const clock = (hour, minute) => String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
-				const choices = [];
-				if (currentMinute > 0) choices.push(E('option', { value: '', disabled: '' }, [_('Currently %s').format(clock(info.backup_hour, currentMinute))]));
-				for (let hour = 0; hour < 24; hour++) choices.push(E('option', { value: String(hour) }, [clock(hour, 0)]));
 				const select = E('select', { change: () => {
-					if (select.value === '') return;
-					const hour = Number(select.value);
-					if (!Number.isInteger(hour) || hour < 0 || hour > 23) return;
 					select.disabled = true;
-					commit(() => setBackupHour(hour), _('Saving the backup time…'), _('Could not save the backup time. The previous time is still in use.'));
-				} }, choices);
-				select.value = currentMinute > 0 ? '' : String(info.backup_hour);
-				backupBody.push(el('label', 'ew-field', [
-					_('Back up at'), select,
-					note(currentMinute > 0
-						? _('Router time: %s. Pick an hour to move the backup to the start of that hour.').format(zone)
-						: _('Router time: %s').format(zone))
-				]));
+					commit(() => setBackupHour(Number(select.value)), _('Saving the backup time…'), _('Could not save the backup time. The previous time is still in use.'));
+				} }, Array.from({ length: 24 }, (_v, hour) => E('option', { value: String(hour) }, [String(hour).padStart(2, '0') + ':' + minute])));
+				select.value = String(info.backup_hour);
+				backupBody.push(el('label', 'ew-field', [ _('Back up every day at'), select, note(_('Router time: %s').format(zone)) ]));
 			}
 			const actions = el('div', 'ew-row', []);
 			if (!entryOk) {

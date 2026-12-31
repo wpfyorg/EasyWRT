@@ -405,52 +405,6 @@ function save_private(path, data) {
 	return false;
 }
 
-function sh(cmd) {
-	let p = fs.popen(cmd, 'r');
-	if (!p) return { rc: -1, out: '' };
-	let out = p.read('all') ?? '';
-	let rc = p.close();
-	return { rc: type(rc) == 'int' ? rc : -1, out: out };
-}
-
-function cron_replace(text, mode) {
-	let tmp = CRONTAB + '.easywrt-cloud.new';
-	gentle_unlink(tmp);
-	let f = fs.open(tmp, 'wx', mode);
-	let wrote = f && f.write(text) == length(text);
-	let closed = f && f.close();
-	if (!wrote || !closed) { gentle_unlink(tmp); return false; }
-	if (fs.rename(tmp, CRONTAB)) return true;
-	gentle_unlink(tmp);
-	return false;
-}
-
-function cron_write_backup(hour, minute) {
-	let locked = false;
-	for (let i = 0; i < 50; i++) {
-		if (fs.mkdir(CRONTAB_LOCK, 0o700)) { locked = true; break; }
-		let st = fs.stat(CRONTAB_LOCK);
-		if (st && time() - st.mtime > 30) { fs.rmdir(CRONTAB_LOCK); continue; }
-		system('sleep 0.1');
-	}
-	if (!locked) return { ok: false, changed: false };
-	let old = read_text(CRONTAB, 256 * 1024);
-	let line = sprintf('%d %d * * * %s backup # easywrt-cloud-backup', minute, hour, SERVICE);
-	let next = common.crontab_merge(type(old) == 'string' ? old : '', line, '# easywrt-cloud-backup');
-	let changed = type(old) != 'string' || next != old;
-	let mode = fs.stat(CRONTAB)?.mode ?? 0o600;
-	let ok = true;
-	if (changed) ok = cron_replace(next, mode);
-	fs.rmdir(CRONTAB_LOCK);
-	if (!ok) return { ok: false, changed: false };
-	if (changed && sh(CRON_INIT + ' restart >/dev/null 2>&1').rc != 0) {
-		if (type(old) == 'string') cron_replace(old, mode);
-		else gentle_unlink(CRONTAB);
-		return { ok: false, changed: false };
-	}
-	return { ok: true, changed: changed };
-}
-
 function random_uuid() {
 	let id = trim(fs.readfile('/proc/sys/kernel/random/uuid') || '');
 	return match(id, /^[0-9a-f-]{36}$/) ? id : null;
@@ -484,6 +438,14 @@ function rand_bytes(n) {
 
 function shq(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
+}
+
+function sh(cmd) {
+	let p = fs.popen(cmd, 'r');
+	if (!p) return { rc: -1, out: '' };
+	let out = p.read('all') ?? '';
+	let rc = p.close();
+	return { rc: type(rc) == 'int' ? rc : -1, out: out };
 }
 
 function clean_detail(s) {
@@ -553,6 +515,11 @@ function options_public(o) {
 function cron_start() {
 	if (sh(CRON_INIT + ' enabled || ' + CRON_INIT + ' enable >/dev/null 2>&1').rc != 0) return false;
 	return sh(CRON_INIT + ' running || ' + CRON_INIT + ' start >/dev/null 2>&1').rc == 0;
+}
+
+function cron_backup(o) {
+	return common.crontab_update(sprintf('%d %d * * * %s backup # easywrt-cloud-backup', o.backup_min, o.backup_hour, SERVICE),
+		'# easywrt-cloud-backup', CRONTAB, CRONTAB_INSTALL, CRONTAB_LOCK).ok;
 }
 
 function cron_install(on) {
@@ -1493,14 +1460,14 @@ export function cloud(action, args) {
 		    length(keys(args)) != 1) return { error: 'invalid_hour' };
 		let o = options_ensure();
 		if (!o) return { error: 'storage' };
-		let old = { backup_hour: o.backup_hour, backup_min: o.backup_min };
-		let next = { ...o, backup_hour: args.hour, backup_min: 0 };
-		if (!cron_write_backup(next.backup_hour, next.backup_min).ok) return { error: 'storage' };
+		// The random minute stays, so routers set to the same hour do not all upload at once.
+		let next = { ...o, backup_hour: args.hour };
+		if (!cron_backup(next)) return { error: 'storage' };
 		if (!save_private(OPTIONS, sprintf('%J', next))) {
-			cron_write_backup(old.backup_hour, old.backup_min);
+			cron_backup(o);
 			return { error: 'storage' };
 		}
-		return { ok: true, backup_hour: next.backup_hour, backup_minute: 0 };
+		return { ok: true, backup_hour: next.backup_hour, backup_minute: next.backup_min };
 	}
 	if (action == 'set_passphrase') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
