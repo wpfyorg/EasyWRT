@@ -1682,6 +1682,15 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
             self.assertTrue(self.uc('options', backups=True)['ok'])
         self.assertTrue(self.uc('options', backups=False)['ok'])
         self.assertEqual(run(), (False, 'Backups are turned off on this router', ['/v1/checkin']))
+        self.assertTrue(self.uc('options', backups=True)['ok'])
+        old = self.base / 'old-openssl'
+        old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1w 11 Sep 2023"; exit 0; fi\nexec '
+                       + self.openssl + ' "$@"\n')
+        old.chmod(0o700)
+        self.synth(openssl_path=str(old))
+        self.assertEqual(run(), (False, 'Backup failed: OpenSSL 3 is required', ['/v1/checkin']))
+        self.synth(openssl_path=str(self.base / 'no-openssl'))
+        self.assertEqual(run(), (False, 'Backup failed: openssl-util is not installed', ['/v1/checkin']))
 
     def test_checkin_skips_actions_when_disconnected_during_request(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
@@ -1829,7 +1838,7 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         self.assertFalse(any('easywrt-cloud' in n for n in names))
 
         self.respond([{'id': 7, 'at': 1700000000, 'size': len(raw)}])
-        self.assertEqual(self.uc('backups'), {'ok': True, 'available': True,
+        self.assertEqual(self.uc('backups'), {'ok': True, 'available': True, 'reason': None,
             'backups': [{'id': 7, 'at': 1700000000, 'size': len(raw)}]})
 
         (self.base / 'backup_bytes').write_bytes(raw)
@@ -1861,5 +1870,12 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         old.chmod(0o700)
         self.synth(openssl_path=str(old))
         self.assertFalse(self.uc('status')['backup_available'])
+        self.assertEqual(self.uc('status')['backup_reason'], 'old')
+        self.assertEqual(self.uc('backups')['reason'], 'old')
         self.assertEqual(self.uc('backup_now'), {'error': 'unavailable'})
         self.assertEqual(self.uc('restore', id=7), {'error': 'unavailable'})
+        self.synth(openssl_path=str(self.base / 'no-openssl'))
+        self.assertFalse(self.uc('status')['backup_available'])
+        self.assertEqual(self.uc('status')['backup_reason'], 'missing')
+        self.assertEqual(self.uc('backups')['reason'], 'missing')
+        self.assertEqual(self.uc('backup_now'), {'error': 'unavailable'})

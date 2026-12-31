@@ -536,8 +536,17 @@ function openssl_major() {
 	return m ? int(m[1]) : 0;
 }
 
+function backup_reason() {
+	if (!fs.access(OPENSSL, 'x')) return 'missing';
+	let r = sh(OPENSSL + ' version 2>/dev/null');
+	if (r.rc != 0) return 'unavailable';
+	let m = match(r.out, /OpenSSL ([0-9]+)\./);
+	if (!m) return 'unavailable';
+	return int(m[1]) >= 3 ? null : 'old';
+}
+
 function backup_available() {
-	return openssl_major() >= 3;
+	return backup_reason() === null;
 }
 
 function kdf_keys(pass, salt_hex) {
@@ -999,6 +1008,11 @@ function execute_action(act, args, c, st, now) {
 		if (r.ok) return { ok: true, detail: 'Backup uploaded' };
 		if (r.error == 'turned_off') return { ok: false, detail: 'Backups are turned off on this router' };
 		if (r.error == 'no_passphrase') return { ok: false, detail: 'Set a backup passphrase on the router first' };
+		if (r.error == 'unavailable') {
+			let reason = backup_reason();
+			if (reason == 'missing') return { ok: false, detail: 'Backup failed: openssl-util is not installed' };
+			if (reason == 'old') return { ok: false, detail: 'Backup failed: OpenSSL 3 is required' };
+		}
 		return { ok: false, detail: 'Backup failed: ' + r.error };
 	}
 	if (act == 'adguard_pause') {
@@ -1106,6 +1120,7 @@ export function cloud(action, args) {
 			st.options = options_public(o);
 			st.dns = o.dns;
 			st.backup_available = backup_available();
+			st.backup_reason = backup_reason();
 			st.passphrase = !!passphrase_load();
 			if (pair) st.pairing = { code: pair.code, url: pair.url, expires: pair.expires };
 		} else if (!c) {
@@ -1262,7 +1277,7 @@ export function cloud(action, args) {
 				return { error: 'invalid_response' };
 			push(list, { id: row.id, at: row.at, size: row.size });
 		}
-		return { ok: true, backups: list, available: backup_available() };
+		return { ok: true, backups: list, available: backup_available(), reason: backup_reason() };
 	}
 	if (action == 'restore') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
