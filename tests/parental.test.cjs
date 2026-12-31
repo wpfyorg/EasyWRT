@@ -71,23 +71,28 @@ const DEFAULT_LEASES = [
 
 function setup({ status = baseStatus(), review, readonly = false, leases = DEFAULT_LEASES, handlers: extra = {} } = {}) {
   const { window, document, E } = makeDom();
+  document.head.append(E('meta', { name: 'cx-remote', content: '192.168.1.50' }));
   const calls = [];
+  calls.callerIps = [];
   let current = status;
   const handlers = {
     status: async () => { calls.push(['status']); return current; },
-    review: async (config, enabled) => {
+    review: async (config, enabled, callerIp) => {
+      calls.callerIps.push(callerIp);
       calls.push(['review', config, enabled]);
       if (review) return typeof review === 'function' ? review(config, enabled) : review;
       return { ok: true, fingerprint: 'f'.repeat(64), blockers: [],
         draft: { enabled, profiles: config.profiles, windows: config.windows },
         changes: { profiles: config.profiles.length, windows: config.windows.length } };
     },
-    apply: async (config, enabled, confirm, fingerprint) => {
+    apply: async (config, enabled, confirm, fingerprint, callerIp) => {
+      calls.callerIps.push(callerIp);
       calls.push(['apply', config, enabled, confirm, fingerprint]);
       current = { ...current, enabled, config: { profiles: config.profiles, windows: config.windows } };
       return { ok: true, ...current };
     },
-    pause: async (profile, minutes, confirm) => {
+    pause: async (profile, minutes, confirm, callerIp) => {
+      calls.callerIps.push(callerIp);
       calls.push(['pause', profile, minutes, confirm]);
       const exp = current.time + minutes * 60;
       current = { ...current, pauses: { ...current.pauses, [profile]: exp },
@@ -599,6 +604,7 @@ test('person profile hides network, picks known devices, allows typed MACs and w
   c.fire(more, 'input');
   await c.click('Add profile', c.drawer);
   const profile = c.calls.find((x) => x[0] === 'review')[1].profiles.at(-1);
+  assert.deepEqual(c.calls.callerIps, [ '192.168.1.50' ]);
   assert.equal(profile.scope, 'person');
   assert.equal(profile.network, '');
   assert.deepEqual(profile.macs, ['02:00:00:00:00:06', '02:00:00:00:00:aa']);

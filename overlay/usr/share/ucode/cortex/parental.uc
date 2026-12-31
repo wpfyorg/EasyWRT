@@ -77,7 +77,6 @@ function truthy(v) {
 	return s == '1' || s == 'true' || s == 'yes' || s == 'on' || s == 'enabled';
 };
 
-
 function blocker(code, message, extra) {
 	let b = { code: code, message: message };
 	if (type(extra) == 'object' && extra) for (let k, v in extra) b[k] = v;
@@ -178,7 +177,7 @@ export function enrolled_ap_macs(aps_dir, aps_cache_dir) {
 
 export function arp_mac_for_ip(caller_ip, arp_path) {
 	if (type(caller_ip) != 'string') return null;
-	let ip = trim(caller_ip);
+	let ip = replace(trim(caller_ip), /^::ffff:/i, '');
 	if (!match(ip, /^[0-9.]+$/)) return null;
 	let arr = iptoarr(ip);
 	if (!arr || length(arr) != 4) return null;
@@ -765,9 +764,11 @@ export function device_memberships(config, networks, now, pauses, allows) {
 		if (!s.schedule && s.manual_expires - now < timeout) timeout = s.manual_expires - now;
 		if (timeout <= 0) continue;
 		if (s.scope == 'person') {
+			let seen = {};
 			for (let n in (networks ?? [])) {
 				let dev = n?.device;
-				if (!dev || !match(dev, DEV_RE)) continue;
+				if (!dev || !match(dev, DEV_RE) || seen[dev]) continue;
+				seen[dev] = true;
 				push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
 			}
 			continue;
@@ -1107,12 +1108,13 @@ export function review(args) {
 	let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
 	let val = validate_config(input, networks, offload, enabled);
 	if (!config_owned()) push(val.blockers, blocker('drift', 'The saved profiles changed outside EasyWRT. Nothing was overwritten.'));
-	for (let b in lockout_blockers(val.config, {})) push(val.blockers, b);
+	let caller = { caller_ip: args?.caller_ip };
+	for (let b in lockout_blockers(val.config, caller)) push(val.blockers, b);
 	let notices = [];
 	let hasScoped = false;
 	for (let p in val.config.profiles)
 		if (p.scope == 'person' || p.scope == 'devices') hasScoped = true;
-	if (hasScoped)
+	if (hasScoped && !arp_mac_for_ip(caller.caller_ip))
 		push(notices, blocker('caller_unknown', 'The device you are using could not be identified, so it was not checked.'));
 	let fp = fingerprint_of(val.config, gen);
 	return {
@@ -1340,7 +1342,7 @@ function override(args, pause) {
 		let profile = filter(config.profiles, (p) => p.id == id)[0];
 		if (!profile) return { ok: false, error: 'not_found' };
 		if (pause) {
-			let blockers = lockout_blockers({ profiles: [ profile ] }, {});
+			let blockers = lockout_blockers({ profiles: [ profile ] }, { caller_ip: args.caller_ip });
 			if (length(blockers))
 				return { ok: false, error: 'protected_device', blockers: blockers };
 		}

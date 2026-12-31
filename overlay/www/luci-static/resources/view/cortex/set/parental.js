@@ -13,12 +13,15 @@
  */
 
 const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status' });
-const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled' ] });
-const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint' ] });
-const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm' ] });
+const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ] });
+const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ] });
+const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
 const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'profile', 'confirm', 'minutes' ] });
 const callDisable = rpc.declare({ object: 'easywrt.parental', method: 'disable', params: [ 'confirm' ] });
 const callRecover = rpc.declare({ object: 'easywrt.parental', method: 'recover' });
+
+/* the address this page was served to, so the router can refuse to block it */
+const callerIp = () => document.querySelector('meta[name="cx-remote"]')?.content || undefined;
 
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
 const DAY_LABEL = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), thu: _('Thu'), fri: _('Fri'), sat: _('Sat') };
@@ -338,14 +341,14 @@ return view.extend({
 
 		const reviewAndApply = async (config, enabled, opts) => {
 			let r;
-			try { r = await callReview(config, enabled); }
+			try { r = await callReview(config, enabled, callerIp()); }
 			catch (e) { throw new Error(_('Could not review these changes.')); }
 			if (!r || r.ok !== true) throw new Error(errorText(r));
 			if (opts.unchanged && !opts.unchanged()) throw new Error(ERROR_TEXT.stale);
 			const ok = await reviewSummary(r, enabled, opts.wasEnabled, opts.okLabel);
 			if (!ok) return false;
 			let res;
-			try { res = await callApply(config, enabled, true, r.fingerprint); }
+			try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
 			catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
 			if (!res || res.ok !== true) throw new Error(errorText(res));
 			return true;
@@ -360,7 +363,7 @@ return view.extend({
 			state.message = '';
 			paint();
 			let r;
-			try { r = await callReview(config, true); }
+			try { r = await callReview(config, true, callerIp()); }
 			catch (e) {
 				state.error = _('Could not review these changes.');
 				state.busy = false;
@@ -379,7 +382,7 @@ return view.extend({
 				return;
 			const ok = await reviewSummary(r, true, false, _('Turn on parental controls'));
 			if (!ok) return;
-			await run(() => callApply(config, true, true, r.fingerprint), _('Parental controls are on.'));
+			await run(() => callApply(config, true, true, r.fingerprint, callerIp()), _('Parental controls are on.'));
 		};
 
 		const turnOff = async () => {
@@ -392,7 +395,7 @@ return view.extend({
 		const pauseProfile = async (p) => {
 			const minutes = await pauseDialog(p, 'pause');
 			if (!minutes) return;
-			await run(() => callPause(p.id, minutes, true), _('Applied the restriction for %s.').format(p.name));
+			await run(() => callPause(p.id, minutes, true, callerIp()), _('Applied the restriction for %s.').format(p.name));
 		};
 
 		const allowTemporarily = async (p) => {
@@ -653,11 +656,11 @@ return view.extend({
 						config.windows = config.windows.filter((w) => w.profile !== p.id);
 						const enabled = state.status.enabled === true;
 						let r;
-						try { r = await callReview(config, enabled); }
+						try { r = await callReview(config, enabled, callerIp()); }
 						catch (e) { throw new Error(_('Could not review these changes.')); }
 						if (!r || r.ok !== true) throw new Error(errorText(r));
 						let res;
-						try { res = await callApply(config, enabled, true, r.fingerprint); }
+						try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
 						catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
 						if (!res || res.ok !== true) throw new Error(errorText(res));
 						state.message = _('Removed %s.').format(p.name);

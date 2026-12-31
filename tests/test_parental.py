@@ -947,7 +947,6 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
 
-
     def _write_protected_fixture(self):
         sysdir = self.fx.root / 'sys/class/net/eth0'
         sysdir.mkdir(parents=True)
@@ -996,6 +995,43 @@ class ParentalRuntimeTest(unittest.TestCase):
                                         'confirm': True, 'fingerprint': rev['fingerprint']})
         self.assertTrue(applied['ok'], applied)
         self.assertIn('caller_unknown', [n['code'] for n in applied.get('notices', [])])
+
+    def test_lockout_refuses_the_device_showing_the_page(self):
+        arp = self.fx.root / 'proc/net/arp'
+        arp.parent.mkdir(parents=True)
+        arp.write_text(
+            'IP address       HW type     Flags       HW address            Mask     Device\n'
+            '192.168.1.50     0x1         0x2         02:00:00:00:00:aa     *        br-lan\n'
+            '192.168.1.51     0x1         0x2         02:00:00:00:00:bb     *        br-lan\n')
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        for ip in ('192.168.1.50', '::ffff:192.168.1.50'):
+            rev = self.fx.run('review', {'config': draft, 'enabled': True, 'caller_ip': ip})
+            self.assertFalse(rev['ok'])
+            self.assertEqual(rev['blockers'][0]['kind'], 'caller')
+            self.assertEqual(rev['notices'], [])
+        rev = self.fx.run('review', {'config': draft, 'enabled': True, 'caller_ip': '192.168.1.51'})
+        self.assertTrue(rev['ok'], rev)
+        self.assertEqual(rev['notices'], [])
+        r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                  'fingerprint': rev['fingerprint'], 'caller_ip': '192.168.1.51'})
+        self.assertTrue(r['ok'], r)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.50'})
+        self.assertEqual(r['error'], 'protected_device')
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.51'})
+        self.assertTrue(r['ok'], r)
+
+    def test_person_on_two_networks_with_one_interface_is_added_once(self):
+        with open(self.fx.etc / 'config/network', 'a') as f:
+            f.write("\nconfig interface 'lan_alias'\n\toption device 'br-lan'\n")
+        draft = self.fx.draft(windows=[])
+        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
+                              'macs': ['02:00:00:00:00:aa']}]
+        self.fx.apply_draft(draft)
+        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.table_text().count('"br-lan" . 02:00:00:00:00:aa timeout'), 1)
 
     def test_saved_protected_profile_warns_but_still_enforces(self):
         self._write_protected_fixture()
