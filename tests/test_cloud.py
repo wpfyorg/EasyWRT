@@ -1648,6 +1648,28 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
                 self.assertLessEqual(now + 900, pixel['at'])
                 self.assertLessEqual(pixel['at'], int(time.time()) + 900)
 
+    def test_checkin_backup_action(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+
+        def run(response=None, args=None):
+            self.respond({'ok': True, 'id': 7, **(response or {}),
+                'actions': [{'id': 1, 'type': 'backup', 'args': args or {}}]})
+            before = len(self.calls())
+            self.assertEqual(self.uc('checkin'), {'ok': True})
+            st = self.read_state()
+            result, = st['results']
+            self.write_state({**st, 'results': []})
+            return (result['ok'], result['detail'], [c['path'] for c in self.calls()[before:]])
+
+        self.assertEqual(run(), (False, 'Set a backup passphrase on the router first', ['/v1/checkin']))
+        self.assertEqual(self.uc('set_passphrase', passphrase='correct horse battery staple'), {'ok': True})
+        self.assertEqual(run(), (True, 'Backup uploaded', ['/v1/checkin', '/v1/backups']))
+        self.assertEqual((self.base / 'uploaded_backup').read_bytes()[:4], b'EWB1')
+        self.assertEqual(run({'id': 0}), (False, 'Backup failed: invalid_response', ['/v1/checkin', '/v1/backups']))
+        self.assertEqual(run(args={'x': 1}), (False, 'invalid arguments', ['/v1/checkin']))
+        self.assertTrue(self.uc('options', backups=False)['ok'])
+        self.assertEqual(run(), (False, 'Backups are turned off on this router', ['/v1/checkin']))
+
     def test_checkin_skips_actions_when_disconnected_during_request(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
         self.respond({'ok': True, 'actions': [
