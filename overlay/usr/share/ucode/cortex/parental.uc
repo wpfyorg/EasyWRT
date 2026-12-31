@@ -1736,24 +1736,6 @@ function override(args, pause) {
 export function pause(args) { return override(args, true); };
 export function resume(args) { return override(args, false); };
 
-export function reconcile() {
-	return locked(function() {
-		if (!config_owned()) return { ok: false, error: 'drift' };
-		let raw = read_config_text();
-		if (raw == null) return { ok: true, present: false };
-		if (system([ INIT, 'enabled' ]) != 0) {
-			if (dns_clients_pending()) {
-				if (dns_sync_needed()) spawn_dns_sync();
-			} else if (cron_present() && !cron_update(false).ok)
-				return { ok: false, error: 'cron' };
-			return { ok: true, enabled: false };
-		}
-		return reconcile_inner(parse_config_text(raw), {});
-	});
-};
-
-export function start() { return reconcile(); };
-
 export function recover() {
 	return locked(function() {
 		let tx = read_tx('parental'), gen = current_generation();
@@ -1774,6 +1756,29 @@ export function recover() {
 		return state_response(true);
 	});
 };
+
+export function reconcile() {
+	/* a save cut short by a power loss or crash: finish or undo it, as Repair does */
+	if (read_tx('parental')) {
+		let r = recover();
+		if (r.ok) return r;
+	}
+	return locked(function() {
+		if (!config_owned()) return { ok: false, error: 'drift' };
+		let raw = read_config_text();
+		if (raw == null) return { ok: true, present: false };
+		if (system([ INIT, 'enabled' ]) != 0) {
+			if (dns_clients_pending()) {
+				if (dns_sync_needed()) spawn_dns_sync();
+			} else if (cron_present() && !cron_update(false).ok)
+				return { ok: false, error: 'cron' };
+			return { ok: true, enabled: false };
+		}
+		return reconcile_inner(parse_config_text(raw), {});
+	});
+};
+
+export function start() { return reconcile(); };
 
 export function stop() {
 	return locked(function() {
