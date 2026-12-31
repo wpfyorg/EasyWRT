@@ -687,6 +687,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .u-mgmt-pw [role="status"]:not(:empty) { margin-top: 14px; }
 .u-mgmt-side { display: grid; gap: 14px; align-content: start; align-items: start; }
 .u-mgmt .u-sbox { margin: 0; min-width: 0; }
+.u-mgmt-settings > * + .u-sbox { margin-top: 24px; }
 .u-mgmt .u-sbox-h { height: auto; min-height: 24px; margin: 0; font-size: 16px; font-weight: 600; }
 .u-mgmt .u-sbox-inner > * { margin: 12px 0 0; }
 .u-mgmt .u-sbox-inner > .u-link { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
@@ -852,6 +853,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 @media (max-width: 480px) {
 	.u-set, .u-set.ew-protection, .u-set.u-mgmt { box-sizing: border-box; max-width: 100%; padding-inline: 12px; }
 	.u-set .u-sbox { box-sizing: border-box; max-width: calc(100% + 24px); margin-inline: -12px; padding-inline: 12px; }
+	.u-set.u-mgmt .u-sbox { max-width: 100%; margin-inline: 0; }
 	.u-mgmt-title .u-mgmt-setup { width: 100%; justify-content: center; }
 	.u-set :is(.u-form, .u-mgmt-settings, .u-mgmt-grid, .u-mgmt-side, .u-mgmt-pw, .u-setup-editor) { max-width: 100%; box-sizing: border-box; }
 	.u-set :is(pre, code, textarea) { max-width: 100%; overflow-wrap: anywhere; }
