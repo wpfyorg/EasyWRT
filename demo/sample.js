@@ -100,7 +100,7 @@ function speedStatus(time) {
 
 const targets = ['1.1.1.1', '8.8.8.8'].map((host, i) => {
   const spark = Array.from({ length: 120 }, (_, j) => [now - (119 - j) * 5, Math.round(8 + 6 * i + 9 * noise(j + i * 527) ** 4)]);
-  return { id: `dns${i}`, name: i ? 'Google' : 'Cloudflare', host, enabled: true, method: 'ping', spark,
+  return { id: `dns${i}`, name: i ? 'Google' : 'Cloudflare', host, enabled: true, method: 'auto', probe: i ? 'icmp' : 'tcp', spark,
     current: spark.at(-1)[1], last: now, avg: 10 + 6 * i, jitter: 2, loss: 0, samples: spark.length };
 });
 const channels = { enabled: true, running: true, radios: snap.radios.map((r, i) => ({ name: r.name,

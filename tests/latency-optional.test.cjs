@@ -227,3 +227,46 @@ test('settings and editor tolerate absent or malformed status', () => {
   assert.equal(malformed.querySelectorAll('.u-lat-erow').length, 1);
   assert.equal(malformed.querySelector('.u-lat-ef-host input').value, 'example.com');
 });
+
+test('latency method is under a collapsed Advanced section per target and saves', async () => {
+  const saved = [];
+  const status = {
+    targets: [{ id: 'ok', name: 'Example', host: 'example.com', enabled: true, method: 'auto' }],
+    intervals: [60], interval: 60, max: 6, tcp_port: 443, enabled: true, defaults: [],
+  };
+  const { mod, set, document } = loadLatency({
+    status: () => Promise.resolve(status),
+    setTargets: (targets) => { saved.push(targets); return Promise.resolve({ ok: true, targets }); },
+  });
+  const wrap = mod.settings(set, status);
+  const details = wrap.querySelector('.u-lat-erow details.u-lat-adv');
+  assert.ok(details);
+  assert.equal(details.open, false);
+  assert.match(details.querySelector('summary').textContent, /Advanced/);
+  assert.match(details.textContent, /host ignores ping/);
+  const sel = details.querySelector('select');
+  assert.equal(sel.value, 'auto');
+  assert.deepEqual([...sel.options].map((o) => o.value), ['auto', 'icmp', 'tcp']);
+  assert.match(sel.options[2].textContent, /Connection test \(TCP 443\)/);
+  sel.value = 'tcp';
+  sel.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  wrap.querySelector('.u-sacts button').click();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][0].method, 'tcp');
+});
+
+test('latency details show the method the router really used', async () => {
+  const status = {
+    targets: [{ id: 'ok', name: 'Example', host: 'example.com', enabled: true, method: 'auto', probe: 'tcp',
+      current: 12, samples: 1, spark: [[1700000000, 12, 0]] }],
+    intervals: [60], interval: 60, max: 6, tcp_port: 443, enabled: true, running: true,
+  };
+  const { mod } = loadLatency({ status: () => Promise.resolve(status) });
+  const w = mod.widget();
+  assert.equal(await w.load(), true);
+  w.toggle('ok');
+  assert.match(w.list.textContent, /Method used/);
+  assert.match(w.list.textContent, /TCP handshake to port 443/);
+});

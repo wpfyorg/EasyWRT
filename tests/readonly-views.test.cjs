@@ -96,7 +96,7 @@ function createHarness(opts = {}) {
 		declare: ({ object, method }) => {
 			if (opts.rpcHandler) return opts.rpcHandler(object, method);
 			return async (...args) => {
-				if (!/^(status|list|get|info|board|dump|inventory|mode_review|job_status|feature_review|dependencies|health|roams|certs|counters|wans|samples|history|assoclist|offload|hardware|processes|lldp|whoami)/.test(method))
+				if (!/^(status|list|get|info|board|dump|inventory|mode_review|job_status|feature_review|dependencies|health|roams|certs|counters|wans|samples|history|assoclist|offload|hardware|processes|lldp|whoami|servers)/.test(method))
 					rpcMutations.push([object, method, args]);
 				return {};
 			};
