@@ -387,6 +387,8 @@ return view.extend({
 		this.history();
 		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
+		(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(true), null) : Promise.resolve(null))
+			.then((s) => { this.aps = s?.aps || []; dashw.draw(this); });
 		this.startLive();
 
 		data.poll(() => Promise.all([ data.load(true), this.chanaiRoute && this.chanai && chanaiModule?.status && dashw.layout().includes('channels') ? chanaiModule.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
@@ -1000,8 +1002,7 @@ return view.extend({
 		const activity = this.activityAvailable && this.dnsActivityMod?.snapshot
 			? L.resolveDefault(this.activitySnapshot(), null).then(s => { this.activity = s; })
 			: Promise.resolve();
-		return Promise.all([ this.loadProtocols(), activity,
-			(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(), null) : Promise.resolve(null)).then(s => { this.aps = s?.aps || []; }) ]);
+		return Promise.all([ this.loadProtocols(), activity ]);
 	},
 
 	loadProtocols() {
