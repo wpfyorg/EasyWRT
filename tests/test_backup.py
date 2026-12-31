@@ -2,13 +2,16 @@
 import base64
 import fcntl
 import gzip
+import io
 import json
 import os
 import re
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -51,10 +54,10 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
         self.assertEqual(acl['read']['ubus'].get('easywrt.backup'), ['list'])
         self.assertEqual(
             acl['write']['ubus'].get('easywrt.backup'),
-            ['create', 'download', 'delete'],
+            ['create', 'download', 'delete', 'inspect', 'restore'],
         )
         read_backup = acl['read']['ubus'].get('easywrt.backup', [])
-        for method in ('create', 'download', 'delete'):
+        for method in ('create', 'download', 'delete', 'inspect', 'restore'):
             self.assertNotIn(method, read_backup)
         self.assertNotIn('/etc/easywrt-backups', json.dumps(acl['read']))
         self.assertNotIn('/usr/libexec/easywrt-backup', json.dumps(acl['read']))
@@ -178,14 +181,18 @@ return {{
     create_args: sort(keys(obj.create.args ?? {{}})),
     download_args: sort(keys(obj.download.args ?? {{}})),
     delete_args: sort(keys(obj.delete.args ?? {{}})),
+    inspect_args: sort(keys(obj.inspect.args ?? {{}})),
+    restore_args: sort(keys(obj.restore.args ?? {{}})),
     has_list_args: exists(obj.list, 'args')
 }};
 """,
                 )
-                self.assertEqual(res['methods'], ['create', 'delete', 'download', 'list'])
+                self.assertEqual(res['methods'], ['create', 'delete', 'download', 'inspect', 'list', 'restore'])
                 self.assertEqual(res['create_args'], ['note'])
                 self.assertEqual(res['download_args'], ['id'])
                 self.assertEqual(res['delete_args'], ['id'])
+                self.assertEqual(res['inspect_args'], ['id'])
+                self.assertEqual(res['restore_args'], ['id'])
                 self.assertFalse(res['has_list_args'])
 
     def test_create_list_download_delete_and_permissions(self):
@@ -462,6 +469,353 @@ return backup.create(DATA.args, o);
                 self.assertEqual([p.name for p in bdir.glob('.tmp-*')], [])
                 listed = self.run_uc(exe, 'return backup.list(DATA.opts);', {'opts': opts})
                 self.assertEqual([s['id'] for s in listed['snapshots']], [snap_id])
+
+    def make_archive(self, entries, compress=True):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode='w:gz' if compress else 'w') as tf:
+            for item in entries:
+                if len(item) == 3 and item[2] == 'dir':
+                    info = tarfile.TarInfo(item[0])
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    tf.addfile(info)
+                    continue
+                name, data = item[0], item[1]
+                info = tarfile.TarInfo(name)
+                if data == 'SYMLINK':
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = '/etc/shadow'
+                    tf.addfile(info)
+                elif isinstance(data, tuple) and data[0] == 'SYMLINK':
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = data[1]
+                    tf.addfile(info)
+                elif data == 'HARDLINK':
+                    info.type = tarfile.LNKTYPE
+                    info.linkname = 'etc/config/system'
+                    tf.addfile(info)
+                elif data == 'FIFO':
+                    info.type = tarfile.FIFOTYPE
+                    tf.addfile(info)
+                else:
+                    assert isinstance(data, (bytes, bytearray))
+                    info.size = len(data)
+                    info.mode = 0o644
+                    tf.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    def good_archive(self, address='192.168.8.1', extra=None):
+        network = (
+            "config interface 'loopback'\n\toption device 'lo'\n\toption proto 'static'\n"
+            "\toption ipaddr '127.0.0.1'\n\n"
+            "config interface 'lan'\n\toption device 'br-lan'\n\toption proto 'static'\n"
+            f"\toption ipaddr '{address}'\n\toption netmask '255.255.255.0'\n"
+        ).encode()
+        entries = [
+            ('etc/', None, 'dir'),
+            ('etc/config/', None, 'dir'),
+            ('etc/config/network', network),
+            ('etc/config/system', b"config system\n\toption hostname 'router'\n"),
+        ]
+        if extra:
+            entries.extend(extra)
+        return self.make_archive(entries)
+
+    def make_restore_tools(self, fail_restore_times=0, fail_backup=False, backup_payload=None):
+        if backup_payload is None:
+            backup_payload = self.good_archive()
+        fixture = self.base / 'restore-backup-fixture.tar.gz'
+        fixture.write_bytes(backup_payload)
+        restore_log = self.base / 'restore.log'
+        reboot_log = self.base / 'reboot.log'
+        count = self.base / 'restore.count'
+        script = (
+            '#!/bin/sh\n'
+            f'printf \'%s\\n\' "$*" >> "{self.argv_log}"\n'
+            'if [ "$1" = "-b" ]; then\n'
+            f'  if [ "{1 if fail_backup else 0}" = "1" ]; then exit 1; fi\n'
+            f'  cp "{fixture}" "$2" && chmod 600 "$2" || exit 1\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [ "$1" = "-r" ]; then\n'
+            f'  printf \'%s\\n\' "$2" >> "{restore_log}"\n'
+            f'  n=$(cat "{count}" 2>/dev/null || echo 0)\n'
+            f'  n=$((n + 1)); echo "$n" > "{count}"\n'
+            f'  if [ "$n" -le {fail_restore_times} ]; then exit 1; fi\n'
+            '  exit 0\n'
+            'fi\n'
+            'exit 1\n'
+        )
+        sysup = self.base / 'restore-sysupgrade'
+        sysup.write_text(script)
+        sysup.chmod(0o755)
+        reboot = self.base / 'fake-reboot'
+        reboot.write_text(f'#!/bin/sh\necho reboot >> "{reboot_log}"\n')
+        reboot.chmod(0o755)
+        return sysup, reboot, restore_log, reboot_log
+
+    def restore_opts(self, sysup, reboot, bdir, **overrides):
+        tmp_dir = self.base / 'tmp'
+        tmp_dir.mkdir(exist_ok=True)
+        opts = self.base_opts(
+            dir=str(bdir), sysupgrade=str(sysup), reboot=str(reboot),
+            reboot_delay=0, tmp_dir=str(tmp_dir), restore_timeout=5000,
+            model='test,board', model_name='Test Board', version='OpenWrt 24.10.5',
+        )
+        opts.update(overrides)
+        return opts
+
+    def create_for_restore(self, exe, archive, opts):
+        fixture = self.base / 'seed-fixture.tar.gz'
+        fixture.write_bytes(archive)
+        seed = self.base / 'seed-sysupgrade'
+        seed.write_text(f'#!/bin/sh\nif [ "$1" = "-b" ]; then cp "{fixture}" "$2" && chmod 600 "$2"; exit 0; fi\nexit 1\n')
+        seed.chmod(0o755)
+        seed_opts = dict(opts, sysupgrade=str(seed), now=1798480000)
+        res = self.run_uc(exe, 'return backup.create(DATA.args, DATA.opts);',
+                          {'args': {'note': 'seed'}, 'opts': seed_opts})
+        self.assertTrue(res['ok'], res)
+        return res['snapshot']
+
+    def test_create_records_router_model_and_version(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'meta-model'
+                opts = self.base_opts(
+                    dir=str(bdir), model='test,board', model_name='Test Board',
+                    version='OpenWrt 24.10.5',
+                )
+                created = self.run_uc(exe, 'return backup.create(DATA.args, DATA.opts);',
+                                      {'args': {'note': 'with model'}, 'opts': opts})
+                self.assertTrue(created['ok'], created)
+                meta = json.loads((bdir / f"{created['snapshot']['id']}.meta").read_text())
+                self.assertEqual(meta['model'], 'test,board')
+                self.assertEqual(meta['model_name'], 'Test Board')
+                self.assertEqual(meta['version'], 'OpenWrt 24.10.5')
+
+    def test_inspect_and_restore_apply_fresh_backup_and_reboot(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'restore-ok'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+
+                inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                        {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(inspected['ok'], inspected)
+                info = inspected['snapshot']
+                self.assertEqual(info['model'], 'test,board')
+                self.assertEqual(info['model_name'], 'Test Board')
+                self.assertEqual(info['version'], 'OpenWrt 24.10.5')
+                self.assertEqual(info['address'], '192.168.8.1')
+                self.assertIn('etc/config/network', info['files'])
+                self.assertIn('etc/config/system', info['files'])
+                self.assertEqual(info['created'], 1798480000)
+                self.assertGreater(info['size'], 0)
+
+                for bad in ('../etc/passwd', '/etc/shadow', 'x', '', '20250101-000000.tar.gz'):
+                    self.assertEqual(
+                        self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                    {'args': {'id': bad}, 'opts': opts}),
+                        {'ok': False, 'error': 'invalid_id'}, bad)
+                    self.assertEqual(
+                        self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                    {'args': {'id': bad}, 'opts': opts}),
+                        {'ok': False, 'error': 'invalid_id'}, bad)
+
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertTrue(res['reboot'])
+                backup_id = res['backup_id']
+                self.assertNotEqual(backup_id, snap['id'])
+                self.assertTrue((bdir / f'{backup_id}.tar.gz').exists())
+                fresh_meta = json.loads((bdir / f'{backup_id}.meta').read_text())
+                self.assertEqual(fresh_meta['note'], 'Before restore')
+                self.assertEqual(fresh_meta['model'], 'test,board')
+
+                argv = self.argv_log.read_text().splitlines()
+                backup_at = max(i for i, line in enumerate(argv) if line == '-b')
+                restore_at = next(i for i, line in enumerate(argv) if line == '-r')
+                self.assertLess(backup_at, restore_at, argv)
+                restored_path = argv[restore_at + 1]
+                self.assertTrue(restored_path.startswith(str(self.base / 'tmp') + '/easywrt-restore-'))
+                self.assertFalse(Path(restored_path).exists(), 'temp restore copy was not removed')
+                self.assertEqual(list((self.base / 'tmp').iterdir()), [])
+                self.assertEqual(restore_log.read_text().splitlines(), [restored_path])
+
+                deadline = time.time() + 3
+                while time.time() < deadline and not reboot_log.exists():
+                    time.sleep(0.05)
+                self.assertTrue(reboot_log.exists(), 'reboot was not scheduled')
+
+    def test_restore_failure_rolls_back_and_keeps_fresh_snapshot(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'restore-fail'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_restore_times=1)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertFalse(res['ok'], res)
+                self.assertEqual(res['error'], 'restore_failed')
+                self.assertTrue(res['rolled_back'])
+                backup_id = res['backup_id']
+                self.assertTrue((bdir / f'{backup_id}.tar.gz').exists())
+                calls = restore_log.read_text().splitlines()
+                self.assertEqual(len(calls), 2, calls)
+                self.assertTrue(calls[0].startswith(str(self.base / 'tmp') + '/easywrt-restore-'))
+                self.assertEqual(calls[1], str(bdir / f'{backup_id}.tar.gz'))
+                self.assertFalse(Path(calls[0]).exists())
+                self.assertFalse(reboot_log.exists())
+
+    def test_restore_failure_reports_when_rollback_also_fails(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'restore-fail2'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_restore_times=99)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res['error'], 'restore_failed')
+                self.assertFalse(res['rolled_back'])
+                self.assertTrue((bdir / f"{res['backup_id']}.tar.gz").exists())
+                self.assertEqual(len(restore_log.read_text().splitlines()), 2)
+                self.assertFalse(reboot_log.exists())
+
+    def test_restore_stops_before_apply_when_fresh_snapshot_fails(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'restore-nobackup'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_backup=True)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertFalse(res['ok'], res)
+                self.assertEqual(res['error'], 'snapshot_failed')
+                self.assertFalse(restore_log.exists())
+                self.assertFalse(reboot_log.exists())
+                self.assertEqual(list((self.base / 'tmp').iterdir()), [])
+
+    def test_inspect_allows_var_etc_symlink(self):
+        archive = self.good_archive(extra=[('etc/collectd.conf', ('SYMLINK', '/var/etc/collectd.conf'))])
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'symlink-ok-{exe.parent.name}'
+                if bdir.exists():
+                    shutil.rmtree(bdir)
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, archive, opts)
+                res = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertIn('etc/collectd.conf', res['files'])
+
+    def test_restore_refuses_bad_and_hostile_archives(self):
+        valid = self.good_archive()
+        cases = [
+            ('absolute', self.make_archive([('/etc/config/system', b'x')]), 'unsafe_archive'),
+            ('dotdot', self.make_archive([('etc/config/../../../tmp/pwn', b'x')]), 'unsafe_archive'),
+            ('dotdot_middle', self.make_archive([('etc/config/../shadow', b'x')]), 'unsafe_archive'),
+            ('symlink', self.make_archive([('etc/config/system', b'x'), ('etc/link', 'SYMLINK')]), 'unsafe_archive'),
+            ('symlink_relative', self.make_archive([('etc/config/system', b'x'), ('etc/link', ('SYMLINK', '../../tmp/x'))]), 'unsafe_archive'),
+            ('symlink_dotdot', self.make_archive([('etc/config/system', b'x'), ('etc/link', ('SYMLINK', '/var/etc/../shadow'))]), 'unsafe_archive'),
+            ('symlink_ancestor', self.make_archive([('etc/config', ('SYMLINK', '/var/etc/x')), ('etc/config/system', b'x')]), 'unsafe_archive'),
+            ('hardlink', self.make_archive([('etc/config/system', b'x'), ('etc/hard', 'HARDLINK')]), 'unsafe_archive'),
+            ('fifo', self.make_archive([('etc/config/system', b'x'), ('etc/fifo', 'FIFO')]), 'unsafe_archive'),
+            ('backslash', self.make_archive([('etc/config\\system', b'x')]), 'unsafe_archive'),
+            ('no_etc', self.make_archive([('tmp/only', b'x')]), 'invalid_archive'),
+            ('empty_tar', self.make_archive([]), 'invalid_archive'),
+            ('not_gzip', self.make_archive([('etc/config/system', b'x')], compress=False), 'invalid_archive'),
+            ('garbage', b'not an archive at all', 'invalid_archive'),
+            ('truncated_gzip', valid[:len(valid) // 2], 'invalid_archive'),
+            ('html', b'<html>not a backup</html>', 'invalid_archive'),
+        ]
+        for exe in BUILDS:
+            for idx, (name, archive, expected) in enumerate(cases):
+                with self.subTest(ucode=exe.parent.name, case=name):
+                    bdir = self.base / f'hostile-{idx}'
+                    if bdir.exists():
+                        shutil.rmtree(bdir)
+                    sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                    opts = self.restore_opts(sysup, reboot, bdir)
+                    snap = self.create_for_restore(exe, self.good_archive(), opts)
+                    tar_path = bdir / f"{snap['id']}.tar.gz"
+                    tar_path.write_bytes(archive)
+                    tar_path.chmod(0o600)
+                    inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                            {'args': {'id': snap['id']}, 'opts': opts})
+                    self.assertFalse(inspected['ok'], inspected)
+                    self.assertEqual(inspected['error'], expected, name)
+                    res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                      {'args': {'id': snap['id']}, 'opts': opts})
+                    self.assertFalse(res['ok'], res)
+                    self.assertEqual(res['error'], expected, name)
+                    self.assertFalse(restore_log.exists(), f'{name} reached sysupgrade')
+                    self.assertEqual(list((self.base / 'tmp').iterdir()), [])
+                    self.assertFalse(reboot_log.exists())
+
+    def test_restore_refuses_model_mismatch_missing_meta_size_and_perms(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / 'model-check'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                other = dict(opts, model='other,board', model_name='Other Board')
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': other})
+                self.assertEqual(res, {'ok': False, 'error': 'model_mismatch', 'model': 'test,board', 'current': 'other,board'})
+                inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                        {'args': {'id': snap['id']}, 'opts': other})
+                self.assertEqual(inspected['error'], 'model_mismatch')
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']},
+                                   'opts': dict(opts, model='', board_json=str(self.base / 'nope'), board_name=str(self.base / 'nope'))})
+                self.assertEqual(res['error'], 'model_unavailable')
+
+                meta_path = bdir / f"{snap['id']}.meta"
+                meta_path.write_text(json.dumps({'created': 1798480000, 'note': 'old'}))
+                meta_path.chmod(0o600)
+                self.assertEqual(
+                    self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                {'args': {'id': snap['id']}, 'opts': opts})['error'],
+                    'model_unknown')
+                self.assertEqual(
+                    self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                {'args': {'id': snap['id']}, 'opts': opts})['error'],
+                    'model_unknown')
+
+                small = dict(opts, max_restore_bytes=10)
+                self.assertEqual(
+                    self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                {'args': {'id': snap['id']}, 'opts': small})['error'],
+                    'too_large')
+
+                meta_path.write_text(json.dumps({'created': 1798480000, 'note': 'seed', 'model': 'test,board'}))
+                meta_path.chmod(0o600)
+                tar_path = bdir / f"{snap['id']}.tar.gz"
+                tar_path.chmod(0o640)
+                self.assertEqual(
+                    self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                {'args': {'id': snap['id']}, 'opts': opts}),
+                    {'ok': False, 'error': 'invalid_file'})
+                tar_path.chmod(0o600)
+
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': dict(opts, reboot=str(self.base / 'nope'))})
+                self.assertEqual(res, {'ok': False, 'error': 'reboot_missing'})
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': dict(opts, sysupgrade=str(self.base / 'nope'))})
+                self.assertEqual(res, {'ok': False, 'error': 'sysupgrade_missing'})
+                self.assertFalse(restore_log.exists())
+                self.assertFalse(reboot_log.exists())
+                self.assertEqual(list((self.base / 'tmp').iterdir()), [])
 
     def test_default_download_size_cap_fits_ubus_limit(self):
         cap = 700 * 1024
