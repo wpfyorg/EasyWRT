@@ -120,16 +120,17 @@ function setup({ status = baseStatus(), review, readonly = false, leases = DEFAU
   const ui = {
     menu: { load: async () => tree },
     showModal(title, children) {
-      const modal = E('div', { class: 'test-modal' });
+      const modal = E('div', { class: 'modal test-modal' });
       modal.append(E('h4', {}, [ title ]));
       for (const item of [ children ].flat(Infinity)) {
         if (item == null || item === false) continue;
         modal.append(item instanceof window.Node ? item : document.createTextNode(String(item)));
       }
       document.body.append(modal);
+      document.body.classList.add('modal-overlay-active');
       modalNodes.push(modal);
     },
-    hideModal() { document.querySelectorAll('.test-modal').forEach((n) => n.remove()); },
+    hideModal() { document.body.classList.remove('modal-overlay-active'); document.querySelectorAll('.test-modal').forEach((n) => n.remove()); },
     changes: { init: async () => { calls.push(['changes.init']); }, apply: () => {} },
     addNotification: (t, m, kind) => { calls.push(['notification', kind]); }
   };
@@ -401,6 +402,70 @@ test('review blockers are shown and no confirm button appears', async () => {
   assert.ok(!c.calls.some((x) => x[0] === 'apply'));
 });
 
+test('dialogs take focus and Escape answers no', async () => {
+  const c = setup();
+  await c.mount();
+  await c.click('Pause', c.find('.u-stbl'));
+  const modal = c.modal(), doc = modal.ownerDocument;
+  assert.equal(doc.activeElement, modal.querySelector('select'));
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await tick(20);
+  assert.equal(c.modal(), null);
+  assert.ok(!c.calls.some((x) => x[0] === 'pause'));
+});
+
+test('a cancelled dialog returns focus and never answers for the next one', async () => {
+  const c = setup();
+  await c.mount();
+  const pause = () => c.buttons(c.find('.u-stbl')).find((b) => b.textContent.includes('Pause'));
+  pause().focus();
+  pause().click();
+  const doc = c.modal().ownerDocument;
+  await c.click('Cancel', c.modal());
+  await tick(20);
+  assert.equal(doc.activeElement, pause());
+  pause().click();
+  const esc = new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  doc.dispatchEvent(esc);
+  await tick(20);
+  assert.equal(c.modal(), null);
+  assert.equal(doc.activeElement, pause());
+  await c.click('Pause', c.find('.u-stbl'));
+  await c.click('Pause', c.modal());
+  assert.ok(c.calls.some((x) => x[0] === 'pause'), 'the page still answers after both dialogs closed');
+});
+
+test('a pause can run until the next morning by the router clock', async () => {
+  const c = setup();
+  await c.mount();
+  await c.click('Pause', c.find('.u-stbl'));
+  const modal = c.modal(), select = modal.querySelector('select');
+  assert.equal(select.value, '60');
+  select.value = 'morning';
+  c.fire(select, 'change');
+  assert.match(modal.textContent, /Kids Wi-Fi until 07:00\?/);
+  // Ten minutes pass on the router while the dialog is open.
+  c.setStatus({ ...c.getStatus(), clock: { ...c.getStatus().clock, min: 40 } });
+  await c.click('Pause', modal);
+  await tick(20);
+  assert.deepEqual(c.calls.find((x) => x[0] === 'pause'), ['pause', 'kids', 500, true]);
+});
+
+test('a morning pause is not sent when the router clock cannot be read', async () => {
+  let down = false;
+  const c = setup({ handlers: { status: async () => { if (down) throw new Error('offline'); return baseStatus(); } } });
+  await c.mount();
+  await c.click('Pause', c.find('.u-stbl'));
+  const select = c.modal().querySelector('select');
+  select.value = 'morning';
+  c.fire(select, 'change');
+  down = true;
+  await c.click('Pause', c.modal());
+  await tick(20);
+  assert.ok(!c.calls.some((x) => x[0] === 'pause'));
+  assert.match(c.text(), /The router did not answer/);
+});
+
 test('manual pause and resume require confirmation and explain a remaining schedule', async () => {
   const c = setup();
   await c.mount();
@@ -415,7 +480,7 @@ test('manual pause and resume require confirmation and explain a remaining sched
   const pause = c.calls.find((x) => x[0] === 'pause');
   assert.deepEqual(pause, ['pause', 'kids', 60, true]);
   await tick(20);
-  assert.match(c.text(), /60 min left/);
+  assert.match(c.text(), /Until 23:30/);
   const resumeBtn = c.buttons(c.find('.u-stbl')).find((b) => b.textContent.includes('Resume'));
   assert.ok(resumeBtn);
   assert.match(resumeBtn.className, /ew-parental-btn-resume/);
@@ -451,7 +516,7 @@ test('a scheduled profile allows temporary access only after confirmation', asyn
   await c.click('Allow', c.modal());
   assert.deepEqual(c.calls.find(([op]) => op === 'resume'), ['resume', 'kids', true, 60]);
   await tick(20);
-  assert.match(c.text(), /Allowed for 60 more minutes/);
+  assert.match(c.text(), /Allowed until 23:30/);
   assert.ok(c.buttons(c.find('.u-stbl')).some((b) => b.textContent === 'End temporary access'));
 });
 
@@ -656,12 +721,14 @@ test('remove profile is in the editor footer, uses review/apply and never calls 
   const modal = c.modal();
   assert.ok(modal);
   assert.match(modal.textContent, /Remove Kids Wi-Fi/);
+  assert.match(modal.textContent, /last profile, so parental controls will turn off/);
   await c.click('Remove Profile', modal);
   await tick(25);
   const review = c.calls.find((x) => x[0] === 'review');
   assert.ok(review);
   assert.equal(review[1].profiles.length, 0);
   assert.equal(review[1].windows.length, 0);
+  assert.equal(review[2], false);
   const apply = c.calls.find((x) => x[0] === 'apply');
   assert.ok(apply);
   assert.equal(apply[4], 'f'.repeat(64));
@@ -762,7 +829,7 @@ test('periodic status refresh keeps focus and updates observed state after blur'
   pause.blur();
   await new Promise((resolve) => setTimeout(resolve, 10));
   await tick(10);
-  assert.match(c.text(), /60 min left/);
+  assert.match(c.text(), /Until 23:30/);
 });
 
 test('periodic refresh leaves an open editor draft untouched', async () => {
@@ -802,7 +869,7 @@ test('closing the drawer externally clears open state and lets the overview refr
   await timer.fn();
   await tick(10);
   assert.match(c.text(), /Paused/);
-  assert.match(c.text(), /60 min left/);
+  assert.match(c.text(), /Until 23:30/);
 });
 
 test('turn off requires confirmation and keeps profiles visible', async () => {
@@ -904,4 +971,11 @@ test('DNS filter status warning is visible in read-only mode without edit contro
   assert.match(c.text(), /already used by AdGuard client "My Tablet"/);
   assert.equal(c.find('button'), null);
   assert.equal(c.find('.u-set input, .u-set select'), null);
+});
+
+test('Parental phone layout gives day buttons and the page toggle a 44px tap area', () => {
+  const css = fs.readFileSync(path.join(resources, 'cortex/set.css'), 'utf8');
+  assert.match(css, /\.ew-parental-days \{ gap: 4px; \}/);
+  assert.match(css, /\.ew-parental-day \{ min-width: 44px; height: 44px; min-height: 44px; padding: 0 2px; \}/);
+  assert.match(css, /\.ew-parental-switch \{ min-height: 44px; min-width: 44px;/);
 });

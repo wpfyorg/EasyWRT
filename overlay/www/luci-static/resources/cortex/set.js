@@ -509,7 +509,7 @@ return baseclass.extend({
 			E('tbody', {}, rows.map((r) => E('tr', { 'class': onclick ? 'u-click' : null, 'tabindex': onclick ? 0 : null,
 				'click': onclick ? () => onclick(r) : null,
 				'keydown': onclick ? (ev) => { if (ev.key == 'Enter') onclick(r); } : null
-			}, cols.map(([ , fn, c ]) => E('td', { 'class': c || null }, [ fn(r) ?? '-' ])))))
+			}, cols.map(([ t, fn, c ]) => E('td', { 'class': c || null, 'data-label': t }, [ fn(r) ?? '-' ])))))
 		]));
 	},
 
@@ -619,7 +619,7 @@ return baseclass.extend({
 			[ o.applyLabel || _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);
 		const remove = o.remove ? E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
-			ui.showModal(o.removeLabel || _('Remove'), [
+			this.openModal(o.removeLabel || _('Remove'), [
 				E('p', {}, [ o.removeText || _('Remove this entry?') ]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -820,6 +820,62 @@ return baseclass.extend({
 			return null;
 
 		uci.set(conf, sid, opt, val);
+	},
+
+	/* Open a LuCI modal that takes keyboard focus and closes with Escape.
+	 * onClose replaces the plain hideModal when the caller waits for an answer.
+	 * However it closes, its key handler goes and focus returns to the opener. */
+	openModal(title, children, cls, onClose) {
+		this.releaseModal?.();
+		const opener = document.activeElement;
+		ui.showModal(title, children, ...(cls ? [ cls ] : []));
+		const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+		if (!modal) return;
+		const dropKeys = this.modalKeys(modal, { onClose: onClose || ui.hideModal });
+		const closed = new window.MutationObserver(() => {
+			if (document.body.classList.contains('modal-overlay-active')) return;
+			this.releaseModal?.();
+			const at = document.activeElement;
+			if (opener?.isConnected && (!at || at === document.body || modal.contains(at))) opener.focus?.();
+		});
+		closed.observe(document.body, { attributes: true, attributeFilter: [ 'class' ] });
+		this.releaseModal = () => {
+			dropKeys();
+			closed.disconnect();
+			this.releaseModal = null;
+		};
+		modal.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])')?.focus();
+	},
+
+	/* Keep keyboard focus inside an open modal; Escape closes it unless busy. */
+	modalKeys(modal, opts = {}) {
+		const doc = modal?.ownerDocument || document;
+		const onKey = (ev) => {
+			if (!modal.isConnected || !doc.body.classList.contains('modal-overlay-active')) { cleanup(); return; }
+			if (ev.key === 'Escape') {
+				if (opts.isBusy && opts.isBusy()) return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				cleanup();
+				opts.onClose?.();
+				return;
+			}
+			if (ev.key !== 'Tab') return;
+			const items = [ ...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ]
+				.filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+			if (!items.length) { ev.preventDefault(); return; }
+			const first = items[0], last = items[items.length - 1];
+			if (ev.shiftKey && (doc.activeElement === first || !modal.contains(doc.activeElement))) {
+				ev.preventDefault();
+				last.focus();
+			} else if (!ev.shiftKey && (doc.activeElement === last || !modal.contains(doc.activeElement))) {
+				ev.preventDefault();
+				first.focus();
+			}
+		};
+		const cleanup = () => doc.removeEventListener('keydown', onKey, true);
+		doc.addEventListener('keydown', onKey, true);
+		return cleanup;
 	},
 
 	info(text) {

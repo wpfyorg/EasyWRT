@@ -1983,6 +1983,8 @@ th[data-sort-direction="desc"]::after { content: "\a0\25be"; }
 body.modal-overlay-active { overflow: hidden; height: 100vh; }
 
 body.modal-overlay-active #modal_overlay {
+	/* visible at once, so a dialog can take focus the moment it opens */
+	transition: opacity var(--u-motion-normal) var(--u-ease-out);
 	opacity: 1;
 	visibility: visible;
 	pointer-events: auto;

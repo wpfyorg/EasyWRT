@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require cortex.set as set';
+'require cortex.data as data';
 
 /*
  * Admins: administrator accounts, roles, and active LuCI/rpcd sessions.
@@ -59,19 +60,19 @@ const ROLES = [
 	{
 		id: 'admin',
 		label: _('Administrator'),
-		chip: 'u-chip info',
+		icon: 'shield',
 		desc: _('Full access to router settings, backups, updates, and accounts.')
 	},
 	{
 		id: 'network_admin',
 		label: _('Network Admin'),
-		chip: 'u-chip ok',
+		icon: 'network',
 		desc: _('Manage networks, Wi-Fi, firewall, and VPN. No system backups, updates, or accounts.')
 	},
 	{
 		id: 'viewer',
 		label: _('Viewer'),
-		chip: 'u-chip off',
+		icon: 'eye',
 		desc: _('Read-only access to status, clients, and timeline. Can change own password.')
 	}
 ];
@@ -129,8 +130,18 @@ const SCOPED_CSS = `
 .ew-adm .u-sbox { margin-inline: 0; }
 .ew-adm .u-stbl td { height: 48px; vertical-align: middle; }
 .ew-adm .u-stbl th:last-child, .ew-adm .u-stbl td.ew-adm-act { text-align: right; }
+.ew-adm .u-chip { gap: 4px; color: var(--u-t1); }
+.ew-adm .u-chip .cx-icon { flex: none; width: 12px; height: 12px; }
+.ew-adm .u-slinks .u-link, .ew-adm-dialog .u-slinks .u-link { display: inline-flex; align-items: center; gap: 4px; }
+.ew-adm .u-slinks .cx-icon, .ew-adm-dialog .u-slinks .cx-icon { flex: none; width: 14px; height: 14px; }
+.ew-adm .u-link.u-bad, .ew-adm-dialog .u-link.u-bad { color: var(--u-t1); }
+.ew-adm .u-link.u-bad .cx-icon, .ew-adm-dialog .u-link.u-bad .cx-icon { color: var(--u-red); }
 .ew-adm-user { display: inline-flex; align-items: center; gap: 6px; }
 .ew-adm-user strong { color: var(--u-t1); font-weight: 500; }
+.ew-adm .u-two small { color: var(--u-t2); }
+.ew-adm-you { color: var(--u-t2); font-size: 12px; }
+.ew-adm-role { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); }
+.ew-adm-role .cx-icon { flex: none; width: 14px; height: 14px; color: var(--u-t2); }
 .ew-adm-num { font-variant-numeric: tabular-nums; }
 .ew-adm-act .u-slinks { margin: 0; justify-content: flex-end; gap: 0; }
 .ew-adm-act .u-link:disabled { color: var(--u-t4); cursor: not-allowed; }
@@ -140,7 +151,7 @@ const SCOPED_CSS = `
 .ew-adm-timeout-msg { font-size: 12px; color: var(--u-t3); }
 .ew-adm-timeout-msg.u-ok { color: var(--u-green); }
 .ew-adm-timeout-msg.u-bad { color: var(--u-red); }
-.ew-adm-role-desc, .ew-adm-note { margin: 2px 0 0; color: var(--u-t3); font-size: 12px; line-height: 17px; }
+.ew-adm-role-desc, .ew-adm-note { margin: 2px 0 0; color: var(--u-t2); font-size: 12px; line-height: 17px; }
 .ew-adm-static { color: var(--u-t1); font-size: 13px; font-weight: 500; }
 .ew-adm-check { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; color: var(--u-t1); font-size: 13px; cursor: pointer; }
 .ew-adm-check.dis { color: var(--u-t3); cursor: default; }
@@ -152,6 +163,29 @@ const SCOPED_CSS = `
 .ew-adm-ssh-form { display: flex; flex-direction: column; gap: 10px; }
 .ew-adm-ssh-stepup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid var(--u-border, rgba(128,128,128,.2)); }
 .ew-adm-ssh-stepup input[type="password"] { min-width: 200px; height: 32px; }
+@media (max-width: 768px) {
+	.ew-adm { padding-inline: 12px; }
+	.ew-adm .u-stbl-wrap { overflow-x: visible; }
+	.ew-adm .u-stbl { display: block; min-width: 0; width: 100%; }
+	.ew-adm .u-stbl thead { display: none; }
+	.ew-adm .u-stbl tbody { display: block; }
+	.ew-adm .u-stbl tr { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--u-div); }
+	.ew-adm .u-stbl tr:last-child { border-bottom: 0; }
+	.ew-adm .u-stbl td { display: flex; flex-wrap: wrap; gap: 4px; height: auto; padding: 0; border: 0; white-space: normal; text-align: left; }
+	.ew-adm .u-stbl td::before { content: attr(data-label) ':'; color: var(--u-t3); }
+	.ew-adm .u-stbl td:first-child, .ew-adm .u-stbl td.ew-adm-act { flex-basis: 100%; }
+	.ew-adm .u-stbl td:first-child::before, .ew-adm .u-stbl td.ew-adm-act::before { display: none; }
+	.ew-adm-act .u-slinks { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 0 16px; }
+	.ew-adm-act .u-slinks > * { margin: 0; justify-content: flex-start; }
+	.ew-adm-act .u-link { min-height: 44px; }
+	.ew-adm-check { min-height: 44px; }
+	.ew-adm-ssh-stepup input[type="password"] { min-height: 44px; }
+	.ew-adm-dialog input:not([type="checkbox"]):not([type="radio"]),
+	.ew-adm-dialog select,
+	.ew-adm-dialog textarea,
+	.ew-adm-dialog button,
+	.ew-adm-dialog .btn { min-height: 44px; }
+}
 `;
 
 function injectStyles() {
@@ -164,12 +198,14 @@ function injectStyles() {
 }
 
 function roleInfo(role) {
-	return ROLES.find((r) => r.id == role) || { id: role, label: role || '-', chip: 'u-chip off', desc: '' };
+	return ROLES.find((r) => r.id == role) || { id: role, label: role || '-', desc: '' };
 }
 
 function roleBadge(role, fallbackLabel) {
 	const info = roleInfo(role);
-	return E('span', { 'class': info.chip }, [ info.label || fallbackLabel || role ]);
+	return E('span', { 'class': 'ew-adm-role' }, [
+		info.icon ? data.icon(info.icon) : '', info.label || fallbackLabel || role
+	]);
 }
 
 function errorText(res, fallback) {
@@ -291,22 +327,50 @@ function fieldId(prefix) {
 }
 
 let dialogSeq = 0;
-function showOwnedModal(title, content) {
+let activeModalCleanup = null;
+function showOwnedModal(title, content, opts = {}) {
 	const seq = ++dialogSeq;
+	const opener = typeof document != 'undefined' ? document.activeElement : null;
+	if (activeModalCleanup) {
+		activeModalCleanup();
+		activeModalCleanup = null;
+	}
 	const nodes = Array.isArray(content) ? content : [ content ];
 	const form = nodes.find((n) => n && n.tagName == 'FORM') || nodes[0] || null;
 	ui.showModal(title, content);
+	const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+	modal?.classList.add('ew-adm-dialog');
 	const current = () => seq === dialogSeq && !!form && form.isConnected === true;
-	return {
+	const restoreFocus = () => {
+		let target = opener && opener.isConnected ? opener : null;
+		if (!target || target === document.body) {
+			target = document.querySelector('.ew-adm-head h1') || document.querySelector('#maincontent h2') || document.querySelector('h2');
+			if (target && !target.hasAttribute('tabindex'))
+				target.setAttribute('tabindex', '-1');
+		}
+		if (target && target.isConnected)
+			target.focus?.();
+	};
+	const dlg = {
 		current: current,
 		close: () => {
 			if (!current())
 				return;
 			dialogSeq++;
+			if (activeModalCleanup) {
+				activeModalCleanup();
+				activeModalCleanup = null;
+			}
 			clearPasswordFields(form);
 			ui.hideModal?.();
+			restoreFocus();
 		}
 	};
+	if (modal && typeof set.modalKeys == 'function')
+		activeModalCleanup = set.modalKeys(modal, { isBusy: opts.isBusy, onClose: () => dlg.close() });
+	const focusTarget = opts.focus || (form && form.querySelector && form.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'));
+	focusTarget?.focus?.();
+	return dlg;
 }
 
 return view.extend({
@@ -325,6 +389,7 @@ return view.extend({
 			this.accounts = Array.isArray(listRes.accounts) ? listRes.accounts : [];
 			this.accountsError = null;
 			this.currentUser = typeof listRes.current_user == 'string' ? listRes.current_user : '';
+			this.passwordMissing = listRes.can_confirm === false;
 			if (Number(listRes.session_timeout))
 				this.sessionTimeout = Number(listRes.session_timeout);
 		} else {
@@ -370,6 +435,7 @@ return view.extend({
 		this.headAction = E('div', {});
 		this.tabBar = E('div', { 'class': 'u-cap u-stabs ew-adm-tabs', 'role': 'tablist', 'aria-label': _('Admin sections') });
 		this.banner = E('div', { 'class': 'ew-adm-status', 'role': 'alert' });
+		this.passwordNote = E('div', {});
 		this.panel = E('div', {});
 
 		this.root.appendChild(E('div', { 'class': 'ew-adm-head' }, [
@@ -382,6 +448,7 @@ return view.extend({
 
 		this.pageStatus = E('span', { 'class': 'ew-adm-timeout-msg', 'role': 'status', 'data-page-status': '1' });
 		this.root.appendChild(this.tabBar);
+		this.root.appendChild(this.passwordNote);
 		this.root.appendChild(this.banner);
 		this.root.appendChild(this.pageStatus);
 		this.root.appendChild(this.panel);
@@ -431,8 +498,19 @@ return view.extend({
 			'click': () => this.setTab(t.id)
 		}, [ t.label ])));
 
+		this.drawPasswordNote();
 		this.drawHeadAction();
 		dom.content(this.panel, this.renderTab(this.tab));
+	},
+
+	// Every change here asks for the current password, and a blank one is never accepted.
+	drawPasswordNote() {
+		dom.content(this.passwordNote, this.writable && this.passwordMissing
+			? E('p', { 'class': 'alert-message warning', 'data-password-missing': '1' }, [
+				_('This account has no password. Set one before changing accounts, keys or SSH settings.'), ' ',
+				E('a', { 'href': `${L.url('admin/settings/management')}#password` }, [ _('Set a password') ])
+			])
+			: '');
 	},
 
 	drawHeadAction() {
@@ -534,7 +612,7 @@ return view.extend({
 			[ _('Account'), (a) => E('div', { 'class': 'u-two' }, [
 				E('span', { 'class': 'ew-adm-user' }, [
 					E('strong', {}, [ a.username ]),
-					a.is_current ? E('span', { 'class': 'u-chip off' }, [ _('You') ]) : ''
+					a.is_current ? E('span', { 'class': 'ew-adm-you' }, [ _('You') ]) : ''
 				]),
 				a.display_name ? E('small', {}, [ a.display_name ]) : ''
 			]) ],
@@ -549,23 +627,23 @@ return view.extend({
 				const editBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'edit', 'data-user': a.username,
 					'click': () => this.openEditModal(a)
-				}, [ _('Edit') ]);
+				}, [ data.icon('pencil'), _('Edit') ]);
 				const resetBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'reset-password', 'data-user': a.username,
 					'disabled': g.resetLock ? '' : null, 'title': g.resetLock || null,
 					'click': () => this.openResetPasswordModal(a)
-				}, [ _('Reset password') ]);
+				}, [ data.icon('key-round'), _('Reset password') ]);
 				const toggleBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'toggle-status', 'data-user': a.username,
 					'disabled': (!a.disabled && g.disableLock) ? '' : null,
 					'title': (!a.disabled && g.disableLock) ? g.disableLock : null,
 					'click': () => this.openToggleStatusModal(a)
-				}, [ a.disabled ? _('Enable') : _('Disable') ]);
+				}, [ data.icon(a.disabled ? 'circle-check' : 'ban'), a.disabled ? _('Enable') : _('Disable') ]);
 				const delBtn = E('button', {
 					'type': 'button', 'class': 'u-link u-bad', 'data-action': 'delete', 'data-user': a.username,
 					'disabled': g.deleteLock ? '' : null, 'title': g.deleteLock || null,
 					'click': () => this.openDeleteModal(a)
-				}, [ _('Delete') ]);
+				}, [ data.icon('trash-2'), _('Delete') ]);
 
 				return E('div', { 'class': 'u-slinks' }, [ editBtn, resetBtn, toggleBtn, delBtn ]);
 			}, 'ew-adm-act' ]);
@@ -582,7 +660,7 @@ return view.extend({
 		const cols = [
 			[ _('Account'), (s) => E('span', { 'class': 'ew-adm-user' }, [
 				E('strong', {}, [ s.username ]),
-				s.is_current ? E('span', { 'class': 'u-chip' }, [ _('Current session') ]) : ''
+				s.is_current ? E('span', { 'class': 'u-chip info' }, [ data.icon('clock'), _('Current session') ]) : ''
 			]) ],
 			[ _('Role'), (s) => roleBadge(s.role, s.role_label) ],
 			[ _('Remaining'), (s) => E('span', { 'class': 'ew-adm-num' }, [ fmtRemaining(s.expires) ]) ]
@@ -598,7 +676,7 @@ return view.extend({
 					'disabled': s.is_current ? '' : null,
 					'title': s.is_current ? _('Current session') : null,
 					'click': () => this.revokeSingleSession(s, btn)
-				}, [ _('Sign out') ]);
+				}, [ data.icon('log-out'), _('Sign out') ]);
 				return E('div', { 'class': 'u-slinks' }, [ btn ]);
 			}, 'ew-adm-act' ]);
 		}
@@ -668,7 +746,7 @@ return view.extend({
 			timeoutMsg
 		]);
 
-		const timeoutBox = set.box(_('Session timeout'), null, [ timeoutForm ]);
+		const timeoutBox = set.box(_('Session timeout'), 'clock', [ timeoutForm ]);
 
 		return E('div', {}, [ sessionsBox, timeoutBox ]);
 	},
@@ -735,12 +813,12 @@ return view.extend({
 						'disabled': locked ? '' : null,
 						'title': locked ? ERRORS.ssh_lockout_last_key : null,
 						'click': () => this.openDeleteSshKeyModal(k)
-					}, [ _('Remove') ])
+					}, [ data.icon('trash-2'), _('Remove') ])
 				]);
 			}, 'ew-adm-act' ]);
 		}
 
-		const keysBox = set.box(_('Authorized SSH Keys'), null, [
+		const keysBox = set.box(_('Authorized SSH Keys'), 'key-round', [
 			set.table(cols, keys, null, _('No authorized SSH keys.')),
 			(this.writable && anyDeleteLocked) ? E('p', { 'class': 'ew-adm-note', 'data-lockout-note': 'last-key' }, [
 				ERRORS.ssh_lockout_last_key
@@ -897,7 +975,7 @@ return view.extend({
 					dlg = showOwnedModal(_('Confirm SSH change'), [
 						E('p', { 'class': 'ew-adm-confirm' }, [ parts.join(' ') ]),
 						E('div', { 'class': 'right' }, [ cancel, ' ', ok ])
-					]);
+					], { focus: cancel });
 					return;
 				}
 				proceed();
@@ -946,7 +1024,7 @@ return view.extend({
 			this.writable ? E('div', { 'class': 'ew-adm-ssh-stepup' }, [ curPwIn, saveBtn, msgEl ]) : ''
 		]);
 
-		const hardeningBox = set.box(_('SSH Hardening'), null, [ hardeningForm ]);
+		const hardeningBox = set.box(_('SSH Hardening'), 'lock', [ hardeningForm ]);
 
 		return E('div', {}, [ keysBox, hardeningBox ]);
 	},
@@ -1038,8 +1116,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Add SSH key'), [ form ]);
-		keyIn.focus?.();
+		dlg = showOwnedModal(_('Add SSH key'), [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openDeleteSshKeyModal(keyObj) {
@@ -1094,8 +1171,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', delBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Remove SSH key'), [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(_('Remove SSH key'), [ form ], { isBusy: () => delBtn.disabled, focus: cancelBtn });
 	},
 
 	revokeSingleSession(sess, btn) {
@@ -1269,8 +1345,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Add administrator'), [ form ]);
-		userIn.focus?.();
+		dlg = showOwnedModal(_('Add administrator'), [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openEditModal(acc) {
@@ -1386,8 +1461,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Edit account')} — ${acc.username}`, [ form ]);
-		nameIn.focus?.();
+		dlg = showOwnedModal(`${_('Edit account')} — ${acc.username}`, [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openToggleStatusModal(acc) {
@@ -1465,8 +1539,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', actionBtn ])
 		]);
 
-		dlg = showOwnedModal(`${disabling ? _('Disable account') : _('Enable account')} — ${acc.username}`, [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(`${disabling ? _('Disable account') : _('Enable account')} — ${acc.username}`, [ form ], { isBusy: () => actionBtn.disabled });
 	},
 
 	openResetPasswordModal(acc) {
@@ -1559,8 +1632,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Reset password')} — ${acc.username}`, [ form ]);
-		newIn.focus?.();
+		dlg = showOwnedModal(`${_('Reset password')} — ${acc.username}`, [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openDeleteModal(acc) {
@@ -1633,8 +1705,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', delBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Delete account')} — ${acc.username}`, [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(`${_('Delete account')} — ${acc.username}`, [ form ], { isBusy: () => delBtn.disabled, focus: cancelBtn });
 	},
 
 	handleSave: null,

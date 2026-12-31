@@ -311,8 +311,10 @@ test('mobile settings pages leave room for the fixed menu button', () => {
   const css = readFileSync(`${__dirname}/../overlay/www/luci-static/resources/cortex/set.css`, 'utf8');
   const mobile = css.match(/@media \(max-width: 768px\) \{([\s\S]*?)\n\}/);
   assert.ok(mobile);
-  const rule = mobile[1].match(/\.u-set \{ padding: ([^;]+); \}/);
+  const rule = mobile[1].match(/\.u-set, \.u-set\.ew-protection \{ padding: ([^;]+); \}/);
   assert.ok(rule);
+  // Management resets its padding later in the file, so its phone rule must come after that.
+  assert.ok(css.lastIndexOf(`.u-set.u-mgmt { padding: ${rule[1]}; }`) > css.indexOf('.u-set.u-mgmt { container-type'));
   const top = Number((rule[1].match(/^(\d+)px/) || [])[1]);
   assert.ok(top >= 48, `expected top padding >= 48px, got ${rule[1]}`);
 });

@@ -1119,6 +1119,23 @@ print(sprintf('%J', {
         self.assertEqual(out['session_timeout'], 1800)
         self.assertEqual(out['root_timeout'], 1800)
 
+    def test_blank_root_password_is_reported_and_never_accepted(self):
+        out = self.run_ucode(r'''
+let sid = 'sid_root_main_000000000000000001';
+let normal = make_env({});
+let blank = make_env({ shadow: { root: { pwdp: '' } } });
+print(sprintf('%J', {
+	normal: admins.list({ ubus_rpc_session: sid }, normal.deps).can_confirm,
+	blank: admins.list({ ubus_rpc_session: sid }, blank.deps).can_confirm,
+	implicit: admins.list({ ubus_rpc_session: sid }, make_env({ uci: { rpcd: [], 'easywrt-admins': [] } }).deps).can_confirm,
+	create: admins.create({ ubus_rpc_session: sid, username: 'sister', password: 'SisterPass123!', role: 'viewer', current_password: '' }, blank.deps).error
+}));
+''')
+        self.assertIs(out['normal'], True)
+        self.assertIs(out['blank'], False)
+        self.assertIs(out['implicit'], True)
+        self.assertEqual(out['create'], 'invalid_password')
+
     def test_audit_log_emits_sanitized_events_without_secrets(self):
         out = self.run_ucode(r'''
 let secret_sid_root = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
