@@ -1101,7 +1101,7 @@ test('Live connections keep the cap line when a filter has no retained rows', as
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 0);
-	assert.match(conn.querySelector('.ew-conn-foot').textContent, /No matches in the 1 busiest of 2,100 connections/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /No matches in the 1 busiest of 2,100/);
 });
 
 test('Live connections fall back to the old path when analytics flows is missing', async () => {

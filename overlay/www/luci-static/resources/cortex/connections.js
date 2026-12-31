@@ -467,10 +467,13 @@ return baseclass.extend({
 			const rows = state.rows.length;
 			let status;
 			if (capped) {
-				const all = fmt(state.meta.matched ?? state.meta.total);
-				status = total === rows ? _('%s of the %s busiest · %s in total').format(range, fmt(rows), all)
-					: total ? _('%s of %s matching · from the %s busiest of %s').format(range, fmt(total), fmt(rows), all)
-						: _('No matches in the %s busiest of %s connections').format(fmt(rows), all);
+				const tracked = state.meta.total, matched = state.meta.matched ?? tracked;
+				const filtered = state.route !== 'all' || !!state.search.trim();
+				// The router searches all connections first, so the cap then applies to the matches.
+				const pool = matched < tracked ? _('%s search matches').format(fmt(matched)) : fmt(tracked);
+				status = !filtered ? _('%s of the %s busiest · %s in total').format(range, fmt(rows), fmt(tracked))
+					: total ? _('%s of %s matching · from the %s busiest of %s').format(range, fmt(total), fmt(rows), pool)
+						: _('No matches in the %s busiest of %s').format(fmt(rows), pool);
 			} else if (!total) {
 				status = rows ? _('No matching connections') : _('No connections');
 			} else if (total > PAGE_SIZE) {

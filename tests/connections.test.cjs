@@ -415,3 +415,28 @@ test('mobile detail cells allow long domains and IPv6 addresses to wrap', () => 
 	assert.match(mobile, /\.ew-conn-detail\s*>\s*td\s*\{[^}]*white-space:\s*normal/);
 	assert.match(mobile, /\.ew-conn-detail\s*>\s*td\s*\{[^}]*padding:/);
 });
+
+test('the capped footer separates tracked, searched and filtered counts', () => {
+	const { mod, document } = load();
+	const view = mod.create();
+	document.body.appendChild(view.node);
+	const rows = Array.from({ length: 30 }, (_, i) => ({
+		source: `Device ${i + 1}`, destination: 'video.example:443', protocol: 'tcp', bytes: (30 - i) * 1000, packets: i,
+		src: '192.168.1.2', dst: '198.51.100.1', sport: 40000 + i, dport: 443, country: 'India', route: 'VPN'
+	}));
+	const meta = (matched) => ({ capped: true, total: 2100, matched, routeCounts: { all: matched, direct: 0, vpn: matched, unknown: 0 },
+		protocolsByRoute: { all: { TCP: 30 }, vpn: { TCP: 30 }, direct: {}, unknown: {} } });
+	const status = () => text(view.node.querySelector('.ew-conn-foot [role="status"]'));
+	const route = (id) => [...view.node.querySelectorAll('.ew-conn-route')].find((b) => b.getAttribute('data-route') === id).click();
+
+	view.update(rows, '', meta(2100));
+	assert.equal(status(), '1–25 of the 30 busiest · 2,100 in total');
+	// A filter that every kept row passes is still a filter.
+	route('vpn');
+	assert.equal(status(), '1–25 of 30 matching · from the 30 busiest of 2,100');
+	route('direct');
+	assert.equal(status(), 'No matches in the 30 busiest of 2,100');
+	route('all');
+	view.update(rows, 'video', meta(1500));
+	assert.equal(status(), '1–25 of 30 matching · from the 30 busiest of 1,500 search matches');
+});
