@@ -269,10 +269,7 @@ function pauseDialog(p, mode, status) {
 		const choices = PAUSE_CHOICES.map((m) => ({ value: String(m), minutes: m, label: pauseLabel(m), when: _('for %s').format(pauseLabel(m)) }));
 		if (now !== null) {
 			const morning = clockLabel(MORNING_MINUTE);
-			const opened = Date.now();
-			choices.push({ value: 'morning',
-				// counted when read: the dialog may have been open for a while
-				get minutes() { return ((MORNING_MINUTE - now - Math.floor((Date.now() - opened) / 60000)) % 1440 + 1440) % 1440 || 1440; },
+			choices.push({ value: 'morning', minutes: 'morning',
 				label: _('Until %s (router time)').format(morning), when: _('until %s').format(morning) });
 		}
 		const select = E('select', { class: 'cbi-input-select', 'aria-label': _('Pause length'), id }, choices.map((c) =>
@@ -430,14 +427,24 @@ return view.extend({
 			if (ok) await run(() => callDisable(true), _('Parental controls are off. Saved profiles and schedules were kept.'));
 		};
 
+		// The page's copy of the router clock can be old, so "until morning" asks again.
+		const askMinutes = async (p, mode) => {
+			const minutes = await pauseDialog(p, mode, state.status);
+			if (minutes !== 'morning') return minutes;
+			let now = null;
+			try { now = routerMinute(await callStatus()); } catch (e) {}
+			if (now === null) now = routerMinute(state.status);
+			return (MORNING_MINUTE - now + 1440) % 1440 || 1440;
+		};
+
 		const pauseProfile = async (p) => {
-			const minutes = await pauseDialog(p, 'pause', state.status);
+			const minutes = await askMinutes(p, 'pause');
 			if (!minutes) return;
 			await run(() => callPause(p.id, minutes, true, callerIp()), _('Applied the restriction for %s.').format(p.name));
 		};
 
 		const allowTemporarily = async (p) => {
-			const minutes = await pauseDialog(p, 'allow', state.status);
+			const minutes = await askMinutes(p, 'allow');
 			if (!minutes) return;
 			await run(() => callResume(p.id, true, minutes), _('Temporary access allowed.'));
 		};

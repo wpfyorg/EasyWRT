@@ -444,8 +444,11 @@ test('a pause can run until the next morning by the router clock', async () => {
   select.value = 'morning';
   c.fire(select, 'change');
   assert.match(modal.textContent, /Kids Wi-Fi until 07:00\?/);
+  // Ten minutes pass on the router while the dialog is open.
+  c.setStatus({ ...c.getStatus(), clock: { ...c.getStatus().clock, min: 40 } });
   await c.click('Pause', modal);
-  assert.deepEqual(c.calls.find((x) => x[0] === 'pause'), ['pause', 'kids', 510, true]);
+  await tick(20);
+  assert.deepEqual(c.calls.find((x) => x[0] === 'pause'), ['pause', 'kids', 500, true]);
 });
 
 test('manual pause and resume require confirmation and explain a remaining schedule', async () => {
