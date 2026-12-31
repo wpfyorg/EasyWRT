@@ -124,7 +124,8 @@ function chartEmpty(title, text) {
 }
 
 function chainItem(icon, n, label) {
-	return E('span', { 'class': 'u-chain-i', 'data-tip': label }, [ cui.icon(icon), String(n) ]);
+	const text = `${label}: ${n}`;
+	return E('span', { 'class': 'u-chain-i', 'role': 'img', 'tabindex': '0', 'aria-label': text, 'data-tip': text }, [ cui.icon(icon), String(n) ]);
 }
 
 const upLong = (s) => data.fmtDuration(s, { long: true });
@@ -257,6 +258,7 @@ return view.extend({
 		this.trafficAvailable = !!this.nlbwMod;
 		this.historyAvailable = !!this.historyMod;
 		this.snap = snap;
+		this.aps = [];
 		this.isp = isp;
 		this.haveSqm = !!this.sqmMod && (sqmHave === true || this.sqmMod.have === true);
 		this.snapAt = Date.now();
@@ -385,6 +387,8 @@ return view.extend({
 		this.history();
 		this.uptime();
 		this.loadApps().then(() => dashw.draw(this));
+		(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(true), null) : Promise.resolve(null))
+			.then((s) => { this.aps = s?.aps || []; this.draw(); });
 		this.startLive();
 
 		data.poll(() => Promise.all([ data.load(true), this.chanaiRoute && this.chanai && chanaiModule?.status && dashw.layout().includes('channels') ? chanaiModule.status().then((r) => r ?? this.chanai) : this.chanai ]).then(([ s, c ]) => {
@@ -414,7 +418,9 @@ return view.extend({
 				this.apRoute && apModule?.snapshot ? apModule.snapshot(true).catch(() => null) : null
 			]).then(([ activity, ap ]) => {
 				if (this.activityAvailable) this.activity = activity;
-				this.aps = ap?.aps || []; dashw.draw(this);
+				/* A failed poll must not turn access points back into clients. */
+				if (ap) this.aps = ap.aps || [];
+				this.draw();
 			}), 20);
 		if (this.latencyMod)
 			data.poll(() => Promise.all([ this.latencyMod.status(), data.isp(this.isp) ]).then(([ l, isp ]) => {
@@ -998,8 +1004,7 @@ return view.extend({
 		const activity = this.activityAvailable && this.dnsActivityMod?.snapshot
 			? L.resolveDefault(this.activitySnapshot(), null).then(s => { this.activity = s; })
 			: Promise.resolve();
-		return Promise.all([ this.loadProtocols(), activity,
-			(this.apRoute && apModule?.snapshot ? L.resolveDefault(apModule.snapshot(), null) : Promise.resolve(null)).then(s => { this.aps = s?.aps || []; }) ]);
+		return Promise.all([ this.loadProtocols(), activity ]);
 	},
 
 	loadProtocols() {
@@ -1388,7 +1393,7 @@ return view.extend({
 	draw() {
 		const s = this.snap;
 		const b = s.board || {};
-		const online = s.clients.filter((c) => c.online);
+		const online = data.onlineClients(s.clients, this.aps);
 		const aps = s.radios.filter((r) => !r.disabled).length;
 		const ui = s.uplink?.iface;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;

@@ -919,6 +919,47 @@ class AddonsRpcTest(unittest.TestCase):
         self.assertNotIn('still manages the connection', joined)
         self.assertNotIn('ownership state could not be checked', joined)
 
+    def test_removal_guard_recognizes_finished_usteer_baseline_but_still_blocks_managed(self):
+        baseline = {'action': 'import', 'snapshot': 'abc', 'owned': {'etc/config/usteer': 'sha'}}
+        for tx in (baseline, {**baseline, 'completed': True}, {'action': 'configure', 'completed': True}):
+            with self.subTest(tx=tx):
+                self.fx.ownership_state.unlink(missing_ok=True)
+                self.fx.transactions = self.tmp / ('transactions-baseline-' + str(len(str(tx))))
+                self.fx.transactions.mkdir(parents=True, exist_ok=True)
+                (self.fx.transactions / 'usteer.json').write_text(json.dumps(tx))
+                result = self._removal_blockers('usteer', state={'schema': 1, 'services': {
+                    'usteer': {'mode': 'managed', 'origin': 'import'}}})
+                joined = ' '.join(result['blockers'])
+                self.assertFalse(result['can_apply'])
+                self.assertNotIn('operation did not finish', joined)
+                self.assertIn('still manages the connection', joined)
+                self.assertIn('Settings > Wi-Fi Optimization', joined)
+                self.assertIn('Remove', joined)
+                self.assertIn('restores your own settings', joined)
+        # Once the user chooses Remove, the lifecycle clears ownership and finishes the baseline record.
+        self.fx.transactions = self.tmp / 'transactions-baseline-released'
+        self.fx.transactions.mkdir(parents=True, exist_ok=True)
+        result = self._removal_blockers('usteer', state={'schema': 1, 'services': {
+            'usteer': {'mode': 'external', 'origin': 'import'}}})
+        joined = ' '.join(result['blockers'])
+        self.assertNotIn('operation did not finish', joined)
+        self.assertNotIn('still manages the connection', joined)
+
+    def test_removal_guard_still_blocks_interrupted_and_unmarked_legacy_transactions(self):
+        for tx in ({'action': 'configure', 'completed': False},
+                   {'action': 'import', 'snapshot': 'abc'},
+                   {'action': 'import', 'snapshot': 'abc', 'owned': {}, 'rollback': {}},
+                   {}):
+            with self.subTest(tx=tx):
+                self.fx.ownership_state.unlink(missing_ok=True)
+                self.fx.transactions = self.tmp / ('transactions-interrupted-' + str(len(str(tx))))
+                self.fx.transactions.mkdir(parents=True, exist_ok=True)
+                (self.fx.transactions / 'usteer.json').write_text(json.dumps(tx))
+                result = self._removal_blockers('usteer', state={'schema': 1, 'services': {
+                    'usteer': {'mode': 'unknown'}}})
+                self.assertFalse(result['can_apply'])
+                self.assertTrue(any('operation did not finish' in b for b in result['blockers']), result['blockers'])
+
     def test_removal_guard_allows_finished_removed_transaction(self):
         for addon in ('adguard', 'usteer'):
             with self.subTest(addon=addon):

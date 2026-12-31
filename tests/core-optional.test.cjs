@@ -101,6 +101,8 @@ function dashboardEnv(copy, modules, routes = {}) {
   };
   const L = makeLoader(copy, modules);
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     loadOpt: async (names) => { calls.push(['loadOpt', ...names]); return names; },
     useStyles: async () => {}, load: async () => snap, loadCss: async () => {},
     isp: async () => null, poll: (fn, interval) => pollers.push([fn, interval]), info: async () => snap.info,
@@ -177,6 +179,8 @@ test('dashboard still loads and uses optional modules when present', async () =>
       dependencies: async () => { calls.push('nlbw.deps'); return { ok: true, missing: {} }; },
       run: async () => { calls.push('nlbw.run'); return { columns: [], data: [] }; },
       runState: async () => { calls.push('nlbw.runState'); return { ok: true, data: { columns: [], data: [] } }; },
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       key: (p, port) => `${p} ${port || 0}`
     };
     const latency = {
@@ -514,6 +518,8 @@ function clientsView(copy, modules, snap) {
   const calls = [];
   const L = makeLoader(copy, modules);
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     CLASS_GROUP: {}, CLASS_NAME: {}, SIGNAL_TIERS: [], useStyles() {}, poll() {}, experience: () => 'Good',
     load: async () => snap, fmtRate: String, fmtDuration: String, fmtBytes: String, ip2n: () => 1, isULA: () => false,
     icon: () => E('span'), devImage: () => null, classGlyph: () => 'generic', signalLevel: () => ({ tone: 'ok', word: 'Good' }),
@@ -640,6 +646,8 @@ function devicesView(copy, modules, routes = {}) {
   };
   const calls = [];
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz' }, HOSTNAME: /^[a-z0-9-]+$/i, icon: () => E('span'), store: () => null,
     useStyles: async () => {}, poll() {}, load: async () => snap, loadOpt: async () => [], fmtDuration: String, fmtBytes: String, fmtRate: String,
     linkSpeed: s => `${s} Mbps`, signalLevel: () => ({ tone: 'ok', word: 'Good' }), trafficDevice: () => null, rrdPath: (h, d) => `/rrd/${h}/${d}`, ago: () => null
@@ -722,6 +730,8 @@ test('dashw hides DNS activity and traffic widgets when their modules are absent
       baseclass: { extend: x => x }, dom: { content() {} }, rpc: { declare: () => async () => null },
       L: { url: x => x }, _: s => s, E: (t, a, c) => node(t, a),
       data: { BAND: {}, fmtBytes: String, fmtRate: String, fmtMs: String, signalLevel: () => null, block5: () => null, svgEl: node },
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       cui: { icon: () => node('svg'), svgEl: node, store: () => null, Panel: function () {} },
       recognition: { ranking: () => [], app: () => node('span'), device: () => null }
     };

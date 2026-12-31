@@ -121,6 +121,8 @@ async function loadDashboard(opts = {}) {
     L: hasLoader ? loaderOverride : loader(present, record, modules),
     uci: { get_first: () => null, sections: () => [] },
     data: {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       loadOpt: async () => [], useStyles: async () => {}, load: async () => snap, loadCss: async () => {},
       isp: async () => null, poll() {}, info: async () => snap.info,
       netLabel: s => s, fmtDuration: String, fmtRate: String, fmtMs: String, fmtBytes: String,
@@ -190,6 +192,8 @@ function internetEnv(opts = {}) {
     L: hasLoader ? loaderOverride : loader(present, record),
     uci: { load: async () => {}, sections: () => [] },
     data: {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       load: async () => snap, isp: async () => null, icon: () => element(),
       netLabel: s => s, linkSpeed: s => String(s), fmtDuration: String,
       fmtMbit: v => `${(+v).toFixed(1)} Mbit/s`,

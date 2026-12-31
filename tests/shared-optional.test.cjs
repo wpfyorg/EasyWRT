@@ -196,6 +196,10 @@ test('Insights traffic present and history absent/present follow module presence
   const present = await build({ 'cortex.nlbw': nlbwMod, 'cortex.history': {} });
   assert.equal(present.calls.rrd, 0);
   assert.equal(present.calls.toggle, 0);
+
+  const aps = [{ mac: 'AA:AA:AA:AA:AA:01' }];
+  const paired = await build({ 'cortex.nlbw': nlbwMod, 'cortex.accesspoints': { snapshot: async () => ({ aps }) } });
+  assert.deepEqual(paired.view.aps, aps, 'paired access points reach the client rankings');
 });
 
 /* ---------- Internet ---------- */

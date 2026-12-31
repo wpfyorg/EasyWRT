@@ -32,7 +32,7 @@ const callBackupDelete = rpc.declare({ object: 'easywrt.backup', method: 'delete
 const FEATURE_NAMES = {
 	live: _('Live traffic stream'), clients: _('Client identification'), activity: _('Traffic accounting'),
 	history: _('Historical throughput'), measurements: _('Speed tests and latency'), channels: _('Channel AI'),
-	protection: _('AdGuard Home connection'), protection_pairing: _('AdGuard Home router sign-in'),
+	protection: _('AdGuard Home connection packages'), protection_pairing: _('AdGuard Home router sign-in packages'),
 	vpn: _('VPN server'), wifi_qr: _('WiFi QR codes')
 };
 
@@ -455,7 +455,7 @@ return view.extend({
 				continue;
 			const absent = missing[id];
 			const hasMissing = Array.isArray(absent) && absent.length > 0;
-			const text = !Array.isArray(absent) ? _('Unknown') : hasMissing ? _('Missing: %s').format(absent.join(', ')) : _('Installed');
+			const text = !Array.isArray(absent) ? _('Unknown') : hasMissing ? _('Missing: %s').format(absent.join(', ')) : _('Packages installed');
 			const row = E('div', { class: 'u-mgmt-line', 'data-feature': id }, [
 				E('span', {}, [ name ]), E('span', { class: hasMissing ? 'u-warn' : 'u-muted' }, [ text ])
 			]);
