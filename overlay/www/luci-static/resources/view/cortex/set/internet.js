@@ -324,7 +324,7 @@ return view.extend({
 			if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
 				const x = wanform.sqm.extras(s, n);
 				const state = x.autorate
-					? (x.autorate.running ? _('Auto rate (cake-autorate)') : _('Auto rate stopped'))
+					? (x.autorate.running ? _('Automatic') : _('Automatic (stopped)'))
 					: x.configuredEnabled ? _('On') : _('Off');
 				return E('span', { class: 'u-two' }, [
 					E('span', {}, [ state ]),

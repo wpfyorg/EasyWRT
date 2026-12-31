@@ -553,7 +553,8 @@ class FeatureRepairTest(unittest.TestCase):
                 self.assertEqual([s['id'] for s in res['steps']], ['feeds', 'packages', 'reload'])
                 self.assertTrue(all(s['status'] == 'ok' for s in res['steps']))
 
-    def test_feed_refresh_failure_stops_before_install_apk_and_opkg(self):
+    def test_feed_refresh_failure_still_tries_install_apk_and_opkg(self):
+        # One bad feed fails `update`; packages from the other feeds still install.
         for kind in ('apk', 'opkg'):
             for needs_update in (False, True):
                 with self.subTest(kind=kind, needs_update=needs_update):
@@ -570,14 +571,17 @@ class FeatureRepairTest(unittest.TestCase):
                     res = self.apply_feature('activity')
                     self.assertFalse(self.fx.lock_dir.exists())
                     self.assertEqual([s['id'] for s in res['steps']], ['feeds', 'packages', 'reload'])
-                    self.assertEqual(res['steps'][0]['detail'], 'Could not refresh package feeds. Check the internet connection and try again.')
-                    self.assertFalse(res['ok'])
-                    self.assertEqual(res['error'], 'package_manager_failed')
-                    self.assertFalse(res['result']['applied'])
-                    self.assertFalse(res['result']['reloaded'])
-                    self.assertNotIn('nlbwmon', self.fx.packages())
-                    self.assertEqual(self.fx.mutation_calls(), [])
-                    self.assertFalse(self.fx.rpcd_log.exists())
+                    self.assertEqual(res['steps'][0]['detail'], 'Some package feeds could not be refreshed.')
+                    if needs_update:
+                        self.assertFalse(res['ok'])
+                        self.assertEqual(res['error'], 'package_manager_failed')
+                        self.assertIn('Some package feeds could not be refreshed.', res['reason'])
+                        self.assertFalse(res['result']['applied'])
+                        self.assertNotIn('nlbwmon', self.fx.packages())
+                    else:
+                        self.assertTrue(res['ok'], res)
+                        self.assertEqual(res['result']['packages'], ['nlbwmon', 'luci-app-nlbwmon'])
+                        self.assertEqual(res['warnings'], ['Some package feeds could not be refreshed.'])
 
     def test_reload_failure_fails_job_and_missing_rpcd_is_tolerated(self):
         self.ready()

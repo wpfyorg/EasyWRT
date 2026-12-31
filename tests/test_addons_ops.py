@@ -2953,16 +2953,14 @@ class AddonsOpsTest(unittest.TestCase):
         calls = fx.mutation_calls()
         self.assertLess(calls.index('add sqm-scripts'), next(i for i, c in enumerate(calls) if 'easywrt-addon-sqm' in c))
 
-        # A dry-run that would upgrade existing packages blocks the whole install.
+        # A dry-run that would upgrade existing packages stops the install.
         pkgs = self.base_packages()
         pkgs.pop('sqm-scripts')
         fx2 = self.new_fixture(pkgs, catalog_ids=('sqm',))
-        fx2.control.write_text(json.dumps({'simulate_output': 'Upgrading sqm-scripts from 1.0 to 2.0'}))
-        r = fx2.run(self.exe, 'review', ids=['sqm'])
-        self.assertFalse(r['ok'])
-        self.assertTrue(any('would also change packages' in b for b in r['blockers']), r['blockers'])
-        a = fx2.run(self.exe, 'apply', ids=['traffic'], confirm=True)
+        fx2.control.write_text(json.dumps({'simulate_output': '(1/2) Upgrading libc (1.0 -> 2.0)'}))
+        a = fx2.run(self.exe, 'apply', ids=['sqm'], confirm=True)
         self.assertFalse(a['ok'])
+        self.assertIn('would also change packages', a['reason'])
         self.assertEqual(fx2.mutation_calls(), [])
 
         # Optional packages stay unticked unless the caller selects them.

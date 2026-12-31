@@ -604,7 +604,7 @@ return view.extend({
 			const featureReq = feature ? callFeatureReview(feature).catch(() => ({ ok: false, __error: true })) : null;
 			const raw = await callReview([ pkg.id ], kind === 'remove' ? 'remove' : 'install');
 			const review = normalizeReview(raw, pkg, kind);
-			if (feature && !review.hasPackagePlan)
+			if (feature)
 				review.featureReview = await featureReq;
 			this.busy = null;
 			this.draw();
@@ -652,9 +652,10 @@ return view.extend({
 	showReview(pkg, kind, review) {
 		const removing = kind === 'remove';
 		const fr = review.featureReview || null;
-		const missingPkgs = fr && Array.isArray(fr.missing) ? fr.missing : [];
 		const plan = !removing && review.hasPackagePlan;
-		const featureBlocked = !removing && !plan && fr && missingPkgs.length > 0 && fr.can_apply !== true;
+		const planned = plan ? review.packages.map((p) => p.name) : [];
+		const missingPkgs = fr && Array.isArray(fr.missing) ? fr.missing.filter((name) => !planned.includes(name)) : [];
+		const featureBlocked = !removing && fr && missingPkgs.length > 0 && fr.can_apply !== true;
 		const featureReason = featureBlocked
 			? (str(fr.reason) || (fr.blockers && fr.blockers[0]) || _('Its OpenWrt packages cannot be installed right now.'))
 			: null;
@@ -675,7 +676,7 @@ return view.extend({
 		const items = (review.items.length ? review.items : [ {
 			id: pkg.id, name: pkg.name, action: kind, reason: pkg.reason || ''
 		} ]).slice();
-		if (!removing && !plan && missingPkgs.length)
+		if (!removing && missingPkgs.length)
 			items.push({ id: null, name: missingPkgs.join(', '), action: 'install', reason: _('OpenWrt package needed by %s').format(pkg.name) });
 		const itemNodes = items.map((item) => E('div', { style: 'padding:4px 0;font-size:13px' }, [
 			E('strong', { style: 'color:var(--u-t1);font-weight:500' }, [ item.name ]),
@@ -826,10 +827,9 @@ return view.extend({
 			/* then the OpenWrt packages it needs; a failure here leaves the add-on installed */
 			let packagesNote = '';
 			let packageWarnings = [];
-			const feature = !usePlan && operation === 'install' ? FEATURE_BY_ADDON[pkg.id] : null;
+			const feature = operation === 'install' ? FEATURE_BY_ADDON[pkg.id] : null;
 			if (feature) {
-				const pre = review.featureReview && review.featureReview.ok === true ? review.featureReview : null;
-				const fr = pre || await callFeatureRetry(callFeatureReview, feature).catch(() => null);
+				const fr = await callFeatureRetry(callFeatureReview, feature).catch(() => null);
 				if (!fr || typeof fr !== 'object')
 					packagesNote = _('They could not be checked.');
 				else if (fr.ok === false)

@@ -79,7 +79,6 @@ const FEATURES = {
 	history: { name: 'Traffic history', packages: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ] },
 	measurements: { name: 'Internet measurements', packages: [ 'ucode-mod-socket', 'curl' ] },
 	cloud: { name: 'Cloud History', packages: [ 'curl' ] },
-	parental: { name: 'Parental controls', packages: [ 'firewall4', 'nftables' ] },
 	channels: { name: 'Channel AI', packages: [ 'ucode-mod-uloop', 'ucode-mod-nl80211' ] },
 	protection: { name: 'DNS protection', packages: [ 'ucode-mod-socket' ] },
 	protection_pairing: { name: 'Protection account pairing', packages: [ 'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl' ] },
@@ -1324,11 +1323,11 @@ function package_simulate(mgr, names) {
 		: shq(mgr.path) + ' --noaction install ' + join(' ', names) + ' 2>&1';
 	let r = sh(cmd);
 	if (r.rc != 0)
-		return { ok: false, blockers: [ 'The package feeds could not be reached. Check the internet connection and try again.' ] };
+		return { ok: false, blockers: [ 'The package feeds do not offer the needed packages right now. Check the internet connection and try again.' ] };
 	let changed = [];
 	for (let line in split(r.out ?? '', '\n')) {
 		line = trim(line);
-		if (match(line, /^(Upgrading|Downgrading|Removing|Purging|Replacing)[[:space:]]/i)) push(changed, line);
+		if (match(line, /^(\([ 0-9\/]+\)[[:space:]]*)?(Upgrading|Downgrading|Removing|Purging|Replacing)[[:space:]]/i)) push(changed, line);
 	}
 	if (!length(changed)) return { ok: true, blockers: [] };
 	return { ok: false, blockers: [ 'Installing these packages would also change packages already on the router: ' +
@@ -1342,11 +1341,8 @@ function add_blocker(list, text) {
 function package_preflight(mgr, plan) {
 	let blockers = [];
 	if (!mgr || !plan || !length(plan.missing)) return blockers;
+	/* Whether the packages can be installed is checked in the job, after the feeds are refreshed. */
 	if (!feature_feed_ready(mgr)) add_blocker(blockers, 'No trusted package feeds are configured.');
-	else {
-		let sim = package_simulate(mgr, plan.missing);
-		for (let b in sim.blockers) add_blocker(blockers, b);
-	}
 	return blockers;
 }
 
@@ -2081,10 +2077,11 @@ function review(args) {
 		let pre = preflight_common(cat, c.def, c.entry, op.value, { own_lock: false, planned: planned });
 		for (let b in pre.blockers) add_blocker(blockers, b);
 	}
-	if (op.value == 'install' && cat_ok && mgr && length(common)) {
-		let first = common[0];
-		plan = package_plan(mgr, first.def.id, []);
-		for (let b in package_preflight(mgr, plan)) add_blocker(blockers, b);
+	if (op.value != 'remove' && cat_ok && mgr && length(common)) {
+		if (op.value == 'install') {
+			plan = package_plan(mgr, common[0].def.id, []);
+			for (let b in package_preflight(mgr, plan)) add_blocker(blockers, b);
+		}
 		for (let b in space_blockers(cat, common, mgr, package_need_kb(plan))) add_blocker(blockers, b);
 	}
 
@@ -2398,7 +2395,7 @@ function apply_preflight_locked(cat, id, operation, selected) {
 				if (!(cmp != null && cmp > 0)) add_blocker(pre.blockers, def.name + ' is already up to date.');
 			}
 		}
-		if (operation == 'install') {
+		if (operation != 'remove') {
 			for (let b in package_preflight(mgr, plan)) add_blocker(pre.blockers, b);
 			for (let b in space_blockers(cat, [ { def: def, entry: entry } ], mgr, package_need_kb(plan)))
 				add_blocker(pre.blockers, b);
@@ -2594,34 +2591,32 @@ function run_apply_job(job) {
 		}
 		if (feed_step) { feed_step.status = 'running'; feed_step.detail = null; write_job_record(job.id, job); }
 		let refresh = sh(shq(mgr.path) + ' update 2>&1');
-		if (refresh.rc != 0) {
-			why = 'Could not refresh package feeds. Check the internet connection and try again.';
-			err = 'package_manager_failed';
-			if (feed_step) { feed_step.status = 'failed'; feed_step.detail = why; }
+		/* One bad feed fails the whole refresh; the others may still have the packages. */
+		if (feed_step) {
+			feed_step.status = 'ok';
+			feed_step.detail = refresh.rc != 0 ? 'Some package feeds could not be refreshed.' : null;
+		}
+		if (pkg_step) { pkg_step.status = 'running'; pkg_step.detail = null; write_job_record(job.id, job); }
+		let sim = package_simulate(mgr, missing);
+		if (!sim.ok) {
+			why = sim.blockers[0];
+			err = 'blocked';
+			if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
 		} else {
-			if (feed_step) feed_step.status = 'ok';
-			if (pkg_step) { pkg_step.status = 'running'; pkg_step.detail = null; write_job_record(job.id, job); }
-			let sim = package_simulate(mgr, missing);
-			if (!sim.ok) {
-				why = sim.blockers[0];
-				err = 'blocked';
+			let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
+			let r = sh(cmd);
+			if (r.rc != 0) {
+				why = 'The package manager could not install the OpenWrt packages needed by ' + def.name + '.';
+				err = 'package_manager_failed';
 				if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
 			} else {
-				let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
-				let r = sh(cmd);
-				if (r.rc != 0) {
-					why = 'The package manager could not install the OpenWrt packages needed by ' + def.name + '.';
-					err = 'package_manager_failed';
+				let failed = null;
+				for (let pkg in missing) if (!package_state(mgr, pkg).installed) { failed = pkg; break; }
+				if (failed) {
+					why = 'Package ' + failed + ' did not install correctly.';
+					err = 'postcondition_failed';
 					if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
-				} else {
-					let failed = null;
-					for (let pkg in missing) if (!package_state(mgr, pkg).installed) { failed = pkg; break; }
-					if (failed) {
-						why = 'Package ' + failed + ' did not install correctly.';
-						err = 'postcondition_failed';
-						if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
-					} else if (pkg_step) { pkg_step.status = 'ok'; pkg_step.detail = null; }
-				}
+				} else if (pkg_step) { pkg_step.status = 'ok'; pkg_step.detail = null; }
 			}
 		}
 	}
@@ -2766,11 +2761,6 @@ function feature_set_reload_pending(feature, pending) {
 	return writefile(path, feature + '\n') != null;
 }
 
-function feature_simulate(mgr, missing) {
-	if (!mgr || !length(missing)) return [];
-	return package_simulate(mgr, missing).blockers;
-}
-
 function feature_preflight(feature, opts) {
 	let def = feature_def(feature);
 	if (!def) return null;
@@ -2794,7 +2784,6 @@ function feature_preflight(feature, opts) {
 	if (update_busy()) block('An update is in progress.');
 	if (!opts?.own_lock && operation_busy()) block('Another add-on operation is in progress.');
 	if (!reload_only) {
-		for (let b in feature_simulate(mgr, missing)) add_blocker(blockers, b);
 		let storage = storage_path();
 		let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
 		let ov = free_kb(storage);
@@ -2934,20 +2923,12 @@ function run_feature_job(job) {
 		feed_step.status = 'running';
 		write_job_record(job.id, job);
 		let refresh = sh(shq(mgr.path) + ' update 2>&1');
-		if (refresh.rc != 0) {
-			let why = 'Could not refresh package feeds. Check the internet connection and try again.';
-			feed_step.status = 'failed';
-			feed_step.detail = why;
-			install_step.status = 'pending';
-			reload_step.status = 'pending';
-			feature_fail(job, 'package_manager_failed', why, results, []);
-			return;
-		}
+		/* One bad or untrusted feed fails the whole refresh; the others may still have the packages. */
 		feed_step.status = 'ok';
-		feed_step.detail = null;
+		feed_step.detail = refresh.rc != 0 ? 'Some package feeds could not be refreshed.' : null;
 		let sim = package_simulate(mgr, missing);
 		if (!sim.ok) {
-			let why = sim.blockers[0];
+			let why = sim.blockers[0] + (feed_step.detail ? ' ' + feed_step.detail : '');
 			for (let pkg in missing)
 				push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
 			install_step.status = 'failed';
@@ -2961,7 +2942,8 @@ function run_feature_job(job) {
 		let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
 		let r = sh(cmd);
 		if (r.rc != 0) {
-			let why = 'The package manager could not install the missing packages for ' + def.name + '.';
+			let why = 'The package manager could not install the missing packages for ' + def.name + '.' +
+				(feed_step.detail ? ' ' + feed_step.detail : '');
 			for (let pkg in missing)
 				push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
 			install_step.status = 'failed';
@@ -3015,7 +2997,7 @@ function run_feature_job(job) {
 	reload_step.status = 'ok';
 	reload_step.detail = null;
 	feature_set_reload_pending(feature, false);
-	let warnings = [];
+	let warnings = feed_step.detail ? [ feed_step.detail ] : [];
 	if (feature == 'history' && access(HISTORY_HOOK, 'r')) {
 		let hr = sh('ACTION=setup /bin/sh ' + shq(HISTORY_HOOK) + ' 2>&1');
 		if (hr.rc != 0) {

@@ -1060,7 +1060,8 @@ test('installing an add-on also installs the OpenWrt packages it needs, and a pa
 		}; })()
 	});
 	assert.equal(seen, 1);
-	assert.deepEqual(ok.calls.filter((c) => c[0].startsWith('feature_')), [ [ 'feature_review', 'activity' ], [ 'feature_apply', 'activity', true ] ]);
+	/* once for the dialog, once again after the add-on itself was installed */
+	assert.deepEqual(ok.calls.filter((c) => c[0].startsWith('feature_')), [ [ 'feature_review', 'activity' ], [ 'feature_review', 'activity' ], [ 'feature_apply', 'activity', true ] ]);
 	assert.doesNotMatch(ok.document.body.textContent, /OpenWrt packages were not installed/);
 
 	const offline = await run({ feature_review: async () => ({ ok: false, reason: 'Router is offline.', blockers: ['Router is offline.'] }) });
