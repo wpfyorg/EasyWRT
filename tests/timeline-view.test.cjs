@@ -1682,8 +1682,9 @@ test('the hour rail shows one labelled chip per hour, led by the worst tone', as
 	const ctx = await setup({ events: { events } });
 	ctx.root.querySelector('.ew-tl-more').click();
 	await settle();
+	// Later in the day today has a 10:00 row too; yesterday is listed last.
 	const row = Array.from(ctx.root.querySelectorAll('.ew-tl-rail-row'))
-		.find((r) => r.querySelector('.ew-tl-hour').textContent === '10:00');
+		.filter((r) => r.querySelector('.ew-tl-hour').textContent === '10:00').pop();
 	assert.ok(row);
 	const chips = row.querySelectorAll('.ew-tl-chip');
 	assert.equal(chips.length, 1);
