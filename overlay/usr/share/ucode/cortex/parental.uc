@@ -2,7 +2,8 @@
 // one-shot reconciliation for EasyWRT parental controls.
 //
 // Whole-network rules cover both directions. Selected MACs match routed
-// requests on their own segment; return traffic is not inferred from leases.
+// requests on their own segment; a person's MACs match on every routed LAN
+// network. Return traffic is not inferred from leases.
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
@@ -74,6 +75,175 @@ function truthy(v) {
 	if (type(v) != 'string') return false;
 	let s = lc(trim(v));
 	return s == '1' || s == 'true' || s == 'yes' || s == 'on' || s == 'enabled';
+};
+
+
+function blocker(code, message, extra) {
+	let b = { code: code, message: message };
+	if (type(extra) == 'object' && extra) for (let k, v in extra) b[k] = v;
+	return b;
+};
+
+/* -------------------------------------------------------------------------
+ * Device identity helpers for anti-lockout and UI hints
+ * ---------------------------------------------------------------------- */
+
+export function normalize_mac(raw) {
+	if (type(raw) != 'string')
+		return null;
+	for (let i = 0; i < length(raw); i++) {
+		let c = ord(raw, i);
+		if (c < 32 || c == 127) return null;
+	}
+	let s = lc(trim(raw));
+	if (!match(s, MAC_RE) || s == '00:00:00:00:00:00')
+		return null;
+	return s;
+};
+
+export function is_private_mac(raw) {
+	let m = normalize_mac(raw);
+	if (!m) return false;
+	return (hex(substr(m, 0, 2)) & 0x02) != 0;
+};
+
+export function router_macs(sys_net_dir) {
+	let dir = sys_net_dir ?? '/sys/class/net';
+	let entries = null;
+	try { entries = fs.lsdir(dir); } catch (e) { entries = null; }
+	if (!entries) return [];
+	let seen = {};
+	for (let name in entries) {
+		if (name == '.' || name == '..') continue;
+		let raw = null;
+		try { raw = fs.readfile(`${dir}/${name}/address`, 64); } catch (e) { raw = null; }
+		let norm = raw != null ? normalize_mac(replace(raw, /[\r\n]+$/, '')) : null;
+		if (norm) seen[norm] = true;
+	}
+	return sort(keys(seen));
+};
+
+function mac_from_hex12(s) {
+	if (type(s) != 'string' || !match(s, /^[0-9a-fA-F]{12}$/))
+		return null;
+	let raw = sprintf('%s:%s:%s:%s:%s:%s',
+		substr(s, 0, 2), substr(s, 2, 2), substr(s, 4, 2),
+		substr(s, 6, 2), substr(s, 8, 2), substr(s, 10, 2));
+	return normalize_mac(raw);
+};
+
+export function enrolled_ap_macs(aps_dir, aps_cache_dir) {
+	let base = aps_dir ?? '/etc/easywrt-aps';
+	let cache = aps_cache_dir ?? '/tmp/easywrt-aps';
+	let seen = {};
+	let entries = null;
+	try { entries = fs.lsdir(base); } catch (e) { entries = null; }
+	if (entries) {
+		for (let name in entries) {
+			if (name == '.' || name == '..') continue;
+			let id_mac = mac_from_hex12(name);
+			if (!id_mac) continue;
+			let sub = base + '/' + name;
+			let st = fs.lstat(sub);
+			if (!st || st.type != 'directory') continue;
+			if (fs.lstat(sub + '/enabled') || fs.lstat(sub + '/proof') || fs.lstat(sub + '/key.pub'))
+				seen[id_mac] = true;
+		}
+	}
+	let cache_entries = null;
+	try { cache_entries = fs.lsdir(cache); } catch (e) { cache_entries = null; }
+	if (cache_entries) {
+		for (let fname in cache_entries) {
+			if (!match(fname, /^[0-9a-fA-F]{12}\.json$/)) continue;
+			let path = cache + '/' + fname;
+			let st = fs.lstat(path);
+			if (!st || st.type != 'file' || st.size <= 0 || st.size > 262144) continue;
+			let doc = null;
+			try { doc = json(fs.readfile(path, 262144) ?? ''); } catch (e) { doc = null; }
+			if (type(doc) != 'object' || doc == null) continue;
+			let candidates = [];
+			if (doc.mac) push(candidates, doc.mac);
+			if (type(doc.mesh_macs) == 'array')
+				for (let mm in doc.mesh_macs) push(candidates, mm);
+			if (type(doc.ports) == 'array')
+				for (let p in doc.ports) if (p?.mac) push(candidates, p.mac);
+			for (let cand in candidates) {
+				let norm = normalize_mac(cand);
+				if (norm) seen[norm] = true;
+			}
+		}
+	}
+	return sort(keys(seen));
+};
+
+export function arp_mac_for_ip(caller_ip, arp_path) {
+	if (type(caller_ip) != 'string') return null;
+	let ip = trim(caller_ip);
+	if (!match(ip, /^[0-9.]+$/)) return null;
+	let arr = iptoarr(ip);
+	if (!arr || length(arr) != 4) return null;
+	let norm_ip = arrtoip(arr);
+	let raw = null;
+	try { raw = fs.readfile(arp_path ?? '/proc/net/arp', 262144); } catch (e) { raw = null; }
+	if (raw == null) return null;
+	let found = null;
+	for (let line in split(raw, '\n')) {
+		let cols = split(trim(line), /[ \t]+/);
+		if (length(cols) < 4 || cols[0] != norm_ip) continue;
+		if (cols[2] == '0x0') continue;
+		let m = normalize_mac(cols[3]);
+		if (!m) continue;
+		if (found && found != m) return null;
+		found = m;
+	}
+	return found;
+};
+
+export function check_protected_macs(macs, opts) {
+	opts = opts ?? {};
+	let list = [];
+	for (let raw in (type(macs) == 'array' ? macs : [])) {
+		let norm = normalize_mac(raw);
+		if (norm) push(list, norm);
+	}
+	if (!length(list)) return { protected: false };
+	let r_macs = {};
+	for (let m in router_macs(opts.sys_net_dir)) r_macs[m] = true;
+	for (let m in list) {
+		if (r_macs[m])
+			return { protected: true, kind: 'router', mac: m,
+				reason: "Cannot block " + m + " because it is this router's own address." };
+	}
+	let ap_macs = {};
+	for (let m in enrolled_ap_macs(opts.aps_dir, opts.aps_cache_dir)) ap_macs[m] = true;
+	for (let m in list) {
+		if (ap_macs[m])
+			return { protected: true, kind: 'ap', mac: m,
+				reason: 'Cannot block ' + m + ' because it belongs to an enrolled access point.' };
+	}
+	if (opts.caller_ip) {
+		let caller_mac = arp_mac_for_ip(opts.caller_ip, opts.arp_path);
+		if (caller_mac) {
+			for (let m in list) {
+				if (m == caller_mac)
+					return { protected: true, kind: 'caller', mac: m,
+						reason: 'Cannot block ' + m + ' because it is the device you are using.' };
+			}
+		}
+	}
+	return { protected: false };
+};
+
+export function lockout_blockers(config, opts) {
+	let out = [];
+	for (let p in (config?.profiles ?? [])) {
+		if (p.scope != 'person' && p.scope != 'devices') continue;
+		let r = check_protected_macs(p.macs ?? [], opts ?? {});
+		if (r.protected)
+			push(out, blocker('protected_device', r.reason,
+				{ mac: r.mac, kind: r.kind, profile: p.id }));
+	}
+	return out;
 };
 
 function ensure_dir(path, mode) {
@@ -322,12 +492,6 @@ function clean_window(w) {
 	};
 };
 
-function blocker(code, message, extra) {
-	let b = { code: code, message: message };
-	if (type(extra) == 'object' && extra) for (let k, v in extra) b[k] = v;
-	return b;
-};
-
 function uci_quote(v) {
 	return '"' + replace(replace('' + v, '\\', '\\\\'), '"', '\\"') + '"';
 };
@@ -341,7 +505,8 @@ export function render_config(config) {
 		push(out, '');
 		push(out, 'config profile ' + uci_quote(p.id));
 		push(out, '\toption name ' + uci_quote(p.name));
-		push(out, '\toption network ' + uci_quote(p.network));
+		if ((p.scope ?? 'network') != 'person')
+			push(out, '\toption network ' + uci_quote(p.network));
 		push(out, '\toption scope ' + uci_quote(p.scope ?? 'network'));
 		for (let mac in p.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
 	}
@@ -394,17 +559,21 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 			push(blockers, blocker('profile_name', 'Each profile needs a name of 1 to 64 characters.'));
 		}
 		let devices = p.scope == 'devices';
-		if ((!devices && (p.scope != 'network' || length(p.macs))) || (devices && !length(p.macs)))
-			push(blockers, blocker('scope', 'Choose a whole network or specify the devices to restrict.'));
-		let n = netMap[p.network];
-		let segment = n?.device || p.network;
-		if (!match(p.network, NET_RE))
-			push(blockers, blocker('network_required', 'Choose a network for each profile.'));
-		else if (wantEnabled && !forReconcile && (!n || !n.device || !match(n.device, DEV_RE)))
-			push(blockers, blocker(n ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
-		if (seenNetwork[segment] && (!devices || seenNetwork[segment] != 'devices'))
-			push(blockers, blocker('duplicate_network', 'A whole-network profile cannot overlap another profile.'));
-		seenNetwork[segment] = p.scope;
+		let person = p.scope == 'person';
+		if ((!devices && !person && (p.scope != 'network' || length(p.macs))) ||
+		    ((devices || person) && !length(p.macs)) || (person && p.network))
+			push(blockers, blocker('scope', 'Choose a whole network, devices on one network, or a person\'s devices.'));
+		if (!person) {
+			let n = netMap[p.network];
+			let segment = n?.device || p.network;
+			if (!match(p.network, NET_RE))
+				push(blockers, blocker('network_required', 'Choose a network for each profile.'));
+			else if (wantEnabled && !forReconcile && (!n || !n.device || !match(n.device, DEV_RE)))
+				push(blockers, blocker(n ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
+			if (seenNetwork[segment] && (!devices || seenNetwork[segment] != 'devices'))
+				push(blockers, blocker('duplicate_network', 'A whole-network profile cannot overlap another profile.'));
+			seenNetwork[segment] = p.scope;
+		}
 		let macs = [];
 		for (let addr in p.macs) {
 			let mac = type(addr) == 'string' ? lc(trim(addr)) : '';
@@ -580,7 +749,7 @@ export function evaluate(config, now, pauses, allows) {
 			}
 		}
 		if (length(reasons))
-			push(states, { profile: p.id, name: p.name, network: p.network, macs: p.macs ?? [],
+			push(states, { profile: p.id, name: p.name, network: p.network, scope: p.scope ?? 'network', macs: p.macs ?? [],
 				reasons: reasons, manual_expires: manual_expires, schedule: schedule });
 	}
 	return states;
@@ -592,11 +761,20 @@ export function device_memberships(config, networks, now, pauses, allows) {
 	let states = evaluate(config, now, pauses, allows);
 	let out = [];
 	for (let s in states) {
-		let dev = netMap[s.network];
-		if (!dev || !match(dev, DEV_RE)) continue;
 		let timeout = REFRESH_SECONDS;
 		if (!s.schedule && s.manual_expires - now < timeout) timeout = s.manual_expires - now;
-		if (timeout > 0) push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
+		if (timeout <= 0) continue;
+		if (s.scope == 'person') {
+			for (let n in (networks ?? [])) {
+				let dev = n?.device;
+				if (!dev || !match(dev, DEV_RE)) continue;
+				push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
+			}
+			continue;
+		}
+		let dev = netMap[s.network];
+		if (!dev || !match(dev, DEV_RE)) continue;
+		push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
 	}
 	return out;
 };
@@ -876,6 +1054,7 @@ export function status() {
 	let now = time();
 	let states = evaluate(parsed, now, rt.pauses, rt.allows);
 	let members = device_memberships(parsed, networks, now, rt.pauses, rt.allows);
+	let warnings = lockout_blockers(parsed, {});
 	let table = nft_list_table();
 	let pauses = {};
 	for (let id, exp in rt.pauses) if (exp > now) pauses[id] = exp;
@@ -908,6 +1087,7 @@ export function status() {
 		},
 		offload: offload,
 		blockers: val.blockers,
+		warnings: warnings,
 		table: { exists: !!table.exists, owned: !!table.owned, error: table.error ?? null },
 		cron: { present: cron_present() },
 		time: now,
@@ -927,10 +1107,18 @@ export function review(args) {
 	let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
 	let val = validate_config(input, networks, offload, enabled);
 	if (!config_owned()) push(val.blockers, blocker('drift', 'The saved profiles changed outside EasyWRT. Nothing was overwritten.'));
+	for (let b in lockout_blockers(val.config, {})) push(val.blockers, b);
+	let notices = [];
+	let hasScoped = false;
+	for (let p in val.config.profiles)
+		if (p.scope == 'person' || p.scope == 'devices') hasScoped = true;
+	if (hasScoped)
+		push(notices, blocker('caller_unknown', 'The device you are using could not be identified, so it was not checked.'));
 	let fp = fingerprint_of(val.config, gen);
 	return {
 		ok: !length(val.blockers) && fp != null,
 		blockers: val.blockers,
+		notices: notices,
 		draft: canonical_draft(val.config),
 		generation: gen,
 		fingerprint: fp,
@@ -1106,13 +1294,16 @@ function save_policy(config, gen) {
 
 export function apply(args) {
 	if (args?.confirm !== true) return { ok: false, error: 'confirm' };
+	let notices = [];
 	let result = locked(function() {
 		let r = review(args);
+		notices = r.notices ?? [];
 		if (!r.ok) return { ok: false, error: r.blockers[0]?.code ?? 'hash', blockers: r.blockers };
 		if (r.fingerprint !== args.fingerprint) return { ok: false, error: 'stale' };
 		return save_policy(r.draft, r.generation);
 	});
 	if (result.ok && result.enabled) system([ INIT, 'start' ]);
+	if (result.ok && length(notices)) result.notices = notices;
 	return result;
 };
 
@@ -1146,7 +1337,13 @@ function override(args, pause) {
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let config = parse_config_text(read_config_text());
 		if (!config.enabled || system([ INIT, 'enabled' ]) != 0) return { ok: false, error: 'not_enabled' };
-		if (!length(filter(config.profiles, (p) => p.id == id))) return { ok: false, error: 'not_found' };
+		let profile = filter(config.profiles, (p) => p.id == id)[0];
+		if (!profile) return { ok: false, error: 'not_found' };
+		if (pause) {
+			let blockers = lockout_blockers({ profiles: [ profile ] }, {});
+			if (length(blockers))
+				return { ok: false, error: 'protected_device', blockers: blockers };
+		}
 		let rt = read_runtime(), before = read_runtime();
 		delete rt.pauses[id];
 		delete rt.allows[id];
