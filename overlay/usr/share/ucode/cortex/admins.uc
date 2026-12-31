@@ -2121,11 +2121,15 @@ function usable_authorized_keys(entries, d) {
 	return out;
 }
 
+function key_types_known(supported) {
+	return length(keys(supported)) > 0;
+}
+
 // Every key Dropbear would let in, also keys with options. Unknown support
 // counts as accepted here: this list only decides what must not be deleted.
 function accepted_authorized_keys(entries, d) {
 	let supported = dropbear_key_support(d);
-	let known = length(keys(supported)) > 0;
+	let known = key_types_known(supported);
 	return filter(unique_authorized_keys(entries), (k) => !known || supported[k.type]);
 }
 
@@ -2211,15 +2215,19 @@ function dropbear_section_settings(c, sec, lan, nets, d) {
 		iface = trim(sec.Interface);
 	}
 	let lan_only = is_lan_restriction(iface, opt, lan);
+	// Dropbear listens everywhere while the interface has no address, so what is
+	// shown follows the live state. Edits follow the configured value.
+	let configured_iface = iface;
 	let effective_iface = iface;
 	if (length(iface)) {
 		let net = nets[iface];
 		if (opt == 'Interface') {
-			if (!net || !length(network_interface_devices(iface, net)) ||
-			    (d && !lan_has_current_address({ name: iface }, d)))
+			if (!net || !length(network_interface_devices(iface, net)))
+				configured_iface = effective_iface = '';
+			else if (d && !lan_has_current_address({ name: iface }, d))
 				effective_iface = '';
 		} else if (net && !length(network_interface_devices(iface, net))) {
-			effective_iface = '';
+			configured_iface = effective_iface = '';
 		}
 	}
 	return {
@@ -2230,6 +2238,8 @@ function dropbear_section_settings(c, sec, lan, nets, d) {
 		root_login: parse_uci_bool(sec?.RootLogin, true),
 		lan_only: lan_only,
 		interface: effective_iface,
+		configured_lan_only: is_lan_restriction(iface, opt, resolve_lan_network(c, nets)),
+		configured_interface: configured_iface,
 		interface_option: opt,
 		port: parse_port(sec?.Port)
 	};
@@ -2397,6 +2407,7 @@ export function ssh_get(args, overrides) {
 		ok: true,
 		installed: true,
 		available: true,
+		key_types_known: key_types_known(supported),
 		keys: map(keys, (k) => {
 			let out = public_ssh_key(k);
 			out.usable = !!supported[k.type];
@@ -2564,8 +2575,9 @@ export function ssh_settings_set(args, overrides, done) {
 			password_auth: s.password_auth,
 			root_password_auth: s.root_password_auth,
 			root_login: s.root_login,
-			lan_only: s.lan_only,
-			interface: s.interface,
+			lan_only: s.configured_lan_only,
+			live_lan_only: s.lan_only,
+			interface: s.configured_interface,
 			interface_option: s.interface_option
 		};
 		push(plans, p);
@@ -2661,7 +2673,7 @@ export function ssh_settings_set(args, overrides, done) {
 				return reply({ ok: false, error: 'custom_interface_conflict' });
 			let need_live = false;
 			for (let p in plans)
-				if (p.enable && !p.lan_only)
+				if (p.enable && !p.live_lan_only)
 					need_live = true;
 			let lan = resolve_lan_network(c, null, need_live ? d : null);
 			if (!lan)
