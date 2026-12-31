@@ -207,11 +207,11 @@ function sshKeyUsable(k) {
 }
 
 // The backend refuses to delete the last key that can still open a root login.
-function sshDeleteLocked(keys, key, s) {
+function sshDeleteLocked(keys, key, s, typesKnown) {
 	if (!s?.enable || s.root_login === false || sshPasswordLoginAvailable(s))
 		return false;
 	const isLast = (list) => list.length > 0 && list.every((k) => k.fingerprint == key.fingerprint);
-	return isLast(keys.filter(sshKeyUsable)) || isLast(keys.filter((k) => k.usable !== false));
+	return isLast(keys.filter(sshKeyUsable)) || isLast(keys.filter((k) => typesKnown === false || k.usable !== false));
 }
 
 function activeAdminCount(accounts) {
@@ -346,6 +346,7 @@ return view.extend({
 		if (sshRes && sshRes.ok) {
 			this.sshInstalled = sshRes.installed !== false && sshRes.available !== false;
 			this.sshKeys = Array.isArray(sshRes.keys) ? sshRes.keys : [];
+			this.sshKeyTypesKnown = sshRes.key_types_known;
 			this.sshSettings = sshRes.settings && typeof sshRes.settings == 'object' ? sshRes.settings : null;
 			this.sshError = null;
 		} else {
@@ -696,7 +697,7 @@ return view.extend({
 		const noKeys = usableCount === 0;
 		const sshOff = !s.enable;
 		const rootKeyLogin = s.root_login !== false;
-		const deleteLocked = (k) => sshDeleteLocked(keys, k, s);
+		const deleteLocked = (k) => sshDeleteLocked(keys, k, s, this.sshKeyTypesKnown);
 		const anyDeleteLocked = keys.some(deleteLocked);
 		const sections = Array.isArray(s.sections) ? s.sections : [];
 		const loaded = {
@@ -1044,7 +1045,7 @@ return view.extend({
 	openDeleteSshKeyModal(keyObj) {
 		if (!this.writable || !this.sshInstalled || !keyObj || typeof ui.showModal != 'function')
 			return;
-		if (sshDeleteLocked(this.sshKeys || [], keyObj, this.sshSettings))
+		if (sshDeleteLocked(this.sshKeys || [], keyObj, this.sshSettings, this.sshKeyTypesKnown))
 			return;
 
 		const curId = fieldId('ssh-delete-pw');

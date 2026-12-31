@@ -888,6 +888,18 @@ test('SSH Access tab does not offer to delete the only key when it has options a
 	assert.ok(h.root.querySelector('[data-lockout-note="last-key"]'));
 });
 
+test('SSH Access tab keeps the only key locked when the supported key types are unknown', async () => {
+	const h = await mountAdminsView({
+		url: 'https://router.test/cgi-bin/luci/admin/admins#ssh',
+		ssh: {
+			installed: true, available: true, key_types_known: false,
+			keys: [ { type: 'ssh-ed25519', comment: 'only', fingerprint: 'SHA256:only', restricted: false, usable: false } ],
+			settings: { enable: true, password_auth: false, root_password_auth: false, root_login: true, lan_only: false, interface: '', port: 22 }
+		}
+	});
+	assert.equal(h.root.querySelector('[data-action="delete-ssh-key"]').disabled, true);
+});
+
 test('SSH Access tab reports unsafe authorized keys and missing LAN interface errors honestly', async () => {
 	const unsafe = await mountAdminsView({
 		url: 'https://router.test/cgi-bin/luci/admin/admins#ssh',
