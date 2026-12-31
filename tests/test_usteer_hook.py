@@ -226,6 +226,7 @@ class PilotUsteerHookTest(unittest.TestCase):
     def test_interrupted_or_unmarked_legacy_transaction_still_blocks(self):
         for content in (
             '{"action":"configure","completed":false}',
+            '{"action":"configure","completed":true,',
             '{"action":"import","snapshot":"abc"}',
             '{"action":"import","snapshot":"abc","owned":{},"rollback":{}}',
             '{ "action": "configure", "snapshot": "1-0", "owned": { }, "rollback": "1-1" }',

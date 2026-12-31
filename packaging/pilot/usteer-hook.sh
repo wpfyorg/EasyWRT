@@ -52,6 +52,8 @@ check_removal() {
                 for word in $line; do compact="$compact$word"; done
                 set +f
             done < "$tx"
+            # A record cut short by a power loss is not a finished one.
+            case "$compact" in '{'*'}') ;; *) compact= ;; esac
             case "$compact" in
                 *'"action":"removed"'*|*'"completed":true'*) finished=1 ;;
                 *'"completed":false'*|*'"rollback":"'*|*'"rollback":{'*) ;;
