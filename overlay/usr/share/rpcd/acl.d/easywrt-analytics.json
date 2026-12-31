@@ -8,7 +8,7 @@
     },
     "write": {
       "ubus": {
-        "easywrt.analytics": [ "configure", "geoip_download", "approve_drive" ]
+        "easywrt.analytics": [ "configure", "clear", "geoip_download", "approve_drive" ]
       }
     }
   }

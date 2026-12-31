@@ -699,9 +699,16 @@ function cleanBucket(raw, ipcache) {
 	return out;
 }
 
+function historyDays() {
+	let d = 90;
+	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
+	return d == 1 || d == 7 || d == 30 || d == 90 ? d : 90;
+}
+
 function cleanState(raw, now) {
 	let hourNow = int(now / HOUR) * HOUR;
 	let dayNow = int(now / DAY) * DAY;
+	let days = historyDays();
 	let dropped = false;
 	let state = { v: 1, since: 0, hourly: {}, daily: {}, trimmed: false };
 	let ipcache = {};
@@ -720,7 +727,7 @@ function cleanState(raw, now) {
 			for (let k, b in raw.daily) {
 				let t = +k;
 				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
-				if (t < dayNow - (DAYS - 1) * DAY || t > dayNow) { dropped = true; continue; }
+				if (t < dayNow - (days - 1) * DAY || t > dayNow) { dropped = true; continue; }
 				state.daily['' + int(t)] = cleanBucket(b, ipcache);
 			}
 		}

@@ -4,6 +4,8 @@
 'require cortex.data as data';
 'require cortex.regionmap as regionmap';
 'require cortex.serviceicons as icons';
+'require cortex.set as set';
+'require ui';
 
 /*
  * Traffic by region for Insights: route totals (direct, VPN, unknown) from
@@ -86,7 +88,8 @@ function cleanRegions(reply) {
 }
 
 const access = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], reject: true });
-const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb' ], reject: true });
+const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure', params: [ 'events', 'regions', 'usb', 'days' ], reject: true });
+const clearHistory = rpc.declare({ object: 'easywrt.analytics', method: 'clear', reject: true });
 const approveDrive = rpc.declare({ object: 'easywrt.analytics', method: 'approve_drive', reject: true });
 const geoStatus = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_status', reject: true });
 const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_download', reject: true });
@@ -129,13 +132,26 @@ function countryDownload(done) {
 
 function collectionSettings(status, refresh) {
 	const note = E('p', { class: 'u-reg-note', role: 'status' });
+	const stored = E('p', { class: 'u-reg-note' });
 	const actionRow = E('div', {});
-	const box = E('div', {}, [ note, actionRow ]);
+	const box = E('div', {}, [ note, stored, actionRow ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
 	}
 	let canApprove = false;
+	function renderStored(s) {
+		const u = s?.stored;
+		if (!u || typeof u !== 'object') { stored.textContent = ''; return; }
+		const parts = [];
+		const add = (label, v) => {
+			if (Number.isFinite(Number(v))) parts.push(_('%s: %s').format(label, data.fmtBytes(Number(v))));
+		};
+		add(_('Router memory'), u.ram);
+		add(_('Router storage'), u.flash);
+		if (typeof u.usb === 'number') add(_('USB drive'), u.usb);
+		stored.textContent = parts.length ? _('Stored now: %s.').format(parts.join(', ')) : '';
+	}
 	function describe(s) {
 		const collecting = s.events || s.regions;
 		const missing = s.usb && s.usbReady === false;
@@ -164,6 +180,7 @@ function collectionSettings(status, refresh) {
 		note.textContent = [ message,
 			!s.geoip ? _('Country data is not installed, so regions cannot be shown.') : ''
 		].filter(Boolean).join(' ');
+		renderStored(s);
 	}
 	function renderAction(s) {
 		while (actionRow.firstChild) actionRow.removeChild(actionRow.firstChild);
@@ -194,6 +211,52 @@ function collectionSettings(status, refresh) {
 		} }, [ _('Use this drive again') ]);
 		actionRow.append(btn);
 	}
+	function clearError(code) {
+		if (code === 'usb') return _('Some history could not be cleared because the approved USB drive is missing or not ready. Connect it and try again. History in memory and on the router was cleared.');
+		if (code === 'service') return _('Collection could not be stopped, so history was not cleared. Try again.');
+		if (code === 'lock') return _('Another settings change is in progress. Try again.');
+		if (code === 'unavailable') return _('Clearing history is not available on this router.');
+		return _('Could not clear all history. Check router storage and try again.');
+	}
+	function openClear() {
+		const msg = E('p', { class: 'u-reg-note', role: 'status' });
+		let busy = false;
+		const cancel = E('button', { type: 'button', class: 'btn', click: () => { if (!busy) ui.hideModal(); } }, [ _('Cancel') ]);
+		const go = E('button', { type: 'button', class: 'btn cbi-button-negative important', click: async () => {
+			if (busy) return;
+			busy = true;
+			go.disabled = true;
+			cancel.disabled = true;
+			msg.textContent = _('Clearing history…');
+			try {
+				const result = await clearHistory();
+				if (result && typeof result.events === 'boolean') {
+					status = result;
+					ui.hideModal();
+					describe(status);
+					renderAction(status);
+					if (typeof refresh === 'function') refresh(status);
+				} else {
+					msg.textContent = clearError(result?.error);
+					busy = false;
+					go.disabled = false;
+					cancel.disabled = false;
+				}
+			} catch {
+				msg.textContent = clearError(null);
+				busy = false;
+				go.disabled = false;
+				cancel.disabled = false;
+			}
+		} }, [ _('Clear history') ]);
+		set.openModal(_('Clear history?'), [
+			E('p', {}, [ _('This deletes the recorded timeline events, regional traffic history and device states.') ]),
+			E('p', {}, [ _('These stay: collection settings, downloaded country data, USB drive approval and nlbwmon traffic totals.') ]),
+			E('p', {}, [ _('This cannot be undone.') ]),
+			msg,
+			E('div', { class: 'button-row' }, [ cancel, go ])
+		]);
+	}
 	describe(status);
 	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
 		if (reply !== true && reply?.access !== true) return;
@@ -204,33 +267,50 @@ function collectionSettings(status, refresh) {
 			describe(status);
 			if (typeof refresh === 'function') refresh(status);
 		}) ]));
-		const fields = [ [ 'events', _('Keep timeline events') ], [ 'regions', _('Sample regional traffic') ], [ 'usb', _('Use the approved USB drive instead of router storage') ] ];
-		const saved = fields.map(([ key ]) => status[key] === true);
-		const inputs = fields.map(([ key ], i) => {
-			const input = E('input', { type: 'checkbox' });
-			input.checked = saved[i];
-			return input;
-		});
-		const revert = () => inputs.forEach((input, i) => { input.checked = saved[i]; });
+		const savedDays = [ 7, 30, 90 ].includes(Number(status.days)) ? Number(status.days) : 90;
+		const saved = { events: status.events === true, regions: status.regions === true, usb: status.usb === true, days: savedDays };
+		const form = new set.Form();
+		const evRow = form.check('events', _('Keep timeline events'), saved.events);
+		const regRow = form.check('regions', _('Sample regional traffic'), saved.regions);
+		const usbRow = form.check('usb', _('Use the approved USB drive instead of router storage'), saved.usb);
+		const dayRow = form.select('days', _('Keep history for'), String(saved.days), [
+			[ '7', _('7 days') ], [ '30', _('30 days') ], [ '90', _('90 days') ]
+		], { help: _('Choosing fewer days deletes older history when you save.') });
+		const setCheck = (row, v) => { const input = row.ctl?.querySelector?.('input'); if (input) input.checked = !!v; };
+		const revert = () => {
+			setCheck(evRow, saved.events);
+			setCheck(regRow, saved.regions);
+			setCheck(usbRow, saved.usb);
+			if (dayRow.ctl) dayRow.ctl.value = String(saved.days);
+		};
 		const save = E('button', { type: 'button', class: 'btn', click: async () => {
 			save.disabled = true;
-			inputs.forEach(input => input.disabled = true);
+			form.node.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
+			const vals = form.values();
 			try {
-				const result = await configure(...inputs.map(input => input.checked));
+				const result = await configure(vals.events, vals.regions, vals.usb, Number(vals.days));
 				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Log Storage first.'); }
 				else if (result?.error === 'conflict') { revert(); note.textContent = _('That location has different history. Storage was not changed. Stop both collectors and back up the destination history before moving it aside.'); }
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
 				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }
 				else {
 					status = result;
-					inputs.forEach((input, i) => { saved[i] = input.checked; });
+					saved.events = !!vals.events;
+					saved.regions = !!vals.regions;
+					saved.usb = !!vals.usb;
+					saved.days = Number(vals.days);
 					describe(status); renderAction(status); if (typeof refresh === 'function') refresh(status);
 				}
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
-			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }
+			finally { save.disabled = false; form.node.querySelectorAll('input, select').forEach(el => { el.disabled = false; }); }
 		} }, [ _('Save settings') ]);
-		box.append(E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
-			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save);
+		const clear = E('button', { type: 'button', class: 'btn', click: openClear }, [ _('Clear history') ]);
+		box.append(
+			form.node,
+			E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
+			save,
+			E('div', { class: 'button-row' }, [ clear ])
+		);
 	}).catch(() => {});
 	return box;
 }

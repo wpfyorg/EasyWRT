@@ -25,6 +25,8 @@ const MAX_STATES_FLASH = 1024 * 1024;
 const MAX_STATES_USB = 16 * 1024 * 1024;
 const RESERVE_BYTES = 65536;
 const KEYS = ['regions', 'events', 'states'];
+const HISTORY_FILE = 'history.json';
+const ALLOWED_DAYS = [1, 7, 30, 90];
 
 function validKey(key) {
 	return key == 'regions' || key == 'events' || key == 'states';
@@ -200,6 +202,7 @@ function pendingWrite(entries) {
 function settle(entries) {
 	let landed = false, changed = false;
 	for (let key in keys(entries)) {
+		if (entries[key] == 'clear') continue;
 		if (entries[key] == '') continue;
 		let cur = stamp(key);
 		if (cur != null && cur != entries[key]) { delete entries[key]; landed = true; }
@@ -293,6 +296,111 @@ export function usbReady() {
 	let t = usbTarget(true);
 	if (t.fd) t.fd.close();
 	return t.mode == 'usb';
+};
+
+export function retentionDays() {
+	let dir = fs.lstat(FLASH_DIR);
+	if (!private(dir)) return 90;
+	let st = fs.lstat(FLASH_DIR + '/' + HISTORY_FILE);
+	if (!privateFile(st, 64)) return 90;
+	try {
+		let v = json(fs.readfile(FLASH_DIR + '/' + HISTORY_FILE, 65));
+		if (type(v) == 'object' && v && type(v.days) == 'int' &&
+		    index(ALLOWED_DAYS, v.days) >= 0) return v.days;
+	} catch (e) {}
+	return 90;
+};
+
+export function setRetention(days) {
+	if (type(days) != 'int' || index(ALLOWED_DAYS, days) < 0) return false;
+	if (!private(fs.lstat(FLASH_DIR))) return false;
+	return atomicWrite(FLASH_DIR, HISTORY_FILE, sprintf('%J', { days }), 64);
+};
+
+function fileSize(path, max) {
+	let st = fs.lstat(path);
+	return privateFile(st, max) ? st.size : null;
+}
+
+export function usage(includeUsb) {
+	let out = { ram: 0, flash: 0 };
+	if (private(fs.lstat(RAM_DIR))) {
+		for (let name in [ 'events.json', 'regions.json', 'states.json', 'pending.json', 'kept.json' ]) {
+			let n = fileSize(RAM_DIR + '/' + name, name == 'states.json' ? MAX_STATES_USB : MAX_BYTES);
+			if (n != null) out.ram += n;
+		}
+	}
+	if (private(fs.lstat(FLASH_DIR))) {
+		for (let key in KEYS) {
+			let n = fileSize(FLASH_DIR + '/' + key + '.json', keyMax(key, 'flash'));
+			if (n != null) out.flash += n;
+			n = fileSize(unsavedPath(key), unsavedMax(key));
+			if (n != null) out.flash += n;
+		}
+	}
+	if (includeUsb) {
+		let t = usbTarget(true);
+		if (t.mode == 'usb') {
+			out.usb = 0;
+			for (let key in KEYS) {
+				let n = fileSize(t.path + '/' + key + '.json', keyMax(key, 'usb'));
+				if (n != null) out.usb += n;
+			}
+		}
+		if (t.fd) t.fd.close();
+	}
+	return out;
+};
+
+function unlinkPrivate(path, max) {
+	let st = fs.lstat(path);
+	if (!st) return true;
+	if (!privateFile(st, max)) return false;
+	return !!fs.unlink(path);
+}
+
+export function clear(requireUsb) {
+	let ok = true;
+	if (fs.lstat(RAM_DIR)) {
+		if (!private(fs.lstat(RAM_DIR))) ok = false;
+		else for (let name in [ 'events.json', 'regions.json', 'states.json', 'pending.json', 'kept.json' ]) {
+			if (!unlinkPrivate(RAM_DIR + '/' + name, name == 'states.json' ? MAX_STATES_USB : MAX_BYTES)) ok = false;
+		}
+	}
+	if (fs.lstat(FLASH_DIR)) {
+		if (!private(fs.lstat(FLASH_DIR))) ok = false;
+		else for (let key in KEYS) {
+			if (!unlinkPrivate(FLASH_DIR + '/' + key + '.json', keyMax(key, 'flash'))) ok = false;
+			if (!unlinkPrivate(unsavedPath(key), unsavedMax(key))) ok = false;
+		}
+	}
+	let checkUsb = requireUsb || privateFile(fs.lstat(APPROVAL), 512);
+	let needPending = false, usbError = false;
+	if (checkUsb) {
+		let t = usbTarget(true);
+		if (t.mode == 'usb') {
+			for (let key in KEYS) {
+				if (!unlinkPrivate(t.path + '/' + key + '.json', keyMax(key, 'usb'))) {
+					ok = false;
+					needPending = true;
+				}
+			}
+			if (t.fd) t.fd.close();
+		} else {
+			usbError = true;
+			needPending = true;
+			if (t.fd) t.fd.close();
+		}
+	}
+	if (needPending) {
+		let entries = {};
+		for (let key in KEYS) entries[key] = 'clear';
+		if (!pendingWrite(entries)) ok = false;
+	}
+	system([ 'sync' ]);
+	if (usbError) return { error: 'usb' };
+	if (!ok) return { error: 'storage' };
+	return { ok: true };
 };
 
 function approvalRecord() {
@@ -424,7 +532,12 @@ function target() {
 export function checkpoint(force) {
 	if (changed()) return { error: 'changed' };
 	let pending = pendingRead();
-	if (!pending.ok || length(keys(pending.entries))) return { error: 'pending' };
+	let blocking = false;
+	if (pending.ok) {
+		for (let key in keys(pending.entries))
+			if (pending.entries[key] != 'clear' || pin() == 'usb') blocking = true;
+	}
+	if (!pending.ok || blocking) return { error: 'pending' };
 	let t = target();
 	if (t.skipped) return { ok: true, skipped: t.skipped };
 	if (t.error) return { error: t.error };
@@ -490,7 +603,7 @@ export function switchCheck() {
 			let ram = read(key);
 			// Restore merges pending keys, so different saved history is not a conflict.
 			// An interrupted merge may already have landed, so that still counts as one.
-			if (pending.ok && pending.entries[key] === '') continue;
+			if (pending.ok && (pending.entries[key] === '' || pending.entries[key] === 'clear')) continue;
 			if (ram != null && saved != encode(ram, max)) { result = { error: 'conflict' }; break; }
 		}
 	} catch (e) { result = { error: 'storage' }; }
@@ -536,6 +649,12 @@ export function restore(mergers) {
 					let max = keyMax(key, t.mode);
 					let path = t.path + '/' + key + '.json';
 					let st = fs.lstat(path);
+					if (isPending && p.entries[key] == 'clear') {
+						if (!st) { push(plan, { key, action: 'clear' }); continue; }
+						if (!privateFile(st, max)) { result = { error: 'data' }; break; }
+						push(plan, { key, action: 'purge' });
+						continue;
+					}
 					if (!isPending && (ram != null || !st)) continue;
 					if (st && clockUnset(st)) { result = { error: 'clock' }; break; }
 					if (!isPending) {
@@ -561,9 +680,20 @@ export function restore(mergers) {
 				if (!result.error) {
 					for (let item in plan) {
 						let key = item.key;
+						if (item.action == 'purge') {
+							let path = t.path + '/' + key + '.json';
+							let st = fs.lstat(path);
+							if (st && !privateFile(st, keyMax(key, t.mode))) { result = { error: 'data' }; break; }
+							if (st && !fs.unlink(path)) { result = { error: 'write' }; break; }
+							delete p.entries[key];
+							if (!pendingWrite(p.entries)) { result = { error: 'pending' }; break; }
+							merged = true;
+							continue;
+						}
 						if (item.action == 'clear') {
 							delete p.entries[key];
 							if (!pendingWrite(p.entries)) { result = { error: 'pending' }; break; }
+							merged = true;
 							continue;
 						}
 						let isPending = exists(p.entries, key);
@@ -652,6 +782,7 @@ export function loadUnsaved(mergers) {
 	if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
 	let p = pendingRead();
 	if (!p.ok) return { error: 'pending' };
+	for (let key in KEYS) if (p.entries[key] == 'clear') return { ok: true };
 	let result = { ok: true };
 	for (let key in KEYS) {
 		let path = unsavedPath(key), st = fs.lstat(path);
@@ -671,7 +802,7 @@ export function loadUnsaved(mergers) {
 			if (copy.pending) {
 				p.entries[key] = '';
 				if (!pendingWrite(p.entries)) return { error: 'pending' };
-			} else if (exists(p.entries, key)) {
+			} else if (exists(p.entries, key) && p.entries[key] != 'clear') {
 				delete p.entries[key];
 				if (!pendingWrite(p.entries)) return { error: 'pending' };
 			}
@@ -682,7 +813,7 @@ export function loadUnsaved(mergers) {
 		if (copy.pending) {
 			p.entries[key] = '';
 			if (!pendingWrite(p.entries)) return { error: 'pending' };
-		} else if (exists(p.entries, key)) {
+		} else if (exists(p.entries, key) && p.entries[key] != 'clear') {
 			delete p.entries[key];
 			if (!pendingWrite(p.entries)) return { error: 'pending' };
 		}

@@ -28,8 +28,30 @@ function flag(name) {
 	try { return fs.lstat(marker(name))?.type == 'file'; } catch (e) { return false; }
 }
 
+function retentionDays() {
+	let mod = optional('cortex.analyticsstore');
+	try {
+		if (mod && type(mod.retentionDays) == 'function') {
+			let d = mod.retentionDays();
+			if (type(d) == 'int' && index(allowedDays, d) >= 0) return d;
+		}
+	} catch (e) {}
+	return 90;
+}
+
 function snapshot() {
-	return { events: flag('events'), regions: flag('regions'), usb: flag('usb') };
+	return { events: flag('events'), regions: flag('regions'), usb: flag('usb'), days: retentionDays() };
+}
+
+function storedInfo(includeUsb) {
+	let mod = optional('cortex.analyticsstore');
+	try {
+		if (mod && type(mod.usage) == 'function') {
+			let u = mod.usage(includeUsb);
+			return type(u) == 'object' && u ? u : null;
+		}
+	} catch (e) {}
+	return null;
 }
 
 function ensureDir() {
@@ -154,9 +176,12 @@ function status() {
 		events: state.events,
 		regions: state.regions,
 		usb: state.usb,
+		days: state.days,
 		geoip: geoipAvailable(),
 		running: serviceRunning()
 	};
+	let stored = storedInfo(state.usb);
+	if (stored) out.stored = stored;
 	if (providersAvailable()) out.providers = true;
 	if (state.usb) {
 		let full = usbStatusInfo();
@@ -180,6 +205,11 @@ function requested(args, base) {
 		supplied = true;
 		next[name] = args[name];
 	}
+	if (exists(args, 'days') && args.days != null && args.days !== 0) {
+		if (type(args.days) != 'int' || index(allowedDays, args.days) < 0) return null;
+		supplied = true;
+		next.days = args.days;
+	}
 	return supplied ? next : null;
 }
 
@@ -190,9 +220,17 @@ function configureLocked(args) {
 	// Switching back checks the destination history, not the removed drive.
 	if (next.usb && !old.usb && !usbReady()) return { error: 'usb' };
 	let switching = next.usb !== old.usb, stopped = false, sampler = null;
+	let daysChanged = next.days !== old.days;
 	function rollback(code, restart) {
 		// Restore the markers before allowing any sampler to start.
 		let restored = restore(old);
+		if (daysChanged) {
+			let mod = optional('cortex.analyticsstore');
+			try {
+				if (!mod || type(mod.setRetention) != 'function' || mod.setRetention(old.days) !== true)
+					restored = false;
+			} catch (e) { restored = false; }
+		}
 		if (sampler) { sampler.close(); sampler = null; }
 		if (!restored || (restart && !runService(old))) return { error: 'rollback' };
 		return { error: code };
@@ -209,6 +247,13 @@ function configureLocked(args) {
 		for (let name in flags) {
 			if (next[name] !== old[name] && !setFlag(name, next[name]))
 				return rollback('write', stopped);
+		}
+		if (daysChanged) {
+			let mod = optional('cortex.analyticsstore');
+			let ok = false;
+			try { ok = mod && type(mod.setRetention) == 'function' && mod.setRetention(next.days) === true; }
+			catch (e) { ok = false; }
+			if (!ok) return rollback('write', stopped);
 		}
 		if (switching) {
 			let mod = optional('cortex.analyticsstore'), chk = null;
@@ -270,6 +315,44 @@ function approveDrive() {
 	if (!locked) { lock.close(); return { error: 'lock' }; }
 	let result;
 	try { result = approveDriveLocked(); } catch (e) { result = { error: 'storage' }; }
+	lock.close();
+	return result;
+}
+
+function clearLocked() {
+	let state = snapshot();
+	let mod = optional('cortex.analyticsstore');
+	if (!mod || type(mod.clear) != 'function') return { error: 'unavailable' };
+	let stop = active(state) || serviceRunning(), sampler = null, result = null;
+	try {
+		if (stop) {
+			if (system([ service, 'stop' ]) != 0) return { error: 'service' };
+			sampler = acquireSamplerLock();
+			if (!sampler) result = { error: 'service' };
+		}
+		if (!result) {
+			try { result = mod.clear(state.usb === true); }
+			catch (e) { result = { error: 'storage' }; }
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	if (sampler) { sampler.close(); sampler = null; }
+	if (stop && !runService(state)) return { error: 'service' };
+	if (!result || result.ok !== true) {
+		let code = result && type(result.error) == 'string' ? result.error : 'storage';
+		return { error: code };
+	}
+	return status();
+}
+
+function clearHistory() {
+	if (!ensureDir()) return { error: 'write' };
+	let lock = fs.open(dir + '/.lock', 'a', 0o600);
+	if (!lock) return { error: 'lock' };
+	let locked = false;
+	try { locked = lock.lock('x'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'lock' }; }
+	let result;
+	try { result = clearLocked(); } catch (e) { result = { error: 'storage' }; }
 	lock.close();
 	return result;
 }
@@ -337,7 +420,8 @@ function geoipDownload() {
 return { 'easywrt.analytics': {
 	status: { call: status },
 	routes: { call: function() { return { routes: regional.liveRoutes() }; } },
-	configure: { args: { events: false, regions: false, usb: false }, call: configure },
+	configure: { args: { events: false, regions: false, usb: false, days: 0 }, call: configure },
+	clear: { call: clearHistory },
 	approve_drive: { call: approveDrive },
 	summary: { args: { days: 0 }, call: summary },
 	lookup: { args: { ips: [] }, call: lookup },

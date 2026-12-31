@@ -64,10 +64,34 @@ const rpc = {
 	}
 };
 const _ = (s) => s;
+const ui = { showModal() {}, hideModal() {} };
 
+const set = {
+	Form: class {
+		constructor() { this.rows = []; this.node = E('div', {}); }
+		check(key, label, val) {
+			const input = E('input', { type: 'checkbox' });
+			input.checked = !!val;
+			const row = { key, ctl: E('label', {}, [ input ]), get: () => input.checked };
+			this.rows.push(row);
+			this.node.appendChild(row.ctl);
+			return row;
+		}
+		select(key, label, val, choices) {
+			const sel = E('select', {}, choices.map(([ v, t ]) => E('option', { value: v }, [ t ])));
+			sel.value = String(val);
+			const row = { key, ctl: sel, get: () => sel.value };
+			this.rows.push(row);
+			this.node.appendChild(sel);
+			return row;
+		}
+		values() { return Object.fromEntries(this.rows.map((r) => [ r.key, r.get() ])); }
+	},
+	openModal() {}
+};
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
 const icons = Function('baseclass', 'E', fs.readFileSync('overlay/www/luci-static/resources/cortex/serviceicons.js', 'utf8'))({ extend: x => x }, E);
-const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons);
+const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', 'set', 'ui', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons, set, ui);
 
 const saveButton = (root) => [ ...root.querySelectorAll('button') ].find((b) => b.textContent === 'Save settings');
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -267,7 +291,7 @@ test('regions r25: loading, table, drill-down, filters, states and map', { timeo
 	responder = async () => saved;
 	saveButton(settings).click();
 	await tick();
-	assert.deepEqual(calls.at(-1).args, [ true, false, false ]);
+	assert.deepEqual(calls.at(-1).args, [ true, false, false, 90 ]);
 	assert.equal(calls.at(-1).opts.method, 'configure');
 	assert.deepEqual(refreshed, saved);
 	assert.match(text(settings), /Collection is running/);

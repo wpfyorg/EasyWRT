@@ -336,6 +336,113 @@ print(sprintf('%J', {
         self.assertEqual([e['action'] for e in json.loads(flash.read_text())],
                          ['Connected', 'WAN up'])
 
+    def test_history_days_limit_and_default_unchanged(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        history = self.fx.etc_dir / 'history.json'
+        now = int(time.time())
+        day = now // 86400 * 86400
+
+        def set_days(value):
+            if value is None:
+                if history.exists():
+                    history.unlink()
+                return
+            history.write_text(json.dumps({'days': value}))
+            history.chmod(0o600)
+
+        old = old_event(now - 40 * 86400, 'WAN up')
+        recent = old_event(now - 3600, 'Connected')
+        events_expr = ("import * as h from 'cortex.eventhistory';"
+                       f"print(sprintf('%J', h.merge([{json.dumps(old)}, {json.dumps(recent)}], [])));")
+        self.assertEqual([e['action'] for e in self.fx.run_expr(events_expr)],
+                         ['WAN up', 'Connected'])
+        set_days(7)
+        self.assertEqual([e['action'] for e in self.fx.run_expr(events_expr)],
+                         ['Connected'])
+        set_days(5)
+        self.assertEqual([e['action'] for e in self.fx.run_expr(events_expr)],
+                         ['WAN up', 'Connected'])
+
+        bucket = {'US': {'direct': 5, 'vpn': 0, 'unknown': 0, 'connections': 1, 'devices': {}}}
+        saved = {'v': 1, 'since': day - 80 * 86400, 'hourly': {},
+                 'daily': {str(day - 80 * 86400): bucket, str(day - 3 * 86400): bucket}}
+        regional_expr = ("import * as r from 'cortex.regional';"
+                         f"print(sprintf('%J', r.merge({json.dumps(saved)}, {{v: 1, since: 0, hourly: {{}}, daily: {{}}}})));")
+        set_days(None)
+        self.assertEqual(sorted(self.fx.run_expr(regional_expr)['daily'].keys()),
+                         sorted([str(day - 80 * 86400), str(day - 3 * 86400)]))
+        set_days(7)
+        self.assertEqual(list(self.fx.run_expr(regional_expr)['daily'].keys()),
+                         [str(day - 3 * 86400)])
+
+        mac = 'aa:bb:cc:dd:ee:ff'
+        old_t = now - 40 * 86400
+        recent_t = now - 3 * 86400
+        client = {'name': 'Phone', 'online': True, 'ip': '192.168.1.2', 'since': old_t}
+        states = {'v': 1, 'first': old_t, 'last': recent_t,
+                  'key': {'clients': {mac: client}, 'aps': {}},
+                  'd': [{'t': old_t, 'c': {mac: client}, 'a': {}},
+                        {'t': recent_t, 'c': {mac: {'name': 'Phone', 'online': False, 'ip': '192.168.1.2', 'since': old_t}}, 'a': {}}]}
+        states_path = self.fx.ram_dir / 'states.json'
+        capture_expr = ("import * as d from 'cortex.devicestate';"
+                        f"print(sprintf('%J', d.capture({now})));")
+
+        def seed_states():
+            seed_events(states_path, states)
+
+        set_days(None)
+        seed_states()
+        self.fx.run_expr(capture_expr)
+        kept = [d['t'] for d in json.loads(states_path.read_text())['d']]
+        self.assertIn(old_t, kept)
+        set_days(7)
+        seed_states()
+        self.fx.run_expr(capture_expr)
+        aged = json.loads(states_path.read_text())
+        self.assertTrue(all(d['t'] >= now - 7 * 86400 for d in aged['d']))
+        self.assertNotIn(old_t, [d['t'] for d in aged['d']])
+
+    def test_clear_history_does_not_return_after_sampler_restart(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        old = old_event(int(time.time()) - 3600, 'WAN up')
+        seed_events(self.fx.ram_dir / 'events.json', [old])
+        seed_events(self.fx.etc_dir / 'events.json', [old])
+        for folder in (self.fx.ram_dir, self.fx.etc_dir):
+            seed_events(folder / 'regions.json', {'v': 1, 'since': 1, 'hourly': {}, 'daily': {}})
+            seed_events(folder / 'states.json', {'v': 1, 'first': 1, 'last': 1,
+                                                 'key': {'clients': {}, 'aps': {}}, 'd': []})
+        self.fx.log_fixture.write_text('')
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: (self.fx.etc_dir / 'events.json').exists())
+            self.fx.stop_service(proc)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        cleared = self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+        self.assertEqual(cleared, {'ok': True})
+        for folder in (self.fx.ram_dir, self.fx.etc_dir):
+            for name in ('events.json', 'regions.json', 'states.json'):
+                self.assertFalse((folder / name).exists())
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: (self.fx.etc_dir / 'events.json').exists())
+            self.fx.stop_service(proc)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        for folder in (self.fx.ram_dir, self.fx.etc_dir):
+            path = folder / 'events.json'
+            if path.exists():
+                self.assertNotIn('WAN up', path.read_text())
+
     def test_regional_sample_and_regions_only_service(self):
         self.fx.etc_dir.mkdir(mode=0o700)
         make_geoip(self.fx.etc_dir)

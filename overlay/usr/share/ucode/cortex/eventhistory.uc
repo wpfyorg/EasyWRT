@@ -93,6 +93,12 @@ function trimBytes(list, max) {
 	return out;
 }
 
+function historyDays() {
+	let d = 90;
+	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
+	return d == 1 || d == 7 || d == 30 || d == 90 ? d : 90;
+}
+
 function combine(saved, live) {
 	const out = [];
 	const seen = {};
@@ -112,10 +118,15 @@ function combine(saved, live) {
 		for (let ev in live) add(ev);
 
 	sort(out, (a, b) => a.time - b.time);
-	const cutoff = time() - 86400;
+	const days = historyDays();
+	const now = time();
+	const dayCutoff = days < 90 ? now - days * 86400 : 0;
+	const cutoff = now - 86400;
 	const kept = [];
-	for (let ev in out)
+	for (let ev in out) {
+		if (dayCutoff && ev.time < dayCutoff) continue;
 		if (ev.time >= cutoff || index(OLD_DETAIL, ev.action) < 0) push(kept, ev);
+	}
 	const keep = length(kept) > MAX_EVENTS ? slice(kept, -MAX_EVENTS) : kept;
 	return trimBytes(keep, type(store.limit) == 'function' ? store.limit('events') : MAX_BYTES);
 }

@@ -172,7 +172,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, geoip: false, running: false, stored: { ram: 0, flash: 0 } });
     assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
     assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);
