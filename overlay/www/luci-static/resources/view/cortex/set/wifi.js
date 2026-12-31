@@ -411,7 +411,7 @@ return view.extend({
 		return set.box(_('Related Tools'), 'grid-2x2', [
 			row('wand-sparkles', _('Channel AI'), _('Finds the best channel and keeps your radios on it.'),
 				this.aiPage ? E('a', { 'href': L.url('admin/wifi/chanai') }, [ _('Open') ]) : E('span', { 'class': 'u-muted' }, [ _('Not installed') ])),
-			row('route', _('Wi-Fi Optimization'), _('Keeps devices connected to the best access point as you move around.'),
+			row('route', _('WiFi Optimization'), _('Keeps devices connected to the best access point as you move around.'),
 				E('a', { 'href': L.url('admin/settings/profiles') }, [ _('Open') ])),
 			row('users', _('Guest WiFi'), _('Create a separate network for visitors without access to your devices.'),
 				guestOk ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.edit(null, 'guest') }, [ _('Create Guest Network') ]) :

@@ -155,7 +155,7 @@ test('native settings links follow the dispatcher in the sidebar and overview', 
   const config = {};
   for (const file of readDirMenu()) Object.assign(config, JSON.parse(read(`usr/share/luci/menu.d/${file}`)));
   const titles = { accesspoints: 'Access Points', activity: 'DNS Activity', protection: 'AdGuard Home',
-    profiles: 'Wi-Fi Optimization', storage: 'Log Storage' };
+    profiles: 'WiFi Optimization', storage: 'Storage & Cloud' };
   for (const allowed of [true, false]) {
     const tree = menu(true);
     const children = ['overview', ...Object.keys(titles)].map(name => {
@@ -254,8 +254,8 @@ test('search matches page or section, hides empty sections and resets', async ()
   }
   const all = search('');
   assert.match(search('  SoFt  ').join(''), /Software/);
-  assert.match(search('INTERFACES').join(''), /Networks/);
-  assert.doesNotMatch(search('no-such-page').join(''), /Software|Networks/);
+  assert.match(search('INTERFACES').join(''), /Network/);
+  assert.doesNotMatch(search('no-such-page').join(''), /Software|Network/);
   assert.deepEqual(search('  '), all);
 });
 
@@ -459,4 +459,28 @@ test('WiFi sidebar entry follows add-on and radio presence and marks its pages a
   };
   assert.ok(await search(tree));
   assert.equal(await search(menu(true)), null);
+});
+
+test('Parental Controls and Admins are placed without duplicates', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'admins', title: 'Admins', satisfied: true, children: [] });
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] },
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] }
+  ] });
+  const { $, routes } = await mount('admin/settings/parental', true, tree);
+  const parental = $('#u-railtop a[data-label="Parental Controls"]');
+  assert.ok(parental);
+  assert.ok(parental.classList.contains('active'));
+  assert.equal($('#u-railtop a[data-label="Admins"]'), null);
+  assert.equal(routes('#u-snav-list a').includes('admin/settings/parental'), false);
+  assert.ok(routes('#u-snav-list a').includes('admin/admins'));
+
+  const plain = menu(true);
+  for (const [ name, title ] of [ ['dashboard', 'Dashboard'], ['topology', 'Topology'], ['devices', 'Devices'], ['clients', 'Client Devices'], ['timeline', 'Timeline'], ['insights', 'Insights'] ])
+    plain.children[0].children.push({ name, title, satisfied: true, children: [] });
+  const absent = await mount('admin/dashboard', true, plain);
+  assert.equal(absent.$('#u-railtop a[data-label="Parental Controls"]'), null);
+  const labels = [...absent.window.document.querySelectorAll('#u-railtop a')].map((a) => a.getAttribute('data-label'));
+  assert.deepEqual(labels, ['Dashboard', 'Topology', 'Client Devices', 'Devices', 'Timeline', 'Insights']);
 });

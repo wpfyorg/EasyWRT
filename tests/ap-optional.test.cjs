@@ -690,7 +690,7 @@ test('profiles works without accesspoints.js and chanai.js, hides Manage link an
     assert.equal(chanaiCalls.length, 0);
     assert.equal(root.querySelector('a[href="/admin/settings/accesspoints"]'), null);
     assert.equal(root.textContent.includes('Channel AI'), false);
-    assert.equal(root.textContent.includes('Wi-Fi Optimization'), true);
+    assert.equal(root.textContent.includes('WiFi Optimization'), true);
     assert.equal(root.textContent.includes('Steering'), true);
     assert.equal(root.textContent.includes('Devices'), true);
     assert.equal(L.required.includes('cortex.accesspoints'), true);

@@ -65,13 +65,13 @@ function chanaiViewEnv({ status, route = false } = {}) {
   return { view, env, calls, document };
 }
 
-test('Channel AI title and tabs say Channel AI, steering keeps Wi-Fi Optimization', () => {
+test('Channel AI title and tabs say Channel AI, steering keeps WiFi Optimization', () => {
   const { window, E } = makeDom();
   const mod = Function('baseclass', 'rpc', 'ui', 'cui', 'location', 'L', 'E', '_', read('cortex/chanai.js'))(
     { extend: o => o }, { declare: () => async () => ({}) }, { menu: { load: async () => menuTree() } }, { cap: () => E('div') },
     window.location, { url: s => '/' + s }, E, s => s);
   assert.equal(mod.tabs('chanai').querySelector('h2').textContent, 'Channel AI');
-  assert.equal(mod.tabs('steering').querySelector('h2').textContent, 'Wi-Fi Optimization');
+  assert.equal(mod.tabs('steering').querySelector('h2').textContent, 'WiFi Optimization');
 });
 
 test('Channel AI plain DFS explanation no longer uses internal jargon', () => {

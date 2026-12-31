@@ -687,7 +687,7 @@ return view.extend({
 
 		if (!n) {
 			f.radios('fw', _('Zone'), 'isolate', [ [ 'isolate', _('Isolated (own zone)') ], [ 'zone', _('Existing zone') ] ], {
-				helpPopover: true, help: _('Isolated: its own zone (net_<VLAN ID>) that reaches the Internet but not your other networks; the router answers only DHCP and DNS. Fine-tune it in the Policy Engine.') });
+				helpPopover: true, help: _('Isolated: its own zone (net_<VLAN ID>) that reaches the Internet but not your other networks; the router answers only DHCP and DNS. Fine-tune it in the Firewall.') });
 			f.select('zone', '', 'lan', zones, { show: (v) => v.fw == 'zone', help: _('"lan" can reach the Internet and the other local networks.') });
 		}
 		else {

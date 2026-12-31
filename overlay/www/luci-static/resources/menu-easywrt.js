@@ -10,10 +10,9 @@
  * Licensed to the public under the Apache License 2.0.
  */
 
-/* [ menu node under admin, icon, label, group ]. The 10.6 classic rail
-   order: Dashboard, Topology, Devices, Client Devices, Timeline, Channels,
-   Insights, Hardware, Admins, then Settings and Logs below the divider. Channels and
-   Admins open the router's real counterparts (see RAIL_ALIAS). */
+/* [ menu node under admin, icon, label, group ]. The rail order:
+   Dashboard, Topology, Client Devices, Devices, WiFi, Parental Controls,
+   Timeline, Insights, then Settings and Logs below the divider. */
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status', params: [ 'badge' ] });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
 const callWhoami = rpc.declare({ object: 'easywrt.admins', method: 'whoami' });
@@ -33,28 +32,22 @@ const callChangeMyPassword = rpc.declare({ object: 'easywrt.admins', method: 'ch
 const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
 	[ 'topology', 'waypoints', _('Topology'), 0 ],
+	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'devices', 'router', _('Devices'), 0 ],
 	[ 'wifi', 'wifi', _('WiFi'), 0 ],
-	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
+	[ 'parental', 'users-round', _('Parental Controls'), 0 ],
 	[ 'timeline', 'history', _('Timeline'), 0 ],
-	[ 'airview', 'radio-tower', _('Channels'), 0 ],
 	[ 'insights', 'chart-column', _('Insights'), 0 ],
-	[ 'ports', 'cpu', _('Hardware'), 0 ],
-	[ 'admins', 'users-round', _('Admins'), 0 ],
 	[ 'settings', 'settings', _('Settings'), 1 ],
 	[ 'status/logs', 'scroll-text', _('Logs'), 1 ]
 ];
 
-/* Rail slots without a Cortex view of their own: the first installed page
-   wins. Channels is the radio spectrum view (LuCI's channel analysis, else
-   the WiFi settings); Admins is the local administrator account. */
-const RAIL_ALIAS = {
-	airview: [ 'status/channel_analysis', 'wifi' ],
-	admins: [ 'settings/management#password', 'system/admin' ]
-};
+/* Nodes that are not settings pages. Parental Controls lives in the rail;
+   WiFi is in the rail too but stays searchable from Settings. */
+const RAIL_ALIAS = {};
 
 /* Nodes that are not settings pages. */
-const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, admins: 1, logout: 1, wifi: 1 };
+const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, logout: 1, wifi: 1, 'settings/parental': 1 };
 
 /*
  * Settings groups. A page goes to the first group listing its exact path
@@ -63,15 +56,9 @@ const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeli
  */
 const GROUPS = [
 	[ 'overview', 'layout-grid', _('Overview'), [ 'status/overview' ] ],
-	[ 'wifi', 'wifi', _('WiFi'), [ 'network/wireless', 'status/channel_analysis' ] ],
-	[ 'networks', 'network', _('Networks'), [ 'network/network', 'network/switch-vlan', 'network/switch', 'network/dhcp', 'network/dns', 'network/routes', 'network' ] ],
-	[ 'internet', 'globe', _('Internet'), [ 'network/diagnostics', 'services/ddns' ] ],
-	[ 'vpn', 'lock', _('VPN'), [ 'status/wireguard', 'vpn' ] ],
-	[ 'security', 'shield', _('Security'), [ 'network/firewall', 'services/adblock-fast', 'services/adblock', 'services/banip' ] ],
-	[ 'traffic', 'chart-line', _('Traffic'), [ 'network/sqm', 'services/nlbw', 'status/realtime', 'statistics' ] ],
-	[ 'services', 'layers', _('Services'), [ 'services' ] ],
-	[ 'system', 'server-cog', _('System'), [ 'system' ] ],
-	[ 'status', 'activity', _('Status'), [ 'status' ] ],
+	[ 'network', 'network', _('Network'), [ 'network/network', 'network/switch-vlan', 'network/switch', 'network/dhcp', 'network/dns', 'network/routes', 'network/diagnostics', 'services/ddns', 'network/wireless', 'status/channel_analysis', 'network' ] ],
+	[ 'security', 'shield', _('Security'), [ 'network/firewall', 'services/adblock-fast', 'services/adblock', 'services/banip', 'status/wireguard', 'vpn' ] ],
+	[ 'system', 'server-cog', _('System'), [ 'network/sqm', 'services/nlbw', 'status/realtime', 'statistics', 'system', 'status' ] ],
 	[ 'other', 'puzzle', _('Other'), [] ]
 ];
 
@@ -79,10 +66,11 @@ const GROUPS = [
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
-const NATIVE_SECTION = { overview: 0, ports: 3, storage: 3, policy: 2, management: 3 };
-const NATIVE_ICON = { overview: 'binoculars', ports: 'cpu', wifi: 'wifi', accesspoints: 'wifi', activity: 'globe', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe', vpn: 'lock',
+const NATIVE_SECTION = { overview: 0, ports: 3, storage: 3, policy: 2, management: 3, admins: 2 };
+const NATIVE_SECTION_TITLES = [ _('Overview'), _('Network'), _('Security'), _('System') ];
+const NATIVE_ICON = { overview: 'binoculars', ports: 'cpu', wifi: 'wifi', accesspoints: 'router', activity: 'chart-line', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe', vpn: 'lock',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
-	management: 'server-cog', addons: 'puzzle' };
+	management: 'server-cog', addons: 'puzzle', admins: 'key-round', notify: 'info' };
 
 function media() {
 	return L.env.media || document.body.getAttribute('data-media');
@@ -456,6 +444,7 @@ return baseclass.extend({
 		const radios = typeof callWireless == 'function' ? await Promise.resolve().then(() => callWireless()).catch(() => null) : null;
 		this.hasRadio = !!(radios && Object.keys(radios).length);
 		this.wifiNode = admin.children?.wifi && admin.children.wifi.satisfied !== false && admin.children.wifi.title ? admin.children.wifi : null;
+		this.parentalNode = admin.children?.settings?.children?.parental && admin.children.settings.children.parental.satisfied !== false && admin.children.settings.children.parental.title ? admin.children.settings.children.parental : null;
 
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
@@ -514,7 +503,7 @@ return baseclass.extend({
 			const kids = ui.menu.getChildren(cat);
 
 			if (!kids.length) {
-				out.push({ key: cat.name, cat: cat.name == 'ports' ? 'settings' : cat.name, url: L.url('admin', cat.name), title: _(cat.title) });
+				out.push({ key: cat.name, cat: cat.name == 'ports' || cat.name == 'admins' ? 'settings' : cat.name, url: L.url('admin', cat.name), title: _(cat.title) });
 				return;
 			}
 
@@ -570,13 +559,23 @@ return baseclass.extend({
 
 		const node = (key) => key.split('/').reduce((n, k) => n && ui.menu.getChildren(n).find((c) => c.name == k), admin);
 
+		const parental = admin.children?.settings?.children?.parental;
+		const hasParental = parental && parental.satisfied !== false;
+
 		RAIL.forEach(([ name, ic, label, group ]) => {
 			let href, active;
 
-			if (name == 'wifi' && !this.hasRadio)
+			if (name == 'wifi' && (!this.hasRadio || !this.wifiNode))
 				return;
 
-			if (has[name] && name != 'settings') {
+			if (name == 'parental') {
+				if (!hasParental)
+					return;
+
+				href = L.url('admin', 'settings', 'parental');
+				active = path[1] == 'settings' && path[2] == 'parental';
+			}
+			else if (has[name] && name != 'settings') {
 				const parts = name.split('/');
 
 				href = L.url.apply(L, [ 'admin' ].concat(typeof has[name] == 'string' ? has[name].split('/') : parts));
@@ -600,8 +599,8 @@ return baseclass.extend({
 
 				href = firstSettings.url;
 				active = document.body.classList.contains('u-k-set') &&
-					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin') && path[1] != 'admins' &&
-					!(path[1] == 'settings' && path[2] == 'wifi');
+					!(path[1] == 'settings' && path[2] == 'wifi') &&
+					!(path[1] == 'settings' && path[2] == 'parental');
 			}
 			else {
 				return;
@@ -633,9 +632,15 @@ return baseclass.extend({
 			const wifiHit = q && this.wifiNode && this.hasRadio && /wi-?fi/.test(q)
 				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/wifi') }, [ icon('wifi'), E('span', {}, [ _(this.wifiNode.title) ]) ]))
 				: null;
+			const parental = this.parentalNode;
+			const parentalHit = q && parental && /parental/.test(q)
+				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/settings/parental') }, [ icon('users-round'), E('span', {}, [ _(parental.title) ]) ]))
+				: null;
 
 			if (native.length) {
 				const nodes = this.nativeNav(groups, native, cur, q, (c) => current = current || c);
+				if (parentalHit)
+					nodes.unshift(parentalHit);
 				if (wifiHit)
 					nodes.unshift(wifiHit);
 				return list.replaceChildren(...nodes);
@@ -652,7 +657,7 @@ return baseclass.extend({
 				if (isCur && !current)
 					current = { group: g, page: g.pages.filter(cur)[0] };
 
-				const subs = (q || isCur) && g.pages.length > 1;
+				const subs = g.pages.length > 1;
 
 				nodes.push(E('li', {}, [
 					E('a', {
@@ -669,6 +674,8 @@ return baseclass.extend({
 					nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
 			});
 
+			if (parentalHit)
+				nodes.unshift(parentalHit);
 			if (wifiHit)
 				nodes.unshift(wifiHit);
 			list.replaceChildren(...nodes);
@@ -763,8 +770,8 @@ return baseclass.extend({
 			if (nodes.length)
 				nodes.push(sep());
 
-			if (i == 3)
-				nodes.push(E('li', { 'class': 'u-snav-cap' }, [ document.querySelector('.u-appname')?.title || _('Router') ]));
+			if (!q && NATIVE_SECTION_TITLES[i])
+				nodes.push(E('li', { 'class': 'u-snav-cap' }, [ NATIVE_SECTION_TITLES[i] ]));
 
 			nodes.push(...items);
 		});
@@ -785,6 +792,9 @@ return baseclass.extend({
 					'class': cur(p) ? 'active' : null, 'href': p.url }, [ p.title ])))) : ''
 			]);
 		}).filter(Boolean);
+
+		if (!q && native.length)
+			nodes.push(E('li', { 'class': 'u-snav-cap u-snav-model' }, [ document.querySelector('.u-appname')?.title || _('Router') ]));
 
 		if (adv.length) {
 			if (nodes.length && !nodes[nodes.length - 1].classList.contains('u-snav-sep'))

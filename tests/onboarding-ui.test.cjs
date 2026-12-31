@@ -515,7 +515,7 @@ test('plugin dependencies: Wi-Fi mode for uSteer, auto-included Log Storage for 
 	assert.ok(h.view.addons.includes('cloud'));
 	assert.ok(h.view.addons.includes('storage'));
 	assert.equal(h.checkbox('Log Storage').checked, true);
-	assert.match(h.plugin('Cloud History').textContent, /Log Storage is added automatically/);
+	assert.match(h.plugin('Cloud History').textContent, /Storage & Cloud is added automatically/);
 	await h.toggle('Cloud History', false);
 	assert.equal(h.view.addons.includes('cloud'), false);
 	assert.equal(h.view.addons.includes('storage'), false);

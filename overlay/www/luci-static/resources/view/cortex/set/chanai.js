@@ -11,7 +11,7 @@
 // Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
- * Settings › Wi-Fi Optimization › Channel AI. Per radio: what
+ * Settings › WiFi Optimization › Channel AI. Per radio: what
  * Channel AI sees now (channel, width, score, outside airtime), Scan now,
  * a proposed move with Apply / Keep Current, the nearby networks
  * from the last scan and the channels it may use; then its settings

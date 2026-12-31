@@ -672,7 +672,7 @@ return view.extend({
 				conflicts.length ? E('ul', { class: 'u-ap-conflicts' }, conflicts.map((t) => E('li', {}, [ t ]))) :
 					(radios.some((r) => !r.disabled && r.channel) ? cui.note(_('No shared channels with other access points.')) : ''),
 				E('p', {}, [
-					this.profilesRoute !== false ? E('a', { href: L.url('admin/settings/profiles') }, [ _('Wi-Fi Optimization') ]) : null,
+					this.profilesRoute !== false ? E('a', { href: L.url('admin/settings/profiles') }, [ _('WiFi Optimization') ]) : null,
 					E('a', { href: L.url('admin/clients') }, [ _('Client Devices') ]),
 					this.activityRoute && this.activityAvailable ? E('a', { href: L.url('admin/settings/activity') }, [ _('DNS Activity') ]) : null
 				].filter(Boolean).flatMap((x, i) => i ? [ ' · ', x ] : [ x ]))

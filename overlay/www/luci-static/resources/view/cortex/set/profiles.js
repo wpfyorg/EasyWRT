@@ -561,7 +561,7 @@ return view.extend({
 		const review = button(_('Review settings'), () => edit.click());
 		const overview = E('div', {}, [E('div', { class: 'ew-activity-grid' }, [list, activity]), recommendation, access]);
 		const tabs = chanaiModule?.tabs ? chanaiModule.tabs('steering', available) :
-			E('div', { class: 'ew-opt-head' }, [E('h2', {}, [_('Wi-Fi Optimization')])]);
+			E('div', { class: 'ew-opt-head' }, [E('h2', {}, [_('WiFi Optimization')])]);
 		dom.content(root, [tabs, panel, overview]);
 		draw();
 		if (isSetup() && !edit.disabled) edit.click();

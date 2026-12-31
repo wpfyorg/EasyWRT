@@ -177,7 +177,7 @@ function collectionSettings(status, refresh) {
 			inputs.forEach(input => input.disabled = true);
 			try {
 				const result = await configure(...inputs.map(input => input.checked));
-				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Log Storage first.'); }
+				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Storage & Cloud first.'); }
 				else if (result?.error === 'conflict') { revert(); note.textContent = _('That location has different history. Storage was not changed. Stop both collectors and back up the destination history before moving it aside.'); }
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
 				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }

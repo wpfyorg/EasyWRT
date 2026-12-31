@@ -165,7 +165,7 @@
 		}
 	},
 	"admin/settings/policy": {
-		"title": "Policy Engine",
+		"title": "Firewall",
 		"order": 10,
 		"action": {
 			"type": "firstchild"
@@ -198,7 +198,7 @@
 		}
 	},
 	"admin/settings/policy/table": {
-		"title": "Policy Table",
+		"title": "Rules",
 		"order": 3,
 		"action": {
 			"type": "view",
@@ -211,7 +211,7 @@
 		}
 	},
 	"admin/settings/policy/routing": {
-		"title": "Routing Table",
+		"title": "Routes",
 		"order": 4,
 		"action": {
 			"type": "view",

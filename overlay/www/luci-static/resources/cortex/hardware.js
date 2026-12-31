@@ -542,7 +542,7 @@ function usbCard(opts) {
 	return E('section', { 'class': 'u-hw-card u-hw-usb' }, [
 		E('div', { 'class': 'u-hw-card-h' }, [
 			E('h2', {}, [ _('USB storage') ]),
-			opts.storageHref ? E('a', { 'class': 'u-hw-link', 'href': opts.storageHref }, [ _('Log Storage') ]) : ''
+			opts.storageHref ? E('a', { 'class': 'u-hw-link', 'href': opts.storageHref }, [ _('Storage & Cloud') ]) : ''
 		]),
 		E('div', { 'class': 'u-hw-div' }),
 		...body

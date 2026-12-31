@@ -15,7 +15,7 @@
 	const p1 = ctx.path[1], p2 = ctx.path[2];
 	let kind = 'set';
 
-	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || p1 == 'admins' || p1 == 'wifi' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
+	if (blank_page || length(ctx.path) < 2 || p1 == 'dashboard' || p1 == 'wifi' || (p1 == 'status' && p2 == 'logs' && ctx.path[3] != 'events'))
 		kind = 'app';
 	else if (p1 == 'settings' && p2 == 'onboarding')
 		kind = 'wiz';

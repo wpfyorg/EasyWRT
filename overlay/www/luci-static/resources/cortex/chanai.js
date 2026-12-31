@@ -221,7 +221,7 @@ return baseclass.extend({
 	},
 
 	tabs(active, available = true, steering = true) {
-		return E('div', { class: 'ew-opt-head' }, [E('h2', {}, [active == 'chanai' ? _('Channel AI') : _('Wi-Fi Optimization')]),
+		return E('div', { class: 'ew-opt-head' }, [E('h2', {}, [active == 'chanai' ? _('Channel AI') : _('WiFi Optimization')]),
 			available && steering ? cui.cap([ { id: 'steering', label: _('Steering & Roaming') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
 				if (id != active) location.href = L.url(id == 'chanai' ? 'admin/wifi/chanai' : 'admin/settings/profiles');
 			}, 'u-stabs') : ''

@@ -464,7 +464,7 @@ async function loadProfiles({ wifiRoute = false } = {}) {
 test('profiles hides its Edit Wi-Fi links when the Wi-Fi route is absent and keeps them in the full bundle', async () => {
   const absent = await loadProfiles({ wifiRoute: false });
   assert.equal(absent.root.querySelector('a[href="/admin/wifi"]'), null);
-  assert.equal(absent.root.textContent.includes('Wi-Fi Optimization'), true);
+  assert.equal(absent.root.textContent.includes('WiFi Optimization'), true);
   assert.equal(absent.root.textContent.includes('Steering'), true);
   const present = await loadProfiles({ wifiRoute: true });
   assert.ok(present.root.querySelector('a[href="/admin/wifi"]'));
