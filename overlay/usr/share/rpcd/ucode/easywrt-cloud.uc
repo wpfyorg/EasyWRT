@@ -102,6 +102,18 @@ return { 'easywrt.cloud': {
 			return cloud('options', a);
 		}
 	},
+	backup_hour: {
+		args: { hour: 0 },
+		call: req => {
+			let a = req.args ?? {};
+			if (type(a) == 'object') {
+				let out = {};
+				for (let k in keys(a)) if (k != 'ubus_rpc_session') out[k] = a[k];
+				a = out;
+			}
+			return cloud('backup_hour', a);
+		}
+	},
 	set_passphrase: { args: { passphrase: '' }, call: req => cloud('set_passphrase', req.args) },
 	backup_now: { call: () => cloud('backup_now') },
 	backups: { call: () => cloud('backups') },

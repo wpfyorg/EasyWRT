@@ -1728,6 +1728,92 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
             '-L', str(self.base / '*.uc'), str(script)], cwd=self.base, timeout=20)
         self.assertEqual(json.loads(out), {'error': 'invalid_args'})
 
+    def test_backup_hour_default_unchanged_and_survives_option_changes(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        options = json.loads((self.conf / 'options.json').read_text())
+        self.assertIsInstance(options['backup_hour'], int)
+        self.assertIsInstance(options['backup_min'], int)
+        self.assertTrue(0 <= options['backup_hour'] < 24)
+        self.assertTrue(0 <= options['backup_min'] < 60)
+        line = next(l for l in self.cron.read_text().splitlines() if l.endswith('# easywrt-cloud-backup'))
+        self.assertEqual(line, f"{options['backup_min']} {options['backup_hour']} * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup")
+        status = self.uc('status')
+        self.assertEqual(status['backup_hour'], options['backup_hour'])
+        self.assertEqual(status['backup_minute'], options['backup_min'])
+        self.assertTrue(status['timezone'])
+        self.assertEqual(self.uc('options', checkin=False), {'ok': True, 'options': {
+            'checkin': False, 'dns': True, 'devices': True, 'backups': True}, 'dns': True})
+        options2 = json.loads((self.conf / 'options.json').read_text())
+        self.assertEqual((options2['backup_hour'], options2['backup_min']),
+                         (options['backup_hour'], options['backup_min']))
+        self.assertEqual(next(l for l in self.cron.read_text().splitlines() if l.endswith('# easywrt-cloud-backup')), line)
+
+    def test_backup_hour_change_updates_only_its_cron_line_and_keeps_the_minute(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        before = json.loads((self.conf / 'options.json').read_text())
+        minute, hour = before['backup_min'], (before['backup_hour'] + 5) % 24
+        others = ['5 4 * * * /bin/other', '# a comment', '* * * * * /usr/bin/other # easywrt-cloud-backup-extra']
+        self.cron.write_text('\n'.join(others) + '\n' + self.cron.read_text())
+        reply = {'ok': True, 'backup_hour': hour, 'backup_minute': minute}
+        self.assertEqual(self.uc('backup_hour', hour=hour), reply)
+        lines = self.cron.read_text().splitlines()
+        for other in others:
+            self.assertIn(other, lines)
+        self.assertEqual([l for l in lines if l.endswith('# easywrt-cloud-backup')],
+                         [f'{minute} {hour} * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup'])
+        self.assertEqual(sum(l.endswith('# easywrt-cloud-checkin') for l in lines), 1)
+        self.assertEqual(json.loads((self.conf / 'options.json').read_text()), {**before, 'backup_hour': hour})
+        status = self.uc('status')
+        self.assertEqual((status['backup_hour'], status['backup_minute']), (hour, minute))
+
+    def test_backup_hour_rejects_invalid_values(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        before = self.cron.read_text()
+        options_before = (self.conf / 'options.json').read_text()
+        restarts_before = (self.base / 'cron.log').read_text().count('restart')
+        for args in ({}, {'hour': -1}, {'hour': 24}, {'hour': '5'}, {'hour': 5.5},
+                     {'hour': True}, {'hour': None}, {'hour': 5, 'extra': 1}):
+            with self.subTest(args=args):
+                self.assertEqual(self.uc('backup_hour', **args), {'error': 'invalid_hour'})
+        self.assertEqual(self.cron.read_text(), before)
+        self.assertEqual((self.conf / 'options.json').read_text(), options_before)
+        self.assertEqual((self.base / 'cron.log').read_text().count('restart'), restarts_before)
+
+    def test_backup_hour_failed_write_keeps_old_schedule(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        old_cron, options = self.cron.read_text(), (self.conf / 'options.json').read_text()
+        hour = (json.loads(options)['backup_hour'] + 5) % 24
+        module_path = self.base / 'cloud.uc'
+        source = module_path.read_text()
+        for needle, broken in (
+            ('if (!cron_backup(next))', 'if (true)'),
+            ("if (!save_private(OPTIONS, sprintf('%J', next)))", 'if (true)'),
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, source)
+                module_path.write_text(source.replace(needle, broken))
+                try:
+                    self.assertEqual(self.uc('backup_hour', hour=hour), {'error': 'storage'})
+                finally:
+                    module_path.write_text(source)
+                self.assertEqual(sorted(self.cron.read_text().splitlines()), sorted(old_cron.splitlines()))
+                self.assertEqual((self.conf / 'options.json').read_text(), options)
+
+    def test_last_backup_result_is_saved_without_changing_existing_status(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        self.assertIsNone(self.uc('status')['last_backup'])
+        self.assertEqual(self.uc('set_passphrase', passphrase='correct horse battery staple'), {'ok': True})
+        self.respond({'id': 7})
+        self.assertEqual(self.uc('backup_now'), {'ok': True, 'id': 7})
+        last = self.uc('status')['last_backup']
+        self.assertTrue(last['ok'])
+        self.assertIsInstance(last['at'], int)
+        self.respond({'error': 'nope'}, 500)
+        self.assertEqual(self.uc('backup_now'), {'error': 'http'})
+        last = self.uc('status')['last_backup']
+        self.assertEqual((last['ok'], last['error']), (False, 'http'))
+        self.assertFalse((self.conf / 'backup.json').stat().st_mode & 0o077)
+
     def test_cron_install_preserves_jobs_and_starts_cron(self):
         self.cron.write_text('5 4 * * * /bin/other\n')
         lock = self.base / 'cronlock'

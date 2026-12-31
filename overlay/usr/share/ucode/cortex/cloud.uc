@@ -9,6 +9,7 @@ const EASY_ORIGIN = 'https://' + 'easywrt.bricksgenius.com';
 const PAIR = DIR + '/pair.json';
 const PASS = DIR + '/passphrase';
 const OPTIONS = DIR + '/options.json';
+const LAST_BACKUP = DIR + '/backup.json';
 const STATE = DIR + '/state.json';
 const VSTATE = '/tmp/easywrt-cloud.state.json';
 const CRONTAB = '/etc/crontabs/root';
@@ -461,6 +462,27 @@ function bytes_equal(a, b) {
 	return diff == 0;
 }
 
+function router_timezone() {
+	let r = sh("uci -q get system.@system[0].zonename 2>/dev/null");
+	let z = r.rc == 0 ? trim(r.out) : '';
+	if (length(z) && length(z) <= 64 && !match(z, /[[:cntrl:]]/)) return z;
+	return 'UTC';
+}
+
+function last_backup_load() {
+	let s = read_private(LAST_BACKUP, 1024);
+	if (type(s) != 'object' || type(s.at) != 'int' || s.at <= 0) return null;
+	if (s.ok === true) return { at: s.at, ok: true };
+	if (s.ok === false && type(s.error) == 'string' && length(s.error) <= 64)
+		return { at: s.at, ok: false, error: s.error };
+	return null;
+}
+
+function last_backup_save(ok, error) {
+	let s = ok ? { at: time(), ok: true } : { at: time(), ok: false, error: clean_detail(error) };
+	return save_private(LAST_BACKUP, sprintf('%J', s));
+}
+
 function options_load() {
 	let out = { checkin: true, dns: true, devices: true, backups: true, backup_min: null, backup_hour: null };
 	let raw = read_private(OPTIONS, 4096);
@@ -493,6 +515,11 @@ function options_public(o) {
 function cron_start() {
 	if (sh(CRON_INIT + ' enabled || ' + CRON_INIT + ' enable >/dev/null 2>&1').rc != 0) return false;
 	return sh(CRON_INIT + ' running || ' + CRON_INIT + ' start >/dev/null 2>&1').rc == 0;
+}
+
+function cron_backup(o) {
+	return common.crontab_update(sprintf('%d %d * * * %s backup # easywrt-cloud-backup', o.backup_min, o.backup_hour, SERVICE),
+		'# easywrt-cloud-backup', CRONTAB, CRONTAB_INSTALL, CRONTAB_LOCK).ok;
 }
 
 function cron_install(on) {
@@ -973,7 +1000,7 @@ function state_save(st) {
 }
 
 // `queued` marks a backup the cloud asked for: turning backups off cancels it up to the upload.
-function send_backup(c, queued) {
+function send_backup_once(c, queued) {
 	let pass = passphrase_load();
 	if (!pass) return { error: 'no_passphrase' };
 	if (!backup_available()) return { error: 'unavailable' };
@@ -989,6 +1016,13 @@ function send_backup(c, queued) {
 	if (type(reply) == 'object' && type(reply.id) == 'int' && reply.id > 0 && reply.id <= 9007199254740991)
 		return { ok: true, id: reply.id };
 	return { error: 'invalid_response' };
+}
+
+function send_backup(c, queued) {
+	let r = send_backup_once(c, queued);
+	if (r.ok) last_backup_save(true, null);
+	else if (r.error != 'turned_off') last_backup_save(false, r.error || 'backup_failed');
+	return r;
 }
 
 function execute_action(act, args, c, st, now) {
@@ -1286,6 +1320,10 @@ export function cloud(action, args) {
 			let o = options_load(), pair = pair_load();
 			st.paired = true;
 			st.options = options_public(o);
+			st.backup_hour = o.backup_hour;
+			st.backup_minute = o.backup_min;
+			st.timezone = router_timezone();
+			st.last_backup = last_backup_load();
 			st.dns = o.dns;
 			st.backup_available = backup_available();
 			st.backup_reason = backup_reason();
@@ -1322,7 +1360,7 @@ export function cloud(action, args) {
 				}
 			}
 			cron_install(false);
-			for (let f in [PAIR, PASS, OPTIONS, STATE, VSTATE]) gentle_unlink(f);
+			for (let f in [PAIR, PASS, OPTIONS, STATE, VSTATE, LAST_BACKUP]) gentle_unlink(f);
 		}
 		let out = ok ? { ok: true } : { error: 'storage' };
 		if (length(failures)) out.resume_failures = failures;
@@ -1415,6 +1453,21 @@ export function cloud(action, args) {
 		}
 		if (!save_private(OPTIONS, sprintf('%J', o))) return { error: 'storage' };
 		return { ok: true, options: options_public(o), dns: o.dns };
+	}
+	if (action == 'backup_hour') {
+		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
+		if (type(args) != 'object' || type(args.hour) != 'int' || args.hour < 0 || args.hour > 23 ||
+		    length(keys(args)) != 1) return { error: 'invalid_hour' };
+		let o = options_ensure();
+		if (!o) return { error: 'storage' };
+		// The random minute stays, so routers set to the same hour do not all upload at once.
+		let next = { ...o, backup_hour: args.hour };
+		if (!cron_backup(next)) return { error: 'storage' };
+		if (!save_private(OPTIONS, sprintf('%J', next))) {
+			cron_backup(o);
+			return { error: 'storage' };
+		}
+		return { ok: true, backup_hour: next.backup_hour, backup_minute: next.backup_min };
 	}
 	if (action == 'set_passphrase') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
