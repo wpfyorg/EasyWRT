@@ -187,7 +187,7 @@ function kbit_to_mbit(v) {
 }
 
 function parse_rate_mbit(v) {
-	if (type(v) != 'string' || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
+	if (type(v) != 'string' || index(v, '\n') >= 0 || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
 	let parts = split(v, '.');
 	let whole = int(parts[0], 10);
 	if (whole > 10000) return null;
@@ -199,7 +199,7 @@ function parse_rate_mbit(v) {
 }
 
 function parse_stored_kbit(v) {
-	if (type(v) != 'string' || !match(v, /^[0-9]{1,8}$/)) return null;
+	if (type(v) != 'string' || index(v, '\n') >= 0 || !match(v, /^[0-9]{1,8}$/)) return null;
 	let n = int(v, 10);
 	if (n < MIN_RATE_KBIT || n > MAX_RATE_KBIT) return null;
 	return n;
