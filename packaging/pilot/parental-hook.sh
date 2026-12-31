@@ -26,6 +26,9 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
         if [ -x "$init" ]; then
             "$ROOT/usr/libexec/easywrt-parental" stop >/dev/null && "$init" disable || exit 1
         fi
+        if [ -x "$ROOT/usr/libexec/easywrt-parental" ]; then
+            "$ROOT/usr/libexec/easywrt-parental" dns-cleanup >/dev/null 2>&1 || true
+        fi
         ;;
     *) echo "EasyWRT: unknown action" >&2; exit 2 ;;
 esac

@@ -9,6 +9,7 @@
 
 import * as fs from 'fs';
 import * as common from 'cortex.common';
+import * as adguard from 'cortex.parental_adguard';
 import {
 	snapshot, restore_snapshot, delete_snapshot, sha256_file, sha256_text,
 	begin_tx, finish_tx, read_tx
@@ -39,6 +40,10 @@ const MAX_WINDOWS = 64;
 const MAX_WINDOWS_PER_PROFILE = 8;
 const MAX_PAUSE_MINUTES = 1440;
 const REFRESH_SECONDS = 180;
+const DNS_LEVELS = [ 'standard', 'kids', 'strict' ];
+const DNS_RETRY_SECONDS = 300;
+const DNS_STATE_PATH = RUNTIME_DIR + '/dns.json';
+const DNS_LOCK_PATH = RUNTIME_DIR + '/dns.lock';
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
 const DAY_INDEX = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_]{0,31}$/;
@@ -423,6 +428,7 @@ export function parse_config_text(text) {
 				network: o.network ?? '',
 				scope: o.scope ?? 'network',
 				macs: list_of(o.mac ?? o.macs ?? null),
+				dns: o.dns ?? '',
 				_options: keys(o)
 			};
 			push(out.profiles, p);
@@ -462,12 +468,16 @@ function valid_name(name) {
 };
 
 function clean_profile(p) {
+	let rawDns = p?.dns;
+	let dns = rawDns == null ? '' : (type(rawDns) == 'string' ? lc(trim(rawDns)) : null);
+	if (dns == 'off') dns = '';
 	return {
 		id: type(p?.id) == 'string' ? p.id : '',
 		name: type(p?.name) == 'string' ? trim(p.name) : '',
 		network: type(p?.network) == 'string' ? trim(p.network) : '',
 		scope: type(p?.scope) == 'string' ? p.scope : 'network',
 		macs: list_of(p?.macs ?? p?.mac ?? null),
+		dns: dns,
 		_options: p?._options
 	};
 };
@@ -507,6 +517,7 @@ export function render_config(config) {
 		if ((p.scope ?? 'network') != 'person')
 			push(out, '\toption network ' + uci_quote(p.network));
 		push(out, '\toption scope ' + uci_quote(p.scope ?? 'network'));
+		if (p.dns) push(out, '\toption dns ' + uci_quote(p.dns));
 		for (let mac in p.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
 	}
 	for (let w in config.windows ?? []) {
@@ -562,6 +573,10 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 		if ((!devices && !person && (p.scope != 'network' || length(p.macs))) ||
 		    ((devices || person) && !length(p.macs)) || (person && p.network))
 			push(blockers, blocker('scope', 'Choose a whole network, devices on one network, or a person\'s devices.'));
+		if (p.dns == null || (p.dns != '' && index(DNS_LEVELS, p.dns) < 0))
+			push(blockers, blocker('dns_level', 'Choose a DNS filter level of off, standard, kids or strict.'));
+		else if (p.dns && !devices && !person)
+			push(blockers, blocker('dns_scope', 'DNS filtering is only available for devices on one network or a person\'s devices.'));
 		if (!person) {
 			let n = netMap[p.network];
 			let segment = n?.device || p.network;
@@ -589,10 +604,10 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 		}
 		if (type(p._options) == 'array') {
 			for (let k in p._options)
-				if (index([ 'name', 'network', 'scope', 'mac', 'macs' ], k) < 0)
+				if (index([ 'name', 'network', 'scope', 'mac', 'macs', 'dns' ], k) < 0)
 					push(blockers, blocker('unsupported_option', sprintf('Unsupported profile option "%s".', k)));
 		}
-		push(profiles, { id: p.id, name: p.name, network: p.network, scope: p.scope, macs });
+		push(profiles, { id: p.id, name: p.name, network: p.network, scope: p.scope, macs, dns: p.dns ?? '' });
 	}
 
 	let rawWindows = type(input.windows) == 'array' ? input.windows : [];
@@ -981,7 +996,7 @@ function write_runtime(st) {
 
 function clear_runtime() {
 	let errs = [];
-	for (let p in [ RUNTIME_PATH, BATCH_PATH ]) {
+	for (let p in [ RUNTIME_PATH, BATCH_PATH, DNS_STATE_PATH ]) {
 		let st = fs.lstat(p);
 		if (!st) continue;
 		if (st.type != 'file' || !fs.unlink(p)) push(errs, p);
@@ -1030,10 +1045,208 @@ function config_owned() {
 	return !!gen && state?.generation === gen && private_file_stat(CONFIG_PATH, MAX_CONFIG) != null;
 };
 
+/* -------------------------------------------------------------------------
+ * DNS filtering level sync (AdGuard Home persistent clients)
+ * ---------------------------------------------------------------------- */
+
+function dns_state_read() {
+	let raw = read_private(DNS_STATE_PATH, 8192);
+	if (raw == null) return null;
+	try {
+		let d = json(raw);
+		if (type(d) == 'object' && d.schema == 1) return d;
+	} catch (e) {}
+	return null;
+};
+
+function dns_state_write(doc) {
+	if (!ensure_runtime_dir()) return false;
+	doc.schema = 1;
+	return atomic_write(DNS_STATE_PATH, sprintf('%J', doc), 0o600);
+};
+
+function dns_profiles(config) {
+	let out = [];
+	for (let p in (config?.profiles ?? [])) {
+		if ((p.scope == 'devices' || p.scope == 'person') && p.dns && p.dns != 'off')
+			push(out, p);
+	}
+	return out;
+};
+
+function dns_wanted(config) {
+	return !!(config?.enabled) && length(dns_profiles(config)) > 0;
+};
+
+function dns_connection() {
+	try {
+		let c = adguard.probe({ ping: false });
+		return { installed: !!c.installed, paired: !!c.paired, available: !!c.available, error: c.error ?? null };
+	} catch (e) {
+		return { installed: false, paired: false, available: false, error: 'dependency' };
+	}
+};
+
+function dns_status(config) {
+	let wanted = dns_wanted(config);
+	let conn = dns_connection();
+	let st = dns_state_read();
+	let gen = read_config_text() == null ? 'absent' : sha256_file(CONFIG_PATH);
+	let fresh = !!st && st.generation == gen && st.wanted == wanted;
+	let out = {
+		wanted: wanted,
+		installed: conn.installed,
+		paired: conn.paired,
+		available: conn.available,
+		applied: false,
+		state: 'off',
+		error: null,
+		message: null,
+		conflicts: [],
+		last_attempt: st?.last_attempt ?? null,
+		last_ok: st?.last_ok ?? null,
+		updated: st?.updated ?? 0
+	};
+	if (!wanted) {
+		out.state = fresh ? (st.state ?? 'off') : 'off';
+		out.applied = true;
+		if (fresh && st.state == 'failed') {
+			out.applied = false;
+			out.state = 'failed';
+			out.error = st.error ?? 'failed';
+			out.message = 'Saved DNS filtering entries could not be removed from AdGuard Home.';
+		}
+		return out;
+	}
+	if (!conn.installed) {
+		out.state = 'not_installed';
+		out.error = 'not_installed';
+		out.message = 'DNS filtering is not applied because AdGuard Home is not installed.';
+		return out;
+	}
+	if (!conn.paired) {
+		out.state = 'not_paired';
+		out.error = conn.error ?? 'not_paired';
+		out.message = 'DNS filtering is not applied because AdGuard Home is not paired in EasyWRT Protection.';
+		return out;
+	}
+	if (fresh && st.state == 'ok' && st.synced === true) {
+		out.applied = true;
+		out.state = 'ok';
+		out.conflicts = st.conflicts ?? [];
+		return out;
+	}
+	if (fresh && st.state == 'failed') {
+		out.state = 'failed';
+		out.error = st.error ?? 'failed';
+		out.conflicts = st.conflicts ?? [];
+		if (out.error == 'conflict' && length(out.conflicts)) {
+			let parts = [];
+			for (let c in out.conflicts)
+				push(parts, sprintf('%s is already used by AdGuard client "%s"', c.mac, c.client));
+			out.message = 'DNS filtering was not applied: ' + join('; ', parts) + '.';
+		} else if (out.error == 'not_installed') {
+			out.message = 'Saved DNS filtering entries could not be removed because AdGuard Home is not installed.';
+		} else if (out.error == 'not_paired') {
+			out.message = 'Saved DNS filtering entries could not be removed because AdGuard Home is not connected.';
+		} else {
+			out.message = 'DNS filtering could not be applied (' + out.error + ').';
+		}
+		return out;
+	}
+	out.state = 'pending';
+	out.error = 'not_run';
+	out.message = 'DNS filtering has not been applied yet.';
+	return out;
+};
+
+function dns_retry_due() {
+	let st = dns_state_read();
+	let now = time();
+	let gen = read_config_text() == null ? 'absent' : sha256_file(CONFIG_PATH);
+	if (st && (st.state == 'ok' || st.state == 'off') && st.generation == gen) return false;
+	if (st && type(st.last_attempt) == 'int' && now >= st.last_attempt && now - st.last_attempt < DNS_RETRY_SECONDS) return false;
+	return true;
+};
+
+function spawn_dns_sync() {
+	if (!fs.access(HELPER_PATH, 'x')) return false;
+	system([ 'sh', '-c', shq(HELPER_PATH) + ' dns-sync >/dev/null 2>&1 &' ]);
+	return true;
+};
+
+export function dns_sync(opts) {
+	opts = opts ?? {};
+	let lock = ensure_runtime_dir() && fs.open(DNS_LOCK_PATH, 'w');
+	if (!lock || !lock.lock('x')) {
+		if (lock) lock.close();
+		return { ok: false, error: 'lock' };
+	}
+	let result;
+	try {
+		let raw = read_config_text();
+		let config = raw == null ? { enabled: false, profiles: [], windows: [] } : parse_config_text(raw);
+		let wanted = dns_wanted(config);
+		let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
+		let now = time();
+		let out;
+		if (!wanted) {
+			let c = adguard.cleanup_all(opts);
+			out = {
+				installed: !!c.installed, paired: !!c.paired, available: !!c.available,
+				synced: c.cleaned === true, cleaned: c.cleaned === true,
+				deleted: c.deleted ?? 0, preserved: c.preserved ?? 0
+			};
+			if (c.skipped) out.skipped = true;
+			if (c.error) out.error = c.error;
+			out.state = out.synced ? 'off' : 'failed';
+			if (!out.synced && !out.error)
+				out.error = !out.installed ? 'not_installed' : (!out.paired ? 'not_paired' : 'failed');
+		} else {
+			let members = map(dns_profiles(config), (p) => ({ id: p.id, dns: p.dns, macs: p.macs ?? [] }));
+			out = adguard.sync_members(members, opts);
+			out.state = out.synced === true ? 'ok' : 'failed';
+			if (!out.synced && !out.error)
+				out.error = !out.installed ? 'not_installed' : (!out.paired ? 'not_paired' : 'failed');
+		}
+		out.schema = 1;
+		out.ok = out.state == 'ok' || out.state == 'off';
+		out.wanted = wanted;
+		out.generation = gen;
+		out.updated = now;
+		out.last_attempt = now;
+		if (out.ok) out.last_ok = now;
+		dns_state_write(out);
+		result = out;
+	} catch (e) {
+		result = { ok: false, error: 'exception' };
+	}
+	lock.close();
+	return result;
+};
+
+export function dns_cleanup(opts) {
+	try {
+		let c = adguard.cleanup_all(opts ?? {});
+		return {
+			ok: c.cleaned === true,
+			installed: !!c.installed, paired: !!c.paired, available: !!c.available,
+			cleaned: c.cleaned === true, deleted: c.deleted ?? 0, preserved: c.preserved ?? 0,
+			error: c.error ?? (!c.installed ? 'not_installed' : (!c.paired ? 'not_paired' : null))
+		};
+	} catch (e) {
+		return { ok: false, error: 'exception', cleaned: false, deleted: 0, preserved: 0 };
+	}
+};
+
 function canonical_draft(config) {
 	return {
 		enabled: !!config.enabled,
-		profiles: map(config.profiles ?? [], (p) => ({ id: p.id, name: p.name, network: p.network, scope: p.scope, macs: p.macs ?? [] })),
+		profiles: map(config.profiles ?? [], (p) => {
+			let o = { id: p.id, name: p.name, network: p.network, scope: p.scope, macs: p.macs ?? [] };
+			if (p.dns && p.dns != 'off') o.dns = p.dns;
+			return o;
+		}),
 		windows: map(config.windows ?? [], (w) => ({ id: w.id, profile: w.profile,
 			days: w.days ?? [], start: w.start, end: w.end, enabled: w.enabled !== false }))
 	};
@@ -1076,10 +1289,11 @@ export function status() {
 		enabled: parsed.enabled === true,
 		generation: gen,
 		config: {
-			profiles: map(parsed.profiles ?? [], (p) => ({ id: p.id, name: p.name, network: p.network, scope: p.scope, macs: p.macs ?? [] })),
+			profiles: map(parsed.profiles ?? [], (p) => ({ id: p.id, name: p.name, network: p.network, scope: p.scope, macs: p.macs ?? [], dns: p.dns && p.dns != 'off' ? p.dns : '' })),
 			windows: map(parsed.windows ?? [], (w) => ({ id: w.id, profile: w.profile,
 				days: w.days ?? [], start: w.start, end: w.end, enabled: w.enabled !== false }))
 		},
+		dns: dns_status(parsed),
 		networks: networks,
 		coverage: 'network_bidirectional_device_outbound',
 		active: map(states, (x) => ({ profile: x.profile, reasons: x.reasons,
@@ -1172,6 +1386,7 @@ function reconcile_inner(parsed, opts) {
 		}
 		rt.last_ok = now; rt.last_error = null; rt.active = []; rt.updated = now;
 		write_runtime(rt);
+		spawn_dns_sync();
 		return { ok: true, enabled: false };
 	}
 	let networks = read_networks(NETWORK_CONFIG);
@@ -1209,6 +1424,8 @@ function reconcile_inner(parsed, opts) {
 	rt.generation = current_generation();
 	rt.updated = now;
 	if (!write_runtime(rt)) return { ok: false, error: 'runtime' };
+	if (opts.sync === 'always' || (opts.sync !== 'never' && dns_retry_due()))
+		spawn_dns_sync();
 	return { ok: true, enabled: true, active: rt.active };
 };
 
@@ -1236,6 +1453,7 @@ function cleanup_disabled() {
 	if (!d.ok) return d;
 	if (!cron_update(false).ok) return { ok: false, error: 'cron' };
 	if (!clear_runtime().ok) return { ok: false, error: 'runtime' };
+	spawn_dns_sync();
 	return { ok: true };
 };
 
@@ -1274,7 +1492,7 @@ function save_policy(config, gen) {
 	if (current_generation() !== gen || !atomic_write(CONFIG_PATH, text, 0o600)) error = 'write';
 	else if (current_generation() !== after) error = 'drift';
 	else {
-		let result = config.enabled ? reconcile_inner(config, { reset: true }) : cleanup_disabled();
+		let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' }) : cleanup_disabled();
 		if (!result.ok) error = result.error;
 		else if (!set_boot(config.enabled)) error = 'startup';
 		else if (!write_state(after, config.enabled)) error = 'state';
@@ -1395,7 +1613,7 @@ export function recover() {
 		if (!tx && parsed.enabled && system([ INIT, 'enabled' ]) != 0)
 			return { ok: false, error: 'not_enabled' };
 		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot);
-		let result = active ? reconcile_inner(parsed, {}) : cleanup_disabled();
+		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
 		if (!result.ok) return result;
 		if (!set_boot(active)) return { ok: false, error: 'startup' };
 		if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };

@@ -549,6 +549,7 @@ class Fixture:
             self.etc / 'init.d/easywrt-parental',
             self.usr_libexec / 'easywrt-parental',
             self.usr_share / 'ucode/cortex/parental.uc',
+            self.usr_share / 'ucode/cortex/parental_adguard.uc',
             self.rpcd / 'ucode/easywrt-parental.uc',
             self.rpcd / 'acl.d/easywrt-parental.json',
             self.usr_share / 'luci/menu.d/easywrt-parental.json',
