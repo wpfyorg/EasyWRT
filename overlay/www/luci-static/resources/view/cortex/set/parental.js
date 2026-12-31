@@ -883,7 +883,7 @@ return view.extend({
 				[ _('Network'), (p) => E('div', { class: 'u-two' }, [
 					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), p.scope === 'person' ? _('Any network') : netLabel(p.network) ]),
 					E('small', { class: 'ew-parental-line ew-parental-line-sub' }, [
-						data.icon(SCOPE_ICONS[p.scope] || 'network'), scopeLabel(p)
+						SCOPE_ICONS[p.scope] && p.scope !== 'network' ? data.icon(SCOPE_ICONS[p.scope]) : '', scopeLabel(p)
 					])
 				]), 'ew-p-net' ],
 				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]
