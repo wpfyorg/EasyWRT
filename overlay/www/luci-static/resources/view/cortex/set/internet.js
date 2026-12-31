@@ -460,24 +460,13 @@ return view.extend({
 		return (this.hist || []).filter((r) => iface && r.iface === iface && r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0];
 	},
 
-	autorateNote() {
-		return E('details', { class: 'u-muted' }, [
-			E('summary', {}, [ _('Auto rate (cake-autorate)') ]),
-			E('p', {}, [
-				_('Adjusts Smart Queues speed limits automatically on connections whose speed varies, such as 4G, 5G or satellite. It is not in the official OpenWrt packages and has to be installed separately. EasyWRT shows its state here when it finds it.'),
-				' ',
-				E('a', { href: 'https://github.com/lynxthecat/cake-autorate', target: '_blank', rel: 'noopener' }, [ _('cake-autorate project') ])
-			])
-		]);
-	},
-
 	openSqm(s) {
 		if (!this.writable || !s) return;
 		const n = s['.name'];
 		const title = data.netLabel(n) + ' · ' + _('Smart Queues');
 		if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
 			const f = wanform.sqm.direct(s, n, this.speedForWan(s));
-			cui.drawer(title, () => E('div', {}, [ f.node, this.autorateNote() ]));
+			cui.drawer(title, () => f.node);
 			return;
 		}
 		if (this.sqmMissing) {
@@ -486,16 +475,14 @@ return view.extend({
 				E('button', { type: 'button', class: 'btn primary', click: async () => {
 					const res = await featureinstall.reviewInstall('sqm', 'sqm-scripts');
 					if (res?.ok) window.location.reload();
-				} }, [ data.icon('download'), _('Install sqm-scripts') ]),
-				this.autorateNote()
+				} }, [ data.icon('download'), _('Install sqm-scripts') ])
 			]);
 			cui.drawer(title, () => msg);
 			return;
 		}
 		cui.drawer(title, () => E('div', {}, [
 			set.info(this.sqmInstalled === false ? _('Smart Queues is not installed on this router.') : _('Smart Queues is not available on this router.')),
-			set.links([ [ _('Add-ons'), L.url('admin/settings/addons') ] ]),
-			this.autorateNote()
+			set.links([ [ _('Add-ons'), L.url('admin/settings/addons') ] ])
 		]));
 	},
 
