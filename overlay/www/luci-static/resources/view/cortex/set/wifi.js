@@ -172,10 +172,10 @@ return view.extend({
 		chanai = await L.require('cortex.chanai').catch(() => null) || basicPlan;
 		const [ sched, writable ] = await Promise.all([
 			callSchedules ? callSchedules().catch(() => null) : null,
-			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'wifi' ]) :
+			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'wifi' ]) :
 				(typeof ui == 'object' && typeof ui?.menu?.load == 'function'
 					? ui.menu.load().then((tree) => {
-						const n = tree?.children?.admin?.children?.settings?.children?.wifi;
+						const n = tree?.children?.admin?.children?.wifi;
 						return !(typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false) &&
 							!!n && n.satisfied !== false && n.readonly !== true;
 					}).catch(() => false)
@@ -204,6 +204,9 @@ return view.extend({
 		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
 		this.root = E('div', { 'class': 'u-set' });
+
+		if ((location.pathname || '').indexOf('/admin/settings/wifi') >= 0)
+			history.replaceState(null, '', location.pathname.replace('/admin/settings/wifi', '/admin/wifi') + location.search + location.hash);
 
 		const hash = location.hash;
 		const m = /^#radio=(\w+)/.exec(hash);
@@ -450,7 +453,7 @@ return view.extend({
 		const planLinks = [
 			!this.readOnly && pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.savePlan() }, [ _('Save Channel Plan') ]) : '',
 			!this.readOnly && pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.cpEdit = {}; this.cpMsg = null; this.list(); } }, [ _('Discard') ]) : '',
-			this.aiPage ? E('a', { 'href': L.url('admin/settings/wifi/chanai') }, [ _('Open Channel AI') ]) : '',
+			this.aiPage ? E('a', { 'href': L.url('admin/wifi/chanai') }, [ _('Open Channel AI') ]) : '',
 			msg
 		].filter(Boolean);
 

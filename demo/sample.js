@@ -185,7 +185,7 @@ const inventory = {
   capabilities: { package_manager: true, manager: 'apk', install: false, reason: 'Read-only demo',
     writable: false, free_kb: 168000, tmp_kb: 56000, offline: false },
   packages: [
-    [ 'wifi', 'Wi-Fi controls', 'Local Wi-Fi settings and guest networks.', 'admin/settings/wifi' ],
+    [ 'wifi', 'Wi-Fi controls', 'Local Wi-Fi settings and guest networks.', 'admin/wifi' ],
     [ 'multiap', 'Access Points', 'Manage access points from one controller.', 'admin/settings/accesspoints' ],
     [ 'speedtest', 'Speed Test', 'Run internet speed tests and schedule them.', 'admin/settings/internet#speedtest' ],
     [ 'adguard', 'AdGuard Home', 'Filter DNS with AdGuard Home.', 'admin/settings/protection' ],

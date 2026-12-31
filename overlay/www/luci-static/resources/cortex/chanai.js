@@ -214,16 +214,16 @@ return baseclass.extend({
 	dismiss: (radio, id) => act(callDismiss(radio, id)),
 
 	/* The Channel AI page is installed and this login may use it (menu
-	   node admin/settings/wifi/chanai, ACL and fs depends satisfied). */
+	   node admin/wifi/chanai, ACL and fs depends satisfied). */
 	available() {
-		return ui.menu.load().then((tree) => !![ 'admin', 'settings', 'wifi', 'chanai' ]
+		return ui.menu.load().then((tree) => !![ 'admin', 'wifi', 'chanai' ]
 			.reduce((n, k) => n?.children?.[k], tree)?.satisfied).catch(() => false);
 	},
 
 	tabs(active, available = true, steering = true) {
 		return E('div', { class: 'ew-opt-head' }, [E('h2', {}, [active == 'chanai' ? _('Channel AI') : _('Wi-Fi Optimization')]),
 			available && steering ? cui.cap([ { id: 'steering', label: _('Steering & Roaming') }, { id: 'chanai', label: _('Channel AI') } ], active, (id) => {
-				if (id != active) location.href = L.url(id == 'chanai' ? 'admin/settings/wifi/chanai' : 'admin/settings/profiles');
+				if (id != active) location.href = L.url(id == 'chanai' ? 'admin/wifi/chanai' : 'admin/settings/profiles');
 			}, 'u-stabs') : ''
 		]);
 	},

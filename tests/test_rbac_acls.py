@@ -318,7 +318,8 @@ class RbacAclTest(unittest.TestCase):
                    'admin/settings/security', 'admin/settings/policy/zones',
                    'admin/settings/policy/objects', 'admin/settings/policy/table',
                    'admin/settings/policy/routing', 'admin/settings/policy/policies',
-                   'admin/settings/protection', 'admin/settings/wifi',
+                   'admin/settings/protection', 'admin/wifi',
+                   'admin/wifi/chanai', 'admin/settings/wifi',
                    'admin/settings/wifi/chanai', 'admin/settings/activity',
                    'admin/settings/accesspoints', 'admin/settings/profiles',
                    'admin/settings/notify', 'admin/settings/vpn'})

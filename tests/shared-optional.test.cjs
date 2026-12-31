@@ -224,7 +224,7 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
   };
   const uci = { load: async () => {}, sections: () => [{ enabled: '1', interface: 'eth0', download: '2000', upload: '1000' }] };
   const chart = { rrd: async () => { calls.rrd++; return { cols: [[125000], [62500]] }; } };
-  const ui = { changes: { init() {} }, menu: { load: async () => ({ children: { admin: { children: { settings: { children: { wifi: { satisfied: true } } } } } } }) } };
+  const ui = { changes: { init() {} }, menu: { load: async () => ({ children: { admin: { children: { wifi: { satisfied: true }, settings: { children: {} } } } } }) } };
   const env = {
     view: { extend: o => o }, rpc: { declare: () => async () => null }, dom: { content }, _: s => s, E, window, document,
     location: { hash, pathname: '/cgi-bin/luci/admin/settings/internet' }, history: { replaceState() {} }, requestAnimationFrame: fn => fn(),
@@ -300,10 +300,11 @@ async function management({ modules = {}, tree, missing, packages = [] } = {}) {
   const { window, document, E } = makeDom('https://router.test/management');
   window.HTMLElement.prototype.scrollIntoView = () => {};
   const calls = { feature_review: 0 };
-  const menuTree = tree || { children: { admin: { children: { settings: { children: {
+  const menuTree = tree || { children: { admin: { children: {
+    wifi: { satisfied: true, readonly: false, children: { chanai: { satisfied: true, readonly: false } } },
+    settings: { children: {
     management: { satisfied: true, readonly: false },
     onboarding: { satisfied: true, readonly: false },
-    wifi: { satisfied: true, readonly: false, children: { chanai: { satisfied: true, readonly: false } } },
     internet: { satisfied: true, readonly: false }
   } } } } } };
   const missingMap = missing || { live: ['ucode-mod-uloop'], clients: ['ucode-mod-socket'], activity: ['nlbwmon'], history: ['rrdtool1'], measurements: ['curl'], channels: ['ucode-mod-nl80211'], protection: ['ucode-mod-socket'], protection_pairing: ['ucode-mod-socket'] };
@@ -341,8 +342,8 @@ async function management({ modules = {}, tree, missing, packages = [] } = {}) {
 test('Management hides dependency rows for intentionally absent optional packages but keeps Issue #1 diagnostics', async () => {
   const ctx = await management({
     modules: {},
-    tree: { children: { admin: { children: { settings: { children: {
-      management: { satisfied: true }, onboarding: { satisfied: true }, wifi: { satisfied: true }
+    tree: { children: { admin: { children: { wifi: { satisfied: true }, settings: { children: {
+      management: { satisfied: true }, onboarding: { satisfied: true }
     } } } } } },
     packages: [ { id: 'wifi', installed: false }, { id: 'clientid', installed: false } ]
   });
@@ -368,9 +369,10 @@ test('Management shows optional dependency rows when their modules are present a
     assert.ok(ctx.root.querySelector(`[data-feature="${id}"]`), id);
   assert.match(ctx.root.querySelector('[data-feature="activity"]').textContent, /Missing: nlbwmon/);
 
-  const restrictedTree = { children: { admin: { children: { settings: { children: {
-    management: { satisfied: true }, onboarding: { satisfied: true },
+  const restrictedTree = { children: { admin: { children: {
     wifi: { satisfied: true, children: { chanai: { satisfied: false } } },
+    settings: { children: {
+    management: { satisfied: true }, onboarding: { satisfied: true },
     internet: { satisfied: false }
   } } } } } };
   const restricted = await management({ modules, tree: restrictedTree, packages: [ { id: 'clientid', installed: true } ] });

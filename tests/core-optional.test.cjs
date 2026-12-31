@@ -630,8 +630,9 @@ test('clients keeps traffic and clientid features when present', async () => {
 function devicesView(copy, modules, routes = {}) {
   const { window, document, E } = makeDom('https://router.test/admin/devices');
   const L = makeLoader(copy, modules);
-  const settings = { accesspoints: { satisfied: true }, wifi: { satisfied: true }, ...routes };
-  const tree = { children: { admin: { children: { settings: { children: settings }, system: { children: { flash: { satisfied: true } } } } } } };
+  const settings = { accesspoints: { satisfied: true }, ...routes };
+  const admin = { wifi: { satisfied: true }, settings: { children: settings }, system: { children: { flash: { satisfied: true } } } };
+  const tree = { children: { admin: { children: admin } } };
   const snap = {
     board: { hostname: 'Gateway', model: 'Test', release: { distribution: 'OpenWrt', version: '25.12.6' } },
     clients: [], radios: [{ name: 'radio0', band: '2.4 GHz', channel: 6, disabled: false, ifaces: [{ ifname: 'wlan0', ssid: 'Home', clients: [] }] }],

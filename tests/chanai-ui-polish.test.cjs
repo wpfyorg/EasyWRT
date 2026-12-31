@@ -11,7 +11,7 @@ const read = (rel) => fs.readFileSync(path.join(resources, rel), 'utf8');
 String.prototype.format ||= function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
 
 function makeDom() {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/admin/settings/wifi/chanai' });
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/admin/wifi/chanai' });
   const { window } = dom;
   const { document } = window;
   function E(tag, attrs, children = []) {
@@ -173,7 +173,7 @@ test('WiFi settings explains disabled controls and separates Restore with confir
   assert.equal(dfsInput.getAttribute('aria-describedby'), 'wf-dfs-help');
 
   const plan = view.plan([dev]);
-  assert.ok(plan.querySelector('a[href="/admin/settings/wifi/chanai"]').textContent.includes('Open Channel AI'));
+  assert.ok(plan.querySelector('a[href="/admin/wifi/chanai"]').textContent.includes('Open Channel AI'));
   const restore = [...plan.querySelectorAll('button')].find(b => b.textContent.includes('Restore to Defaults'));
   assert.ok(restore);
   assert.ok(restore.closest('.u-cp-restore'));

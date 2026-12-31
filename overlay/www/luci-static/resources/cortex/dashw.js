@@ -385,7 +385,7 @@ return baseclass.extend({
 			aps: () => {
 				const tiles = (v.wifiRoute ? radios : []).map(r => {
 					const stat = count(r.ifaces.reduce((n, w) => n + w.clients.length, 0));
-					return tile(L.url('admin/settings/wifi'), `${r.band} · ${stat}`, cui.icon('wifi'), r.band, stat);
+					return tile(L.url('admin/wifi'), `${r.band} · ${stat}`, cui.icon('wifi'), r.band, stat);
 				});
 				for (const ap of (v.aps || []).filter(a => a.online).sort((a,b) => b.clients.length - a.clients.length).slice(0, 6))
 					tiles.push(tile(L.url('admin/topology'), `${ap.name} · ${ap.clients.length} ${_('clients')}`, cui.icon('d-ap'), ap.name, count(ap.clients.length)));

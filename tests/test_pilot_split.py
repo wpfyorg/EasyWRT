@@ -323,9 +323,11 @@ class PilotSplitTest(unittest.TestCase):
             self.assertEqual(ap_menu['admin/settings/accesspoints']['action']['path'], 'cortex/set/accesspoints')
             self.assertEqual(ap_menu['admin/settings/accesspoints']['depends']['acl'],
                              ['easywrt-aps'])
-            self.assertEqual(wifi_menu['admin/settings/wifi']['action']['path'], 'cortex/set/wifi')
-            self.assertEqual(wifi_menu['admin/settings/wifi']['depends']['acl'],
+            self.assertEqual(wifi_menu['admin/wifi']['action']['path'], 'cortex/set/wifi')
+            self.assertEqual(wifi_menu['admin/wifi']['depends']['acl'],
                              ['easywrt-wifi'])
+            self.assertEqual(wifi_menu['admin/settings/wifi']['action'],
+                             {'type': 'alias', 'path': 'admin/wifi'})
             first = {name: (out / name).read_bytes() for name in (
                 'easywrt-core-files.tar.gz', 'easywrt-addon-speedtest-files.tar.gz',
                 'easywrt-multiap-files.tar.gz', 'easywrt-wifi-files.tar.gz',

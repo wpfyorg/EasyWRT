@@ -27,7 +27,7 @@ function menu(optional) {
   ])]);
 }
 
-async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }, onboardingState = 'none') {
+async function mount(route, optional = true, tree = menu(optional), probe = async () => ({ apk: true }), updateStatus = { newer: true, latest: '1.1.0-r19' }, onboardingState = 'none', radios = { radio0: {} }) {
   function index(node) {
     for (const child of node.children) {
       node.children[child.name] = child;
@@ -60,7 +60,8 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
     url: (...parts) => prefix + parts.join('/') };
   const onboardingCalls = [];
   const rpc = { declare: ({ method }) => method === 'status' ? async () => updateStatus
-    : method === 'onboarding' ? async () => { onboardingCalls.push(1); return { state: onboardingState }; } : null };
+    : method === 'onboarding' ? async () => { onboardingCalls.push(1); return { state: onboardingState }; }
+    : method === 'getWirelessDevices' ? async () => radios : null };
   const module = window.Function('baseclass', 'ui', 'L', 'E', '_', 'rpc', source)(
     { extend: obj => obj }, ui, L, E, s => s, rpc);
   await module.__init__();
@@ -201,15 +202,13 @@ test('dashboard onboarding redirect requires a satisfied writable onboarding rou
 
 test('overview hides Wi-Fi links without the Wi-Fi route or wireless config and omits chanai children when absent', async () => {
   const tree = menu(true);
-  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
-    { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
-      { name: 'chanai', title: '', satisfied: true, children: [] }
-    ] }
+  tree.children[0].children.push({ name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+    { name: 'chanai', title: '', satisfied: true, children: [] }
   ] });
   const { window, ui, L, E } = await mount('admin/settings/overview', true, tree);
   const make = (hasWireless, wifiSatisfied) => {
     const t = tree;
-    const wifiNode = t.children[0].children.find(n => n.name === 'settings').children.find(n => n.name === 'wifi');
+    const wifiNode = t.children[0].children.find(n => n.name === 'wifi');
     wifiNode.satisfied = wifiSatisfied;
     const overview = window.Function('view', 'ui', 'L', 'E', '_', 'uci', 'set', 'data', 'vlanui',
       read('www/luci-static/resources/view/cortex/set/overview.js'))(
@@ -223,14 +222,14 @@ test('overview hides Wi-Fi links without the Wi-Fi route or wireless config and 
   };
   const shown = make(true, true);
   assert.ok(shown.querySelector('.ov-wifi'));
-  assert.ok(shown.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'));
+  assert.ok(shown.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'));
   assert.equal(shown.querySelector('.ov-wifi a[href*="chanai"]'), null);
   const noRoute = make(true, false);
   assert.equal(noRoute.querySelector('.ov-wifi'), null);
-  assert.equal(noRoute.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+  assert.equal(noRoute.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'), null);
   const wired = make(false, true);
   assert.equal(wired.querySelector('.ov-wifi'), null);
-  assert.equal(wired.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+  assert.equal(wired.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'), null);
 });
 
 test('advanced navigation respects dispatcher visibility and retains installed apps', async () => {
@@ -366,7 +365,7 @@ test('Devices only loads and calls Channel AI when the wifi/chanai routes are pe
     const tree = menu(true);
     const wifi = { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: hasChanai
       ? [ { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] } ] : [] };
-    tree.children[0].children.push({ name: 'settings', satisfied: true, title: 'Settings', children: [ wifi ] });
+    tree.children[0].children.push(wifi);
     const { window, ui, L, E } = await mount('admin/devices', true, tree);
     const dom = { content: (node, children) => node.replaceChildren(...[children].flat()) };
     const data = { icon: () => E('i'), deviceArt: () => E('i'), store() {}, useStyles: async () => {}, poll() {}, BAND: {}, loadOpt: async () => [],
@@ -432,4 +431,32 @@ test('guided setup gets the full-screen kind and no settings sidebar', () => {
   const css = read('www/luci-static/easywrt/cascade.css');
   assert.match(css, /body\.u-k-wiz \{[^}]*--u-rail-w: 0px;[^}]*--u-side-w: 0px;/);
   assert.match(css, /body\.u-k-wiz #maincontent \{ padding: 0; \}/);
+});
+
+test('WiFi sidebar entry follows add-on and radio presence and marks its pages active', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+    { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] }
+  ] });
+  for (const route of ['admin/wifi', 'admin/wifi/chanai', 'admin/settings/wifi', 'admin/settings/wifi/chanai']) {
+    const { $ } = await mount(route, true, tree);
+    const link = $('#u-railtop a[data-label="WiFi"]');
+    assert.ok(link, route);
+    assert.ok(link.classList.contains('active'), route);
+    assert.equal($('#u-railbot a.active'), null, route);
+  }
+  const missing = await mount('admin/dashboard', true, menu(true));
+  assert.equal(missing.$('#u-railtop a[data-label="WiFi"]'), null);
+  const noRadio = await mount('admin/dashboard', true, tree, undefined, undefined, undefined, {});
+  assert.equal(noRadio.$('#u-railtop a[data-label="WiFi"]'), null);
+
+  const search = async (t) => {
+    const { $, window } = await mount('admin/settings/overview', true, t);
+    const q = $('#u-snav-q');
+    q.value = 'wifi';
+    q.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return $('#u-snav-list a[href$="/admin/wifi"]');
+  };
+  assert.ok(await search(tree));
+  assert.equal(await search(menu(true)), null);
 });

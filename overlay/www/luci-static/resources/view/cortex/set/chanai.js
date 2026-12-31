@@ -136,10 +136,12 @@ function conflicts(nodes, owner, channel) {
 
 return view.extend({
 	async load() {
+		if ((location.pathname || '').indexOf('/admin/settings/wifi/chanai') >= 0)
+			history.replaceState(null, '', location.pathname.replace('/admin/settings/wifi/chanai', '/admin/wifi/chanai') + location.search + location.hash);
 		this.apRoute = await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
-		this.wifiRoute = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		this.wifiRoute = await routeAllowed([ 'admin', 'wifi' ]);
 		this.steeringRoute = await routeAllowed([ 'admin', 'settings', 'profiles' ]);
-		this.writable = typeof set.canWrite == 'function' ? (await set.canWrite([ 'admin', 'settings', 'wifi', 'chanai' ])) !== false : true;
+		this.writable = typeof set.canWrite == 'function' ? (await set.canWrite([ 'admin', 'wifi', 'chanai' ])) !== false : true;
 		this.aps = await paired(this.apRoute);
 		const target = new URLSearchParams(location.search).get('ap');
 		this.ap = this.apRoute ? this.aps.find(a => a.id === target && a.chanai) : null;
@@ -630,7 +632,7 @@ return view.extend({
 			E('div', { class: 'ew-ai-key' }, key.map(([ cls, label ]) =>
 				E('span', {}, [ E('i', { class: `ew-ai-swatch ${cls}`, 'aria-hidden': 'true' }), label ]))),
 			E('div', { class: 'ew-ai-line ew-ai-links' }, [
-				this.ap || !this.wifiRoute ? '' : E('a', { class: 'u-link', href: `${L.url('admin/settings/wifi')}#plan` }, [_('Edit Channel Plan')]),
+				this.ap || !this.wifiRoute ? '' : E('a', { class: 'u-link', href: `${L.url('admin/wifi')}#plan` }, [_('Edit Channel Plan')]),
 				E('details', { class: 'ew-limits', open: open ? '' : null }, [E('summary', {}, [_('Channel limits')]),
 					...Object.keys(why).map(k => E('p', {}, [E('strong', {}, [why[k].join(', ')]), ': ', chanai.CHAN_REASON[k] || sentence(k)])),
 					E('p', {}, [_('Only complete %d MHz blocks in the channel plan are available.').format(r.width || 20)]),

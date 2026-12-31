@@ -488,9 +488,12 @@ button.u-um-item {
 	padding: 0 5px;
 	border-right: 1px solid var(--u-div);
 	background: var(--u-page);
+	overflow-y: auto;
+	scrollbar-width: none;
 }
 
-#u-rail ul { margin: 0; list-style: none; }
+#u-rail::-webkit-scrollbar { display: none; }
+#u-rail ul { margin: 0; list-style: none; flex: none; }
 
 #u-railbot::before {
 	content: "";
@@ -2782,9 +2785,10 @@ body.cx-blank {
 }
 
 @media (max-width: 420px) {
-	/* all eleven rail icons fit a 390 px strip; the 24 px icons keep 8 px between them */
+	/* twelve rail icons fit a 390 px strip */
 	#u-rail ul { gap: 0; }
-	#u-railbot { margin-left: 4px; }
+	#u-railbot { margin-left: 0; }
+	#u-railbot::before { margin-right: 4px; }
 
 	[data-page="admin-network-network"] .td[data-name="_ifacebox"],
 	[data-page="admin-network-network"] .td[data-name="_ifacestat"] { flex-basis: 100%; }

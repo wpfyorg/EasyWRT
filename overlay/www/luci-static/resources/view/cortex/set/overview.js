@@ -27,7 +27,8 @@ return view.extend({
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
-		const wifiNode = tree?.children?.admin?.children?.settings?.children?.wifi;
+		const W = L.url('admin/wifi');
+		const wifiNode = tree?.children?.admin?.children?.wifi;
 		const wifiRoute = !!wifiNode && wifiNode.satisfied !== false;
 		const wirelessConfig = hasWireless === true;
 		const lname = data.netLabel;
@@ -77,9 +78,9 @@ return view.extend({
 				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
 				[ _('Clients'), (l) => (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + (w.clients?.length || 0), 0) ],
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
-			], Object.values(ssids), () => location.href = S('wifi'),
+			], Object.values(ssids), () => location.href = W,
 			Object.keys(radios).length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),
-			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi') : '',
+			[ Object.keys(radios).length && [ _('Create New'), `${W}#new` ], [ _('Manage'), W ] ], 'ov-wifi') : '',
 
 			set.box(_('Networks'), 'network', set.table([
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],

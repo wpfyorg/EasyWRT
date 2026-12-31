@@ -33,7 +33,7 @@ class OverlayTest(unittest.TestCase):
         acl = set()
         for path in (OVERLAY / 'usr/share/rpcd/acl.d').glob('*.json'):
             acl.update(json.loads(path.read_text()))
-        for name in ('dashboard', 'topology', 'devices', 'clients', 'ports', 'insights', 'settings/wifi', 'settings/management'):
+        for name in ('dashboard', 'topology', 'devices', 'clients', 'ports', 'insights', 'wifi', 'wifi/chanai', 'settings/wifi', 'settings/management'):
             self.assertIn('admin/' + name, menu)
         for name, route in menu.items():
             action = route.get('action', {})
@@ -50,7 +50,10 @@ class OverlayTest(unittest.TestCase):
                       'admin/admins'):
             self.assertNotIn(route, core)
         wifi = json.loads((menu_dir / 'easywrt-wifi.json').read_text())
-        self.assertEqual(list(wifi), ['admin/settings/wifi'])
+        self.assertEqual(list(wifi), ['admin/wifi', 'admin/settings/wifi'])
+        self.assertEqual(wifi['admin/wifi']['action'], {'type': 'view', 'path': 'cortex/set/wifi'})
+        self.assertEqual(wifi['admin/settings/wifi']['action'], {'type': 'alias', 'path': 'admin/wifi'})
+        self.assertEqual(wifi['admin/settings/wifi']['depends']['acl'], ['easywrt-wifi'])
 
         activity = json.loads((menu_dir / 'easywrt-dns-activity.json').read_text())
         self.assertEqual(activity['admin/settings/activity']['depends']['acl'],
@@ -68,11 +71,14 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(admins_menu['admin/admins']['depends']['acl'],
                          ['easywrt-admins'])
         chanai = json.loads((menu_dir / 'easywrt-chanai.json').read_text())
-        route = chanai['admin/settings/wifi/chanai']
+        route = chanai['admin/wifi/chanai']
         self.assertEqual(route['depends']['acl'],
                          ['easywrt-wifi', 'cortex-chanai'])
         self.assertEqual(route['depends']['fs'],
                          {'/usr/sbin/cortex-chanai': 'executable'})
+        old = chanai['admin/settings/wifi/chanai']
+        self.assertEqual(old['action'], {'type': 'alias', 'path': 'admin/wifi/chanai'})
+        self.assertEqual(old['depends'], route['depends'])
 
         acl_dir = OVERLAY / 'usr/share/rpcd/acl.d'
         core_acl = json.loads((acl_dir / 'luci-app-cortex.json').read_text())['luci-app-cortex']

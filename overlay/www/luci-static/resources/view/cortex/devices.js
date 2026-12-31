@@ -141,9 +141,9 @@ return view.extend({
 		const devNode = admin?.devices;
 		this.devicesWritable = viewPerm && await set.canWrite([ 'admin', 'devices' ]);
 		this.flash = admin?.system?.children?.flash;
-		const wifi = admin?.settings?.children?.wifi;
+		const wifi = admin?.wifi;
 		this.wifiRoute = !!wifi && wifi.satisfied !== false;
-		this.wifiWritable = viewPerm && this.wifiRoute && await set.canWrite([ 'admin', 'settings', 'wifi' ]);
+		this.wifiWritable = viewPerm && this.wifiRoute && await set.canWrite([ 'admin', 'wifi' ]);
 		const chanaiNode = wifi?.children?.chanai;
 		const hasChildren = !!wifi && Object.prototype.hasOwnProperty.call(wifi, 'children');
 		this.chanaiRoute = this.wifiRoute && (hasChildren

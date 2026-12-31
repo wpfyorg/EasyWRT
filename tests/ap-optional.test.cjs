@@ -198,10 +198,10 @@ test('dashboard skips AP and Channel AI polling when their routes are not permit
       'cortex.accesspoints': { __calls: apCalls, value: { snapshot: async () => ({ aps: [] }) } },
       'cortex.chanai': { __calls: chanaiCalls, value: { status: async () => ({ radios: [] }) } }
     });
-    env.ui = { menu: { load: async () => ({ children: { admin: { children: { settings: { children: {
+    env.ui = { menu: { load: async () => ({ children: { admin: { children: {
       wifi: { satisfied: true, children: { chanai: { satisfied: false } } },
-      accesspoints: { satisfied: false }
-    } } } } } }) } };
+      settings: { children: { accesspoints: { satisfied: false } } }
+    } } } }) } };
     const source = fs.readFileSync(path.join(copy, 'view/cortex/dashboard.js'), 'utf8');
     const view = Function(...Object.keys(env), source)(...Object.values(env));
     await view.load();
@@ -263,7 +263,7 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
   admin.clients = options.clients || { satisfied: true };
   admin.ports = options.ports || { satisfied: true };
   admin.network = { children: { dhcp: options.dhcp || { satisfied: true } } };
-  if (options.wifi) admin.settings.children.wifi = options.wifi;
+  if (options.wifi) admin.wifi = options.wifi;
   const env = {
     view: { extend: o => o }, dom, E, window, document, L, data, cui,
     rpc: { declare: () => async () => [] },

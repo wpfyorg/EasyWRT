@@ -190,12 +190,12 @@ function usageLabel(s, periodStart, nlbwDir, snapAt, monthly, cloudExtra) {
 return view.extend({
 	usageLabel,
 	async load() {
-		this.wifiRoute = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		this.wifiRoute = await routeAllowed([ 'admin', 'wifi' ]);
 		this.apRoute = await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
 		this.protectionRoute = await routeAllowed([ 'admin', 'settings', 'protection' ]);
 		this.protectionWritable = this.protectionRoute && await routeWritable([ 'admin', 'settings', 'protection' ]);
 		this.managementWritable = await routeWritable([ 'admin', 'settings', 'management' ]);
-		this.chanaiRoute = await routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]);
+		this.chanaiRoute = await routeAllowed([ 'admin', 'wifi', 'chanai' ]);
 		this.activityRoute = await routeAllowed([ 'admin', 'settings', 'activity' ]);
 		this.storageRoute = await routeAllowed([ 'admin', 'settings', 'storage' ]);
 		[ apModule, chanaiModule, nlbwModule, latencyModule, dnsActivityModule, storageModule, historyModule, sqmModule ] = await Promise.all([
@@ -1450,7 +1450,7 @@ return view.extend({
 			]),
 			this.healthCard,
 			s.radios.length && this.wifiRoute ? E('section', { 'class': 'u-box u-console' }, [
-				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/settings/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
+				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
 				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
 				...s.radios.map(widths)

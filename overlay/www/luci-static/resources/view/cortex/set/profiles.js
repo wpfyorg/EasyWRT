@@ -248,10 +248,10 @@ function editor(root, state, select, setup, cancel, snapshot, onDone) {
 		checks.replaceChildren(E('strong', {}, [_('Compatibility check')]),
 			check(!!active.length, active.length ? active.map(x => data.bandLabel(x.band)).join(' · ') : _('No active bands'),
 				peer ? _('Another access point reports this network. Check that its security and password match.') : _('No other access point confirmed for this network.')),
-			...problems.map(problem => check(false, problem, wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '')),
+			...problems.map(problem => check(false, problem, wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/wifi') }, [_('Edit Wi-Fi')]) : '')),
 			...(!problems.length ? [check(local, local ? _('Local security and passwords match') : _('Local band switching is unavailable'),
 				local ? _('This router can request band changes.') : E('span', {}, [_('Only multi-AP roaming is available. Higher-band requests will be off. '),
-					wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '']))] : []),
+					wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/wifi') }, [_('Edit Wi-Fi')]) : '']))] : []),
 			check(true, _('802.11r stays unchanged'), _('Fast roaming keys stay as they are.')));
 	}
 	if (setup) {
@@ -306,7 +306,7 @@ return view.extend({
 		if (!ap && (typeof L == 'undefined' || !L.require) && typeof accesspoints != 'undefined') ap = accesspoints;
 		apModule = ap;
 		apAvailable = !!ap && await routeAllowed([ 'admin', 'settings', 'accesspoints' ]);
-		wifiAvailable = await routeAllowed([ 'admin', 'settings', 'wifi' ]);
+		wifiAvailable = await routeAllowed([ 'admin', 'wifi' ]);
 		readOnly = !(await routeWritable([ 'admin', 'settings', 'profiles' ]));
 		if (profiles.setReadOnly) profiles.setReadOnly(readOnly);
 		serviceOwnership = profiles.serviceState ? await L.resolveDefault(profiles.serviceState(), null) : null;
@@ -468,7 +468,7 @@ return view.extend({
 		const access = E('section', { class: 'u-sbox ew-peers' }, [
 			E('div', { class: 'u-sbox-h' }, [E('span', {}, [_('Access points')]),
 				apAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/accesspoints') }, [_('Manage')]) : '',
-				wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/settings/wifi') }, [_('Edit Wi-Fi')]) : '']),
+				wifiAvailable ? E('a', { class: 'u-link', href: L.url('admin/wifi') }, [_('Edit Wi-Fi')]) : '']),
 			peers, advice
 		]);
 		function drawSummary() {

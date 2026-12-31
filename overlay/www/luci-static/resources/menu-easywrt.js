@@ -17,6 +17,7 @@
 const callUpdateStatus = rpc.declare({ object: 'easywrt.update', method: 'status', params: [ 'badge' ] });
 const callOnboarding = rpc.declare({ object: 'easywrt.addons', method: 'onboarding' });
 const callWhoami = rpc.declare({ object: 'easywrt.admins', method: 'whoami' });
+const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 function encodeURIComponentBytes(s) {
 	return encodeURIComponent(s).replace(/%[0-9A-F]{2}|./g, 'x').length;
 }
@@ -33,6 +34,7 @@ const RAIL = [
 	[ 'dashboard', 'gauge', _('Dashboard'), 0 ],
 	[ 'topology', 'waypoints', _('Topology'), 0 ],
 	[ 'devices', 'router', _('Devices'), 0 ],
+	[ 'wifi', 'wifi', _('WiFi'), 0 ],
 	[ 'clients', 'monitor-smartphone', _('Client Devices'), 0 ],
 	[ 'timeline', 'history', _('Timeline'), 0 ],
 	[ 'airview', 'radio-tower', _('Channels'), 0 ],
@@ -47,12 +49,12 @@ const RAIL = [
    wins. Channels is the radio spectrum view (LuCI's channel analysis, else
    the WiFi settings); Admins is the local administrator account. */
 const RAIL_ALIAS = {
-	airview: [ 'status/channel_analysis', 'settings/wifi' ],
+	airview: [ 'status/channel_analysis', 'wifi' ],
 	admins: [ 'settings/management#password', 'system/admin' ]
 };
 
 /* Nodes that are not settings pages. */
-const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, admins: 1, logout: 1 };
+const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, admins: 1, logout: 1, wifi: 1 };
 
 /*
  * Settings groups. A page goes to the first group listing its exact path
@@ -109,7 +111,7 @@ function store(k, v) {
 			return localStorage.getItem(k);
 		localStorage.setItem(k, v);
 	}
-	catch (e) {}
+	catch {}
 	return null;
 }
 
@@ -173,7 +175,7 @@ return baseclass.extend({
 			const scan = found.kind == 'scan';
 			const here = location.pathname + (location.search || '') + (location.hash || '');
 			const retry = E('a', { class: 'btn cbi-button cbi-button-action u-stall-btn', href: here }, [ _('Retry') ]);
-			const back = E('a', { class: 'btn cbi-button u-stall-btn', href: scan ? L.url('admin/settings/wifi') : L.url('admin/dashboard') }, [ scan ? _('Back to WiFi') : _('Go to Dashboard') ]);
+			const back = E('a', { class: 'btn cbi-button u-stall-btn', href: scan ? L.url('admin/wifi') : L.url('admin/dashboard') }, [ scan ? _('Back to WiFi') : _('Go to Dashboard') ]);
 
 			const alert = E('div', { class: 'u-stall', role: 'alert' }, [
 				E('strong', {}, [ scan ? _('Wireless scan is taking too long') : _('This page did not finish loading') ]),
@@ -445,11 +447,15 @@ return baseclass.extend({
 			btn.focus();
 	},
 
-	render(tree) {
+	async render(tree) {
 		const admin = ui.menu.getChildren(tree).filter((m) => m.name == 'admin')[0];
 
 		if (!admin)
 			return;
+
+		const radios = typeof callWireless == 'function' ? await Promise.resolve().then(() => callWireless()).catch(() => null) : null;
+		this.hasRadio = !!(radios && Object.keys(radios).length);
+		this.wifiNode = admin.children?.wifi && admin.children.wifi.satisfied !== false && admin.children.wifi.title ? admin.children.wifi : null;
 
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
@@ -567,11 +573,15 @@ return baseclass.extend({
 		RAIL.forEach(([ name, ic, label, group ]) => {
 			let href, active;
 
+			if (name == 'wifi' && !this.hasRadio)
+				return;
+
 			if (has[name] && name != 'settings') {
 				const parts = name.split('/');
 
 				href = L.url.apply(L, [ 'admin' ].concat(typeof has[name] == 'string' ? has[name].split('/') : parts));
-				active = parts.every((p, i) => path[i + 1] == p);
+				active = parts.every((p, i) => path[i + 1] == p) ||
+					(name == 'wifi' && path[1] == 'settings' && (path[2] == 'wifi'));
 			}
 			else if (RAIL_ALIAS[name]) {
 				const to = RAIL_ALIAS[name].find((k) => node(k.split('#')[0]));
@@ -590,7 +600,8 @@ return baseclass.extend({
 
 				href = firstSettings.url;
 				active = document.body.classList.contains('u-k-set') &&
-					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin') && path[1] != 'admins';
+					!(path[1] == 'status' && path[2] == 'channel_analysis') && !(path[1] == 'system' && path[2] == 'admin') && path[1] != 'admins' &&
+					!(path[1] == 'settings' && path[2] == 'wifi');
 			}
 			else {
 				return;
@@ -609,7 +620,7 @@ return baseclass.extend({
 	renderSettingsNav(groups, path, native) {
 		const list = byId('u-snav-list');
 		const query = byId('u-snav-q');
-		const cur = (p) => path.slice(1, 4).join('/') == 'settings/wifi/chanai' ? p.key == 'settings/profiles' : (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
+		const cur = (p) => (p.key == path[1] && path.length <= 3) || p.key == `${path[1]}/${path[2]}` || p.key == path.slice(1, 4).join('/');
 		let current = null;
 
 		if (!list)
@@ -619,9 +630,16 @@ return baseclass.extend({
 			const nodes = [];
 
 			q = (q || '').trim().toLowerCase();
+			const wifiHit = q && this.wifiNode && this.hasRadio && /wi-?fi/.test(q)
+				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/wifi') }, [ icon('wifi'), E('span', {}, [ _(this.wifiNode.title) ]) ]))
+				: null;
 
-			if (native.length)
-				return list.replaceChildren(...this.nativeNav(groups, native, cur, q, (c) => current = current || c));
+			if (native.length) {
+				const nodes = this.nativeNav(groups, native, cur, q, (c) => current = current || c);
+				if (wifiHit)
+					nodes.unshift(wifiHit);
+				return list.replaceChildren(...nodes);
+			}
 
 			groups.forEach((g) => {
 				const hit = (p) => !q || g.title.toLowerCase().indexOf(q) >= 0 || p.title.toLowerCase().indexOf(q) >= 0;
@@ -651,6 +669,8 @@ return baseclass.extend({
 					nodes.push(E('li', { 'class': 'u-snav-sep', 'role': 'separator' }));
 			});
 
+			if (wifiHit)
+				nodes.unshift(wifiHit);
 			list.replaceChildren(...nodes);
 		};
 

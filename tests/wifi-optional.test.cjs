@@ -91,9 +91,10 @@ function makeLoader(modules = {}) {
 
 function menuTree({ wifi = false, accesspoints = false } = {}) {
   const settings = {};
-  if (wifi) settings.wifi = { satisfied: true };
   if (accesspoints) settings.accesspoints = { satisfied: true };
-  return { children: { admin: { children: { settings: { children: settings } } } } };
+  const admin = { settings: { children: settings } };
+  if (wifi) admin.wifi = { satisfied: true };
+  return { children: { admin: { children: admin } } };
 }
 
 function links(root) {
@@ -111,17 +112,19 @@ test('Wi-Fi package files, menu route and least-privilege ACL stay intact in the
   assert.ok(fs.statSync(hook).mode & 0o111, 'wifi-hook.sh executable');
 
   const coreMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt.json'));
-  assert.equal(coreMenu['admin/settings/wifi'], undefined);
+  assert.equal(coreMenu['admin/wifi'], undefined);
   const wifiMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt-wifi.json'));
-  assert.deepEqual(Object.keys(wifiMenu).sort(), ['admin/settings/wifi']);
+  assert.deepEqual(Object.keys(wifiMenu).sort(), ['admin/settings/wifi', 'admin/wifi']);
   const chanaiMenu = JSON.parse(read('usr/share/luci/menu.d/easywrt-chanai.json'));
-  assert.ok(chanaiMenu['admin/settings/wifi/chanai']);
-  assert.equal(wifiMenu['admin/settings/wifi'].title, 'WiFi');
-  assert.equal(wifiMenu['admin/settings/wifi'].action.path, 'cortex/set/wifi');
-  assert.deepEqual(wifiMenu['admin/settings/wifi'].depends.acl, ['easywrt-wifi']);
-  assert.equal(chanaiMenu['admin/settings/wifi/chanai'].action.path, 'cortex/set/chanai');
-  assert.ok(chanaiMenu['admin/settings/wifi/chanai'].depends.acl.includes('easywrt-wifi'));
-  assert.equal(coreMenu['admin/settings/wifi/chanai'], undefined);
+  assert.ok(chanaiMenu['admin/wifi/chanai']);
+  assert.equal(wifiMenu['admin/wifi'].title, 'WiFi');
+  assert.equal(wifiMenu['admin/wifi'].action.path, 'cortex/set/wifi');
+  assert.deepEqual(wifiMenu['admin/wifi'].depends.acl, ['easywrt-wifi']);
+  assert.equal(chanaiMenu['admin/wifi/chanai'].action.path, 'cortex/set/chanai');
+  assert.ok(chanaiMenu['admin/wifi/chanai'].depends.acl.includes('easywrt-wifi'));
+  assert.deepEqual(wifiMenu['admin/settings/wifi'].action, { type: 'alias', path: 'admin/wifi' });
+  assert.deepEqual(chanaiMenu['admin/settings/wifi/chanai'].action, { type: 'alias', path: 'admin/wifi/chanai' });
+  assert.equal(coreMenu['admin/wifi/chanai'], undefined);
   assert.ok(coreMenu['admin/settings/management'], 'core routes remain');
 
   const coreAcl = acl('luci-app-cortex');
@@ -141,7 +144,7 @@ test('Wi-Fi package files, menu route and least-privilege ACL stay intact in the
   for (const file of fs.readdirSync(path.join(overlay, 'usr/share/luci/menu.d'))) {
     Object.assign(allMenu, JSON.parse(read(`usr/share/luci/menu.d/${file}`)));
   }
-  assert.equal(allMenu['admin/settings/wifi'].action.path, 'cortex/set/wifi');
+  assert.equal(allMenu['admin/wifi'].action.path, 'cortex/set/wifi');
   assert.equal(allMenu['admin/settings/accesspoints'].action.path, 'cortex/set/accesspoints');
 });
 
@@ -225,7 +228,7 @@ test('dashboard renders without Wi-Fi files and hides Wi-Fi speeds card and link
   assert.ok(root.classList.contains('u-dash'));
   assert.equal(root.querySelector('.u-wspeed'), null);
   assert.equal(root.textContent.includes('Default WiFi Speeds'), false);
-  assert.equal(links(root).some(href => href.includes('admin/settings/wifi')), false);
+  assert.equal(links(root).some(href => href.includes('admin/wifi')), false);
   assert.equal(env.L.required.some(name => name === 'cortex.radio'), false, 'dashboard must not require the Wi-Fi radio helper');
 });
 
@@ -311,7 +314,7 @@ test('Internet settings work without Wi-Fi files and make no wireless UCI reads 
   assert.equal(calls.setRadios, 0);
   assert.equal(root.textContent.includes('Join another WiFi network'), false);
   assert.equal(root.textContent.includes('WiFi Repeater'), false);
-  assert.equal(links(root).some(href => href.includes('admin/settings/wifi')), false);
+  assert.equal(links(root).some(href => href.includes('admin/wifi')), false);
 
   view.edit(null);
   const cards = calls.cards.at(-1);
@@ -409,8 +412,8 @@ test('clients keep read-only Wi-Fi visibility without a Wi-Fi link and Multi AP 
   const remoteOverview = view.overview(remote);
   const localLinks = findObjects(localOverview, n => n.tag === 'a').map(n => n.attrs.href);
   const remoteLinks = findObjects(remoteOverview, n => n.tag === 'a').map(n => n.attrs.href);
-  assert.equal(localLinks.some(href => href && href.includes('admin/settings/wifi')), false);
-  assert.equal(remoteLinks.some(href => href && href.includes('admin/settings/wifi')), false);
+  assert.equal(localLinks.some(href => href && href.includes('admin/wifi')), false);
+  assert.equal(remoteLinks.some(href => href && href.includes('admin/wifi')), false);
   assert.ok(remoteLinks.includes('/admin/settings/accesspoints'));
   assert.equal(JSON.stringify(localOverview).includes('Home'), true);
   assert.equal(JSON.stringify(remoteOverview).includes('Office'), true);
@@ -460,11 +463,11 @@ async function loadProfiles({ wifiRoute = false } = {}) {
 
 test('profiles hides its Edit Wi-Fi links when the Wi-Fi route is absent and keeps them in the full bundle', async () => {
   const absent = await loadProfiles({ wifiRoute: false });
-  assert.equal(absent.root.querySelector('a[href="/admin/settings/wifi"]'), null);
+  assert.equal(absent.root.querySelector('a[href="/admin/wifi"]'), null);
   assert.equal(absent.root.textContent.includes('Wi-Fi Optimization'), true);
   assert.equal(absent.root.textContent.includes('Steering'), true);
   const present = await loadProfiles({ wifiRoute: true });
-  assert.ok(present.root.querySelector('a[href="/admin/settings/wifi"]'));
+  assert.ok(present.root.querySelector('a[href="/admin/wifi"]'));
 });
 
 function devicesEnv({ wifiRoute = false } = {}) {
@@ -523,7 +526,7 @@ test('device settings do not read wireless UCI or radio helpers when Wi-Fi files
 });
 
 function chanaiEnv({ wifiRoute = false } = {}) {
-  const { window, document, E } = makeDom('https://router.test/admin/settings/wifi/chanai');
+  const { window, document, E } = makeDom('https://router.test/admin/wifi/chanai');
   const L = { url: s => '/' + s, resolveDefault: (p, f) => Promise.resolve(p).catch(() => f) };
   const chanai = {
     fmt: { ago: s => s, when: s => s, full: s => s, pct: s => String(s), dbm: s => String(s), score: s => String(s), sentence: s => String(s) },
@@ -560,7 +563,7 @@ test('Channel AI hides the Channel Plan link when the Wi-Fi route is absent', as
   view.sel = 'radio0';
   const radio = { name: 'radio0', channels: [{ channel: 36, usable: true, freq: 5180 }], width: 80, running: true, up: true, channel: 36 };
   const box = view.chanBox(radio, '5g', false);
-  assert.equal(box.querySelector('a[href^="/admin/settings/wifi"]'), null);
+  assert.equal(box.querySelector('a[href^="/admin/wifi"]'), null);
 
   const present = chanaiEnv({ wifiRoute: true });
   const view2 = viewModule(source, present.env);
@@ -569,5 +572,13 @@ test('Channel AI hides the Channel Plan link when the Wi-Fi route is absent', as
   view2.rinfo = {};
   view2.sel = 'radio0';
   const box2 = view2.chanBox(radio, '5g', false);
-  assert.ok(box2.querySelector('a[href^="/admin/settings/wifi"]'));
+  assert.ok(box2.querySelector('a[href^="/admin/wifi"]'));
 });
+
+test('old WiFi addresses redirect to the sidebar routes', () => {
+  const wifi = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/view/cortex/set/wifi.js'), 'utf8');
+  const chanai = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/view/cortex/set/chanai.js'), 'utf8');
+  assert.match(wifi, /replaceState\([^\n]*location\.pathname\.replace\('\/admin\/settings\/wifi', '\/admin\/wifi'\)[^\n]*location\.hash/);
+  assert.match(chanai, /replaceState\([^\n]*location\.pathname\.replace\('\/admin\/settings\/wifi\/chanai', '\/admin\/wifi\/chanai'\)[^\n]*location\.hash/);
+});
+

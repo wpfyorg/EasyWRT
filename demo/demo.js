@@ -17,9 +17,9 @@ const L = {
     const path = rawPath.replace(/\/+$/, '');
     const hash = rest.length ? '#' + rest.join('#') : '';
     const alias = { 'network/network': 'settings/networks', 'network/dhcp': 'settings/networks',
-      'network/routes': 'settings/networks', 'network/wireless': 'settings/wifi',
+      'network/routes': 'settings/networks', 'network/wireless': 'wifi',
       'network/diagnostics': 'settings/internet', 'system/flash': 'settings/management',
-      'status/channel_analysis': 'settings/wifi/chanai' };
+      'status/channel_analysis': 'wifi/chanai' };
     if (path === 'settings') return '?settings/overview' + hash;
     if (Object.hasOwn(pages, path)) return '?' + path + hash;
     if (alias[path]) return '?' + alias[path] + (hash || (path === 'network/diagnostics' ? '#latency' : ''));
@@ -441,7 +441,7 @@ function navigation(page) {
     select.onchange = () => { location.href = '?' + select.value; };
     const groups = [
       ['Overview', id => id === 'settings/overview'],
-      ['WiFi', id => id.startsWith('settings/wifi') || id === 'settings/profiles' || id === 'settings/accesspoints'],
+      ['WiFi', id => id === 'wifi' || id.startsWith('wifi/') || id === 'settings/profiles' || id === 'settings/accesspoints'],
       ['Networks', id => id === 'settings/networks'],
       ['Internet', id => id === 'settings/internet'],
       ['Security', id => id === 'settings/protection' || id === 'settings/parental'],
