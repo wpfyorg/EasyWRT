@@ -1709,6 +1709,64 @@ test('refresh ignores an older response that finishes after a newer one', async 
 	assert.doesNotMatch(h.root.textContent, /Older/);
 });
 
+test('Account dialogs move focus in, trap Tab, close on Escape through the clearing path and restore focus', async () => {
+	const h = await mountAdminsView();
+	const opener = h.root.querySelector('[data-action="add-admin"]');
+	opener.focus();
+	opener.click();
+	let modal = h.getModal();
+	const username = modal.querySelector('input[name="username"]');
+	const save = modal.querySelector('button[type="submit"]');
+	assert.equal(h.document.activeElement, username);
+
+	// Tab and Shift+Tab wrap inside the dialog.
+	save.focus();
+	save.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+	assert.equal(h.document.activeElement, username);
+	username.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+	assert.equal(h.document.activeElement, save);
+
+	modal.querySelector('input[name="password"]').value = 'Secret123!';
+	modal.querySelector('input[name="current_password"]').value = 'RootPass123!';
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.equal(h.getModal(), null);
+	assert.equal(modal.querySelector('input[name="password"]').value, '');
+	assert.equal(h.document.activeElement, opener);
+
+	// Delete confirms focus Cancel first, and Escape restores the opener or the heading.
+	const del = h.root.querySelector('[data-action="delete"][data-user="alice"]');
+	del.focus();
+	del.click();
+	modal = h.getModal();
+	assert.equal(h.document.activeElement, modal.querySelector('button[type="button"]'));
+	del.remove();
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.equal(h.getModal(), null);
+	assert.equal(h.document.activeElement, h.root.querySelector('.ew-adm-head h1'));
+});
+
+test('Escape does not dismiss a dialog while its request is running', async () => {
+	let release;
+	const pending = new Promise((resolve) => { release = resolve; });
+	const h = await mountAdminsView({
+		handlers: { create: () => pending }
+	});
+	h.root.querySelector('[data-action="add-admin"]').click();
+	const modal = h.getModal();
+	modal.querySelector('input[name="username"]').value = 'charlie';
+	modal.querySelector('input[name="password"]').value = 'CharPass123!';
+	modal.querySelector('input[name="confirm_password"]').value = 'CharPass123!';
+	modal.querySelector('input[name="current_password"]').value = 'RootPass123!';
+	modal.querySelector('form').dispatchEvent(new h.window.Event('submit', { cancelable: true }));
+	await flush(1);
+	assert.equal(modal.querySelector('button[type="submit"]').disabled, true);
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.ok(h.getModal(), 'modal stays open while saving');
+	release({ ok: true });
+	await flush();
+	assert.equal(h.getModal(), null);
+});
+
 async function mountMenu({ includeAdminsRoute, dispatchpath = ['admin', 'admins'] }) {
 	const node = (name, title, children = [], satisfied = true) => ({ name, title, children, satisfied });
 	const adminChildren = [

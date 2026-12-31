@@ -585,6 +585,14 @@ return view.extend({
 
 	bindReviewKeys() {
 		this.unbindReviewKeys();
+		const openModal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+		if (openModal && typeof set.modalKeys === 'function') {
+			this.reviewCleanup = set.modalKeys(openModal, {
+				isBusy: () => this.applying,
+				onClose: () => this.closeReview()
+			});
+			return;
+		}
 		this.reviewKeys = (ev) => {
 			const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
 			if (!modal || !modal.isConnected || !document.body.classList.contains('modal-overlay-active')) {
@@ -615,6 +623,8 @@ return view.extend({
 	},
 
 	unbindReviewKeys() {
+		if (this.reviewCleanup) this.reviewCleanup();
+		this.reviewCleanup = null;
 		if (this.reviewKeys) document.removeEventListener('keydown', this.reviewKeys, true);
 		this.reviewKeys = null;
 	},

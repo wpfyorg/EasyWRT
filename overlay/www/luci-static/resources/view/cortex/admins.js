@@ -291,22 +291,49 @@ function fieldId(prefix) {
 }
 
 let dialogSeq = 0;
-function showOwnedModal(title, content) {
+let activeModalCleanup = null;
+function showOwnedModal(title, content, opts = {}) {
 	const seq = ++dialogSeq;
+	const opener = typeof document != 'undefined' ? document.activeElement : null;
+	if (activeModalCleanup) {
+		activeModalCleanup();
+		activeModalCleanup = null;
+	}
 	const nodes = Array.isArray(content) ? content : [ content ];
 	const form = nodes.find((n) => n && n.tagName == 'FORM') || nodes[0] || null;
 	ui.showModal(title, content);
+	const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
 	const current = () => seq === dialogSeq && !!form && form.isConnected === true;
-	return {
+	const restoreFocus = () => {
+		let target = opener && opener.isConnected ? opener : null;
+		if (!target || target === document.body) {
+			target = document.querySelector('.ew-adm-head h1') || document.querySelector('#maincontent h2') || document.querySelector('h2');
+			if (target && !target.hasAttribute('tabindex'))
+				target.setAttribute('tabindex', '-1');
+		}
+		if (target && target.isConnected)
+			target.focus?.();
+	};
+	const dlg = {
 		current: current,
 		close: () => {
 			if (!current())
 				return;
 			dialogSeq++;
+			if (activeModalCleanup) {
+				activeModalCleanup();
+				activeModalCleanup = null;
+			}
 			clearPasswordFields(form);
 			ui.hideModal?.();
+			restoreFocus();
 		}
 	};
+	if (modal && typeof set.modalKeys == 'function')
+		activeModalCleanup = set.modalKeys(modal, { isBusy: opts.isBusy, onClose: () => dlg.close() });
+	const focusTarget = opts.focus || (form && form.querySelector && form.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'));
+	focusTarget?.focus?.();
+	return dlg;
 }
 
 return view.extend({
@@ -897,7 +924,7 @@ return view.extend({
 					dlg = showOwnedModal(_('Confirm SSH change'), [
 						E('p', { 'class': 'ew-adm-confirm' }, [ parts.join(' ') ]),
 						E('div', { 'class': 'right' }, [ cancel, ' ', ok ])
-					]);
+					], { focus: cancel });
 					return;
 				}
 				proceed();
@@ -1038,8 +1065,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Add SSH key'), [ form ]);
-		keyIn.focus?.();
+		dlg = showOwnedModal(_('Add SSH key'), [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openDeleteSshKeyModal(keyObj) {
@@ -1094,8 +1120,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', delBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Remove SSH key'), [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(_('Remove SSH key'), [ form ], { isBusy: () => delBtn.disabled, focus: cancelBtn });
 	},
 
 	revokeSingleSession(sess, btn) {
@@ -1269,8 +1294,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(_('Add administrator'), [ form ]);
-		userIn.focus?.();
+		dlg = showOwnedModal(_('Add administrator'), [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openEditModal(acc) {
@@ -1386,8 +1410,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Edit account')} — ${acc.username}`, [ form ]);
-		nameIn.focus?.();
+		dlg = showOwnedModal(`${_('Edit account')} — ${acc.username}`, [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openToggleStatusModal(acc) {
@@ -1465,8 +1488,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', actionBtn ])
 		]);
 
-		dlg = showOwnedModal(`${disabling ? _('Disable account') : _('Enable account')} — ${acc.username}`, [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(`${disabling ? _('Disable account') : _('Enable account')} — ${acc.username}`, [ form ], { isBusy: () => actionBtn.disabled });
 	},
 
 	openResetPasswordModal(acc) {
@@ -1559,8 +1581,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', saveBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Reset password')} — ${acc.username}`, [ form ]);
-		newIn.focus?.();
+		dlg = showOwnedModal(`${_('Reset password')} — ${acc.username}`, [ form ], { isBusy: () => saveBtn.disabled });
 	},
 
 	openDeleteModal(acc) {
@@ -1633,8 +1654,7 @@ return view.extend({
 			E('div', { 'class': 'right' }, [ cancelBtn, ' ', delBtn ])
 		]);
 
-		dlg = showOwnedModal(`${_('Delete account')} — ${acc.username}`, [ form ]);
-		curIn.focus?.();
+		dlg = showOwnedModal(`${_('Delete account')} — ${acc.username}`, [ form ], { isBusy: () => delBtn.disabled, focus: cancelBtn });
 	},
 
 	handleSave: null,

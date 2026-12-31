@@ -822,6 +822,37 @@ return baseclass.extend({
 		uci.set(conf, sid, opt, val);
 	},
 
+	/* Keep keyboard focus inside an open modal; Escape closes it unless busy. */
+	modalKeys(modal, opts = {}) {
+		const doc = modal?.ownerDocument || document;
+		const onKey = (ev) => {
+			if (!modal || !modal.isConnected) { cleanup(); return; }
+			if (ev.key === 'Escape') {
+				if (opts.isBusy && opts.isBusy()) return;
+				ev.preventDefault();
+				ev.stopPropagation();
+				cleanup();
+				opts.onClose?.();
+				return;
+			}
+			if (ev.key !== 'Tab') return;
+			const items = [ ...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ]
+				.filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
+			if (!items.length) { ev.preventDefault(); return; }
+			const first = items[0], last = items[items.length - 1];
+			if (ev.shiftKey && (doc.activeElement === first || !modal.contains(doc.activeElement))) {
+				ev.preventDefault();
+				last.focus();
+			} else if (!ev.shiftKey && (doc.activeElement === last || !modal.contains(doc.activeElement))) {
+				ev.preventDefault();
+				first.focus();
+			}
+		};
+		const cleanup = () => doc.removeEventListener('keydown', onKey, true);
+		doc.addEventListener('keydown', onKey, true);
+		return cleanup;
+	},
+
 	info(text) {
 		return E('div', { 'class': 'u-sinfo' }, [ data.icon('info'), E('span', {}, [ text ]) ]);
 	},
