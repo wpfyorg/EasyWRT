@@ -961,7 +961,8 @@ function state_save(st) {
 	return save_private(VSTATE, sprintf('%J', vol));
 }
 
-function send_backup(c) {
+// `queued` marks a backup the cloud asked for: turning backups off cancels it up to the upload.
+function send_backup(c, queued) {
 	let pass = passphrase_load();
 	if (!pass) return { error: 'no_passphrase' };
 	if (!backup_available()) return { error: 'unavailable' };
@@ -969,6 +970,7 @@ function send_backup(c) {
 	if (!t) return { error: 'storage' };
 	let made = make_backup_file(t.tmp, pass);
 	if (!made.ok) { drop_tmp(t); return made; }
+	if (queued && !options_load()?.backups) { drop_tmp(t); return { error: 'turned_off' }; }
 	let result = request(t.tmp, c, 'PUT', '/v1/backups', null, 'application/octet-stream', BACKUP_LIMIT, false, 20, made.path);
 	let reply = result.ok ? decode(t.tmp + '/reply', 600000) : null;
 	drop_tmp(t);
@@ -978,7 +980,7 @@ function send_backup(c) {
 	return { error: 'invalid_response' };
 }
 
-function execute_action(act, args, c, o, st, now) {
+function execute_action(act, args, c, st, now) {
 	if (act == 'reboot') return { ok: true, detail: 'rebooting' };
 	if (act == 'wifi_restart') {
 		let r = sh(WIFI + ' reload >/dev/null 2>&1');
@@ -992,9 +994,10 @@ function execute_action(act, args, c, o, st, now) {
 		return { ok: false, detail: 'Speed test failed: ' + err };
 	}
 	if (act == 'backup') {
-		if (!o.backups) return { ok: false, detail: 'Backups are turned off on this router' };
-		let r = send_backup(c);
+		// The check-in can take a while, so its own copy of the setting may be old.
+		let r = options_load()?.backups ? send_backup(c, true) : { error: 'turned_off' };
 		if (r.ok) return { ok: true, detail: 'Backup uploaded' };
+		if (r.error == 'turned_off') return { ok: false, detail: 'Backups are turned off on this router' };
 		if (r.error == 'no_passphrase') return { ok: false, detail: 'Set a backup passphrase on the router first' };
 		return { ok: false, detail: 'Backup failed: ' + r.error };
 	}
@@ -1322,7 +1325,7 @@ export function cloud(action, args) {
 					add_result(st, a.id, true, 'rebooting');
 					continue;
 				}
-				let res = execute_action(act, valid.args, current, o, st, now);
+				let res = execute_action(act, valid.args, current, st, now);
 				add_result(st, a.id, res.ok, res.detail);
 			}
 		}
