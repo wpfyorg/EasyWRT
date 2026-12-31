@@ -133,10 +133,20 @@ function unsavedDrive() {
 		try {
 			let head = fs.readfile('/etc/easywrt-analytics/' + name, 512) || '';
 			let m = match(head, /"drive"\s*:\s*"([^"]+)"/);
-			if (m && stable(m[1])) return m[1];
+			if (m && match(m[1], /^[ -~]{1,64}:\d+:(ext[234]|f2fs):[a-fA-F0-9-]{36}$/)) return m[1];
 		} catch (e) {}
 	}
 	return null;
+}
+
+// Saved history that differs from memory would be replaced by the next save.
+function otherHistory(point) {
+	for (let key in [ 'regions', 'events', 'states' ]) {
+		let saved = fs.lstat(point + '/' + key + '.json'), live = fs.lstat('/tmp/easywrt-analytics/' + key + '.json');
+		if (!saved || !live) continue;
+		if (saved.size != live.size || fs.readfile(point + '/' + key + '.json') !== fs.readfile('/tmp/easywrt-analytics/' + key + '.json')) return true;
+	}
+	return false;
 }
 
 function reattachToken(inventory, id, identity) {
@@ -198,6 +208,8 @@ function locked(action, mode) {
 			return { ok: true, id };
 		}
 		if (match(cfg.mode || '', /^[a-fA-F0-9-]{36}$/) && cfg.mode != id) return { error: 'approved' };
+		// Router copies name the drive that memory history came from.
+		if (unsavedDrive() != identity && otherHistory('/tmp/easywrt-log-drive/volume')) return { error: 'conflict' };
 		return atomic(approval, { id, identity }) ? { ok: true, id } : { error: 'save' };
 	}
 	if (action == 'attach') return change(action, mode);

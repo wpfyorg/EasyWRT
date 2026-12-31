@@ -361,6 +361,7 @@ export function change"""
                           .replace('file.uid != 0', f'file.uid != {os.getuid()}')
                           .replace('/sys/class/block/', str(nodes) + '/')
                           .replace('/etc/easywrt-analytics', str(base / 'analytics'))
+                  .replace('/tmp/easywrt-analytics', str(base / 'history'))
                           .replace('sleep(1000)', 'sleep(1)'))
                 (base / 'store.uc').write_text(module)
 
@@ -555,6 +556,7 @@ export function scan() {{"""
                   .replace('file.uid != 0', f'file.uid != {os.getuid()}')
                   .replace('/sys/class/block/', str(nodes) + '/')
                   .replace('/etc/easywrt-analytics', str(base / 'analytics'))
+                  .replace('/tmp/easywrt-analytics', str(base / 'history'))
                   .replace('sleep(1000)', 'sleep(1)'))
         (base / 'store.uc').write_text(module)
         env = dict(base=base, conf=conf, state=state, key=key, mounts=mounts,
@@ -757,8 +759,31 @@ export function scan() {{"""
             record = json.loads(marker.read_text())
             self.assertEqual(record, {'id': env['identifier'], 'identity': identity})
             self.assertEqual(run('approveMounted'), {'ok': True, 'id': env['identifier']})
-            flag.unlink()
             marker.unlink()
+
+            # Without a router copy naming this drive, different history on it blocks approval.
+            history = base / 'history'
+            history.mkdir(mode=0o700)
+            (history / 'regions.json').write_text('{"a":1}')
+            (env['disk'] / 'regions.json').write_text('{"b":2}')
+            self.assertTrue(run('approveMounted')['ok'])
+            marker.unlink()
+            copy = (analytics / 'unsaved-events.json').read_text()
+            (analytics / 'unsaved-events.json').unlink()
+            self.assertEqual(run('approveMounted'), {'error': 'conflict'})
+            self.assertFalse(marker.exists())
+            (env['disk'] / 'regions.json').write_text('{"a":1}')
+            self.assertTrue(run('approveMounted')['ok'])
+            marker.unlink()
+
+            # An unplugged and returned drive is found again by the copy's drive name.
+            (analytics / 'unsaved-events.json').write_text(copy)
+            env['mounts'].write_text('')
+            (base / 'private/owner').unlink()
+            result = run('approveMounted')
+            self.assertNotEqual(result, {'error': 'disk'})
+            marker.unlink(missing_ok=True)
+            flag.unlink()
             self.assertEqual(run('approveMounted'), {'error': 'unused'})
 
     def test_reattach_waits_for_a_busy_lock(self):

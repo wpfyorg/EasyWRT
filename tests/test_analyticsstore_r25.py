@@ -265,6 +265,10 @@ class AnalyticsStoreTest(unittest.TestCase):
                 self.assertEqual(run(f's.loadUnsaved({merge})'), {'ok': True})
                 self.assertEqual(run('s.read("events")'), [{'a': 1}])
                 os.utime(unsaved, (1, 1))
+                # A failed memory write leaves the copy to be merged on retry.
+                huge = '{events: function(a, b) { return [sprintf("%0600000d", 1)]; }}'
+                self.assertEqual(run(f's.loadUnsaved({huge})'), {'error': 'write'})
+                self.assertEqual(run('s.read("events")'), [{'a': 1}])
                 self.assertEqual(run('s.loadUnsaved({events: function(a, b) { let out = []; for (let x in a) push(out, x); for (let x in b) push(out, x); return out; }})'), {'ok': True})
                 self.assertEqual(run('s.read("events")'), [{'b': 2}, {'a': 1}])
                 # Restarting the collector must not add the same copy twice.

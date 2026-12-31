@@ -253,11 +253,10 @@ function approveDriveLocked() {
 	try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
 	if (!result || result.ok !== true) return result || { error: 'storage' };
 	if (active(state) || serviceRunning()) {
-		if (system([service, 'stop']) != 0) return { error: 'service' };
-		let sampler = acquireSamplerLock();
-		if (!sampler) return { error: 'service' };
-		sampler.close();
-		if (!runService(state)) return { error: 'service' };
+		// Recording must come back whatever happens after the stop.
+		let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
+		if (sampler) sampler.close();
+		if (!runService(state) || !sampler) return { error: 'service' };
 	}
 	return status();
 }

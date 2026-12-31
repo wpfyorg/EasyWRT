@@ -180,6 +180,7 @@ function collectionSettings(status, refresh) {
 				} else {
 					const err = result?.error;
 					if (err === 'disk' || err === 'changed') note.textContent = _('The drive could not be found or used. Check that it is plugged in, then try again.');
+					else if (err === 'conflict') note.textContent = _('This drive already holds different history, so it was not approved. Use an empty drive, or move that history off it first.');
 					else if (err === 'approved') note.textContent = _('Another drive is already approved. Disconnect it in Log Storage first.');
 					else if (err === 'service') note.textContent = _('The drive was approved, but collection could not be restarted. Reload to check it.');
 					else if (err === 'unused') note.textContent = _('Turn on Use the approved USB drive before approving a drive.');

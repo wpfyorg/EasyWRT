@@ -595,7 +595,8 @@ export function restore(mergers) {
 };
 
 // Keys whose router copy is already part of RAM history. This lives in RAM, so
-// it is lost together with the history it describes.
+// it is lost together with the history it describes. A recorded stamp means a
+// merge was started: it landed only if the RAM file changed since.
 function keptRead() {
 	let path = RAM_DIR + '/kept.json';
 	if (!private(fs.lstat(RAM_DIR)) || !privateFile(fs.lstat(path), 512)) return {};
@@ -605,17 +606,19 @@ function keptRead() {
 	} catch (e) { return {}; }
 }
 
-function keptWrite(key) {
-	let kept = keptRead();
-	if (kept[key] === true) return true;
-	kept[key] = true;
+function keptWrite(key, from) {
+	let kept = keptRead(), val = from ?? true;
+	if (kept[key] === val) return true;
+	kept[key] = val;
 	return ramWrite('kept.json', encode(kept, 512), 512);
 }
 
 // Merging adds byte totals, so a copy taken from this RAM history must never be
 // added to it again. A copy written since boot came from the same history.
 function inRam(key, st) {
-	if (keptRead()[key] === true) return true;
+	let kept = keptRead()[key];
+	if (kept === true) return true;
+	if (type(kept) == 'string' && kept != stamp(key)) return true;
 	let up = +split(fs.readfile('/proc/uptime', 32) || '', ' ')[0];
 	return up > 0 && st.mtime >= time() - up;
 }
@@ -672,7 +675,8 @@ export function loadUnsaved(mergers) {
 				delete p.entries[key];
 				if (!pendingWrite(p.entries)) return { error: 'pending' };
 			}
-			if (!keptWrite(key) || !write(key, merged)) return { error: 'write' };
+			if (!keptWrite(key, stamp(key)) || !write(key, merged)) return { error: 'write' };
+			keptWrite(key);
 			continue;
 		}
 		if (copy.pending) {
