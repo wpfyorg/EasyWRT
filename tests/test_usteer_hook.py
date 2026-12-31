@@ -187,6 +187,69 @@ class PilotUsteerHookTest(unittest.TestCase):
                 self.assert_untouched(root, log)
                 self.assertFalse((log / 'rpcd.log').exists())
 
+    def write_tx(self, root, content):
+        tx = root / 'etc/easywrt/transactions/usteer.json'
+        tx.parent.mkdir(parents=True, exist_ok=True)
+        tx.write_text(content)
+        return tx
+
+    def test_finished_baseline_records_do_not_block_but_still_require_managed_release(self):
+        baseline = ('{"action":"import","snapshot":"abc","owned":{"etc/config/usteer":"sha"},'
+                    '"completed":true}')
+        for content in (
+            '{"action":"import","snapshot":"abc","owned":{"etc/config/usteer":"sha"}}',
+            '{"action":"install","snapshot":"abc","owned":{}}',
+            baseline,
+            '{"action":"configure","completed":true}',
+            '{"action":"configure","snapshot":"abc","owned":{},"rollback":null}',
+            # The router's own formatting.
+            '{ "action": "import", "origin": "import", "snapshot": "1-0", "owned": { "/etc/config/usteer": "ab" } }',
+        ):
+            with self.subTest(content=content):
+                root, log, env, wrapper = self.make_root()
+                self.write_ownership(root, 'managed')
+                self.write_tx(root, content)
+                result = self.run_hook('remove', env, wrapper)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('still manages', result.stderr)
+                self.assertIn('Settings > Wi-Fi Optimization', result.stderr)
+                self.assertIn('Remove', result.stderr)
+                self.assertNotIn('did not finish', result.stderr)
+                self.assert_untouched(root, log)
+        root, log, env, wrapper = self.make_root()
+        self.write_ownership(root, 'unknown')
+        self.write_tx(root, baseline)
+        result = self.run_hook('remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_untouched(root, log)
+
+    def test_interrupted_or_unmarked_legacy_transaction_still_blocks(self):
+        for content in (
+            '{"action":"configure","completed":false}',
+            '{"action":"configure","completed":true,',
+            '{"action":"import","snapshot":"abc"}',
+            '{"action":"import","snapshot":"abc","owned":{},"rollback":{}}',
+            '{ "action": "configure", "snapshot": "1-0", "owned": { }, "rollback": "1-1" }',
+            '{}',
+        ):
+            with self.subTest(content=content):
+                root, log, env, wrapper = self.make_root()
+                self.write_ownership(root, 'unknown')
+                self.write_tx(root, content)
+                result = self.run_hook('remove', env, wrapper)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('did not finish', result.stderr)
+                self.assert_untouched(root, log)
+
+    def test_removed_transaction_and_released_ownership_allow_removal(self):
+        root, log, env, wrapper = self.make_root()
+        self.write_ownership(root, 'unknown')
+        self.write_tx(root, '{ "action": "removed", "retained_hash": "x" }')
+        result = self.run_hook('remove', env, wrapper)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('reload', (log / 'rpcd.log').read_text())
+        self.assert_untouched(root, log)
+
     def test_released_ownership_allows_package_removal_without_daemon_changes(self):
         root, log, env, wrapper = self.make_root()
         self.write_ownership(root, 'unknown')

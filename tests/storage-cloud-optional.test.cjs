@@ -39,8 +39,10 @@ function ui(cloudAvailable = true, responses = {}) {
   const loader = {
     url: route => route,
     require: name => name === 'cortex.cloud' && cloudAvailable
-      ? Promise.resolve(Function('baseclass', 'rpc', 'data', 'window', 'E', '_', 'L', cloudSrc)(
-        { extend: x => x }, rpc, data, window, E, translate, loader))
+      ? Promise.resolve(Function('baseclass', 'rpc', 'data', 'window', 'E', '_', 'L', 'set', 'ui', cloudSrc)(
+        { extend: x => x }, rpc, data, window, E, translate, loader,
+        { box: (title, _icon, body) => E('section', { class: 'u-sbox' }, body), openModal() {} },
+        { hideModal() {} }))
       : Promise.reject(new Error('HTTP error 404'))
   };
   const mod = Function('baseclass', 'rpc', 'window', 'E', '_', 'ui', 'L', 'fs', 'data', storageSrc)(
@@ -80,12 +82,12 @@ test('storage and cloud own separate files, RPCs and ACL grants', () => {
   assert.deepEqual(storageAcl.write.file, { '/usr/libexec/easywrt-usb-prepare *': ['exec'] });
   const cloudAcl = JSON.parse(read('usr/share/rpcd/acl.d/easywrt-cloud.json'))['easywrt-cloud'];
   assert.deepEqual(cloudAcl.read, { ubus: { 'easywrt.cloud': ['status', 'summary'] } });
-  assert.deepEqual(cloudAcl.write, { ubus: { 'easywrt.cloud': ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'pair_start', 'pair_poll', 'options', 'set_passphrase', 'backup_now', 'backups', 'restore'] } });
+  assert.deepEqual(cloudAcl.write, { ubus: { 'easywrt.cloud': ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'] } });
 
   const storageRpc = read('usr/share/rpcd/ucode/easywrt-storage.uc');
   assert.doesNotMatch(storageRpc, /easywrt\.cloud|cloudStatus|cloudScope|cloudDisconnect|\bconnect:/);
   const cloudRpc = read('usr/share/rpcd/ucode/easywrt-cloud.uc');
-  for (const method of ['status', 'connect', 'disconnect', 'scope', 'history', 'interval', 'usage', 'pair_start', 'pair_poll', 'options', 'set_passphrase', 'backup_now', 'backups', 'restore'])
+  for (const method of ['status', 'connect', 'disconnect', 'scope', 'history', 'interval', 'usage', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'])
     assert.match(cloudRpc, new RegExp(`\\b${method}:`), method);
   assert.match(cloudRpc, /'easywrt\.cloud'/);
 

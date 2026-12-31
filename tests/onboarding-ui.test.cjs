@@ -1142,7 +1142,7 @@ test('missing OpenWrt packages of installed plugins are offered, can be unticked
 	assert.match(text, /Missing OpenWrt packages/);
 	assert.match(text, /Speed tests and latency/);
 	assert.match(text, /Needed by Speed Test: curl\./);
-	assert.match(text, /AdGuard Home router sign-in/);
+	assert.match(text, /AdGuard Home router sign-in packages/);
 	assert.match(text, /Needed by AdGuard Home: python3-light, python3-bcrypt\./);
 	/* Traffic is not installed, so its packages are not offered here */
 	assert.doesNotMatch(text, /Traffic accounting/);
