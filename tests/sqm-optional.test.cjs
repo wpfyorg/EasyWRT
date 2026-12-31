@@ -1035,3 +1035,14 @@ test('behavior is unchanged when cake-autorate is absent', async () => {
   assert.match(card.textContent, /Smart Queues on eth0: ↓ 100, ↑ 20 Mbit\/s\./);
   assert.doesNotMatch(card.textContent, /cake-autorate/);
 });
+
+test('Smart Queues drawer has a quiet expandable note about auto rate and links upstream', () => {
+  const src = fs.readFileSync(path.join(resources, 'view/cortex/set/internet.js'), 'utf8');
+  assert.match(src, /E\('details', \{ class: 'u-muted' \}/);
+  assert.match(src, /E\('summary', \{\}, \[ _\('Auto rate \(cake-autorate\)'\) \]/);
+  assert.match(src, /4G, 5G or satellite/);
+  assert.match(src, /not in the official OpenWrt packages and has to be installed separately/);
+  assert.match(src, /EasyWRT shows its state here when it finds it/);
+  assert.match(src, /https:\/\/github\.com\/lynxthecat\/cake-autorate/);
+  assert.ok((src.match(/this\.autorateNote\(\)/g) || []).length >= 3);
+});
