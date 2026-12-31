@@ -302,7 +302,7 @@ test('an administrator without a password is told why changes are refused', asyn
 		ok: true, current_user: 'root', can_confirm: set, session_timeout: 3600, accounts: state.accounts }) } });
 	const missing = (await mountAdminsView(reply(false))).root.querySelector('[data-password-missing]');
 	assert.match(missing.textContent, /This account has no password/);
-	assert.equal(missing.querySelector('a').getAttribute('href'), '/admin/system/admin/password');
+	assert.equal(missing.querySelector('a').getAttribute('href'), '/admin/settings/management#password');
 	assert.equal((await mountAdminsView(reply(true))).root.querySelector('[data-password-missing]'), null);
 	assert.equal((await mountAdminsView({ ...reply(false), readonly: true, canWrite: false })).root.querySelector('[data-password-missing]'), null);
 });

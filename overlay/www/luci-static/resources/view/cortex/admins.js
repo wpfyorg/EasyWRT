@@ -508,7 +508,7 @@ return view.extend({
 		dom.content(this.passwordNote, this.writable && this.passwordMissing
 			? E('p', { 'class': 'alert-message warning', 'data-password-missing': '1' }, [
 				_('This account has no password. Set one before changing accounts, keys or SSH settings.'), ' ',
-				E('a', { 'href': L.url('admin/system/admin/password') }, [ _('Set a password') ])
+				E('a', { 'href': `${L.url('admin/settings/management')}#password` }, [ _('Set a password') ])
 			])
 			: '');
 	},
