@@ -121,7 +121,7 @@ test('renders route counts, protocol split, sorted rows and no disconnect action
 	assert.equal(text(unknown.querySelector('.ew-conn-c-route')), 'Unknown');
 	assert.doesNotMatch(view.node.textContent, /disconnect/i);
 	assert.equal(view.node.querySelector('button[aria-label*="disconnect" i]'), null);
-	assert.equal(text(view.node.querySelector('.ew-conn-foot')), 'Showing all 8 connections');
+	assert.equal(text(view.node.querySelector('.ew-conn-foot')), 'All 8 connections');
 });
 
 test('search, route filters and refresh keep their state', () => {
@@ -234,12 +234,12 @@ test('pagination is bounded and moves between pages', () => {
 	}));
 	view.update(many);
 	assert.equal(rowsOf(view.node).length, 25);
-	assert.match(text(view.node.querySelector('.ew-conn-foot')), /Showing 1–25 of 30 connections/);
+	assert.match(text(view.node.querySelector('.ew-conn-foot')), /1–25 of 30 connections/);
 	const next = [...view.node.querySelectorAll('.ew-conn-pager-btn')].find((b) => b.textContent.trim() == 'Next');
 	assert.equal(next.disabled, false);
 	next.click();
 	assert.equal(rowsOf(view.node).length, 5);
-	assert.match(text(view.node.querySelector('.ew-conn-foot')), /Showing 26–30 of 30 connections/);
+	assert.match(text(view.node.querySelector('.ew-conn-foot')), /26–30 of 30 connections/);
 	assert.match(text(view.node.querySelector('.ew-conn-pageinfo')), /Page 2 of 2/);
 	const prev = [...view.node.querySelectorAll('.ew-conn-pager-btn')].find((b) => b.textContent.trim() == 'Previous');
 	prev.click();

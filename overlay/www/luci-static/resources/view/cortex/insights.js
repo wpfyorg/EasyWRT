@@ -179,7 +179,7 @@ return view.extend({
 				this.flowTimer = null;
 				if (this.flowsCapped) this.fetchFlows();
 			}, 300);
-		});
+		}, this.regionModule ? _('Country data is downloaded to this router from DB-IP when you request it in Collection settings; lookups are matched locally.') : '');
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
 		const combined = this.traffic && this.regionModule;
@@ -227,10 +227,7 @@ return view.extend({
 			data.poll(() => listSeen() ? this.fetchRankings() : Promise.resolve(), 30);
 		}
 
-		const countryNote = this.regionModule ? E('p', { 'class': 'u-note' }, [
-			_('Country data is downloaded to this router from DB-IP when you request it in Collection settings; lookups are matched locally.')
-		]) : '';
-		dom.content(page, [ phonebar, this.headBox, this.regionBox || '', lists, combined ? '' : this.body, this.flows, countryNote ]);
+		dom.content(page, [ phonebar, this.headBox, this.regionBox || '', lists, combined ? '' : this.body, this.flows ]);
 		return page;
 	},
 
