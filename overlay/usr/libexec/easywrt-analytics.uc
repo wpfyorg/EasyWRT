@@ -82,6 +82,16 @@ let ready = false;
 let lastEvents = null;
 let lastEventsStamp;
 
+function eventDigest(events) {
+	if (type(events) != 'array') return null;
+	let n = length(events);
+	if (!n) return '0';
+	let a = events[0], b = events[n - 1];
+	return sprintf('%d|%d|%s|%s|%s|%s|%d|%s|%s|%s|%s', n,
+		a.time, a.category, a.device, a.action, a.detail,
+		b.time, b.category, b.device, b.action, b.detail);
+}
+
 while (!stopping && enabled()) {
 	if (!ready) {
 		reattach();
@@ -96,10 +106,10 @@ while (!stopping && enabled()) {
 	if (events_on()) {
 		let recent = null;
 		try { recent = timeline.recent(); } catch (e) {}
-		let sig = recent ? sprintf('%J', recent) : null;
+		let sig = eventDigest(recent);
 		let stamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
 		if (sig == null || sig != lastEvents || stamp != lastEventsStamp) {
-			if (attempt('events', () => history.capture())) {
+			if (attempt('events', () => history.capture(recent))) {
 				lastEvents = sig;
 				lastEventsStamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
 			}

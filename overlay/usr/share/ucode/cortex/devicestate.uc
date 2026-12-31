@@ -143,7 +143,7 @@ function stateAt(doc, t) {
 	return s;
 }
 
-let docCache = null;
+let prevCache = null;
 
 function docStamp() {
 	let file = statSig(STATES), dir = statSig(RAM_DIR, true);
@@ -151,19 +151,12 @@ function docStamp() {
 }
 
 function readDoc() {
-	let stamp = docStamp();
-	if (docCache && stamp != null && docCache.stamp == stamp) return docCache.doc;
-	docCache = null;
 	try {
 		let d = store.read('states');
 		if (type(d) == 'object' && d && d.v == 1 &&
 		    type(d.key) == 'object' && d.key &&
 		    type(d.key.clients) == 'object' && type(d.key.aps) == 'object' &&
-		    type(d.d) == 'array') {
-			let after = docStamp();
-			if (after != null && after == stamp) docCache = { stamp: after, doc: d, prev: null };
-			return d;
-		}
+		    type(d.d) == 'array') return d;
 	} catch (e) {}
 	return null;
 }
@@ -474,8 +467,10 @@ export function capture(now) {
 	if (type(now) != 'int' && type(now) != 'double') now = time();
 	now = int(now);
 	let snap = collect(now);
+	let stamp = docStamp();
 	let doc = readDoc();
 	if (!doc) {
+		prevCache = null;
 		let clients = {}, aps = {};
 		for (let mac, c in snap.clients) {
 			let x = cleanState(c);
@@ -487,11 +482,12 @@ export function capture(now) {
 		doc = prune(doc, store.limit('states'));
 		return store.write('states', doc);
 	}
+	let after = docStamp();
 	let prev = null;
-	if (docCache && docCache.doc === doc && docCache.prev) prev = docCache.prev;
+	if (after != null && after == stamp && prevCache && prevCache.stamp == after) prev = prevCache.prev;
 	else {
 		prev = lastState(doc);
-		if (docCache && docCache.doc === doc) docCache.prev = prev;
+		if (after != null && after == stamp) prevCache = { stamp: after, prev: prev };
 	}
 	for (let mac, p in prev.clients) {
 		if (exists(snap.clients, mac)) continue;
@@ -539,7 +535,7 @@ export function capture(now) {
 		}
 	}
 	if (!dirty) return true;
-	docCache = null;
+	prevCache = null;
 	push(doc.d, { t: now, c: dc, a: da });
 	doc.last = now;
 	doc = prune(doc, store.limit('states'));
