@@ -14,12 +14,11 @@ SUPERVISOR = OVERLAY / 'usr/libexec/easywrt-cake-autorate'
 VENDOR = OVERLAY / 'usr/lib/easywrt-cake-autorate'
 
 
-def opts(wan='wan', dl=('25', '90', '120'), ul=('5', '18', '30'), preset='fibre'):
+def opts(wan='wan', dl=('25', '90', '120'), ul=('5', '18', '30')):
     return {
         'wan': wan,
         'download_min': dl[0], 'download_base': dl[1], 'download_max': dl[2],
         'upload_min': ul[0], 'upload_base': ul[1], 'upload_max': ul[2],
-        'preset': preset,
     }
 
 
@@ -65,15 +64,13 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn('log_to_file=0', AR.read_text())
         self.assertNotIn('logger ', SUPERVISOR.read_text())
 
-    def test_status_lists_packages_presets_reflectors_and_no_wan(self):
+    def test_status_lists_packages_suggested_reflectors_and_no_wan(self):
         st = self.fx.run_autorate('status')
         self.assertTrue(st['ok'])
         self.assertEqual(st['packages']['missing'], [])
         self.assertEqual(st['packages']['required'],
                          ['bash', 'fping', 'sqm-scripts', 'kmod-sched-cake'])
-        for key in ('cable', 'fibre', 'mobile', 'satellite'):
-            self.assertIn(key, st['presets'])
-            self.assertTrue(st['presets'][key]['source'])
+        self.assertNotIn('presets', st)
         self.assertTrue(st['reflectors']['hosts'])
         self.assertGreater(len(st['reflectors']['hosts']), 5)
         self.assertEqual(st['reflectors']['interval_s'], 0.3)
@@ -81,6 +78,10 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertEqual(wan['state'], 'off')
         self.assertTrue(wan['managed'])
         self.assertIsNone(wan['last_error'])
+        self.assertEqual(wan['suggested'], {
+            'download': { 'highest': '90', 'normal': '72', 'lowest': '27' },
+            'upload': { 'highest': '18', 'normal': '14.4', 'lowest': '5.4' }
+        })
         # no WAN configured at all
         self.fx.network_config.write_text('')
         r = self.review('enable', opts())
@@ -140,8 +141,6 @@ class SqmAutorateTest(unittest.TestCase):
         ]:
             r = self.review('enable', opts(dl=dl, ul=ul))
             self.assertFalse(r['can_apply'], (dl, ul, r))
-        r = self.review('enable', opts(preset='bogus'))
-        self.assertFalse(r['can_apply'])
         r = self.review('enable', opts(wan='wan;id'))
         self.assertFalse(r['can_apply'])
         # nothing written or started
@@ -206,7 +205,6 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertEqual(wan['rates']['download_kbps'], 90000)
         self.assertEqual(wan['rates']['upload_kbps'], 18000)
         self.assertEqual(wan['options']['download']['base'], '90.5')
-        self.assertEqual(wan['options']['preset'], 'fibre')
         self.assertTrue(st['recoverable'])
         # sqm.uc recognises our managed autorate as ours, not external
         sq = self.fx.run('status')
@@ -223,7 +221,7 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(sd['can_apply'])
         self.assertTrue(any('Automatic speed is on' in b for b in sd['blockers']), sd)
         # update keeps one section and changes generated config
-        self.apply('update', opts(dl=('20', '80', '100'), ul=('4', '15', '25'), preset='mobile'))
+        self.apply('update', opts(dl=('20', '80', '100'), ul=('4', '15', '25')))
         gen2 = (self.fx.our_conf_dir / 'config.ew_wan.sh').read_text()
         self.assertIn('base_dl_shaper_rate_kbps=80000', gen2)
         self.assertIn('max_ul_shaper_rate_kbps=25000', gen2)
@@ -231,7 +229,7 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertEqual(self.fx.autorate_config.read_text().count('config autorate'), 1)
         # second WAN on a different interface
         self.fx.make_owned_sqm(wan='wan2', download='50000', upload='10000')
-        self.enable(opts(wan='wan2', dl=('10', '40', '60'), ul=('2', '8', '15'), preset='cable'))
+        self.enable(opts(wan='wan2', dl=('10', '40', '60'), ul=('2', '8', '15')))
         st = self.fx.run_autorate('status')
         self.assertEqual(len([w for w in st['wans'] if w['state'] == 'running']), 2)
         self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan2.sh').is_file())
@@ -296,7 +294,7 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn('easywrt-cake-autorate stop', self.fx.init_log.read_text())
         # update then recover restores the enabled settings
         self.enable()
-        self.apply('update', opts(dl=('20', '80', '100'), ul=('4', '15', '25'), preset='cable'))
+        self.apply('update', opts(dl=('20', '80', '100'), ul=('4', '15', '25')))
         st = self.fx.run_autorate('status')
         self.assertTrue(st['recoverable'])
         rec = self.fx.run_autorate('recover', {'confirm': True})
@@ -395,6 +393,19 @@ class SqmAutorateTest(unittest.TestCase):
         st = self.fx.run_autorate('status')
         wan = [w for w in st['wans'] if w['wan'] == 'wan'][0]
         self.assertEqual(wan['last_error'], 'cake-autorate exited')
+
+    def test_suggested_respects_one_mbit_minimum(self):
+        o = {'wan': 'wan', 'download': '2', 'upload': '1'}
+        r = self.fx.run('review', 'update', o)
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run('apply', 'update', dict(o, base=r['base'], confirm=True))
+        self.assertTrue(a['ok'], a)
+        st = self.fx.run_autorate('status')
+        wan = [w for w in st['wans'] if w['wan'] == 'wan'][0]
+        self.assertEqual(wan['suggested'], {
+            'download': { 'highest': '2', 'normal': '1.6', 'lowest': '1' },
+            'upload': { 'highest': '1', 'normal': '1', 'lowest': '1' }
+        })
 
     def test_apply_requires_confirm_and_fresh_base(self):
         r = self.review('enable', opts())

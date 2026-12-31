@@ -45,36 +45,6 @@ const UPSTREAM = {
 	source: 'https://github.com/lynxthecat/cake-autorate'
 };
 const REQUIRED_PACKAGES = [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ];
-const PRESETS = {
-	cable: {
-		label: 'Cable',
-		source: 'Ofcom Connected Nations 2024: UK HFC average maximum 437 Mbit/s, average upload 18.4 Mbit/s',
-		url: 'https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/full-fibre-broadband-reaches-nearly-7-in-10-homes',
-		download: { min: '25', base: '100', max: '500' },
-		upload: { min: '5', base: '20', max: '50' }
-	},
-	fibre: {
-		label: 'Fibre',
-		source: 'Ofcom Connected Nations 2024: UK FTTP average maximum 406 Mbit/s, average download 223 Mbit/s',
-		url: 'https://www.ofcom.org.uk/phones-and-broadband/coverage-and-speeds/full-fibre-broadband-reaches-nearly-7-in-10-homes',
-		download: { min: '50', base: '200', max: '1000' },
-		upload: { min: '10', base: '50', max: '200' }
-	},
-	mobile: {
-		label: '4G or 5G',
-		source: 'uSwitch UK broadband speed statistics: typical 4G/5G ranges',
-		url: 'https://www.uswitch.com/broadband/studies/broadband-speed-statistics',
-		download: { min: '10', base: '50', max: '200' },
-		upload: { min: '2', base: '10', max: '50' }
-	},
-	satellite: {
-		label: 'Satellite',
-		source: 'Starlink typical residential speeds: 50-200 Mbit/s download, 8-25 Mbit/s upload',
-		url: 'https://www.starlinkinfo.com/starlink-internet-speed',
-		download: { min: '20', base: '100', max: '200' },
-		upload: { min: '5', base: '10', max: '25' }
-	}
-};
 const REFLECTOR_HOSTS = [
 	{ host: '1.1.1.1', provider: 'Cloudflare' }, { host: '1.0.0.1', provider: 'Cloudflare' },
 	{ host: '8.8.8.8', provider: 'Google' }, { host: '8.8.4.4', provider: 'Google' },
@@ -235,6 +205,22 @@ function parse_stored_kbit(v) {
 	return n;
 }
 
+function suggested_rates(queue) {
+	let dl = parse_stored_kbit(scalar(queue?.download));
+	let ul = parse_stored_kbit(scalar(queue?.upload));
+	if (!dl || !ul) return null;
+	let one = function(fixed) {
+		let low = int(fixed * 3 / 10);
+		let normal = int(fixed * 8 / 10);
+		let high = fixed;
+		if (low < MIN_RATE_KBIT) low = MIN_RATE_KBIT;
+		if (normal < MIN_RATE_KBIT) normal = MIN_RATE_KBIT;
+		if (high < MIN_RATE_KBIT) high = MIN_RATE_KBIT;
+		return { highest: kbit_to_mbit(high), normal: kbit_to_mbit(normal), lowest: kbit_to_mbit(low) };
+	};
+	return { download: one(dl), upload: one(ul) };
+}
+
 function validate_bounds(dl, ul) {
 	if (!dl || !ul) return null;
 	if (!(dl.min <= dl.base && dl.base <= dl.max)) return 'Download speed must have lowest <= normal <= highest.';
@@ -367,7 +353,6 @@ function view_of(s, owned_map) {
 		upload_min: scalar(s.upload_min),
 		upload_base: scalar(s.upload_base),
 		upload_max: scalar(s.upload_max),
-		preset: scalar(s.preset) || null,
 		owned: owned,
 		drifted: owned && owned_map[sid] != digest,
 		external: !owned,
@@ -385,8 +370,7 @@ function options_from_view(v) {
 	if (!v) return null;
 	return {
 		download: { min: kbit_to_mbit(v.download_min), base: kbit_to_mbit(v.download_base), max: kbit_to_mbit(v.download_max) },
-		upload: { min: kbit_to_mbit(v.upload_min), base: kbit_to_mbit(v.upload_base), max: kbit_to_mbit(v.upload_max) },
-		preset: v.preset
+		upload: { min: kbit_to_mbit(v.upload_min), base: kbit_to_mbit(v.upload_base), max: kbit_to_mbit(v.upload_max) }
 	};
 }
 
@@ -625,6 +609,7 @@ export const status = function() {
 			} : null,
 			rates: shaped_rates(iface, tc),
 			options: options_from_view(view),
+			suggested: elig.ok ? suggested_rates(elig.queue) : null,
 			last_error: state == 'external' ? null : last_error(inst),
 			requirement: state == 'external' ? null : requirement
 		});
@@ -644,7 +629,6 @@ export const status = function() {
 		running: our_running,
 		service_enabled: service_enabled(),
 		packages: pkgs,
-		presets: PRESETS,
 		reflectors: REFLECTORS,
 		wans: out_wans,
 		instances: filter(ar.instances, (i) => i.managed === true),
@@ -754,9 +738,6 @@ export const review = function(action, options) {
 				rates[k] = p.text;
 			}
 		}
-		let preset = options.preset ?? before?.preset ?? null;
-		if (preset != null && (type(preset) != 'string' || !PRESETS[preset]))
-			add_blocker(blockers, 'Choose a supported connection type.');
 		if (!bad) {
 			let boundErr = validate_bounds(
 				{ min: int(rates.download_min, 10), base: int(rates.download_base, 10), max: int(rates.download_max, 10) },
@@ -766,8 +747,7 @@ export const review = function(action, options) {
 				after = {
 					id: sid, wan: wanName, instance: instance, enabled: true,
 					download_min: rates.download_min, download_base: rates.download_base, download_max: rates.download_max,
-					upload_min: rates.upload_min, upload_base: rates.upload_base, upload_max: rates.upload_max,
-					preset: preset
+					upload_min: rates.upload_min, upload_base: rates.upload_base, upload_max: rates.upload_max
 				};
 				push(steps, 'Save Automatic speed for ' + wanName + ' on ' + iface);
 				push(steps, 'Write the generated cake-autorate settings');
@@ -784,8 +764,7 @@ export const review = function(action, options) {
 			after = {
 				id: before.id, wan: before.wan, instance: before.instance, enabled: false,
 				download_min: before.download_min, download_base: before.download_base, download_max: before.download_max,
-				upload_min: before.upload_min, upload_base: before.upload_base, upload_max: before.upload_max,
-				preset: before.preset
+				upload_min: before.upload_min, upload_base: before.upload_base, upload_max: before.upload_max
 			};
 			push(steps, 'Turn off Automatic speed for ' + wanName);
 			push(steps, 'Remove the generated cake-autorate settings');
@@ -806,8 +785,7 @@ export const review = function(action, options) {
 		before: before ? {
 			id: before.id, wan: before.wan, instance: before.instance, enabled: before.enabled,
 			download_min: before.download_min, download_base: before.download_base, download_max: before.download_max,
-			upload_min: before.upload_min, upload_base: before.upload_base, upload_max: before.upload_max,
-			preset: before.preset
+			upload_min: before.upload_min, upload_base: before.upload_base, upload_max: before.upload_max
 		} : null,
 		after: after,
 		blockers: blockers,
@@ -816,7 +794,6 @@ export const review = function(action, options) {
 		can_apply: length(blockers) == 0,
 		reason: length(blockers) ? blockers[0] : null,
 		requires_confirm: true,
-		presets: PRESETS,
 		packages: pkgs
 	};
 };
@@ -976,7 +953,6 @@ function apply_locked(action, options) {
 			download_min: rv.after.download_min, download_base: rv.after.download_base, download_max: rv.after.download_max,
 			upload_min: rv.after.upload_min, upload_base: rv.after.upload_base, upload_max: rv.after.upload_max
 		};
-		if (rv.after.preset != null) fields.preset = rv.after.preset;
 	}
 	if (mode == null || staged() || !write_autorate(tx, fields, mode)) {
 		let clean = finish_change(tx);
