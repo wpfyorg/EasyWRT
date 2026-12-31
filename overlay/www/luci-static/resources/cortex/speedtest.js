@@ -29,7 +29,8 @@ const callCancel = rpc.declare({ object: 'cortex.speedtest', method: 'cancel', e
 const callHistory = rpc.declare({ object: 'cortex.speedtest', method: 'history', params: [ 'limit' ], expect: { 'results': [] } });
 const callGetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'get_schedule', expect: { '': {} } });
 const callSetSchedule = rpc.declare({ object: 'cortex.speedtest', method: 'set_schedule',
-	params: [ 'enabled', 'interval', 'hours', 'time', 'weekday' ], expect: { '': {} } });
+	params: [ 'enabled', 'interval', 'hours', 'time', 'weekday', 'server' ], expect: { '': {} } });
+const callServers = rpc.declare({ object: 'cortex.speedtest', method: 'servers', expect: { 'servers': [] } });
 
 const POLL_MS = 400;
 /* added delay under load = loaded latency minus idle latency */
@@ -65,6 +66,12 @@ function server(s) {
 	if (!s) return null;
 
 	return [ s.sponsor, s.name ].filter(Boolean).join(' · ') || s.id;
+}
+
+function serverChoice(s) {
+	const name = server(s);
+
+	return s.distance != null ? `${name} · ${_('%s km').format(s.distance)}` : name;
 }
 
 /* "br-lan via 192.168.1.1" */
@@ -207,7 +214,7 @@ const Widget = baseclass.extend({
 			this.o.onLive?.(st);
 			dom.content(this.info, st.state == 'failed' ? [ E('span', { 'class': 'u-bad' }, [ _('Speed Test Failed') ]), st.error ? ` · ${st.error}` : '' ] :
 				st.state == 'cancelled' ? [ _('Cancelled') ] :
-				prov ? [ _('Speed Test Provider: %s').format(prov) ] : [ `${PHASE[st.phase] || PHASE.start}…` ]);
+				prov ? [ _('Speed Test Provider: %s').format(prov), st.serverFallback ? ` · ${_('Chosen server unavailable; used automatic')}` : '' ] : [ `${PHASE[st.phase] || PHASE.start}…` ]);
 		}
 
 		dom.content(this.button, run ? [ data.icon('x'), _('Cancel') ] : this.testing ? [ _('Close') ] : [ data.icon('gauge'), _('ISP Speed Test') ]);
@@ -280,7 +287,7 @@ return baseclass.extend({
 	history: (n) => callHistory(n || 0).catch(() => null),
 	schedule: () => callGetSchedule().catch(() => null),
 	/* stage a schedule in this session (Save & Apply applies it); the setup wizard uses it too */
-	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday),
+	setSchedule: (o) => callSetSchedule(!!o.enabled, o.interval, +o.hours, o.time, +o.weekday, o.server),
 	DAYS: DAYS,
 	fmt: { mbps, ago, when, server, path, engine, delay: delayInfo, DELAY: { low: DELAY_LOW_MS, high: DELAY_HIGH_MS } },
 
@@ -311,6 +318,26 @@ return baseclass.extend({
 			{ show: (v) => v.enabled && v.interval == 'hours',
 				help: sched.minute != null && sched.interval == 'hours' ? _('At %s minutes past the hour.').format(sched.minute) : null });
 
+		f.fold(_('Advanced'));
+		const srvNote = E('span', {}, [ _('Loading server list…') ]);
+		const srvHelp = E('span', {}, [ _('Applies to manual and scheduled tests. Automatic is best unless the nearest server gives poor results.'), ' ', srvNote ]);
+		const srvChoices = [ [ '', _('Automatic') ] ];
+		if (sched.server) srvChoices.push([ sched.server, _('Saved server') ]);
+		const srv = f.select('server', _('Server'), sched.server || '', srvChoices, { adv: true, help: srvHelp });
+		const showServers = (list, failed) => {
+			const cur = sched.server || '';
+			const opts = [ [ '', _('Automatic') ] ];
+			list.forEach((s) => opts.push([ String(s.id), serverChoice(s) ]));
+			const missing = cur && !list.some((s) => String(s.id) == cur);
+			if (missing) opts.push([ cur, _('Saved server %s (unavailable)').format(cur) ]);
+			dom.content(srv.ctl, opts.map(([ v, t ]) => E('option', { 'value': v, 'selected': v == cur ? '' : null }, [ t ])));
+			srv.ctl.value = cur;
+			dom.content(srvNote, failed || !list.length ? _('The server list could not be loaded. Tests use Automatic.') :
+				missing ? _('The saved server is not in the current list. Tests use Automatic instead.') : '');
+		};
+		/* the list comes from the internet: ask for it only when Advanced is opened */
+		f.foldButton.addEventListener('click', () => callServers().then((list) => showServers(Array.isArray(list) ? list : [], false), () => showServers([], true)), { once: true });
+
 		const init = JSON.stringify(f.values());
 
 		btn.addEventListener('click', () => {
@@ -334,11 +361,11 @@ return baseclass.extend({
 
 			btn.disabled = true;
 			/* do not overwrite a schedule saved in another tab or by someone else since this page loaded */
-			const keys = (o) => JSON.stringify([ !!o?.enabled, o?.interval, +o?.hours, o?.time, +o?.weekday ]);
+			const keys = (o) => JSON.stringify([ !!o?.enabled, o?.interval, +o?.hours, o?.time, +o?.weekday, o?.server || '' ]);
 			callGetSchedule().then((now) => {
 				if (keys(now) != keys(sched))
 					throw new Error(_('The schedule was changed somewhere else. Reload the page to see it.'));
-				return callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday);
+				return callSetSchedule(!!v.enabled, v.interval, +v.hours, v.time, +v.weekday, v.server || '');
 			}).then((r) => {
 				if (!r?.ok) throw new Error(r?.error || _('The router refused the change.'));
 
@@ -362,6 +389,7 @@ return baseclass.extend({
 			set.info(via ?
 				_('Tests run on this router and measure its own path to the internet: last time out through %s. A slower link on that path (for example a 100 Mbit/s port) caps the result.').format(via) :
 				_('Tests run on this router and measure its own path to the internet, to the nearest speedtest.net server. A slower link on that path caps the result.')),
+			last?.serverFallback ? set.info(_('The chosen server was not available for the last test, so an automatic server was used.')) : '',
 			f.node,
 			readonly ? '' : E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-flabel' }), E('div', { 'class': 'u-sacts' }, [ btn, msg ]) ]),
 			E('div', { 'class': 'u-fhead' }, [ _('History') ]),

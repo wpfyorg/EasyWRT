@@ -97,7 +97,7 @@ class RbacAclTest(unittest.TestCase):
         self.assertEqual(set(ubus['file']), {'read', 'list', 'exec'})
         self.assertEqual(set(ubus['cortex.clientid']), {'list', 'history'})
         self.assertEqual(set(ubus['cortex.latency']), {'status', 'history'})
-        self.assertEqual(set(ubus['cortex.speedtest']), {'status', 'history', 'get_schedule'})
+        self.assertEqual(set(ubus['cortex.speedtest']), {'status', 'history', 'get_schedule', 'servers'})
         self.assertEqual(set(ubus['easywrt.timeline']), {'events', 'state', 'changes'})
         self.assertEqual(
             set(ubus['easywrt.analytics']),
