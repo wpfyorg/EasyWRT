@@ -200,11 +200,11 @@ export function autorate_state() {
 		running: ext.running || ours.running,
 		instances
 	};
-}
+};
 
 export function ifb_name(iface) {
 	return substr('ifb4' + iface, 0, 15);
-}
+};
 
 export function autorate_for_iface(ar, iface, obs_ifb) {
 	if (!ar || !length(ar.instances) || !valid_iface(iface)) return null;
@@ -221,8 +221,8 @@ export function autorate_for_iface(ar, iface, obs_ifb) {
 		}
 	}
 	return fallback;
-}
+};
 
 export function external_instances() {
 	return external_state().instances;
-}
+};
