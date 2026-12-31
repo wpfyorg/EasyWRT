@@ -1041,6 +1041,7 @@ test('Live connections above the cap show top rows, exact counts and the cap lin
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.match(conn.querySelector('.ew-conn-proto-list').textContent, /TCP600/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /1–25 of 800 matching · from the 2,000 busiest of 2,100/);
 	assert.doesNotMatch(conn.querySelector('.ew-conn-proto-list').textContent, /UDP100/);
 
 	const input = conn.querySelector('input[type="search"]');
@@ -1100,7 +1101,7 @@ test('Live connections keep the cap line when a filter has no retained rows', as
 	const vpn = [...conn.querySelectorAll('.ew-conn-route')].find(b => b.getAttribute('data-route') === 'vpn');
 	vpn.click();
 	assert.equal(conn.querySelectorAll('.ew-conn-row').length, 0);
-	assert.match(conn.querySelector('.ew-conn-foot').textContent, /0 of the 1 busiest · 2,100 in total/);
+	assert.match(conn.querySelector('.ew-conn-foot').textContent, /No matches in the 1 busiest of 2,100 connections/);
 });
 
 test('Live connections fall back to the old path when analytics flows is missing', async () => {

@@ -218,9 +218,8 @@ return baseclass.extend({
 		const footHost = E('div');
 		const main = E('section', { class: 'ew-conn-main' }, [
 			head, sortBar, listHost, footHost,
-			E('p', { class: 'ew-conn-note' }, [ _('Refreshes every 10 seconds.'), ' ',
-				E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ]),
-				countryNote ? ' ' + countryNote : ''
+			E('p', { class: 'ew-conn-note' }, [ _('Refreshes every 10 seconds.'), ' ', countryNote ? countryNote + ' ' : '',
+				E('a', { href: 'https://db-ip.com', target: '_blank', rel: 'noopener' }, [ _('IP Geolocation by DB-IP') ])
 			])
 		]);
 		const root = E('div', { class: 'ew-conn' }, [ side, main ]);
@@ -464,18 +463,22 @@ return baseclass.extend({
 			const start = state.page * PAGE_SIZE;
 			const end = Math.min(start + PAGE_SIZE, total);
 			const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+			const range = end - start > 1 ? `${fmt(start + 1)}–${fmt(end)}` : fmt(end);
+			const rows = state.rows.length;
 			let status;
 			if (capped) {
-				const range = total > 1 ? `${fmt(start + 1)}–${fmt(end)}` : fmt(total ? start + 1 : 0);
-				status = _('%s of the %s busiest · %s in total').format(range, fmt(state.rows.length), fmt(state.meta.matched ?? state.meta.total));
+				const all = fmt(state.meta.matched ?? state.meta.total);
+				status = total === rows ? _('%s of the %s busiest · %s in total').format(range, fmt(rows), all)
+					: total ? _('%s of %s matching · from the %s busiest of %s').format(range, fmt(total), fmt(rows), all)
+						: _('No matches in the %s busiest of %s connections').format(fmt(rows), all);
 			} else if (!total) {
-				status = state.rows.length ? _('No matching connections') : _('No connections');
+				status = rows ? _('No matching connections') : _('No connections');
 			} else if (total > PAGE_SIZE) {
-				status = _('%s–%s of %s connections').format(fmt(start + 1), fmt(end), fmt(total));
-			} else if (total === state.rows.length) {
-				status = _('All %s connections').format(fmt(total));
+				status = _('%s of %s connections').format(range, fmt(total));
+			} else if (total === rows) {
+				status = total === 1 ? _('1 connection') : _('All %s connections').format(fmt(total));
 			} else {
-				status = _('%s of %s connections').format(fmt(total), fmt(state.rows.length));
+				status = _('%s of %s connections').format(fmt(total), fmt(rows));
 			}
 			const pager = total <= PAGE_SIZE ? '' : E('div', { class: 'ew-conn-pager' }, [
 				E('button', {

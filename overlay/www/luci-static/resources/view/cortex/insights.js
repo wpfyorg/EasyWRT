@@ -179,7 +179,7 @@ return view.extend({
 				this.flowTimer = null;
 				if (this.flowsCapped) this.fetchFlows();
 			}, 300);
-		}, this.regionModule ? _('Country data is downloaded to this router from DB-IP when you request it in Collection settings; lookups are matched locally.') : '');
+		}, this.regionModule ? _('Countries are looked up on this router, using data you download in Collection settings.') : '');
 		this.flows = this.flowTable.node;
 		this.headBox = E('div', { 'class': 'u-ins-head' });
 		const combined = this.traffic && this.regionModule;
