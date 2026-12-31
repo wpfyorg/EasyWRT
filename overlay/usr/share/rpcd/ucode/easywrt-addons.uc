@@ -257,7 +257,7 @@ const ADDONS = [
 			WWW + '/cortex/wifiwanui.js',
 			WWW + '/view/cortex/set/wifi.js'
 		],
-		route: 'admin/settings/wifi',
+		route: 'admin/wifi',
 		dependencies: []
 	},
 	{
@@ -395,7 +395,7 @@ const ADDONS = [
 			WWW + '/view/cortex/set/chanai.js',
 			'/usr/share/luci/menu.d/easywrt-chanai.json'
 		],
-		route: 'admin/settings/wifi/chanai',
+		route: 'admin/wifi/chanai',
 		dependencies: [ 'wifi' ]
 	},
 	{

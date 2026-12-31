@@ -141,9 +141,9 @@ return view.extend({
 		const devNode = admin?.devices;
 		this.devicesWritable = viewPerm && await set.canWrite([ 'admin', 'devices' ]);
 		this.flash = admin?.system?.children?.flash;
-		const wifi = admin?.settings?.children?.wifi;
+		const wifi = admin?.wifi;
 		this.wifiRoute = !!wifi && wifi.satisfied !== false;
-		this.wifiWritable = viewPerm && this.wifiRoute && await set.canWrite([ 'admin', 'settings', 'wifi' ]);
+		this.wifiWritable = viewPerm && this.wifiRoute && await set.canWrite([ 'admin', 'wifi' ]);
 		const chanaiNode = wifi?.children?.chanai;
 		const hasChildren = !!wifi && Object.prototype.hasOwnProperty.call(wifi, 'children');
 		this.chanaiRoute = this.wifiRoute && (hasChildren
@@ -672,7 +672,7 @@ return view.extend({
 				conflicts.length ? E('ul', { class: 'u-ap-conflicts' }, conflicts.map((t) => E('li', {}, [ t ]))) :
 					(radios.some((r) => !r.disabled && r.channel) ? cui.note(_('No shared channels with other access points.')) : ''),
 				E('p', {}, [
-					this.profilesRoute !== false ? E('a', { href: L.url('admin/settings/profiles') }, [ _('Wi-Fi Optimization') ]) : null,
+					this.profilesRoute !== false ? E('a', { href: L.url('admin/settings/profiles') }, [ _('WiFi Optimization') ]) : null,
 					E('a', { href: L.url('admin/clients') }, [ _('Client Devices') ]),
 					this.activityRoute && this.activityAvailable ? E('a', { href: L.url('admin/settings/activity') }, [ _('DNS Activity') ]) : null
 				].filter(Boolean).flatMap((x, i) => i ? [ ' · ', x ] : [ x ]))

@@ -13,7 +13,7 @@ String.prototype.format ||= format;
 
 function makeDom() {
   const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://router.test/cgi-bin/luci/admin/settings/wifi',
+    url: 'https://router.test/cgi-bin/luci/admin/wifi',
   });
   const { window } = dom;
   const { document } = window;
@@ -166,6 +166,7 @@ function makeHarness({
     return n == null ? null : (n & maskOf(bits)) >>> 0;
   };
   const data = {
+    store: (() => { const saved = {}; return (k, v) => v === undefined ? saved[k] : (saved[k] = v); })(),
     IP4, MAC: /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/, HOSTNAME: /^[a-zA-Z0-9-]+$/,
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' },
     RELAY_PROTO: 'relay', CH5_BLOCKS: { 40: [36, 44], 80: [36], 160: [36] },
@@ -198,7 +199,7 @@ function makeHarness({
   const ui = {
     menu: {
       load: async () => ({
-        children: { admin: { children: { settings: { children: { wifi: { satisfied: true, readonly: menuReadOnly } } } } } },
+        children: { admin: { children: { wifi: { satisfied: true, readonly: menuReadOnly }, settings: { children: {} } } } },
       }),
     },
     changes: {
@@ -256,7 +257,7 @@ function makeHarness({
     return root;
   }
 
-  return { window, document, uci, wifi, calls, rpcCalls, get drawer() { return drawerState; }, mount };
+  return { window, document, uci, ui, wifi, calls, rpcCalls, get drawer() { return drawerState; }, mount };
 }
 
 function findButton(root, label) {
@@ -305,7 +306,7 @@ test('Edit drawer saves, validates, updates, renames and deletes Wi-Fi schedules
 
   // Open Home (no existing schedule)
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.match(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.match(h.drawer.box.textContent, /WiFi Schedule/);
 
   const toggle = findRowByText(h.drawer.box, 'Pause Schedule').querySelector('input[type="checkbox"]');
   const daysRow = findRowByText(h.drawer.box, 'Days');
@@ -329,7 +330,7 @@ test('Edit drawer saves, validates, updates, renames and deletes Wi-Fi schedules
   );
   assert.match(
     h.drawer.box.textContent,
-    /Turns off this local router Wi-Fi during the chosen hours\. Reloads the radio briefly at each change; remote access points are not affected\./,
+    /Turns off this local router WiFi during the chosen hours\. Reloads the radio briefly at each change; remote access points are not affected\./,
   );
 
   // Validation: identical start & end time rejected
@@ -420,9 +421,9 @@ test('Read-only session hides editable schedule controls and never mutates sched
   assert.equal(h.drawer.box.querySelector('input[type="time"]'), null);
   assert.equal(findRowByText(h.drawer.box, 'Days'), undefined);
 
-  // Unscheduled SSID hides Wi-Fi Schedule section entirely in read-only mode
+  // Unscheduled SSID hides WiFi Schedule section entirely in read-only mode
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
   assert.equal(h.rpcCalls.filter((c) => c.method !== 'schedules').length, 0);
 });
 
@@ -432,7 +433,7 @@ test('Gracefully degrades when easywrt.wifi RPC is unavailable or set_schedule f
   const root = await hAbsent.mount();
   assert.ok(root.querySelector('table'));
   hAbsent.wifi.edit(hAbsent.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.doesNotMatch(hAbsent.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(hAbsent.drawer.box.textContent, /WiFi Schedule/);
 
   // 2. set_schedule failure surfaces error without staging UCI changes
   const hFail = makeHarness({
@@ -565,11 +566,11 @@ test('Creating a new SSID hides immediate-commit schedule controls and disabled 
   });
   await h.mount();
 
-  // Create New / Guest drawers hide Wi-Fi Schedule so Save for Later + Revert cannot orphan schedules
+  // Create New / Guest drawers hide WiFi Schedule so Save for Later + Revert cannot orphan schedules
   h.wifi.edit(null);
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
   h.wifi.edit(null, 'guest');
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
 
   // Editing password on Home with a pre-existing disabled schedule must NOT delete that schedule
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));
@@ -603,5 +604,49 @@ test('Remove WiFi warns of immediate schedule deletion and aborts uci.remove if 
   assert.equal(h.drawer.closed, false);
   assert.match(h.drawer.box.querySelector('.u-ebar-msg')?.textContent || '', /crontab busy/);
   assert.ok(h.uci.get('wireless', 'wif_kids'), 'wireless section must remain intact when schedule deletion fails');
+  assert.equal(h.uci.saves, 0);
+});
+
+test('Turn Off asks first, then really saves and applies with rollback', async () => {
+  const h = makeHarness();
+  const root = await h.mount();
+  const row = (name) => [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === name);
+
+  findButton(row('Home'), 'Turn Off').click();
+  assert.match(h.calls.modal.textContent, /No devices are connected to it now/);
+  assert.equal(h.uci.saves, 0);
+  findButton(h.calls.modal, 'Cancel').click();
+  assert.equal(h.uci.get('wireless', 'wif_home', 'disabled'), null, 'cancel changes nothing');
+
+  findButton(row('Home'), 'Turn Off').click();
+  findButton(h.calls.modal, 'Turn Off').click();
+  await tick();
+  assert.equal(h.uci.get('wireless', 'wif_home', 'disabled'), '1');
+  assert.equal(h.uci.saves, 1);
+  assert.deepEqual(h.calls.apply, [true]);
+
+  findButton(row('Guest'), 'Turn On').click();
+  findButton(h.calls.modal, 'Turn On').click();
+  await tick();
+  assert.equal(h.uci.get('wireless', 'wif_guest', 'disabled'), null);
+});
+
+test('a network whose radio is off says so and still offers Turn Off', async () => {
+  const h = makeHarness();
+  h.uci.set('wireless', 'radio0', 'disabled', '1');
+  const root = await h.mount();
+  const home = [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === 'Home');
+  assert.match(home.querySelector('td.u-wfc-st').textContent, /Radio off/);
+  assert.ok(findButton(home, 'Turn Off'));
+});
+
+test('Turn Off does not apply unsaved changes from another page', async () => {
+  const h = makeHarness();
+  const root = await h.mount();
+  h.ui.changes.changes = { firewall: [['set', 'x', 'y', 'z']] };
+  const home = [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === 'Home');
+  findButton(home, 'Turn Off').click();
+  assert.match(h.calls.modal.textContent, /unsaved changes from another page/);
+  assert.ok(!/Turn Off/.test(h.calls.modal.textContent));
   assert.equal(h.uci.saves, 0);
 });

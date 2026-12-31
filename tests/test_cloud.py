@@ -174,6 +174,7 @@ print(sprintf('%J', { monitor_empty, admin_first, monitor_cached, admin_cached, 
                 modules = base / 'cortex'
                 modules.mkdir(exist_ok=True)
                 (modules / 'common.uc').write_text(common)
+                (modules / 'update.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text())
                 (base / 'cloud.uc').write_text(module.replace('/usr/bin/curl', str(curl))
                     .replace('/etc/easywrt-cloud', str(conf.parent))
                     .replace('/tmp/easywrt-cloud-', str(base / 'ram-'))
@@ -288,8 +289,8 @@ print(Path('code').read_text(), end='')
                 calls.unlink()
                 now = int(time.time())
                 (local/'enabled').write_text('adguard')
-                counts = dict(since=now-360, ts=now, domains={'example.org':3}, dropped=0, position=789,
-                              guard={'blocked':1}, client='sensitive')
+                counts: dict = {'since': now-360, 'ts': now, 'domains': {'example.org': 3}, 'dropped': 0,
+                                'position': 789, 'guard': {'blocked': 1}, 'client': 'sensitive'}
                 state = ram/'state.json'
                 state.write_text(json.dumps(counts))
                 self.assertIn('error', store('save', 'cloud'))
@@ -374,6 +375,7 @@ print(Path('code').read_text(), end='')
                 modules = base / 'cortex'
                 modules.mkdir(exist_ok=True)
                 (modules / 'common.uc').write_text(common)
+                (modules / 'update.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text())
                 (base / 'cloud.uc').write_text(module.replace('/usr/bin/curl', str(curl))
                     .replace('/etc/easywrt-cloud', str(conf.parent))
                     .replace('/tmp/easywrt-cloud-', str(base / 'ram-'))
@@ -574,6 +576,7 @@ print(Path('code').read_text(), end='')
                 modules = base / 'cortex'
                 modules.mkdir()
                 (modules / 'common.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
+                (modules / 'update.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text())
                 (modules / 'cloud.uc').write_text(cloud_src.replace('/usr/bin/curl', str(curl))
                     .replace('/etc/easywrt-cloud', str(conf.parent))
                     .replace('/tmp/easywrt-cloud-', str(base / 'ram-cloud-'))
@@ -793,6 +796,7 @@ class CloudUsageTest(unittest.TestCase):
             f.chmod(0o755)
         (base / 'cortex').mkdir()
         (base / 'cortex' / 'common.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
+        (base / 'cortex' / 'update.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text())
         module = (ROOT / 'overlay/usr/share/ucode/cortex/cloud.uc').read_text()
         (base / 'cloud.uc').write_text(module.replace('/usr/bin/curl', str(base / 'curl'))
             .replace('/usr/sbin/nlbw', str(base / 'nlbw'))
@@ -1055,6 +1059,9 @@ class RouterCloudTest(unittest.TestCase):
         self.wifi = self.base / 'wifi'
         self.ubus = self.base / 'ubus'
         self.nlbw = self.base / 'nlbw'
+        self.apk = self.base / 'apk'
+        self.opkg = self.base / 'opkg'
+        self.df = self.base / 'df'
         self.release = self.base / 'release'
         self.no_os = self.base / 'no-os-release'
         self.uptime = self.base / 'uptime'
@@ -1172,6 +1179,8 @@ Path('wifi.log').write_text('reload')
 import json, sys
 from pathlib import Path
 a = sys.argv[1:]
+if a[:2] == ['-t', '5']:
+    a = a[2:]
 assert a[0] == 'call'
 with open('ubus.log', 'a') as f:
     f.write(json.dumps(a[1:]) + '\n')
@@ -1196,7 +1205,78 @@ d = json.loads(Path('nlbw_counts').read_text())
 print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
     'data': [[m, v[0], v[1]] for m, v in d.items()]}))
 ''')
-        for path in [self.curl, self.sysupgrade, self.reboot, self.wifi, self.ubus, self.nlbw]:
+        self.apk.write_text(r'''#!/usr/bin/env python3
+import os, shutil, sys
+from pathlib import Path
+a = sys.argv[1:]
+if Path('use_opkg').exists():
+    sys.exit(1)
+if a[:2] == ['info', '-e']:
+    sys.exit(0)
+if a[:1] == ['update']:
+    with open('pm_calls', 'a') as f: f.write('apk update\n')
+    if Path('index_fail').exists():
+        print('ERROR: unable to fetch package lists'); sys.exit(1)
+    sys.exit(0)
+if a[:2] == ['add', '--simulate']:
+    with open('pm_calls', 'a') as f: f.write('apk simulate\n')
+    if Path('plan_source').exists():
+        print('ERROR: unable to fetch package'); sys.exit(1)
+    if Path('plan_not_offered').exists():
+        print('ERROR: unable to select packages:\n  openssl-util (no such package)'); sys.exit(1)
+    if Path('plan_unsafe').exists():
+        print('(1/2) Upgrading libopenssl (3.0.0-r1)'); print('(2/2) Installing openssl-util (3.0.0-r1)'); sys.exit(0)
+    if Path('plan_real_unsafe').exists():
+        print('(1/2) Upgrading libopenssl (3.5.0-r0 -> 3.5.1-r1)'); print('(2/2) Installing openssl-util (3.5.1-r1)'); sys.exit(0)
+    print('(1/1) Installing openssl-util (3.0.0-r1)'); sys.exit(0)
+if a[:1] == ['add']:
+    if Path('install_fail').exists():
+        print('ERROR: failed to install package'); sys.exit(1)
+    Path('installed').write_text('yes')
+    dest = Path(Path('openssl_path').read_text())
+    if not dest.exists() and Path('openssl_real').exists():
+        dest.symlink_to(Path('openssl_real').read_text())
+    sys.exit(0)
+sys.exit(2)
+''')
+        self.opkg.write_text(r'''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+a = sys.argv[1:]
+if a[:1] == ['update']:
+    with open('pm_calls', 'a') as f: f.write('opkg update\n')
+    if Path('index_fail').exists():
+        print('Collected errors:\n * opkg_download: Failed to download'); sys.exit(1)
+    sys.exit(0)
+if a[:1] == ['--noaction']:
+    with open('pm_calls', 'a') as f: f.write('opkg simulate\n')
+    if Path('plan_source').exists():
+        print('Collected errors:\n * opkg_download: Failed to download'); sys.exit(1)
+    if Path('plan_not_offered').exists():
+        print("Unknown package 'openssl-util'.\nCollected errors:\n * opkg_install_cmd: Cannot install package openssl-util."); sys.exit(1)
+    if Path('plan_unsafe').exists():
+        print('Upgrading libopenssl from 1 to 2'); print('Installing openssl-util (3.0.0-1)'); sys.exit(0)
+    if Path('plan_real_unsafe').exists():
+        print('Upgrading libopenssl on root from 3.5.0-r0 to 3.5.1-r1...'); print('Installing openssl-util (3.5.1-r1) to root...'); sys.exit(0)
+    print('Installing openssl-util (3.0.0-1)'); sys.exit(0)
+if a[:1] == ['install']:
+    if Path('install_fail').exists():
+        print('Collected errors:\n * opkg_download: Failed to download'); sys.exit(1)
+    dest = Path(Path('openssl_path').read_text())
+    if not dest.exists() and Path('openssl_real').exists():
+        dest.symlink_to(Path('openssl_real').read_text())
+    sys.exit(0)
+sys.exit(2)
+''')
+        self.df.write_text(r'''#!/usr/bin/env python3
+import sys
+from pathlib import Path
+avail = '100' if Path('low_space').exists() else '200000'
+print('Filesystem     1K-blocks    Used Available Use% Mounted on')
+print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
+''')
+        for path in [self.curl, self.sysupgrade, self.reboot, self.wifi, self.ubus, self.nlbw,
+                     self.apk, self.opkg, self.df]:
             path.chmod(0o700)
 
     def synth(self, openssl_path=None):
@@ -1215,6 +1295,13 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
             ('/sbin/wifi', str(self.wifi)),
             ('/bin/ubus', str(self.ubus)),
             ('/usr/sbin/nlbw', str(self.nlbw)),
+            ('/usr/share/ucode/cortex/update.uc', str(self.base / 'cortex' / 'update.uc')),
+            ('/usr/bin/apk', str(self.apk)),
+            ('/bin/opkg', str(self.opkg)),
+            ('/usr/bin/opkg', str(self.opkg)),
+            ('/var/lock/opkg.lock', str(self.base / 'opkg.lock')),
+            ('/lib/apk/db/lock', str(self.base / 'apk.lock')),
+            ('/var/lock/easywrt-addons.lock', str(self.base / 'addon.lock')),
             ('/etc/crontabs/root', str(self.cron)),
             ("const VSTATE = '/tmp/easywrt-cloud.state.json';", "const VSTATE = '" + str(self.vstate) + "';"),
             ("const CRONTAB_LOCK = '/var/lock/cortex-crontab.lock';", "const CRONTAB_LOCK = '" + str(self.base / 'cronlock') + "';"),
@@ -1241,7 +1328,23 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         (self.base / 'cortex').mkdir(exist_ok=True)
         (self.base / 'cortex' / 'common.uc').write_text(
             (ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
+        upd = (ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text()
+        usubs = [
+            ('/usr/bin/apk', str(self.apk)),
+            ('/bin/opkg', str(self.opkg)),
+            ('/usr/bin/opkg', str(self.opkg)),
+            ('/var/lock/opkg.lock', str(self.base / 'opkg.lock')),
+            ('/lib/apk/db/lock', str(self.base / 'apk.lock')),
+            ('/var/lock/easywrt-addons.lock', str(self.base / 'addon.lock')),
+            ('df -Pk ', str(self.df) + ' -Pk '),
+        ]
+        for old, new in usubs:
+            upd = upd.replace(old, new)
+        (self.base / 'cortex' / 'update.uc').write_text(upd)
         (self.base / 'cloud.uc').write_text(module)
+        (self.base / 'openssl_path').write_text(openssl_path or self.openssl)
+        if not (self.base / 'openssl_real').exists():
+            (self.base / 'openssl_real').write_text(self.openssl)
 
     def dev_write(self, rx, tx):
         self.netdev.write_text('Inter-|   Receive |  Transmit\n face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed\n'
@@ -1255,8 +1358,12 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
     def uc(self, action, **args):
         (self.base / 'id').write_text(str(uuid.uuid4()))
         (self.base / 'args').write_text(json.dumps(args))
-        expr = ('import {cloud} from "cloud"; import * as fs from "fs"; '
-                f'print(cloud("{action}", json(fs.readfile("args"))));')
+        if action == 'backup_install_run':
+            expr = ('import {backup_install_run} from "cloud"; import * as fs from "fs"; '
+                    'print(backup_install_run(json(fs.readfile("args"))));')
+        else:
+            expr = ('import {cloud} from "cloud"; import * as fs from "fs"; '
+                    f'print(cloud("{action}", json(fs.readfile("args"))));')
         out = subprocess.check_output([self.binary, '-L', str(self.binary.parent / '*.so'),
             '-L', str(self.base / '*.uc'), '-e', expr], cwd=self.base, timeout=20)
         self.assertFalse(list(self.base.glob('ram-*')))
@@ -1437,7 +1544,7 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         self.assertEqual(st['resumes'][0]['value'], 'Pixel')
         self.assertEqual(st['resumes'][1], {'at': st['resumes'][1]['at'], 'action': 'protection', 'value': 'on'})
         self.assertTrue((self.base / 'wifi.log').exists())
-        ubus = [json.loads(l) for l in (self.base / 'ubus.log').read_text().splitlines()]
+        ubus = [json.loads(line) for line in (self.base / 'ubus.log').read_text().splitlines()]
         self.assertIn(['cortex.speedtest', 'start', '{}'], ubus)
         prot = [json.loads(a[2]) for a in ubus if a[0] == 'easywrt.protection']
         self.assertTrue(any(p['action'] == 'pause' and p['value'] == 'Pixel' for p in prot))
@@ -1459,7 +1566,7 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         self.assertEqual(st['results'], [])
         self.assertEqual(st['resumes'], [])
         self.assertIsNone(st['reboot'])
-        ubus = [json.loads(l) for l in (self.base / 'ubus.log').read_text().splitlines()]
+        ubus = [json.loads(line) for line in (self.base / 'ubus.log').read_text().splitlines()]
         prot = [json.loads(a[2]) for a in ubus if a[0] == 'easywrt.protection']
         self.assertTrue(any(p['action'] == 'resume' and p['value'] == 'Pixel' for p in prot))
         self.assertTrue(any(p['action'] == 'protection' and p['value'] == 'on' for p in prot))
@@ -1495,6 +1602,107 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         self.assertEqual(payload['wan']['last_outage'], [now - 200, now])
         self.assertIsNone(self.read_state()['wan'].get('report'))
 
+    def test_backup_install_apk_and_opkg(self):
+        for use_opkg in (False, True):
+            with self.subTest(use_opkg=use_opkg):
+                if use_opkg:
+                    (self.base / 'use_opkg').write_text('yes')
+                else:
+                    (self.base / 'use_opkg').unlink(missing_ok=True)
+                missing = self.base / 'missing-openssl'
+                missing.unlink(missing_ok=True)
+                (self.base / 'installed').unlink(missing_ok=True)
+                self.synth(openssl_path=str(missing))
+                self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+                self.assertEqual(self.uc('status')['backup_reason'], 'missing')
+                started = self.uc('backup_install', pkg='evil')
+                self.assertTrue(started['ok'])
+                self.assertFalse(started['available'])
+                job_id = started['job']['id']
+                self.assertRegex(job_id, r'^[0-9a-f-]{36}$')
+                self.assertEqual(self.uc('backup_install'), {'error': 'busy'})
+                self.assertTrue(self.uc('backup_install_run', id=job_id))
+                status = self.uc('backup_install_status')
+                for _ in range(40):
+                    if (self.base / 'ubus.log').exists():
+                        break
+                    time.sleep(0.05)
+                ubus = [json.loads(line) for line in (self.base / 'ubus.log').read_text().splitlines()]
+                sets = [a for a in ubus if a[:2] == ['service', 'set']]
+                self.assertTrue(sets)
+                self.assertIn('install-backup ' + job_id, sets[-1][2])
+                self.assertNotIn('evil', sets[-1][2])
+                self.assertTrue(status['ok'])
+                self.assertTrue(status['available'])
+                self.assertTrue(status['job']['done'])
+                self.assertTrue(status['job']['ok'])
+                self.assertIsNone(self.uc('status')['backup_reason'])
+                self.assertTrue(self.uc('backup_install_run', id='bad'))
+                self.assertEqual(self.uc('backup_install'), {'ok': True, 'available': True, 'job': None})
+
+    def test_backup_install_safety_errors(self):
+        missing = self.base / 'missing-openssl'
+        self.synth(openssl_path=str(missing))
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        cases = [
+            ('low_space', 'space'),
+            ('index_fail', 'source'),
+            ('plan_source', 'source'),
+            ('plan_not_offered', 'not_offered'),
+            ('plan_unsafe', 'would_change'),
+            ('plan_real_unsafe', 'would_change'),
+            ('install_fail', 'install'),
+        ]
+        markers = [m for m, _ in cases]
+        for marker, error in cases:
+            with self.subTest(marker=marker):
+                for f in markers:
+                    (self.base / f).unlink(missing_ok=True)
+                (self.base / 'pm_calls').unlink(missing_ok=True)
+                missing.unlink(missing_ok=True)
+                (self.base / marker).write_text('yes')
+                started = self.uc('backup_install')
+                self.assertTrue(started['ok'])
+                self.uc('backup_install_run', id=started['job']['id'])
+                job = self.uc('backup_install_status')
+                self.assertTrue(job['job']['done'])
+                self.assertFalse(job['job']['ok'])
+                self.assertEqual(job['job']['error'], error)
+                self.assertFalse(job['available'])
+                self.assertEqual(self.uc('status')['backup_reason'], 'missing')
+                if marker != 'low_space':
+                    calls = (self.base / 'pm_calls').read_text().splitlines()
+                    self.assertTrue(calls and calls[0].endswith(' update'), calls)
+                    if marker != 'index_fail':
+                        self.assertTrue(calls[1].endswith(' simulate'), calls)
+        for f in markers:
+            (self.base / f).unlink(missing_ok=True)
+        (self.base / 'pm_calls').unlink(missing_ok=True)
+        # native package manager lock held
+        (self.base / 'opkg.lock').mkdir()
+        self.assertEqual(self.uc('backup_install'), {'error': 'busy'})
+        (self.base / 'opkg.lock').rmdir()
+        # installed package is still too old
+        old = self.base / 'old-openssl'
+        old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1w 11 Sep 2023"; exit 0; fi\nexec '
+                       + self.openssl + ' "$@"\n')
+        old.chmod(0o700)
+        self.synth(openssl_path=str(old))
+        started = self.uc('backup_install')
+        self.assertTrue(started['ok'])
+        self.uc('backup_install_run', id=started['job']['id'])
+        job = self.uc('backup_install_status')
+        self.assertEqual(job['job']['error'], 'too_old')
+        self.assertEqual(self.uc('status')['backup_reason'], 'old')
+
+    def test_rpcd_backup_install_status_and_write_acl(self):
+        rpc_src = (ROOT / 'overlay/usr/share/rpcd/ucode/easywrt-cloud.uc').read_text()
+        self.assertIn('backup_install: { call: () => cloud(\'backup_install\') }', rpc_src)
+        self.assertIn('backup_install_status: { call: () => cloud(\'backup_install_status\') }', rpc_src)
+        acl = json.loads((ROOT / 'overlay/usr/share/rpcd/acl.d/easywrt-cloud.json').read_text())['easywrt-cloud']
+        self.assertIn('backup_install', acl['write']['ubus']['easywrt.cloud'])
+        self.assertIn('backup_install_status', acl['write']['ubus']['easywrt.cloud'])
+
     def test_rpcd_options_ignores_session(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
         cortex = self.base / 'cortex'
@@ -1519,6 +1727,92 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         out = subprocess.check_output([self.binary, '-L', str(self.binary.parent / '*.so'),
             '-L', str(self.base / '*.uc'), str(script)], cwd=self.base, timeout=20)
         self.assertEqual(json.loads(out), {'error': 'invalid_args'})
+
+    def test_backup_hour_default_unchanged_and_survives_option_changes(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        options = json.loads((self.conf / 'options.json').read_text())
+        self.assertIsInstance(options['backup_hour'], int)
+        self.assertIsInstance(options['backup_min'], int)
+        self.assertTrue(0 <= options['backup_hour'] < 24)
+        self.assertTrue(0 <= options['backup_min'] < 60)
+        line = next(l for l in self.cron.read_text().splitlines() if l.endswith('# easywrt-cloud-backup'))
+        self.assertEqual(line, f"{options['backup_min']} {options['backup_hour']} * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup")
+        status = self.uc('status')
+        self.assertEqual(status['backup_hour'], options['backup_hour'])
+        self.assertEqual(status['backup_minute'], options['backup_min'])
+        self.assertTrue(status['timezone'])
+        self.assertEqual(self.uc('options', checkin=False), {'ok': True, 'options': {
+            'checkin': False, 'dns': True, 'devices': True, 'backups': True}, 'dns': True})
+        options2 = json.loads((self.conf / 'options.json').read_text())
+        self.assertEqual((options2['backup_hour'], options2['backup_min']),
+                         (options['backup_hour'], options['backup_min']))
+        self.assertEqual(next(l for l in self.cron.read_text().splitlines() if l.endswith('# easywrt-cloud-backup')), line)
+
+    def test_backup_hour_change_updates_only_its_cron_line_and_keeps_the_minute(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        before = json.loads((self.conf / 'options.json').read_text())
+        minute, hour = before['backup_min'], (before['backup_hour'] + 5) % 24
+        others = ['5 4 * * * /bin/other', '# a comment', '* * * * * /usr/bin/other # easywrt-cloud-backup-extra']
+        self.cron.write_text('\n'.join(others) + '\n' + self.cron.read_text())
+        reply = {'ok': True, 'backup_hour': hour, 'backup_minute': minute}
+        self.assertEqual(self.uc('backup_hour', hour=hour), reply)
+        lines = self.cron.read_text().splitlines()
+        for other in others:
+            self.assertIn(other, lines)
+        self.assertEqual([l for l in lines if l.endswith('# easywrt-cloud-backup')],
+                         [f'{minute} {hour} * * * /usr/libexec/easywrt-cloud.uc backup # easywrt-cloud-backup'])
+        self.assertEqual(sum(l.endswith('# easywrt-cloud-checkin') for l in lines), 1)
+        self.assertEqual(json.loads((self.conf / 'options.json').read_text()), {**before, 'backup_hour': hour})
+        status = self.uc('status')
+        self.assertEqual((status['backup_hour'], status['backup_minute']), (hour, minute))
+
+    def test_backup_hour_rejects_invalid_values(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        before = self.cron.read_text()
+        options_before = (self.conf / 'options.json').read_text()
+        restarts_before = (self.base / 'cron.log').read_text().count('restart')
+        for args in ({}, {'hour': -1}, {'hour': 24}, {'hour': '5'}, {'hour': 5.5},
+                     {'hour': True}, {'hour': None}, {'hour': 5, 'extra': 1}):
+            with self.subTest(args=args):
+                self.assertEqual(self.uc('backup_hour', **args), {'error': 'invalid_hour'})
+        self.assertEqual(self.cron.read_text(), before)
+        self.assertEqual((self.conf / 'options.json').read_text(), options_before)
+        self.assertEqual((self.base / 'cron.log').read_text().count('restart'), restarts_before)
+
+    def test_backup_hour_failed_write_keeps_old_schedule(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        old_cron, options = self.cron.read_text(), (self.conf / 'options.json').read_text()
+        hour = (json.loads(options)['backup_hour'] + 5) % 24
+        module_path = self.base / 'cloud.uc'
+        source = module_path.read_text()
+        for needle, broken in (
+            ('if (!cron_backup(next))', 'if (true)'),
+            ("if (!save_private(OPTIONS, sprintf('%J', next)))", 'if (true)'),
+        ):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, source)
+                module_path.write_text(source.replace(needle, broken))
+                try:
+                    self.assertEqual(self.uc('backup_hour', hour=hour), {'error': 'storage'})
+                finally:
+                    module_path.write_text(source)
+                self.assertEqual(sorted(self.cron.read_text().splitlines()), sorted(old_cron.splitlines()))
+                self.assertEqual((self.conf / 'options.json').read_text(), options)
+
+    def test_last_backup_result_is_saved_without_changing_existing_status(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+        self.assertIsNone(self.uc('status')['last_backup'])
+        self.assertEqual(self.uc('set_passphrase', passphrase='correct horse battery staple'), {'ok': True})
+        self.respond({'id': 7})
+        self.assertEqual(self.uc('backup_now'), {'ok': True, 'id': 7})
+        last = self.uc('status')['last_backup']
+        self.assertTrue(last['ok'])
+        self.assertIsInstance(last['at'], int)
+        self.respond({'error': 'nope'}, 500)
+        self.assertEqual(self.uc('backup_now'), {'error': 'http'})
+        last = self.uc('status')['last_backup']
+        self.assertEqual((last['ok'], last['error']), (False, 'http'))
+        self.assertFalse((self.conf / 'backup.json').stat().st_mode & 0o077)
 
     def test_cron_install_preserves_jobs_and_starts_cron(self):
         self.cron.write_text('5 4 * * * /bin/other\n')
@@ -1682,6 +1976,15 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
             self.assertTrue(self.uc('options', backups=True)['ok'])
         self.assertTrue(self.uc('options', backups=False)['ok'])
         self.assertEqual(run(), (False, 'Backups are turned off on this router', ['/v1/checkin']))
+        self.assertTrue(self.uc('options', backups=True)['ok'])
+        old = self.base / 'old-openssl'
+        old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1w 11 Sep 2023"; exit 0; fi\nexec '
+                       + self.openssl + ' "$@"\n')
+        old.chmod(0o700)
+        self.synth(openssl_path=str(old))
+        self.assertEqual(run(), (False, 'Backup failed: OpenSSL 3 is required', ['/v1/checkin']))
+        self.synth(openssl_path=str(self.base / 'no-openssl'))
+        self.assertEqual(run(), (False, 'Backup failed: openssl-util is not installed', ['/v1/checkin']))
 
     def test_checkin_skips_actions_when_disconnected_during_request(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
@@ -1829,7 +2132,7 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
         self.assertFalse(any('easywrt-cloud' in n for n in names))
 
         self.respond([{'id': 7, 'at': 1700000000, 'size': len(raw)}])
-        self.assertEqual(self.uc('backups'), {'ok': True, 'available': True,
+        self.assertEqual(self.uc('backups'), {'ok': True, 'available': True, 'reason': None,
             'backups': [{'id': 7, 'at': 1700000000, 'size': len(raw)}]})
 
         (self.base / 'backup_bytes').write_bytes(raw)
@@ -1860,6 +2163,14 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
                        + self.openssl + ' "$@"\n')
         old.chmod(0o700)
         self.synth(openssl_path=str(old))
+        self.respond([])
         self.assertFalse(self.uc('status')['backup_available'])
+        self.assertEqual(self.uc('status')['backup_reason'], 'old')
+        self.assertEqual(self.uc('backups')['reason'], 'old')
         self.assertEqual(self.uc('backup_now'), {'error': 'unavailable'})
         self.assertEqual(self.uc('restore', id=7), {'error': 'unavailable'})
+        self.synth(openssl_path=str(self.base / 'no-openssl'))
+        self.assertFalse(self.uc('status')['backup_available'])
+        self.assertEqual(self.uc('status')['backup_reason'], 'missing')
+        self.assertEqual(self.uc('backups')['reason'], 'missing')
+        self.assertEqual(self.uc('backup_now'), {'error': 'unavailable'})

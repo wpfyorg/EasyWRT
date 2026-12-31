@@ -91,7 +91,7 @@ async function loadWifi() {
 		load('cortex.repeaterui', (m) => typeof m.box == 'function' && typeof m.pending == 'function' && typeof m.extend == 'function')
 	]);
 	if (!wifiwan || !wwui || !repeater || !rpui) return null;
-	if (!(await routeAllowed([ 'admin', 'settings', 'wifi' ]))) return null;
+	if (!(await routeAllowed([ 'admin', 'wifi' ]))) return null;
 	return { wifiwan, wwui, repeater, rpui };
 }
 

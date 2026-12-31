@@ -1857,24 +1857,16 @@ async function mountMenu({ includeAdminsRoute, dispatchpath = ['admin', 'admins'
 	return { document };
 }
 
-test('menu-easywrt routes Admins rail icon directly to admin/admins when installed and falls back cleanly when absent', async () => {
-	// Addon installed & ACL satisfied -> direct admin/admins route, active state on Admins, not duplicated in Settings.
+test('menu-easywrt keeps Admins out of the rail and reachable from Settings when installed', async () => {
+	// Addon installed & ACL satisfied -> no Admins rail icon; Settings is active and lists Admins.
 	const withAddon = await mountMenu({ includeAdminsRoute: true, dispatchpath: ['admin', 'admins'] });
 	const railLinks = [...withAddon.document.querySelectorAll('#u-rail a')];
-	const adminsLink = railLinks.find((a) => a.getAttribute('aria-label') === 'Admins');
-	const settingsLink = railLinks.find((a) => a.getAttribute('aria-label') === 'Settings');
-	assert.ok(adminsLink);
-	assert.equal(adminsLink.getAttribute('href'), '/cgi-bin/luci/admin/admins');
-	assert.equal(adminsLink.classList.contains('active'), true);
-	assert.equal(settingsLink.classList.contains('active'), false);
+	assert.equal(railLinks.some((a) => a.getAttribute('aria-label') === 'Admins'), false);
 	const sideLinks = [...withAddon.document.querySelectorAll('#u-snav-list a')].map((a) => a.getAttribute('href'));
-	assert.ok(sideLinks.some((h) => h && h.includes('/admin/settings/management')));
-	assert.equal(sideLinks.some((h) => h && h.includes('/admin/admins')), false);
+	assert.ok(sideLinks.some((h) => h && h.includes('/admin/admins')));
 
-	// Addon absent -> preserves fallback to admin/settings/management#password.
+	// Addon absent -> no Admins rail icon and no Admins link in Settings.
 	const withoutAddon = await mountMenu({ includeAdminsRoute: false, dispatchpath: ['admin', 'dashboard'] });
-	const fallbackLink = [...withoutAddon.document.querySelectorAll('#u-rail a')]
-		.find((a) => a.getAttribute('aria-label') === 'Admins');
-	assert.ok(fallbackLink);
-	assert.equal(fallbackLink.getAttribute('href'), '/cgi-bin/luci/admin/settings/management#password');
+	assert.equal([...withoutAddon.document.querySelectorAll('#u-rail a')].some((a) => a.getAttribute('aria-label') === 'Admins'), false);
+	assert.equal([...withoutAddon.document.querySelectorAll('#u-snav-list a')].some((a) => (a.getAttribute('href') || '').includes('/admin/admins')), false);
 });

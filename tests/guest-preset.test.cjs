@@ -13,7 +13,7 @@ String.prototype.format ||= format;
 
 function makeDom(hash = '') {
   const dom = new JSDOM('<!doctype html><body></body>', {
-    url: `https://router.test/cgi-bin/luci/admin/settings/wifi${hash}`,
+    url: `https://router.test/cgi-bin/luci/admin/wifi${hash}`,
   });
   const { window } = dom;
   const { document } = window;

@@ -43,7 +43,7 @@ const MODE_TITLE = { single: _('Single AP'), multiap: _('Multi AP'), router: _('
 const PACKAGE_NAMES = {
 	wifi: _('Wi-Fi controls'), multiap: _('Access Points'), speedtest: _('Speed Test'),
 	adguard: _('AdGuard Home'), usteer: _('uSteer'), traffic: _('Traffic Analytics'),
-	cloud: _('Cloud History'), storage: _('Log Storage'), history: _('Traffic History'),
+	cloud: _('Cloud History'), storage: _('Storage & Cloud'), history: _('Traffic History'),
 	sqm: _('Smart Queue'), latency: _('Latency Monitor'), dns: _('DNS Activity'),
 	clientid: _('Device Names'), chanai: _('Channel AI')
 };
@@ -453,9 +453,9 @@ return view.extend({
 			if (dep === 'storage') {
 				if (this.isInstalled('storage')) continue;
 				const sp = this.pkg('storage');
-				if (!sp) return _('Requires Log Storage.');
-				if (this.isBroken('storage')) return sp.reason || _('Log Storage needs repair.');
-				if (sp.available !== true) return sp.reason || _('Log Storage is not available right now.');
+				if (!sp) return _('Requires Storage & Cloud.');
+				if (this.isBroken('storage')) return sp.reason || _('Storage & Cloud needs repair.');
+				if (sp.available !== true) return sp.reason || _('Storage & Cloud is not available right now.');
 				continue;
 			}
 			if (this.isInstalled(dep)) continue;
@@ -1585,7 +1585,7 @@ return view.extend({
 			else {
 				if (info.disabled && info.reason) notes.push(plainText(info.reason));
 				if (p.id === 'cloud' && this.addons.includes('storage') && !this.isInstalled('storage'))
-					notes.push(this.autoAdded.has('storage') ? _('Log Storage is added automatically because Cloud History needs it.') : _('Requires Log Storage.'));
+					notes.push(this.autoAdded.has('storage') ? _('Storage & Cloud is added automatically because Cloud History needs it.') : _('Requires Storage & Cloud.'));
 				if (p.id === 'storage' && this.addons.includes('cloud') && !this.isInstalled('storage'))
 					notes.push(_('Added because Cloud History needs it.'));
 				if (info.deps.includes('wifi') && this.mode !== 'router' && !this.isInstalled('wifi') && this.requiredIds().includes('wifi'))

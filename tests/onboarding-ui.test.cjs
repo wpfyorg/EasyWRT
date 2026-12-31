@@ -22,7 +22,7 @@ function defaultInventory(overrides = {}) {
 			id, name, summary, installed: false, available: true, state: 'available', version: null,
 			update_available: false, action: 'install', route: id === 'adguard' ? 'admin/settings/protection'
 				: id === 'usteer' ? 'admin/settings/profiles' : id === 'multiap' ? 'admin/settings/accesspoints'
-					: id === 'wifi' ? 'admin/settings/wifi' : 'admin/settings/internet#speedtest',
+					: id === 'wifi' ? 'admin/wifi' : 'admin/settings/internet#speedtest',
 			reason: null, dependencies: id === 'multiap' || id === 'usteer' ? [ 'wifi' ] : []
 		}))
 	};
@@ -328,9 +328,10 @@ function makeHarness(opts = {}) {
 		}
 	};
 	function menuTree() {
-		return opts.menuTree || ({ children: { admin: { children: { settings: { children: {
-				onboarding: { satisfied: true, readonly: opts.readOnly === true },
+		return opts.menuTree || ({ children: { admin: { children: {
 				wifi: { satisfied: true, readonly: false },
+				settings: { children: {
+				onboarding: { satisfied: true, readonly: opts.readOnly === true },
 				accesspoints: { satisfied: true, readonly: false },
 				profiles: { satisfied: true, readonly: false },
 				protection: { satisfied: true, readonly: false },
@@ -514,7 +515,7 @@ test('plugin dependencies: Wi-Fi mode for uSteer, auto-included Log Storage for 
 	assert.ok(h.view.addons.includes('cloud'));
 	assert.ok(h.view.addons.includes('storage'));
 	assert.equal(h.checkbox('Log Storage').checked, true);
-	assert.match(h.plugin('Cloud History').textContent, /Log Storage is added automatically/);
+	assert.match(h.plugin('Cloud History').textContent, /Storage & Cloud is added automatically/);
 	await h.toggle('Cloud History', false);
 	assert.equal(h.view.addons.includes('cloud'), false);
 	assert.equal(h.view.addons.includes('storage'), false);
@@ -730,9 +731,11 @@ test('permission downgrade after install switches to the safe read-only view', a
 	const h = makeHarness({
 		inventory: inv,
 		onboarding: { state: 'in_progress', step: 3, mode: 'single', addons: [ 'speedtest' ] },
-		menuTree: { children: { admin: { children: { settings: { children: {
+		menuTree: { children: { admin: { children: {
+			wifi: { satisfied: true },
+			settings: { children: {
 			onboarding: { get satisfied() { return writable; }, get readonly() { return !writable; } },
-			wifi: { satisfied: true }, accesspoints: { satisfied: true }, profiles: { satisfied: true },
+			accesspoints: { satisfied: true }, profiles: { satisfied: true },
 			protection: { satisfied: true }, internet: { satisfied: true }, management: { satisfied: true }, addons: { satisfied: true }
 		} } } } } },
 		applyFn: (args) => {
@@ -1193,7 +1196,7 @@ test('Configure Wi-Fi shows after a mode install even when the menu lags behind 
 		} };
 	Object.defineProperty(opts, 'menuTree', { get() {
 		const ready = installed && ++loadsAfter > 3;
-		return { children: { admin: { children: { settings: { children: ready ? { ...base, wifi: { satisfied: true } } : base } } } } };
+		return { children: { admin: { children: { wifi: ready ? { satisfied: true } : undefined, settings: { children: base } } } } };
 	} });
 	const h = makeHarness(opts);
 	await h.run();
@@ -1218,7 +1221,7 @@ test('QA2 fixes: retry through the rpcd reload, plain session message, Wi-Fi ste
 			inv.mode = mode;
 			const p = inv.packages.find((x) => x.id === 'wifi');
 			p.installed = true; p.action = 'open'; p.state = 'installed';
-			menu.children.admin.children.settings.children.wifi = { satisfied: true };
+			menu.children.admin.children.wifi = { satisfied: true };
 			return { ok: true };
 		},
 		applyFn: (args) => {
@@ -1345,8 +1348,10 @@ test('a transient menu miss after install does not make setup read-only, and a l
 	};
 	Object.defineProperty(opts, 'menuTree', { get() {
 		const satisfied = !installed || ++misses > 2;
-		return { children: { admin: { children: { settings: { children: {
-			onboarding: { satisfied }, wifi: { satisfied: true }, internet: { satisfied: true },
+		return { children: { admin: { children: {
+			wifi: { satisfied: true },
+			settings: { children: {
+			onboarding: { satisfied }, internet: { satisfied: true },
 			management: { satisfied: true }, addons: { satisfied: true }
 		} } } } } };
 	} });
@@ -1361,9 +1366,11 @@ test('a transient menu miss after install does not make setup read-only, and a l
 	assert.ok(h.stepLabels().includes('Configure Wi-Fi'));
 
 	let writable = false;
-	const menu = { children: { admin: { children: { settings: { children: {
+	const menu = { children: { admin: { children: {
+		wifi: { satisfied: true },
+		settings: { children: {
 		onboarding: { get satisfied() { return writable; } },
-		wifi: { satisfied: true }, internet: { satisfied: true }, management: { satisfied: true }, addons: { satisfied: true }
+		internet: { satisfied: true }, management: { satisfied: true }, addons: { satisfied: true }
 	} } } } } };
 	const g = makeHarness({ menuTree: menu, jobPollMs: 1 });
 	await g.run();

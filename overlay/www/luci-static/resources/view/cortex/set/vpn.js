@@ -125,7 +125,7 @@ return view.extend({
 		f.check('enabled', '', s ? s.disabled != '1' : true, _('Enabled'));
 		f.input('port', _('UDP Port'), s?.listen_port || wg.freePort(), {
 			help: !s || wg.rule(name) ? _('A firewall rule opens this port to the Internet.') :
-				_('No rule named %s opens this port to the Internet. Add one in Policy Engine.').format(wg.RULE(name)),
+				_('No rule named %s opens this port to the Internet. Add one in Firewall.').format(wg.RULE(name)),
 			validate: (v) => wg.vPort(v, name) });
 		f.select('zone', _('Firewall Zone'), zone, zones.map((z) => [ z, this.zoneLabel(z) ]), {
 			help: _('Clients get the same access as devices in this zone. In LAN they can reach your local devices, this router and the Internet.'),

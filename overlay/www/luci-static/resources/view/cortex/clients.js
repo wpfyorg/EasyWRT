@@ -400,7 +400,7 @@ return view.extend({
 		const ap = routeState(tree, [ 'admin', 'settings', 'accesspoints' ]);
 		if (apModule && !ap.allowed) apModule = null;
 		apWritable = !!apModule && ap.writable;
-		wifiRoute = routeState(tree, [ 'admin', 'settings', 'wifi' ]).allowed;
+		wifiRoute = routeState(tree, [ 'admin', 'wifi' ]).allowed;
 		portsRoute = routeState(tree, [ 'admin', 'ports' ]).allowed;
 		const dhcp = routeState(tree, [ 'admin', 'network', 'dhcp' ]);
 		dhcpWritable = dhcp.writable;
@@ -825,7 +825,7 @@ return view.extend({
 
 		const w = c.wireless, r = w?.iface?.radio || {};
 		const width = /(\d+)$/.exec(r.htmode || '')?.[1];
-		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/settings/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
+		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
 		const link = w
 			? [ r.band ? _('%s radio').format(r.band) : _('WiFi'), r.channel ? [ _('Ch. %s').format(r.channel), width ? `${width} MHz` : '' ].filter(Boolean).join(', ') : '' ].filter(Boolean).join(' · ')
 			: wired(c) ? [ c.via, c.tech ].filter(Boolean).join(' · ') : c.via || '—';
