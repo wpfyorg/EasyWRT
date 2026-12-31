@@ -433,3 +433,30 @@ test('guided setup gets the full-screen kind and no settings sidebar', () => {
   assert.match(css, /body\.u-k-wiz \{[^}]*--u-rail-w: 0px;[^}]*--u-side-w: 0px;/);
   assert.match(css, /body\.u-k-wiz #maincontent \{ padding: 0; \}/);
 });
+
+test('settings search finds parental controls and AdGuard Home by keyword and reports no results', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] },
+    { name: 'protection', title: 'AdGuard Home', satisfied: true, children: [] }
+  ] });
+  const { $, window } = await mount('admin/settings/overview', true, tree);
+  const input = $('#u-snav-q');
+  const search = value => {
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return $(side).textContent;
+  };
+  for (const term of ['dns filter', 'adult', 'kids', 'block']) {
+    const text = search(term);
+    assert.match(text, /Parental Controls/, term);
+    assert.match(text, /AdGuard Home/, term);
+  }
+  const none = search('no-such-page');
+  assert.doesNotMatch(none, /Parental Controls|AdGuard Home/);
+  assert.equal($('#u-snav-empty').textContent, 'No settings found');
+  assert.equal($('#u-snav-empty').getAttribute('role'), 'status');
+  assert.equal($('#u-snav-empty').getAttribute('aria-live'), 'polite');
+  search('');
+  assert.equal($('#u-snav-empty').textContent, '');
+});

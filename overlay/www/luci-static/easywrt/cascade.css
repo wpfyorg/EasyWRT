@@ -587,6 +587,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav { padding: 8px 8px 0; }
 
 .u-snav-list { flex: 1 0 auto; margin: 8px 0 0; list-style: none; }
+.u-snav-empty { padding: 12px 8px; color: var(--u-t2); font-size: 13px; }
 
 .u-snav-i {
 	display: flex;
