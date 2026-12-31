@@ -320,6 +320,11 @@ test('collection settings describe missing drive, pending and last save', async 
 	assert.match(copy, /drive is missing and nothing is being recorded/);
 	assert.doesNotMatch(copy, /memory|Collection is running/);
 
+	copy = read({ ...base, usbState: 'unapproved' });
+	assert.match(copy, /needs your approval again/);
+	assert.match(copy, /lost if the router restarts/);
+	assert.match(read({ ...base, usbState: 'unusable' }), /cannot be written to/);
+
 	copy = read({ ...base, usbReady: true, pending: true });
 	assert.match(copy, /Waiting to add history kept in memory to the drive/);
 	assert.doesNotMatch(copy, /Collection is running/);
