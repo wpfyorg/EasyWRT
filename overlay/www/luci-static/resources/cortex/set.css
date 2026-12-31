@@ -1025,3 +1025,22 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.ew-parental-editor .ew-parental-device { min-height: 44px; }
 	.ew-parental-editor .ew-parental-time .u-fctl { max-width: 100%; }
 }
+
+/* EasyWRT Cloud panel blocks. */
+.ew-cloud-head h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ew-cloud-head h3 > .cx-icon { width: 22px; height: 22px; color: var(--u-blue); }
+.ew-cloud-chip { gap: 4px; }
+.ew-cloud-chip .cx-icon { flex: none; width: 12px; height: 12px; }
+.ew-cloud-row + .ew-cloud-row { margin-top: 10px; }
+.ew-cloud-text { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ew-cloud-text .u-fhelp { display: block; }
+.ew-cloud-dependent { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-left: 2px solid var(--u-div); }
+.ew-cloud-dependent[aria-disabled="true"] { opacity: var(--disabled-opacity); }
+.ew-cloud-dependent[aria-disabled="true"] :is(input, label) { cursor: default; }
+.ew-cloud .u-sbox-inner > * + * { margin-top: 12px; }
+@media (max-width: 768px) {
+	.ew-cloud-head .u-link { min-height: 44px; }
+	.ew-cloud-row .u-toggle { flex: none; }
+}
+
+.ew-cloud-dependent [hidden] { display: none; }
