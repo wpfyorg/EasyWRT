@@ -825,7 +825,7 @@ test('one VPN outage per tunnel until it recovers, across long gaps, and never a
 	const { view, root } = await setup({ events: { events } });
 	const list = view.foldRows(view.dayEvents());
 	assert.deepEqual(list.map(e => [e.time - at(10, 0), e.action]), [
-		[4400, 'VPN down'], [1900, 'VPN down'], [1262, 'VPN link down'], [1201, 'VPN down'], [300, 'VPN down']]);
+		[4400, 'VPN down'], [1900, 'VPN was down'], [1262, 'VPN link down'], [1201, 'VPN was down'], [300, 'VPN down']]);
 	const [ongoing, ended, , closed, single] = list;
 	assert.equal(ongoing.detail, 'Since 10:33');
 	assert.equal(ongoing.meta, '5 occurrences');
@@ -861,7 +861,7 @@ test('one VPN outage per tunnel until it recovers, across long gaps, and never a
 		{ time: at(10, 7), category: 'vpn', device: 'wg0', action: 'VPN up', detail: '', signal: '', source: 'wg-check' }
 	]);
 	const byAction = mixed.map(e => [e.device, e.action, e.steps?.length]);
-	assert.deepEqual(byAction, [ [ 'wg0', 'VPN down', 2 ], [ 'wg1', 'VPN down', undefined ], [ 'adguardhome', 'Service down', 2 ] ]);
+	assert.deepEqual(byAction, [ [ 'wg0', 'VPN was down', 2 ], [ 'wg1', 'VPN down', undefined ], [ 'adguardhome', 'Service was down', 2 ] ]);
 });
 
 test('authentication bursts keep the warning and count without crossing radios or successes', async () => {
@@ -952,8 +952,8 @@ test('AP availability changes read as reports, filter by AP and keep its own log
 	snap.clients.push({ mac: AP, display: 'openwrt', online: true, kind: 'router', dev: { src: 'router.png' } });
 	const ctx = await setup({ snap,
 		events: { events: [ { time: t + 500, category: 'wifi', device: AP, action: 'Disconnected', detail: 'Home', source: 'hostapd' } ] },
-		changes: { first: t, last: t + 400, items: [
-			{ time: t + 400, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_online', from: false, to: true, uplink: null, band: null, signal: null, ip: null },
+		changes: { first: t, last: t + 460, items: [
+			{ time: t + 460, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_online', from: false, to: true, uplink: null, band: null, signal: null, ip: null },
 			{ time: t + 100, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_offline', from: true, to: false, uplink: null, band: null, signal: null, ip: null },
 			{ time: t + 90, mac: 'aa:bb:cc:dd:ee:02', name: 'Phone', kind: 'offline', from: true, to: false }
 		] } });
@@ -1330,7 +1330,7 @@ test('foldRows collapses flaps and mass disconnects while keeping distinct devic
 	]);
 	assert.equal(flap.length, 1);
 	assert.equal(flap[0].action, 'Frequent reconnects');
-	assert.equal(flap[0].meta, '3 changes · Online now');
+	assert.equal(flap[0].meta, '3 changes · ended online');
 	assert.equal(flap[0].detail, '10:00–10:10');
 	assert.equal(flap[0].steps.length, 3);
 	assert.equal(flap[0].folded, 'flap');
@@ -1377,7 +1377,7 @@ test('foldRows collapses flaps and mass disconnects while keeping distinct devic
 	assert.equal(extended.length, 1);
 	assert.equal(extended[0].steps.length, 3);
 	assert.equal(extended[0].detail, '10:00–10:50');
-	assert.equal(extended[0].meta, '3 changes · Online now');
+	assert.equal(extended[0].meta, '3 changes · ended online');
 	// A gap over an hour or a span over six hours starts a new group.
 	const gapped = [
 		row(at(10, 0), 'AA:BB:CC:DD:EE:01', 'Connected'),
@@ -1514,7 +1514,7 @@ test('ongoing instability extends by gap up to a six hour cap and keeps each dev
 	assert.equal(flap.length, 1);
 	assert.equal(flap[0].action, 'Frequent reconnects');
 	assert.equal(flap[0].detail, '22:18–23:50');
-	assert.equal(flap[0].meta, '4 changes · Online now');
+	assert.equal(flap[0].meta, '4 changes · ended online');
 	assert.equal(flap[0].chip, 'triangle-alert');
 	assert.deepEqual(flap[0].steps.map(e => e.time), [ at(22, 18), at(22, 55), at(23, 35), at(23, 50) ]);
 
@@ -1524,7 +1524,7 @@ test('ongoing instability extends by gap up to a six hour cap and keeps each dev
 		pureRow(at(10, 10), A, 'Online', 'device'),
 		pureRow(at(10, 15), A, 'Offline', 'device')
 	]);
-	assert.equal(offline[0].meta, '4 changes · Offline now');
+	assert.equal(offline[0].meta, '4 changes · ended offline');
 
 	// A gap over an hour starts a new group; two changes alone are not instability.
 	const split = view.foldFlaps([
@@ -1660,7 +1660,7 @@ test('grouped rows survive filters, day changes, the at-time view and live refre
 	await ctx.polls[0].fn();
 	group = rows(root).find((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects');
 	assert.equal(group.querySelector('.ew-tl-detail > span').textContent, '10:00–10:20');
-	assert.equal(group.querySelector('.ew-tl-meta').textContent, '5 changes · Offline now');
+	assert.equal(group.querySelector('.ew-tl-meta').textContent, '5 changes · ended offline');
 	const current = root.ownerDocument.activeElement;
 	assert.ok(current.classList.contains('ew-tl-toggle'));
 	assert.equal(current.getAttribute('aria-expanded'), 'true');
@@ -1720,16 +1720,16 @@ test('screenshot evening groups flaps, dropout, VPN outage and roam with every s
 	assert.equal(list.length, 5);
 	assert.equal(view.count.textContent, '5 groups');
 	const acts = list.map((r) => r.querySelector('.ew-tl-act').textContent);
-	assert.deepEqual(acts, [ 'VPN down', 'Frequent reconnects', 'Back online after 1 min', 'Roamed', 'Disconnected' ]);
+	assert.deepEqual(acts, [ 'VPN was down', 'Frequent reconnects', 'Back online after 1 min', 'Roamed', 'Disconnected' ]);
 	const byAct = (name) => list.find((r) => r.querySelector('.ew-tl-act').textContent === name);
 	const flap = byAct('Frequent reconnects');
 	assert.equal(flap.querySelector('.ew-tl-detail > span').textContent, '22:18–23:50');
-	assert.equal(flap.querySelector('.ew-tl-meta').textContent, '4 changes · Online now');
+	assert.equal(flap.querySelector('.ew-tl-meta').textContent, '4 changes · ended online');
 	assert.ok(flap.querySelector('.ew-tl-act.warn i.icon.triangle-alert'));
 	const dropout = byAct('Back online after 1 min');
 	assert.equal(dropout.querySelector('.ew-tl-meta').textContent, '23:35–23:36');
 	assert.ok(dropout.querySelector('.ew-tl-act.warn i.icon.power'));
-	const outage = byAct('VPN down');
+	const outage = byAct('VPN was down');
 	assert.equal(outage.querySelector('.ew-tl-detail > span').textContent, '23:00–23:55');
 	assert.equal(outage.querySelector('.ew-tl-meta').textContent, 'Lasted 55m · 3 occurrences');
 	const roam = byAct('Roamed');
@@ -1764,4 +1764,32 @@ test('a full day of 400+ events renders quickly and keeps the day cache', async 
 	assert.equal(rows(ctx.root).length, 420);
 	assert.equal(ctx.view.dayEvents() === ctx.view.dayEvents(), true);
 	assert.ok(elapsed < 4000, `rendered in ${elapsed}ms`);
+});
+
+test('one row per port while a cable goes up and down', async () => {
+	const { view } = await setup();
+	const row = (sec, action, device = 'lan1', detail = '') => ({ time: at(9, 0) + sec, category: 'port', device, action, detail, source: 'kernel' });
+	const bounce = (sec, device) => [ row(sec, 'Port disabled', device, 'br-lan'), row(sec, 'Link down', device), row(sec + 3, 'Link up', device, '1Gbps/Full'), row(sec + 3, 'Port enabled', device, 'br-lan') ];
+
+	const [ many, other ] = view.foldRows([ ...bounce(0), ...bounce(60), ...bounce(120), row(130, 'Link down', 'lan2') ]);
+	assert.equal(many.action, 'Link dropped 3 times');
+	assert.equal(many.meta, '09:00–09:02 · ended up');
+	assert.equal(many.detail, '1Gbps/Full');
+	assert.equal(many.steps.length, 12);
+	assert.equal(other.device, 'lan2', 'ports are never mixed');
+
+	const [ once ] = view.foldRows(bounce(0));
+	assert.deepEqual([ once.action, once.tone, once.meta ], [ 'Link back up', 'ok', '' ]);
+	const [ out ] = view.foldRows(bounce(0).slice(0, 2));
+	assert.deepEqual([ out.action, out.tone, out.detail ], [ 'Link down', 'warn', '' ]);
+	assert.equal(view.foldRows([ ...bounce(0), ...bounce(700) ]).length, 2, 'ten quiet minutes end a group');
+});
+
+test('an access point that keeps dropping out is one row, apart from its client entry', async () => {
+	const { view } = await setup();
+	const mac = 'AA:BB:CC:DD:EE:0A';
+	const row = (min, action, ap = true) => ({ time: at(9, min), category: 'device', device: mac, action, detail: 'Access Point', signal: '', source: '', ap });
+	const rows = view.foldRows([ row(0, 'Stopped reporting'), row(1, 'Reporting again'), row(2, 'Stopped reporting'), row(3, 'Reporting again'), row(4, 'Online', false) ]);
+	assert.deepEqual(rows.map((r) => r.action), [ 'Reports keep stopping', 'Online' ]);
+	assert.equal(rows[0].meta, '4 changes · ended reporting');
 });

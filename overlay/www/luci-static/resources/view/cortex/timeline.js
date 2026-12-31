@@ -305,8 +305,8 @@ function connectionRows(events) {
 	return rows.flatMap(r => r.attempts === 1 ? r.steps : r).sort((a, b) => b.time - a.time);
 }
 
-const PRESENCE_ON = new Set([ 'Connected', 'Reconnected', 'Online' ]);
-const PRESENCE_OFF = new Set([ 'Disconnected', 'Offline' ]);
+const PRESENCE_ON = new Set([ 'Reporting again', 'Connected', 'Reconnected', 'Online' ]);
+const PRESENCE_OFF = new Set([ 'Stopped reporting', 'Disconnected', 'Offline' ]);
 const eventKeyOf = (e) => [ e.time, e.category, e.device, e.action, e.detail ].join('|');
 
 function presenceKind(row) {
@@ -330,7 +330,23 @@ const foldSteps = (items) => items.flatMap(row => Array.isArray(row.steps) && ro
 const changeCount = (n) => n === 1 ? _('1 change') : _('%d changes').format(n);
 const groupCount = (n) => n === 1 ? _('1 group') : _('%d groups').format(n);
 const rangeText = (start, end) => `${timeOf(start)}–${timeOf(end)}`;
-const presenceState = (row) => presenceKind(row) === 'on' ? _('Online now') : _('Offline now');
+// A group can be hours old, so say how it ended, not what is true now.
+// A silent access point may still be running, so never call it offline.
+const presenceState = (row) => presenceKind(row) === 'on'
+	? row.ap ? _('ended reporting') : _('ended online')
+	: row.ap ? _('ended silent') : _('ended offline');
+
+/* Replace each cluster's rows by its one summary row, in place. */
+function mergeClusters(rows, marked) {
+	if (!marked.size) return rows;
+	const out = [];
+	for (const row of rows) {
+		const cluster = marked.get(row);
+		if (!cluster) { out.push(row); continue; }
+		if (!cluster.done) { cluster.done = true; out.push(cluster.row); }
+	}
+	return out;
+}
 
 const OUTAGE_UP = {
 	vpn: [ 'VPN up', 'VPN link up', 'VPN restarted' ],
@@ -387,7 +403,7 @@ function foldOutages(rows) {
 		const ended = !!recovery;
 		const row = {
 			...last,
-			action: kind === 'vpn' ? _('VPN down') : _('Service down'),
+			action: kind === 'vpn' ? ended ? _('VPN was down') : _('VPN down') : ended ? _('Service was down') : _('Service down'),
 			tone: 'warn',
 			chip: kind === 'vpn' ? 'lock' : 'settings',
 			detail: ended ? rangeText(first.time, recovery.time) : _('Since %s').format(timeOf(first.time)),
@@ -402,14 +418,7 @@ function foldOutages(rows) {
 		const entry = { items, row };
 		for (const item of items) marked.set(item, entry);
 	}
-	if (!marked.size) return rows;
-	const out = [];
-	for (const row of rows) {
-		const cluster = marked.get(row);
-		if (!cluster) { out.push(row); continue; }
-		if (!cluster.done) { cluster.done = true; out.push(cluster.row); }
-	}
-	return out;
+	return mergeClusters(rows, marked);
 }
 
 function relatedDisconnect(off, roam) {
@@ -461,14 +470,7 @@ function foldRoams(rows) {
 			for (const item of items) marked.set(item, entry);
 		}
 	}
-	if (!marked.size) return rows;
-	const out = [];
-	for (const row of rows) {
-		const cluster = marked.get(row);
-		if (!cluster) { out.push(row); continue; }
-		if (!cluster.done) { cluster.done = true; out.push(cluster.row); }
-	}
-	return out;
+	return mergeClusters(rows, marked);
 }
 
 /* Offline then online within a few minutes is one short dropout. */
@@ -476,7 +478,7 @@ function foldDropouts(rows) {
 	const byDevice = new Map();
 	for (const row of rows) {
 		if (!presenceKind(row) || !row.device) continue;
-		const key = cleanText(row.device).toUpperCase();
+		const key = (row.ap ? 'ap:' : '') + cleanText(row.device).toUpperCase();
 		const list = byDevice.get(key) || [];
 		list.push(row);
 		byDevice.set(key, list);
@@ -494,7 +496,8 @@ function foldDropouts(rows) {
 			const items = [ off, on ];
 			const entry = { items, row: {
 				...on,
-				action: mins === 1 ? _('Back online after 1 min') : _('Back online after %d min').format(mins),
+				action: on.ap ? _('Reporting again after %d min').format(mins)
+					: mins === 1 ? _('Back online after 1 min') : _('Back online after %d min').format(mins),
 				tone: 'warn',
 				chip: 'power',
 				detail: on.detail || off.detail || '',
@@ -509,14 +512,7 @@ function foldDropouts(rows) {
 			i++;
 		}
 	}
-	if (!marked.size) return rows;
-	const out = [];
-	for (const row of rows) {
-		const cluster = marked.get(row);
-		if (!cluster) { out.push(row); continue; }
-		if (!cluster.done) { cluster.done = true; out.push(cluster.row); }
-	}
-	return out;
+	return mergeClusters(rows, marked);
 }
 
 /* Collapse a burst of connection changes for the same device into one row. */
@@ -525,7 +521,7 @@ function foldFlaps(rows) {
 	for (const row of rows) {
 		const kind = presenceKind(row);
 		if (!kind || !row.device) continue;
-		const key = cleanText(row.device).toUpperCase();
+		const key = (row.ap ? 'ap:' : '') + cleanText(row.device).toUpperCase();
 		const list = byDevice.get(key) || [];
 		list.push(row);
 		byDevice.set(key, list);
@@ -546,7 +542,7 @@ function foldFlaps(rows) {
 					const first = items[0], newest = items[items.length - 1];
 					const cluster = { items, row: {
 						...newest,
-						action: _('Frequent reconnects'),
+						action: newest.ap ? _('Reports keep stopping') : _('Frequent reconnects'),
 						tone: 'warn',
 						chip: 'triangle-alert',
 						detail: rangeText(first.time, newest.time),
@@ -562,14 +558,55 @@ function foldFlaps(rows) {
 			}
 		}
 	}
-	if (!marked.size) return rows;
-	const out = [];
+	return mergeClusters(rows, marked);
+}
+
+const PORT_DOWN = new Set([ 'Link down', 'Port disabled' ]);
+const PORT_UP = new Set([ 'Link up', 'Port enabled' ]);
+
+/* Every bounce of a cable logs several lines, so show one row per port. */
+function foldPorts(rows) {
+	const byPort = new Map();
 	for (const row of rows) {
-		const cluster = marked.get(row);
-		if (!cluster) { out.push(row); continue; }
-		if (!cluster.done) { cluster.done = true; out.push(cluster.row); }
+		if (row.category !== 'port' || !row.device || !PORT_DOWN.has(row.action) && !PORT_UP.has(row.action)) continue;
+		const key = cleanText(row.device).toUpperCase();
+		if (!byPort.has(key)) byPort.set(key, []);
+		byPort.get(key).push(row);
 	}
-	return out;
+	const marked = new Map();
+	for (const list of byPort.values()) {
+		list.sort((a, b) => a.time - b.time);
+		let start = 0;
+		for (let i = 1; i <= list.length; i++) {
+			if (i < list.length && list[i].time - list[i - 1].time <= 600 &&
+				eventDay(list[i].time) === eventDay(list[i - 1].time)) continue;
+			const items = list.slice(start, i);
+			start = i;
+			if (items.length < 2) continue;
+			let drops = 0, down = false;
+			for (const item of items) {
+				const now = PORT_DOWN.has(item.action);
+				if (now && !down) drops++;
+				down = now;
+			}
+			const first = items[0], last = items[items.length - 1];
+			const speed = items.filter((item) => /bps/i.test(item.detail || '')).pop();
+			const cluster = { items, row: {
+				...last,
+				action: drops > 1 ? _('Link dropped %d times').format(drops) : down ? _('Link down') : drops ? _('Link back up') : _('Link up'),
+				tone: down || drops > 1 ? 'warn' : 'ok',
+				chip: drops > 1 ? 'triangle-alert' : 'ethernet-port',
+				detail: down ? '' : speed?.detail || '',
+				meta: [ timeOf(first.time) !== timeOf(last.time) ? rangeText(first.time, last.time) : '',
+					drops > 1 ? down ? _('ended down') : _('ended up') : '' ].filter(Boolean).join(' · '),
+				source: '',
+				steps: foldSteps(items),
+				folded: 'port'
+			} };
+			for (const item of items) marked.set(item, cluster);
+		}
+	}
+	return mergeClusters(rows, marked);
 }
 
 /* Collapse five or more devices changing the same way inside one minute. */
@@ -1388,9 +1425,10 @@ return view.extend({
 
 	foldRows(rows) {
 		if (!Array.isArray(rows) || !rows.length) return rows || [];
-		return foldDropouts(foldFlaps(foldRoams(foldOutages(foldMass(rows)))));
+		return foldDropouts(foldFlaps(foldRoams(foldOutages(foldPorts(foldMass(rows))))));
 	},
 	foldMass,
+	foldPorts,
 	foldOutages,
 	foldRoams,
 	foldFlaps,
