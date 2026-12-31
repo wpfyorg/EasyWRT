@@ -257,7 +257,7 @@ function makeHarness({
     return root;
   }
 
-  return { window, document, uci, wifi, calls, rpcCalls, get drawer() { return drawerState; }, mount };
+  return { window, document, uci, ui, wifi, calls, rpcCalls, get drawer() { return drawerState; }, mount };
 }
 
 function findButton(root, label) {
@@ -638,4 +638,15 @@ test('a network whose radio is off says so and still offers Turn Off', async () 
   const home = [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === 'Home');
   assert.match(home.querySelector('td.u-wfc-st').textContent, /Radio off/);
   assert.ok(findButton(home, 'Turn Off'));
+});
+
+test('Turn Off does not apply unsaved changes from another page', async () => {
+  const h = makeHarness();
+  const root = await h.mount();
+  h.ui.changes.changes = { firewall: [['set', 'x', 'y', 'z']] };
+  const home = [...root.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('strong').textContent === 'Home');
+  findButton(home, 'Turn Off').click();
+  assert.match(h.calls.modal.textContent, /unsaved changes from another page/);
+  assert.ok(!/Turn Off/.test(h.calls.modal.textContent));
+  assert.equal(h.uci.saves, 0);
 });

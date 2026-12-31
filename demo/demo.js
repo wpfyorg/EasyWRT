@@ -452,7 +452,7 @@ function navigation(page) {
     ];
     const placed = new Set();
     for (const [label, match] of groups) {
-      const rows = Object.keys(pages).filter(id => (id === 'ports' || id.startsWith('settings/') || id.startsWith('status/')) && !placed.has(id) && match(id));
+      const rows = Object.keys(pages).filter(id => (id === 'ports' || id === 'wifi' || id.startsWith('wifi/') || id.startsWith('settings/') || id.startsWith('status/')) && !placed.has(id) && match(id));
       if (!rows.length) continue;
       rows.forEach(id => placed.add(id));
       list.append(E('li', { class: 'u-snav-cap' }, label));

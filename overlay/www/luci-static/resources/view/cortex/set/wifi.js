@@ -291,6 +291,12 @@ return view.extend({
 		if (this.readOnly || g.mode != 'ap' || (this.scheduleOf(g.ssid)?.enabled && this.scheduleOf(g.ssid)?.paused))
 			return;
 		const off = this.netState(g).on;
+		/* applying here would also apply edits nobody reviewed in this dialog */
+		if (Object.keys(ui.changes.changes || {}).length)
+			return set.openModal(_('Apply other changes first'), [
+				E('p', {}, [ _('There are unsaved changes from another page. Apply or revert them under Unsaved Changes, then try again.') ]),
+				E('div', { 'class': 'right' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
+			]);
 		const n = this.clients(g);
 		const go = async (ev) => {
 			const btn = ev.currentTarget;
