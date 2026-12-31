@@ -1273,7 +1273,7 @@ export function backup_install_run(args) {
 	if (result) install_finish(job, result.ok, result.error, result.step);
 	lock.close();
 	return true;
-}
+};
 
 export function cloud(action, args) {
 	let c = load_config(), curl = !!fs.access(CURL, 'x');

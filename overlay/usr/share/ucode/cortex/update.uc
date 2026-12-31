@@ -975,14 +975,14 @@ function parse_df(out) {
 export function free_kb(path) {
 	let r = sh('df -Pk ' + shq(path) + ' 2>/dev/null');
 	return r.rc == 0 ? parse_df(r.out) : null;
-}
+};
 
 export function storage_path(cfg) {
 	let root = cfg.root || '';
 	let ov = root ? root + '/overlay' : '/overlay';
 	if (fs.stat(ov)) return ov;
 	return root || '/';
-}
+};
 
 export function native_lock_busy(path) {
 	let st = fs.lstat(path);
@@ -995,7 +995,7 @@ export function native_lock_busy(path) {
 	try { acquired = f.lock('xn'); } catch (e) { acquired = false; }
 	f.close();
 	return !acquired;
-}
+};
 
 function split_healthy(cfg, want, required) {
 	let h = healthy(cfg, want);

@@ -328,9 +328,9 @@ test('legacy scope defaults to domains; cancellation and failed scope changes ke
   const c = await setupCloud({cloudStatus:connected,cloudScope:{error:'save'},status:{mode:'cloud'}},undefined,{mode:'cloud'});
   assert.ok(c.find('[value=domains]').checked);
   await c.select('totals'); c.click('Cancel'); await tick();
-  assert.ok(c.find('[value=domains]').checked); assert.deepEqual(c.calls,[['cloudStatus'],['history',7]]);
+  assert.ok(c.find('[value=domains]').checked); assert.deepEqual(c.calls,[['cloudStatus']]);
   await c.select('totals'); await c.approve();
-  assert.deepEqual(c.calls.find(x => x[0] === 'cloudScope'),['cloudScope','totals']);
+  assert.deepEqual(c.calls[1],['cloudScope','totals']);
   assert.ok(c.find('[value=domains]').checked);
   assert.match(c.text(), /Could not confirm/);
 });
@@ -345,14 +345,14 @@ test('removing a leftover token is separate from switching destinations', async 
   assert.ok(c.find('[value=ram]').checked);
 });
 
-test('cloud history loads seven days by default and stays text-only; both disconnect and switching require consent', async () => {
+test('cloud history is on demand and text-only; both disconnect and switching require consent', async () => {
   const c = await setupCloud({cloudStatus:connected,history:{windows:3,total:7,dropped:1,domains:[{name:'<img>',queries:7}]}},undefined,{mode:'cloud'});
   assert.equal(c.find('[type=password]'),null);
   for (const label of ['1 day','7 days','30 days','90 days','1 year']) { c.click(label); await tick(); }
   assert.equal(c.find('td').textContent,'<img>'); assert.equal(c.find('img'),null);
   assert.match(c.text(), /Incomplete history/);
   c.click('Disconnect'); c.click('Cancel'); await tick();
-  assert.deepEqual(c.calls,[['cloudStatus'],['history',7],['history',1],['history',7],['history',30],['history',90],['history',365]]);
+  assert.deepEqual(c.calls,[['cloudStatus'],['history',1],['history',7],['history',30],['history',90],['history',365]]);
   await c.select('ram'); c.click('Use temporary');
   assert.match(c.find('dialog').textContent, /Uploaded history stays in the cloud/);
   c.click('Cancel'); await tick(); await c.select('cloud');
@@ -394,7 +394,7 @@ test('connected cloud status shows provider and interval and saves interval chan
   select.value = '60';
   select.dispatchEvent(new c.window.Event('change'));
   await tick();
-  assert.deepEqual(c.calls, [['cloudStatus'], ['history', 7], ['interval', 60], ['status']]);
+  assert.deepEqual(c.calls, [['cloudStatus'], ['interval', 60], ['status']]);
 });
 
 test('JSON preview is local, sorted, rejects invalid files in full and allows reselection', async () => {
