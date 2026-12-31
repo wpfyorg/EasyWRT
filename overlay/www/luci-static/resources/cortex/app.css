@@ -1134,7 +1134,7 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .u-wfc-b .u-chips-ro { flex-wrap: nowrap; }
 .u-wf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.u-wf-actbtn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+button.u-link.u-wf-actbtn, .u-wf-acts .u-link.u-wf-actbtn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .u-wf-actbtn .cx-icon { flex: none; width: 14px; height: 14px; }
 .u-wf-open, .u-wf-cwarn { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .u-wf-open { color: var(--u-orange); }
