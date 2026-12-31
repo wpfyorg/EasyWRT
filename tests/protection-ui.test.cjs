@@ -1165,6 +1165,10 @@ test('blocked services are not offered for paused, network, unsupported or missi
 	assert.match(paused.root.textContent, /can’t be changed while paused/);
 	for (const client of [{ ids: ['192.0.2.0/24'] }, { globalServices: null }])
 		assert.equal((await servicesPanel(client)).find('Blocked services'), undefined);
+	const managed = await servicesPanel({ name: 'easywrt-parental:kid' });
+	assert.equal(managed.find('Blocked services'), undefined);
+	assert.equal(managed.find('Pause'), undefined);
+	assert.match(managed.root.textContent, /Managed by Parental controls/);
 	const readOnly = await servicesPanel({}, { readOnly: true });
 	assert.equal(readOnly.find('Blocked services'), undefined);
 	const absent = await servicesPanel({}, { engine: { profile: 'none', installed: false } });
