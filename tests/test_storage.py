@@ -694,7 +694,7 @@ export function scan() {{"""
                 "  if (action == 'connect') return { ok: true };\n"
                 "  if (action == 'disconnect') return { ok: true };\n"
                 "  return {};\n"
-                "}\n")
+                "};\n")
             token = run('status')['volumes'][0]['token']
             self.assertTrue(run('usbApply', dict(token=token, id=env['identifier']))['ok'])
             self.assertTrue(run('approveReattach')['ok'])
