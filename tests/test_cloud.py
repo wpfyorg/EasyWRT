@@ -1118,6 +1118,9 @@ with open('calls.jsonl', 'a') as f:
         'max_time': a[a.index('--max-time') + 1],
         'mime': mime, 'body': base64.b64encode(body).decode() if body is not None else None}) + '\n')
 out = Path(a[a.index('-o') + 1])
+if Path('backups_off_checkin').exists():
+    opts = Path(Path('backups_off_checkin').read_text())
+    opts.write_text(opts.read_text().replace('"backups": true', '"backups": false'))
 if Path('drop_config').exists():
     Path('conf/config.json').unlink()
 if method == 'GET' and path.startswith('/v1/backups/') and Path('backup_bytes').exists():
@@ -1135,6 +1138,9 @@ from pathlib import Path
 a = sys.argv[1:]
 if a[:1] == ['-b']:
     out = Path(a[1])
+    if Path('backups_off_archive').exists():
+        opts = Path(Path('backups_off_archive').read_text())
+        opts.write_text(opts.read_text().replace('"backups": true', '"backups": false'))
     members = [('etc/config/test', 'test=1\n'),
                ('etc/easywrt-cloud/config.json', '{"provider":"easywrt"}'),
                ('etc/easywrt-cloud/passphrase', 'secret\n')]
@@ -1647,6 +1653,35 @@ print(json.dumps({'columns': ['mac', 'rx_bytes', 'tx_bytes'],
                 pixel, = [r for r in state['resumes'] if r['action'] == 'resume' and r['value'] == 'Pixel']
                 self.assertLessEqual(now + 900, pixel['at'])
                 self.assertLessEqual(pixel['at'], int(time.time()) + 900)
+
+    def test_checkin_backup_action(self):
+        self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
+
+        def run(response=None, args=None):
+            self.respond({'ok': True, 'id': 7, **(response or {}),
+                'actions': [{'id': 1, 'type': 'backup', 'args': args or {}}]})
+            before = len(self.calls())
+            self.assertEqual(self.uc('checkin'), {'ok': True})
+            st = self.read_state()
+            result, = st['results']
+            self.write_state({**st, 'results': []})
+            return (result['ok'], result['detail'], [c['path'] for c in self.calls()[before:]])
+
+        self.assertEqual(run(), (False, 'Set a backup passphrase on the router first', ['/v1/checkin']))
+        self.assertEqual(self.uc('set_passphrase', passphrase='correct horse battery staple'), {'ok': True})
+        self.assertEqual(run(), (True, 'Backup uploaded', ['/v1/checkin', '/v1/backups']))
+        self.assertEqual((self.base / 'uploaded_backup').read_bytes()[:4], b'EWB1')
+        self.assertEqual(run({'id': 0}), (False, 'Backup failed: invalid_response', ['/v1/checkin', '/v1/backups']))
+        self.assertEqual(run(args={'x': 1}), (False, 'invalid arguments', ['/v1/checkin']))
+        # Turned off while the check-in or the archive is under way: nothing is uploaded.
+        for moment in ('checkin', 'archive'):
+            marker = self.base / f'backups_off_{moment}'
+            marker.write_text(str(self.conf / 'options.json'))
+            self.assertEqual(run(), (False, 'Backups are turned off on this router', ['/v1/checkin']), moment)
+            marker.unlink()
+            self.assertTrue(self.uc('options', backups=True)['ok'])
+        self.assertTrue(self.uc('options', backups=False)['ok'])
+        self.assertEqual(run(), (False, 'Backups are turned off on this router', ['/v1/checkin']))
 
     def test_checkin_skips_actions_when_disconnected_during_request(self):
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})

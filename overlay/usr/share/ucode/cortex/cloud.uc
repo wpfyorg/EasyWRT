@@ -930,7 +930,7 @@ function run_resumes(st, now) {
 function action_args(act, raw) {
 	let a = raw == null ? {} : raw;
 	if (type(a) != 'object') return null;
-	if (act == 'reboot' || act == 'wifi_restart' || act == 'speedtest')
+	if (act == 'reboot' || act == 'wifi_restart' || act == 'speedtest' || act == 'backup')
 		return length(keys(a)) == 0 ? { type: act, args: {} } : null;
 	if (act == 'adguard_pause') {
 		for (let k in keys(a)) if (k != 'minutes' && k != 'client') return null;
@@ -961,7 +961,26 @@ function state_save(st) {
 	return save_private(VSTATE, sprintf('%J', vol));
 }
 
-function execute_action(act, args, st, now) {
+// `queued` marks a backup the cloud asked for: turning backups off cancels it up to the upload.
+function send_backup(c, queued) {
+	let pass = passphrase_load();
+	if (!pass) return { error: 'no_passphrase' };
+	if (!backup_available()) return { error: 'unavailable' };
+	let t = make_tmp();
+	if (!t) return { error: 'storage' };
+	let made = make_backup_file(t.tmp, pass);
+	if (!made.ok) { drop_tmp(t); return made; }
+	if (queued && !options_load()?.backups) { drop_tmp(t); return { error: 'turned_off' }; }
+	let result = request(t.tmp, c, 'PUT', '/v1/backups', null, 'application/octet-stream', BACKUP_LIMIT, false, 20, made.path);
+	let reply = result.ok ? decode(t.tmp + '/reply', 600000) : null;
+	drop_tmp(t);
+	if (!result.ok) return result;
+	if (type(reply) == 'object' && type(reply.id) == 'int' && reply.id > 0 && reply.id <= 9007199254740991)
+		return { ok: true, id: reply.id };
+	return { error: 'invalid_response' };
+}
+
+function execute_action(act, args, c, st, now) {
 	if (act == 'reboot') return { ok: true, detail: 'rebooting' };
 	if (act == 'wifi_restart') {
 		let r = sh(WIFI + ' reload >/dev/null 2>&1');
@@ -973,6 +992,14 @@ function execute_action(act, args, st, now) {
 		if (type(r.data) == 'object' && r.data.ok === true) return { ok: true, detail: 'Speed test started' };
 		let err = type(r.data?.error) == 'string' ? r.data.error : 'failed';
 		return { ok: false, detail: 'Speed test failed: ' + err };
+	}
+	if (act == 'backup') {
+		// The check-in can take a while, so its own copy of the setting may be old.
+		let r = options_load()?.backups ? send_backup(c, true) : { error: 'turned_off' };
+		if (r.ok) return { ok: true, detail: 'Backup uploaded' };
+		if (r.error == 'turned_off') return { ok: false, detail: 'Backups are turned off on this router' };
+		if (r.error == 'no_passphrase') return { ok: false, detail: 'Set a backup passphrase on the router first' };
+		return { ok: false, detail: 'Backup failed: ' + r.error };
 	}
 	if (act == 'adguard_pause') {
 		let action = args.client ? 'resume' : 'protection';
@@ -1216,20 +1243,7 @@ export function cloud(action, args) {
 		if (!o) return { error: 'storage' };
 		if (action == 'backup' && !o.backups) return { ok: true, skipped: true };
 		if (!curl) return { error: 'curl_missing' };
-		let pass = passphrase_load();
-		if (!pass) return { error: 'no_passphrase' };
-		if (!backup_available()) return { error: 'unavailable' };
-		let t = make_tmp();
-		if (!t) return { error: 'storage' };
-		let made = make_backup_file(t.tmp, pass);
-		if (!made.ok) { drop_tmp(t); return made; }
-		let result = request(t.tmp, c, 'PUT', '/v1/backups', null, 'application/octet-stream', BACKUP_LIMIT, false, 20, made.path);
-		let reply = result.ok ? decode(t.tmp + '/reply', 600000) : null;
-		drop_tmp(t);
-		if (!result.ok) return result;
-		if (type(reply) == 'object' && type(reply.id) == 'int' && reply.id > 0 && reply.id <= 9007199254740991)
-			return { ok: true, id: reply.id };
-		return { error: 'invalid_response' };
+		return send_backup(c);
 	}
 	if (action == 'backups') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
@@ -1299,7 +1313,7 @@ export function cloud(action, args) {
 			for (let a in slice(reply.actions, 0, 10)) {
 				if (type(a) != 'object' || type(a.id) != 'int' || a.id <= 0 || a.id > 9007199254740991) continue;
 				let act = a.type;
-				if (type(act) != 'string' || index(['reboot', 'wifi_restart', 'speedtest', 'adguard_pause'], act) < 0) {
+				if (type(act) != 'string' || index(['reboot', 'wifi_restart', 'speedtest', 'adguard_pause', 'backup'], act) < 0) {
 					let d = (act == 'block_device' || act == 'unblock_device') ? 'not supported on this router' : 'unsupported action';
 					add_result(st, a.id, false, d);
 					continue;
@@ -1311,7 +1325,7 @@ export function cloud(action, args) {
 					add_result(st, a.id, true, 'rebooting');
 					continue;
 				}
-				let res = execute_action(act, valid.args, st, now);
+				let res = execute_action(act, valid.args, current, st, now);
 				add_result(st, a.id, res.ok, res.detail);
 			}
 		}
