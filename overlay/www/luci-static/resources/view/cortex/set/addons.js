@@ -585,38 +585,13 @@ return view.extend({
 
 	bindReviewKeys() {
 		this.unbindReviewKeys();
-		this.reviewKeys = (ev) => {
-			const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
-			if (!modal || !modal.isConnected || !document.body.classList.contains('modal-overlay-active')) {
-				this.unbindReviewKeys();
-				return;
-			}
-			if (ev.key === 'Escape') {
-				if (this.applying) return;
-				ev.preventDefault();
-				ev.stopPropagation();
-				this.closeReview();
-				return;
-			}
-			if (ev.key !== 'Tab') return;
-			const items = [ ...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ]
-				.filter((el) => !el.closest('[hidden], [aria-hidden="true"]'));
-			if (!items.length) { ev.preventDefault(); return; }
-			const first = items[0], last = items[items.length - 1];
-			if (ev.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
-				ev.preventDefault();
-				last.focus();
-			} else if (!ev.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
-				ev.preventDefault();
-				first.focus();
-			}
-		};
-		document.addEventListener('keydown', this.reviewKeys, true);
+		const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+		this.reviewCleanup = modal ? set.modalKeys(modal, { isBusy: () => this.applying, onClose: () => this.closeReview() }) : null;
 	},
 
 	unbindReviewKeys() {
-		if (this.reviewKeys) document.removeEventListener('keydown', this.reviewKeys, true);
-		this.reviewKeys = null;
+		if (this.reviewCleanup) this.reviewCleanup();
+		this.reviewCleanup = null;
 	},
 
 	closeReview() {
@@ -732,6 +707,7 @@ return view.extend({
 			const ids = review.ids && review.ids.length ? review.ids : [ pkg.id ];
 			const operation = review.operation === 'remove' ? 'remove' : 'install';
 			const beforeRoutes = this.routeSignature();
+			let removeWarnings = [];
 			const res = await callApply(ids, operation, true);
 			if (!res || res.ok !== true) {
 				const reason = str(res?.reason) || (res?.error === 'install_unavailable'
@@ -753,6 +729,7 @@ return view.extend({
 					showFailure(_('Could not check whether the change finished. Refresh the add-ons list before trying again.'));
 					return;
 				}
+				removeWarnings = (Array.isArray(final.warnings) ? final.warnings : []).map(str).filter(Boolean);
 				if (final.ok !== true || final.result?.applied === false) {
 					showFailure(jobFailureText(final, _('The router did not apply this change.')));
 					review.can_apply = false;
@@ -802,7 +779,8 @@ return view.extend({
 				text: kind === 'remove'
 					? (adguard
 						? _('The add-on files were removed. Any existing service and its settings were left unchanged.')
-						: _('The add-on was removed from the router.'))
+						: _('The add-on was removed from the router.')) +
+					(removeWarnings.length ? ' ' + removeWarnings.join(' ') : '')
 					: (adguard
 						? _('The add-on files were installed. Open %s to install or set up the service.').format(pkg.name)
 						: _('The add-on was installed on the router.')) +

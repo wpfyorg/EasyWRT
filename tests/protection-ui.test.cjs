@@ -94,7 +94,7 @@ async function panel(overrides = {}, info = { profile: "adguardhome" }, usage = 
 		dnsActivity: { ...Function('baseclass', 'rpc', 'E', '_', activity)({ extend: x => x }, { declare() {} }, E, x => x), snapshot: async () => usage },
 		_: x => x, view: { extend: x => x },
 		dom: { content(node, items) { node.children.splice(0, node.children.length, ...items); } },
-		set: { box: (title, icon, items) => E('section', {}, [title, ...items]), status: (_, text) => text },
+		set: { box: (title, icon, items) => E('section', {}, [title, ...items]), status: (_, text) => text, openModal: (...args) => ui.showModal(...args) },
 		rpc: { declare: ({ method }) => handlers[method] || (async (...args) => { writes.push(args); return { ok: true }; }) }
 	});
 	const root = view.render();
@@ -158,7 +158,7 @@ async function domPanel(options = {}) {
 			node.replaceChildren(...[items].flat(Infinity).filter(x => x != null && x !== false && x !== '')
 				.map(x => x instanceof window.Node ? x : document.createTextNode(String(x))));
 		} },
-		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]) },
+		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]), status: (_, text) => text, openModal: (...args) => env.ui.showModal(...args) },
 		rpc: { declare: ({ method }) => handlers[method] || (async () => ({ ok: true })) }
 	};
 	const view = vm.runInNewContext(`String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); }; (function(){${source}})()`, env);
@@ -1165,6 +1165,10 @@ test('blocked services are not offered for paused, network, unsupported or missi
 	assert.match(paused.root.textContent, /can’t be changed while paused/);
 	for (const client of [{ ids: ['192.0.2.0/24'] }, { globalServices: null }])
 		assert.equal((await servicesPanel(client)).find('Blocked services'), undefined);
+	const managed = await servicesPanel({ name: 'easywrt-parental:kid' });
+	assert.equal(managed.find('Blocked services'), undefined);
+	assert.equal(managed.find('Pause'), undefined);
+	assert.match(managed.root.textContent, /Managed by Parental controls/);
 	const readOnly = await servicesPanel({}, { readOnly: true });
 	assert.equal(readOnly.find('Blocked services'), undefined);
 	const absent = await servicesPanel({}, { engine: { profile: 'none', installed: false } });

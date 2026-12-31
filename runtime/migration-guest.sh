@@ -196,6 +196,7 @@ easywrt-addon-sqm usr/share/ucode/cortex/sqm.uc
 easywrt-addon-parental etc/init.d/easywrt-parental
 easywrt-addon-parental usr/libexec/easywrt-parental
 easywrt-addon-parental usr/share/ucode/cortex/parental.uc
+easywrt-addon-parental usr/share/ucode/cortex/parental_adguard.uc
 easywrt-addon-parental usr/share/rpcd/ucode/easywrt-parental.uc
 easywrt-addon-parental usr/share/rpcd/acl.d/easywrt-parental.json
 easywrt-addon-parental usr/share/luci/menu.d/easywrt-parental.json

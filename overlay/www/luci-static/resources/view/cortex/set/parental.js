@@ -8,7 +8,7 @@
 
 /*
  * Settings > Parental Controls.
- * Network pause policy only; DNS and firewall settings are not edited here.
+ * Network pause policy and per-profile DNS filtering; firewall settings are not edited here.
  * Licensed under the GNU General Public License v2.0 only.
  */
 
@@ -28,6 +28,14 @@ const DAY_LABEL = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), 
 const DAY_NAMES = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('Thursday'), _('Friday'), _('Saturday') ];
 const DAY_CHOICES = DAYS.map((d) => [ d, DAY_LABEL[d] ]);
 const PAUSE_CHOICES = [ 30, 60, 120, 240, 480, 720, 1440 ];
+const DNS_HELP = {
+	off: _('No DNS filter for this profile. AdGuard Home\'s own settings still apply.'),
+	standard: _('Blocks known malware and phishing sites.'),
+	kids: _('Blocks adult content, turns on Safe Search and blocks malware and phishing.'),
+	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
+};
+const DNS_DELAY = _('Changes apply within about a minute; a device needs an IP address first.');
+const SCOPE_ICONS = { network: 'network', devices: 'monitor-smartphone', person: 'circle-user-round' };
 let nextId = 0;
 
 const ERROR_TEXT = {
@@ -88,7 +96,7 @@ function configFromStatus(s) {
 	return {
 		profiles: (s?.config?.profiles || []).map((p) => ({
 			id: p.id, name: p.name || '', network: p.network || '',
-			scope: p.scope || 'network', macs: (p.macs || []).slice()
+			scope: p.scope || 'network', macs: (p.macs || []).slice(), dns: p.dns || ''
 		})),
 		windows: (s?.config?.windows || []).map(cloneWindow)
 	};
@@ -98,6 +106,24 @@ function sameConfig(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
 function pauseLabel(m) {
 	return m < 60 ? _('%d minutes').format(m) : m === 60 ? _('1 hour') : _('%d hours').format(m / 60);
+}
+
+const MORNING_MINUTE = 7 * 60;
+
+function clockLabel(minute) {
+	const m = ((minute % 1440) + 1440) % 1440;
+	return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+function routerMinute(s) {
+	const c = s?.clock;
+	return c && Number.isInteger(c.hour) && Number.isInteger(c.min) ? c.hour * 60 + c.min : null;
+}
+
+// Router clock time a number of minutes from now, or '' when the clock is unknown.
+function endsAt(s, minutes) {
+	const now = routerMinute(s);
+	return now === null ? '' : clockLabel(now + minutes);
 }
 
 const WEEK_ORDER = [ 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun' ];
@@ -158,7 +184,8 @@ function pauseText(s, a) {
 	if (a.reasons.includes('manual')) {
 		const exp = s?.pauses?.[a.profile] || a.manual_expires;
 		const mins = exp ? Math.max(1, Math.ceil((exp - (s?.time || 0)) / 60)) : 0;
-		parts.push(mins ? _('%d min left').format(mins) : _('Manual pause'));
+		const end = mins ? endsAt(s, mins) : '';
+		parts.push(end ? _('Until %s').format(end) : mins ? _('%d min left').format(mins) : _('Manual pause'));
 	}
 	if (a.reasons.includes('schedule')) parts.push(_('Paused by schedule'));
 	return parts.join('; ');
@@ -175,13 +202,13 @@ function confirmDialog(title, children, okLabel) {
 			ui.hideModal();
 			resolve(val);
 		};
-		ui.showModal(title, [
+		set.openModal(title, [
 			...children,
 			E('div', { class: 'right' }, [
 				E('button', { type: 'button', class: 'btn', click: () => close(false) }, [ _('Cancel') ]),
 				E('button', { type: 'button', class: 'btn primary', click: () => close(true) }, [ okLabel ])
 			])
-		]);
+		], '', () => close(false));
 	});
 }
 
@@ -221,34 +248,42 @@ function reviewSummary(r, enabled, wasEnabled, okLabel) {
 	return confirmDialog(_('Review changes'), [ E('div', { class: 'ew-parental-review' }, nodes) ], okLabel);
 }
 
-function pauseDialog(p, mode) {
+function pauseDialog(p, mode, status) {
 	const title = mode === 'pause' ? _('Pause access?') : _('Allow temporary access?');
 	const okLabel = mode === 'pause' ? _('Pause') : _('Allow');
 	const detailText = (label) => mode === 'pause'
 		? (p.scope === 'person'
-			? _('Block requests from %s\'s devices for %s? This will not block all incoming traffic.').format(p.name, label)
+			? _('Block requests from %s\'s devices %s? This will not block all incoming traffic.').format(p.name, label)
 			: p.scope === 'devices'
-			? _('Block requests from %s on %s for %s? This will not block all incoming traffic.').format(p.name, p.network, label)
-			: _('Pause routed traffic on %s for %s? Devices on the same network can still reach each other.').format(p.name, label))
-		: _('Skip this schedule for %s for %s? Other firewall rules still apply.').format(p.name, label);
+			? _('Block requests from %s on %s %s? This will not block all incoming traffic.').format(p.name, p.network, label)
+			: _('Pause routed traffic on %s %s? Devices on the same network can still reach each other.').format(p.name, label))
+		: _('Skip this schedule for %s %s? Other firewall rules still apply.').format(p.name, label);
 	if (typeof ui === 'undefined' || typeof ui.showModal !== 'function') {
-		const ok = typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(detailText(pauseLabel(60)));
+		const ok = typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(detailText(_('for %s').format(pauseLabel(60))));
 		return Promise.resolve(ok ? 60 : null);
 	}
 	return new Promise((resolve) => {
 		let done = false;
 		const id = `ew-parental-pause-${++nextId}`;
-		const select = E('select', { class: 'cbi-input-select', 'aria-label': _('Pause length'), id }, PAUSE_CHOICES.map((m) =>
-			E('option', { value: String(m), selected: m === 60 ? '' : null }, [ pauseLabel(m) ])));
-		const detail = E('p', { class: 'ew-parental-pause-detail' }, [ detailText(pauseLabel(Number(select.value))) ]);
-		select.addEventListener('change', () => { detail.textContent = detailText(pauseLabel(Number(select.value))); });
+		const now = routerMinute(status);
+		const choices = PAUSE_CHOICES.map((m) => ({ value: String(m), minutes: m, label: pauseLabel(m), when: _('for %s').format(pauseLabel(m)) }));
+		if (now !== null) {
+			const morning = clockLabel(MORNING_MINUTE);
+			choices.push({ value: 'morning', minutes: 'morning',
+				label: _('Until %s (router time)').format(morning), when: _('until %s').format(morning) });
+		}
+		const select = E('select', { class: 'cbi-input-select', 'aria-label': _('Pause length'), id }, choices.map((c) =>
+			E('option', { value: c.value, selected: c.minutes === 60 && c.value !== 'morning' ? '' : null }, [ c.label ])));
+		const chosen = () => choices.find((c) => c.value === select.value) || choices[1];
+		const detail = E('p', { class: 'ew-parental-pause-detail' }, [ detailText(chosen().when) ]);
+		select.addEventListener('change', () => { detail.textContent = detailText(chosen().when); });
 		const close = (val) => {
 			if (done) return;
 			done = true;
 			ui.hideModal();
 			resolve(val);
 		};
-		ui.showModal('', [
+		set.openModal('', [
 			E('div', { class: 'ew-parental-modal-head' }, [
 				E('span', { class: `ew-parental-modal-icon${mode === 'allow' ? ' ew-parental-modal-icon-allow' : ''}` }, [
 					data.icon(mode === 'pause' ? 'pause' : 'clock')
@@ -262,11 +297,11 @@ function pauseDialog(p, mode) {
 			]),
 			E('div', { class: 'right ew-parental-modal-actions' }, [
 				E('button', { type: 'button', class: 'btn', click: () => close(null) }, [ _('Cancel') ]),
-				E('button', { type: 'button', class: 'btn primary', click: () => close(Number(select.value)) }, [
+				E('button', { type: 'button', class: 'btn primary', click: () => close(chosen().minutes) }, [
 					data.icon(mode === 'pause' ? 'pause' : 'clock'), okLabel
 				])
 			])
-		], 'ew-parental-pause-dialog');
+		], 'ew-parental-pause-dialog', () => close(null));
 	});
 }
 
@@ -392,16 +427,25 @@ return view.extend({
 			if (ok) await run(() => callDisable(true), _('Parental controls are off. Saved profiles and schedules were kept.'));
 		};
 
+		// The page's copy of the router clock can be old, so "until morning" asks again.
+		// Without an answer nothing is sent: run() reports the error.
+		const toMinutes = async (choice) => {
+			if (choice !== 'morning') return choice;
+			const now = routerMinute(await callStatus());
+			if (now === null) throw new Error('no router clock');
+			return (MORNING_MINUTE - now + 1440) % 1440 || 1440;
+		};
+
 		const pauseProfile = async (p) => {
-			const minutes = await pauseDialog(p, 'pause');
+			const minutes = await pauseDialog(p, 'pause', state.status);
 			if (!minutes) return;
-			await run(() => callPause(p.id, minutes, true, callerIp()), _('Applied the restriction for %s.').format(p.name));
+			await run(async () => callPause(p.id, await toMinutes(minutes), true, callerIp()), _('Applied the restriction for %s.').format(p.name));
 		};
 
 		const allowTemporarily = async (p) => {
-			const minutes = await pauseDialog(p, 'allow');
+			const minutes = await pauseDialog(p, 'allow', state.status);
 			if (!minutes) return;
-			await run(() => callResume(p.id, true, minutes), _('Temporary access allowed.'));
+			await run(async () => callResume(p.id, true, await toMinutes(minutes)), _('Temporary access allowed.'));
 		};
 
 		const resumeProfile = async (p, allowed) => {
@@ -461,6 +505,11 @@ return view.extend({
 			const scopeField = f.radios('scope', _('Applies to'), p?.scope || (prefill ? 'devices' : 'network'), [
 				[ 'network', _('Whole network') ], [ 'devices', _('Devices on one network') ], [ 'person', _('A person\'s devices') ]
 			]);
+			scopeField.ctl.querySelectorAll('label.u-fcheck').forEach((l) => {
+				const r = l.querySelector('input[type="radio"]');
+				const icon = r && SCOPE_ICONS[r.value];
+				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
+			});
 			const selected = new Set(initialMacs);
 			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': _('Devices') });
 			const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: _('Search devices'), 'aria-label': _('Search devices') });
@@ -517,6 +566,36 @@ return view.extend({
 				help: _('Use this only if the device is not listed. Separate addresses with spaces.'),
 				validate: (v) => data.splitList(v).every((m) => data.MAC.test(m)) ? null : _('Enter valid MAC addresses separated by spaces.')
 			});
+			const dnsField = f.select('dns', _('DNS filter'), p?.dns || 'off', [
+				[ 'off', _('Off') ],
+				[ 'standard', _('Standard') ],
+				[ 'kids', _('Kids') ],
+				[ 'strict', _('Strict') ]
+			], {
+				show: (v) => v.scope === 'devices' || v.scope === 'person'
+			});
+			const DNS_ICONS = { off: 'circle-dashed', standard: 'shield', kids: 'users', strict: 'lock' };
+			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
+			const dnsHelp = E('p', { class: 'u-fhelp ew-parental-dns-hint' });
+			const syncDnsHelp = () => {
+				const v = dnsField.ctl.value in DNS_ICONS ? dnsField.ctl.value : 'off';
+				dnsHelp.className = `u-fhelp ew-parental-dns-hint ew-parental-dns-${v}`;
+				dnsHelp.replaceChildren(data.icon(DNS_ICONS[v]), E('span', {}, [ dnsText(v) ]));
+			};
+			syncDnsHelp();
+			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
+			dnsField.ctl.addEventListener('change', syncDnsHelp);
+			const dnsState = s.dns || {};
+			if (!dnsState.installed || !dnsState.paired) {
+				dnsField.ctl.disabled = true;
+				dnsField.row.querySelector('.u-fctl').appendChild(E('p', { class: 'u-muted' }, [
+					dnsState.installed
+						? _('AdGuard Home is not connected. Connect it in ')
+						: _('AdGuard Home is not installed. Set it up in '),
+					E('a', { href: L.url('admin/settings/protection') }, [ _('Protection') ]),
+					_(' to use DNS filtering.')
+				]));
+			}
 
 			const schedBox = E('div', { class: 'ew-parental-schedules' });
 			const paintSchedules = () => {
@@ -564,7 +643,7 @@ return view.extend({
 					sf.check('enabled', '', w.enabled !== false, _('Enabled'));
 					return E('div', { class: 'ew-parental-schedule' }, [
 						E('div', { class: 'ew-parental-schedule-head' }, [
-							E('strong', {}, [ _('Schedule %d').format(idx + 1) ]),
+							E('strong', {}, [ data.icon('clock'), _('Schedule %d').format(idx + 1) ]),
 							E('button', { type: 'button', class: 'btn u-bad', 'aria-label': _('Remove schedule %d').format(idx + 1), click: () => {
 								schedules.splice(idx, 1);
 								paintSchedules();
@@ -580,7 +659,7 @@ return view.extend({
 					f.changed();
 				} }, [ data.icon('plus'), _('Add') ]);
 				schedBox.replaceChildren(
-					E('div', { class: 'ew-parental-schedules-head' }, [ E('strong', {}, [ _('Schedules') ]), add ]),
+					E('div', { class: 'ew-parental-schedules-head' }, [ E('strong', {}, [ data.icon('calendar-days'), _('Schedules') ]), add ]),
 					...(schedules.length ? blocks : [ E('p', { class: 'u-muted' }, [ _('No schedules. Access stays allowed until paused.') ]) ])
 				);
 			};
@@ -611,7 +690,8 @@ return view.extend({
 				}
 				const profile = {
 					id, name: text(v.name), network: v.scope === 'person' ? '' : text(v.network), scope: v.scope,
-					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : []
+					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : [],
+					dns: (v.scope === 'devices' || v.scope === 'person') ? text(v.dns) : ''
 				};
 				const windows = (v.schedules || []).map((w) => ({
 					id: w.id || '', profile: id, days: (w.days || []).slice(),
@@ -654,7 +734,8 @@ return view.extend({
 						const config = configFromStatus(state.status);
 						config.profiles = config.profiles.filter((x) => x.id !== p.id);
 						config.windows = config.windows.filter((w) => w.profile !== p.id);
-						const enabled = state.status.enabled === true;
+						// Controls need a profile, so removing the last one also turns them off.
+						const enabled = state.status.enabled === true && config.profiles.length > 0;
 						let r;
 						try { r = await callReview(config, enabled, callerIp()); }
 						catch (e) { throw new Error(_('Could not review these changes.')); }
@@ -669,8 +750,10 @@ return view.extend({
 					removeLabel: _('Remove Profile'),
 					removeText: p ? (() => {
 						const n = wins.length;
-						return n ? _('Remove %s? Its %d %s will also be removed.').format(p.name, n, plural(n, _('schedule'), _('schedules')))
+						const ask = n ? _('Remove %s? Its %d %s will also be removed.').format(p.name, n, plural(n, _('schedule'), _('schedules')))
 							: _('Remove %s? This cannot be undone.').format(p.name);
+						const last = state.status.enabled === true && configFromStatus(state.status).profiles.length === 1;
+						return last ? `${ask} ${_('It is the last profile, so parental controls will turn off.')}` : ask;
 					})() : null
 				});
 				editor.classList.add('ew-parental-editor');
@@ -727,9 +810,7 @@ return view.extend({
 							if (state.status?.enabled) ev.target.checked = true;
 						}
 					} });
-				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [
-					E('span', {}, [ s.enabled ? _('On') : _('Off') ]), sw
-				]));
+				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [ sw ]));
 				statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
 					click: () => edit(null) }, [ data.icon('plus'), _('Create New') ]));
 				if (s.recovery || (s.enabled && s.boot !== false && (s.runtime?.last_error || !s.checked || !s.cron?.present)))
@@ -743,7 +824,7 @@ return view.extend({
 					E('strong', {}, [ s.enabled ? _('Parental controls are on') : _('Parental controls are off') ]),
 					E('div', { class: 'ew-parental-status-meta' }, [
 						E('span', {}, [ summary ]),
-						clk ? E('span', { class: 'u-muted' }, [ '· ' + clk ]) : ''
+						clk ? E('span', { class: 'ew-parental-line-sub' }, [ '· ' + clk ]) : ''
 					])
 				]),
 				statusActions.length ? E('div', { class: 'ew-parental-status-actions' }, statusActions) : ''
@@ -766,6 +847,14 @@ return view.extend({
 					_('Flow offloading is on. Turn off software and hardware flow offloading in '),
 					E('a', { href: L.url('admin/network/firewall') }, [ _('Firewall settings') ]),
 					_(' before using parental controls.')
+				]));
+			}
+			if (s.dns && !s.dns.applied && s.dns.message) {
+				const link = s.dns.state === 'not_installed' || s.dns.state === 'not_paired';
+				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [
+					s.dns.message,
+					link ? ' ' : '',
+					link ? E('a', { href: L.url('admin/settings/protection') }, [ _('Open Protection') ]) : ''
 				]));
 			}
 			if (state.error) nodes.push(E('p', { class: 'alert-message error', role: 'alert' }, [ state.error ]));
@@ -794,7 +883,11 @@ return view.extend({
 				const active = activeBy[p.id];
 				const allowed = s.allows?.[p.id] > s.time;
 				let label, cls = '', icon = '';
-				if (allowed) { label = _('Allowed for %d more minutes').format(Math.max(1, Math.ceil((s.allows[p.id] - s.time) / 60))); cls = 'info'; icon = 'clock'; }
+				if (allowed) {
+					const mins = Math.max(1, Math.ceil((s.allows[p.id] - s.time) / 60)), end = endsAt(s, mins);
+					label = end ? _('Allowed until %s').format(end) : _('Allowed for %d more minutes').format(mins);
+					cls = 'info'; icon = 'clock';
+				}
 				else if (active) {
 					if (s.checked === false) { label = _('Pause not verified'); cls = 'warn'; icon = 'triangle-alert'; }
 					else if (p.scope === 'devices' || p.scope === 'person') { label = _('Outgoing requests restricted'); cls = 'warn'; icon = 'ban'; }
@@ -833,7 +926,7 @@ return view.extend({
 				[ _('Network'), (p) => E('div', { class: 'u-two' }, [
 					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), p.scope === 'person' ? _('Any network') : netLabel(p.network) ]),
 					E('small', { class: 'ew-parental-line ew-parental-line-sub' }, [
-						(p.scope === 'devices' || p.scope === 'person') ? data.icon('monitor-smartphone') : '', scopeLabel(p)
+						SCOPE_ICONS[p.scope] && p.scope !== 'network' ? data.icon(SCOPE_ICONS[p.scope]) : '', scopeLabel(p)
 					])
 				]), 'ew-p-net' ],
 				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]

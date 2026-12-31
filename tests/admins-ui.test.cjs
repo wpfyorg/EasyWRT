@@ -134,9 +134,11 @@ async function mountAdminsView({
 			if (modal) modal.remove();
 			modal = E('div', { class: 'modal', 'data-title': title }, children || []);
 			document.body.appendChild(modal);
+			document.body.classList.add('modal-overlay-active');
 			return modal;
 		},
 		hideModal: () => {
+			document.body.classList.remove('modal-overlay-active');
 			if (modal) {
 				modal.remove();
 				modal = null;
@@ -295,6 +297,15 @@ test('Accounts tab renders accounts, display names, roles, status, session count
 	assert.ok(root.querySelector('[data-action="add-admin"]'));
 });
 
+test('an administrator without a password is told why changes are refused', async () => {
+	const reply = (set) => ({ handlers: { list: (args, state) => ({
+		ok: true, current_user: 'root', can_confirm: set, session_timeout: 3600, accounts: state.accounts }) } });
+	const missing = (await mountAdminsView(reply(false))).root.querySelector('[data-password-missing]');
+	assert.match(missing.textContent, /This account has no password/);
+	assert.equal(missing.querySelector('a').getAttribute('href'), '/admin/settings/management#password');
+	assert.equal((await mountAdminsView(reply(true))).root.querySelector('[data-password-missing]'), null);
+	assert.equal((await mountAdminsView({ ...reply(false), readonly: true, canWrite: false })).root.querySelector('[data-password-missing]'), null);
+});
 test('Admins view renders HTML-like display names as text without injecting markup', async () => {
 	const evil = '<img src=x onerror="window.__xss=1">';
 	const h = await mountAdminsView({
@@ -886,6 +897,18 @@ test('SSH Access tab does not offer to delete the only key when it has options a
 	});
 	assert.equal(h.root.querySelector('[data-action="delete-ssh-key"]').disabled, true);
 	assert.ok(h.root.querySelector('[data-lockout-note="last-key"]'));
+});
+
+test('SSH Access tab keeps the only key locked when the supported key types are unknown', async () => {
+	const h = await mountAdminsView({
+		url: 'https://router.test/cgi-bin/luci/admin/admins#ssh',
+		ssh: {
+			installed: true, available: true, key_types_known: false,
+			keys: [ { type: 'ssh-ed25519', comment: 'only', fingerprint: 'SHA256:only', restricted: false, usable: false } ],
+			settings: { enable: true, password_auth: false, root_password_auth: false, root_login: true, lan_only: false, interface: '', port: 22 }
+		}
+	});
+	assert.equal(h.root.querySelector('[data-action="delete-ssh-key"]').disabled, true);
 });
 
 test('SSH Access tab reports unsafe authorized keys and missing LAN interface errors honestly', async () => {
@@ -1695,6 +1718,77 @@ test('refresh ignores an older response that finishes after a newer one', async 
 	await p1;
 	assert.match(h.root.textContent, /Newer/);
 	assert.doesNotMatch(h.root.textContent, /Older/);
+});
+
+test('Account dialogs move focus in, trap Tab, close on Escape through the clearing path and restore focus', async () => {
+	const h = await mountAdminsView();
+	const opener = h.root.querySelector('[data-action="add-admin"]');
+	opener.focus();
+	opener.click();
+	let modal = h.getModal();
+	const username = modal.querySelector('input[name="username"]');
+	const save = modal.querySelector('button[type="submit"]');
+	assert.equal(h.document.activeElement, username);
+
+	// Tab and Shift+Tab wrap inside the dialog.
+	save.focus();
+	save.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+	assert.equal(h.document.activeElement, username);
+	username.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+	assert.equal(h.document.activeElement, save);
+
+	modal.querySelector('input[name="password"]').value = 'Secret123!';
+	modal.querySelector('input[name="current_password"]').value = 'RootPass123!';
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.equal(h.getModal(), null);
+	assert.equal(modal.querySelector('input[name="password"]').value, '');
+	assert.equal(h.document.activeElement, opener);
+
+	// Delete confirms focus Cancel first, and Escape restores the opener or the heading.
+	const del = h.root.querySelector('[data-action="delete"][data-user="alice"]');
+	del.focus();
+	del.click();
+	modal = h.getModal();
+	assert.equal(h.document.activeElement, modal.querySelector('button[type="button"]'));
+	del.remove();
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.equal(h.getModal(), null);
+	assert.equal(h.document.activeElement, h.root.querySelector('.ew-adm-head h1'));
+});
+
+test('Escape does not dismiss a dialog while its request is running', async () => {
+	let release;
+	const pending = new Promise((resolve) => { release = resolve; });
+	const h = await mountAdminsView({
+		handlers: { create: () => pending }
+	});
+	h.root.querySelector('[data-action="add-admin"]').click();
+	const modal = h.getModal();
+	modal.querySelector('input[name="username"]').value = 'charlie';
+	modal.querySelector('input[name="password"]').value = 'CharPass123!';
+	modal.querySelector('input[name="confirm_password"]').value = 'CharPass123!';
+	modal.querySelector('input[name="current_password"]').value = 'RootPass123!';
+	modal.querySelector('form').dispatchEvent(new h.window.Event('submit', { cancelable: true }));
+	await flush(1);
+	assert.equal(modal.querySelector('button[type="submit"]').disabled, true);
+	h.document.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	assert.ok(h.getModal(), 'modal stays open while saving');
+	release({ ok: true });
+	await flush();
+	assert.equal(h.getModal(), null);
+});
+
+test('Phone layout keeps account actions on screen and gives dialog controls 44px targets', async () => {
+	const h = await mountAdminsView();
+	const css = h.document.getElementById('ew-admins-css').textContent;
+	assert.match(css, /@media \(max-width: 768px\)/);
+	assert.match(css, /\.ew-adm-act \.u-slinks \{[^}]*grid-template-columns: 1fr 1fr/);
+	assert.match(css, /\.ew-adm-act \.u-link \{[^}]*min-height: 44px/);
+	assert.match(css, /\.ew-adm-check \{[^}]*min-height: 44px/);
+	assert.match(css, /\.ew-adm-dialog :is\(input|select|button/);
+	assert.match(css, /\.ew-adm-dialog button[^{]*\{[^}]*min-height: 44px/);
+	assert.equal(h.root.querySelector('td.ew-adm-act').getAttribute('data-label'), 'Actions');
+	assert.ok(h.root.querySelector('td[data-label="Account"]'));
 });
 
 async function mountMenu({ includeAdminsRoute, dispatchpath = ['admin', 'admins'] }) {

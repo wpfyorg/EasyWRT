@@ -1119,6 +1119,23 @@ print(sprintf('%J', {
         self.assertEqual(out['session_timeout'], 1800)
         self.assertEqual(out['root_timeout'], 1800)
 
+    def test_blank_root_password_is_reported_and_never_accepted(self):
+        out = self.run_ucode(r'''
+let sid = 'sid_root_main_000000000000000001';
+let normal = make_env({});
+let blank = make_env({ shadow: { root: { pwdp: '' } } });
+print(sprintf('%J', {
+	normal: admins.list({ ubus_rpc_session: sid }, normal.deps).can_confirm,
+	blank: admins.list({ ubus_rpc_session: sid }, blank.deps).can_confirm,
+	implicit: admins.list({ ubus_rpc_session: sid }, make_env({ uci: { rpcd: [], 'easywrt-admins': [] } }).deps).can_confirm,
+	create: admins.create({ ubus_rpc_session: sid, username: 'sister', password: 'SisterPass123!', role: 'viewer', current_password: '' }, blank.deps).error
+}));
+''')
+        self.assertIs(out['normal'], True)
+        self.assertIs(out['blank'], False)
+        self.assertIs(out['implicit'], True)
+        self.assertEqual(out['create'], 'invalid_password')
+
     def test_audit_log_emits_sanitized_events_without_secrets(self):
         out = self.run_ucode(r'''
 let secret_sid_root = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
@@ -3568,6 +3585,36 @@ print(sprintf('%J', { res, db, res_empty }));
         self.assertEqual(out['res'], {'ok': False, 'error': 'lan_interface_missing'})
         self.assertEqual(out['db']['Interface'], 'wan')
         self.assertEqual(out['res_empty'], {'ok': False, 'error': 'lan_interface_missing'})
+
+    def test_ssh_interface_edits_follow_the_configured_value_while_it_has_no_address(self):
+        out = self.run_ucode(r"""
+let sid = 'sid_root_main_000000000000000001';
+let root_login = { '.name': 'root_login', '.type': 'login', username: 'root', password: '$p$root', read: ['*'], write: ['*'] };
+function env(iface, down) {
+    return make_env({
+        uci: {
+            rpcd: [ root_login ], 'easywrt-admins': [],
+            dropbear: [ { '.name': 'db0', '.type': 'dropbear', PasswordAuth: 'on', RootPasswordAuth: 'on', Interface: iface } ],
+            network: [
+                { '.name': 'lan', '.type': 'interface', device: 'br-lan', proto: 'static' },
+                { '.name': 'mgmt', '.type': 'interface', device: 'br-mgmt', proto: 'static' }
+            ]
+        },
+        interface_status: (name) => name == down ? { up: false } : { up: true, 'ipv4-address': [ { address: '192.168.1.1', mask: 24 } ] }
+    });
+}
+let a = env('lan', 'lan');
+let shown = admins.ssh_get({ ubus_rpc_session: sid }, a.deps);
+let off = admins.ssh_settings_set({ ubus_rpc_session: sid, current_password: 'RootPass123!', lan_only: false }, a.deps);
+let b = env('mgmt', 'mgmt');
+let conflict = admins.ssh_settings_set({ ubus_rpc_session: sid, current_password: 'RootPass123!', lan_only: true }, b.deps);
+print(sprintf('%J', { shown: shown.settings.lan_only, known: shown.key_types_known, off: off.ok,
+    off_iface: a.store.data.dropbear[0].Interface, conflict, kept: b.store.data.dropbear[0].Interface }));
+""")
+        self.assertEqual(out, {
+            'shown': False, 'known': True, 'off': True, 'off_iface': None,
+            'conflict': {'ok': False, 'error': 'custom_interface_conflict'}, 'kept': 'mgmt',
+        })
 
     def test_ssh_multi_section_aggregates_and_enabled_section_guards(self):
         ed = self._make_ssh_key('ssh-ed25519', seed=71)

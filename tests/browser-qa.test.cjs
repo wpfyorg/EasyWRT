@@ -10,6 +10,7 @@ const { JSDOM } = require('jsdom');
 const overlay = path.join(__dirname, '../overlay');
 const resources = path.join(overlay, 'www/luci-static/resources');
 const onboardingSource = fs.readFileSync(path.join(resources, 'view/cortex/onboarding.js'), 'utf8');
+const setSource = fs.readFileSync(path.join(resources, 'cortex/set.js'), 'utf8');
 const addonsSource = fs.readFileSync(path.join(resources, 'view/cortex/set/addons.js'), 'utf8');
 const setCss = fs.readFileSync(path.join(resources, 'cortex/set.css'), 'utf8');
 
@@ -367,8 +368,10 @@ async function makeAddons(handlers = {}, inventoryResult, options = {}) {
 		location: { reload: () => reloads.push(1) },
 		sessionStorage: window.sessionStorage
 	};
+	const shared = window.Function('baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', 'document', '_', 'E', setSource)(
+		{ extend: (x) => x }, {}, {}, ui, { declare: () => async () => ({}) }, {}, document, (s) => s, E);
 	const view = window.Function('view', 'rpc', 'set', 'data', 'ui', 'E', '_', 'L', 'document', 'window', 'requestAnimationFrame', addonsSource)(
-		{ extend: (x) => x }, rpc, { useStyles: async () => {} },
+		{ extend: (x) => x }, rpc, { useStyles: async () => {}, modalKeys: shared.modalKeys },
 		{ icon: () => document.createElement('span'), loadCss: async () => {} },
 		ui, E, (s) => s, { url: (...parts) => '/luci/' + parts.join('/') },
 		document, injectedWindow, (fn) => window.queueMicrotask(fn)
@@ -795,6 +798,13 @@ test('successful add-on install without route changes still closes the modal, fo
 	assert.equal(injectedWindow.sessionStorage.length, 0);
 });
 
+
+test('Settings pages share mobile heading clearance below the settings menu button', () => {
+	assert.ok(setCss.includes('.u-set, .u-set.ew-protection { padding: 68px 12px 0 16px; }'));
+	assert.ok(setCss.includes('.u-set.u-mgmt { padding: 68px 12px 0 16px; }'));
+	assert.doesNotMatch(setCss, /\.u-set\.u-mgmt \{ padding: 4px/);
+	assert.doesNotMatch(setCss, /\.u-mgmt-title \{[^}]*padding-left: 44px/);
+});
 
 test('QA regression: broken onboarding packages need repair, hide broken links and partial installs never say did not run', async () => {
 	const inv = defaultInventory();

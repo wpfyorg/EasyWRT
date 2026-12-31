@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 const source = fs.readFileSync('overlay/www/luci-static/resources/view/cortex/set/addons.js', 'utf8');
+const setSource = fs.readFileSync('overlay/www/luci-static/resources/cortex/set.js', 'utf8');
 const tick = () => new Promise(setImmediate);
 
 if (!String.prototype.format)
@@ -74,8 +75,10 @@ async function mount(handlers = {}, inventoryResult, options = {}) {
 		setTimeout: (fn) => setImmediate(fn),
 		clearTimeout: () => {}
 	};
+	const shared = window.Function('baseclass', 'dom', 'uci', 'ui', 'rpc', 'data', 'document', '_', 'E', setSource)(
+		{ extend: (x) => x }, {}, {}, ui, { declare: () => async () => ({}) }, {}, document, (s) => s, E);
 	const view = window.Function('view', 'rpc', 'set', 'data', 'ui', 'E', '_', 'L', 'document', 'window', 'requestAnimationFrame', source)(
-		{ extend: (x) => x }, rpc, { useStyles: async () => {} },
+		{ extend: (x) => x }, rpc, { useStyles: async () => {}, modalKeys: shared.modalKeys },
 		{ icon: () => document.createElement('span'), loadCss: async () => {} },
 		ui, E, (s) => s, { url: (...parts) => '/luci/' + parts.join('/') },
 		document, injectedWindow, (fn) => window.queueMicrotask(fn)
@@ -442,6 +445,22 @@ test('accepted removal closes the review, restores focus, shows the outcome and 
 	assert.equal(menuFlushes.length, 1);
 	assert.equal(reloads.length, 1);
 	assert.match(injectedWindow.sessionStorage.getItem('easywrt.addons.outcome'), /Speed Test removed/);
+});
+
+test('a warning from a finished removal is shown with the outcome', async () => {
+	const { root, document } = await mount({
+		inventory: async () => fixture(packages()),
+		review: async () => ({ ok: true, ids: ['speed'], operation: 'remove', items: [], blockers: [], warnings: [], can_apply: true, reason: '' }),
+		apply: async () => ({ ok: true, accepted: true, job: { id: 'job-w', done: false } }),
+		job_status: async () => ({ ok: true, id: 'job-w', done: true, warnings: ['Delete its clients by hand.'] })
+	});
+	button(root.querySelector('[data-addon="speed"]'), 'Remove').click();
+	await tick();
+	await tick();
+	button(document.getElementById('test-modal'), 'Remove Speed Test').click();
+	for (let i = 0; i < 12; i++) await tick();
+	assert.match(root.textContent, /Speed Test removed/);
+	assert.match(root.textContent, /Delete its clients by hand\./);
 });
 
 test('review modal focuses confirm and returns focus to the opener on cancel', async () => {

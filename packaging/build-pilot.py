@@ -183,6 +183,7 @@ PARENTAL = frozenset({
     'etc/init.d/easywrt-parental',
     'usr/libexec/easywrt-parental',
     'usr/share/ucode/cortex/parental.uc',
+    'usr/share/ucode/cortex/parental_adguard.uc',
     'usr/share/rpcd/ucode/easywrt-parental.uc',
     'usr/share/rpcd/acl.d/easywrt-parental.json',
     'usr/share/luci/menu.d/easywrt-parental.json',
