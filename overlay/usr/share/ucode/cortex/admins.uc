@@ -1365,7 +1365,8 @@ export function list(args, overrides) {
 		ok: true,
 		accounts: accounts,
 		session_timeout: auth.state.session_timeout,
-		current_user: auth.caller.username
+		current_user: auth.caller.username,
+		can_confirm: has_usable_password(auth.caller.username, auth.login, auth.meta, d)
 	};
 };
 

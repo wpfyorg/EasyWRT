@@ -389,6 +389,7 @@ return view.extend({
 			this.accounts = Array.isArray(listRes.accounts) ? listRes.accounts : [];
 			this.accountsError = null;
 			this.currentUser = typeof listRes.current_user == 'string' ? listRes.current_user : '';
+			this.passwordMissing = listRes.can_confirm === false;
 			if (Number(listRes.session_timeout))
 				this.sessionTimeout = Number(listRes.session_timeout);
 		} else {
@@ -434,6 +435,7 @@ return view.extend({
 		this.headAction = E('div', {});
 		this.tabBar = E('div', { 'class': 'u-cap u-stabs ew-adm-tabs', 'role': 'tablist', 'aria-label': _('Admin sections') });
 		this.banner = E('div', { 'class': 'ew-adm-status', 'role': 'alert' });
+		this.passwordNote = E('div', {});
 		this.panel = E('div', {});
 
 		this.root.appendChild(E('div', { 'class': 'ew-adm-head' }, [
@@ -446,6 +448,7 @@ return view.extend({
 
 		this.pageStatus = E('span', { 'class': 'ew-adm-timeout-msg', 'role': 'status', 'data-page-status': '1' });
 		this.root.appendChild(this.tabBar);
+		this.root.appendChild(this.passwordNote);
 		this.root.appendChild(this.banner);
 		this.root.appendChild(this.pageStatus);
 		this.root.appendChild(this.panel);
@@ -495,8 +498,19 @@ return view.extend({
 			'click': () => this.setTab(t.id)
 		}, [ t.label ])));
 
+		this.drawPasswordNote();
 		this.drawHeadAction();
 		dom.content(this.panel, this.renderTab(this.tab));
+	},
+
+	// Every change here asks for the current password, and a blank one is never accepted.
+	drawPasswordNote() {
+		dom.content(this.passwordNote, this.writable && this.passwordMissing
+			? E('p', { 'class': 'alert-message warning', 'data-password-missing': '1' }, [
+				_('This account has no password. Set one before changing accounts, keys or SSH settings.'), ' ',
+				E('a', { 'href': L.url('admin/system/admin/password') }, [ _('Set a password') ])
+			])
+			: '');
 	},
 
 	drawHeadAction() {
