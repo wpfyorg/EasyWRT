@@ -23,6 +23,7 @@ let nlbwModule = null;
 let clientidAvailable = true;
 let wolAvailable = false;
 let wolKnown = false;
+let deviceIconsOn = false;
 
 function missingActivity(deps) {
 	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
@@ -459,11 +460,15 @@ return view.extend({
 			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
 			: { ok: true, missing: {} };
 		activityDeps = deps || { ok: true, missing: {} };
-		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }) ]).then((r) => {
+		const icons = typeof data.deviceIcons === 'function'
+			? Promise.resolve().then(() => data.deviceIcons()).then((on) => on === true, () => false)
+			: Promise.resolve(false);
+		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }), icons ]).then((r) => {
 			const snap = r[1];
 			clientidAvailable = snap.clientidAvailable === true || (snap.clientidAvailable === undefined && snap.identify === true);
 			wolAvailable = r[2]?.available === true;
 			wolKnown = r[2]?.known === true;
+			deviceIconsOn = r[3] === true;
 			return snap;
 		});
 	},
@@ -473,6 +478,7 @@ return view.extend({
 		this.clientidAvailable = clientidAvailable;
 		this.wolAvailable = wolAvailable;
 		this.wolKnown = wolKnown;
+		this.deviceIcons = deviceIconsOn;
 		this.trafficAvailable = !!nlbwModule;
 		this.nlbwMissing = missingActivity(activityDeps);
 		this.activityDeps = activityDeps;
@@ -688,6 +694,17 @@ return view.extend({
 		]);
 	},
 
+	toggleDeviceIcons(on) {
+		if (!clientWritable || !clientidAvailable || typeof data.setDeviceIcons !== 'function')
+			return;
+		Promise.resolve().then(() => data.setDeviceIcons(!!on)).then((value) => {
+			this.deviceIcons = value === true;
+			this.draw();
+			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
+				this.open(this.table.selected, true);
+		}, () => {});
+	},
+
 	draw() {
 		const all = this.all();
 		const q = this.query;
@@ -751,8 +768,15 @@ return view.extend({
 		const G = (id) => group(GROUPS.filter((g) => g[0] == id)[0]);
 
 		if (this.view == 'visibility') {
+			const pictures = clientidAvailable ? E('div', {}, [
+				cui.toggle(_('Device pictures from Ubiquiti'), this.deviceIcons === true,
+					clientWritable ? (on) => this.toggleDeviceIcons(on) : null,
+					_('Read-only session. Changing this setting requires write access.')),
+				E('p', { 'class': 'u-muted' }, [ _('When on, the browser loads device pictures from Ubiquiti\'s website, which can see your public IP address and which pictures are requested. The setting is saved on this router and applies to every browser.') ])
+			]) : '';
 			dom.content(this.viewBox, [
 				cui.toggle(_('IPv6 link-local only devices'), this.showLL, (on) => { this.showLL = on; this.draw(); }),
+				pictures,
 				G('status'), G('conn'), G('ap'), G('ssid'),
 				...GROUPS.filter(([ id ]) => this.filters[id] && ![ 'status', 'conn', 'ap', 'ssid' ].includes(id)).map(group)
 			]);

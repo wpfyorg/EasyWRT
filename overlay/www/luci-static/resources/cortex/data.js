@@ -148,8 +148,9 @@ function hasClientid() {
  * matches each client to a device of Ubiquiti's public device list
  * (dev_id) or at least to a vendor (dev_vendor_id), and the browser loads
  * the PNG straight from Ubiquiti's server. Sizes the server has: 25, 51,
- * 101, 129 and 257 px square. Settings > System > Appearance turns this
- * off ("Device icons from ui.com"); the theme's glyphs are the fallback.
+ * 101, 129 and 257 px square. The "Device pictures from Ubiquiti" switch
+ * under Client Devices > Visibility turns this on; it is off by default and
+ * saved on the router for every browser. The theme's glyphs are the fallback.
  */
 const FP_BASE = 'https://static.ui.com/fingerprint/0/';
 const FP_SIZES = [ 25, 51, 101, 129, 257 ];
