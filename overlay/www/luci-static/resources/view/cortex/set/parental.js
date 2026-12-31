@@ -202,13 +202,13 @@ function confirmDialog(title, children, okLabel) {
 			ui.hideModal();
 			resolve(val);
 		};
-		ui.showModal(title, [
+		set.openModal(title, [
 			...children,
 			E('div', { class: 'right' }, [
 				E('button', { type: 'button', class: 'btn', click: () => close(false) }, [ _('Cancel') ]),
 				E('button', { type: 'button', class: 'btn primary', click: () => close(true) }, [ okLabel ])
 			])
-		]);
+		], '', () => close(false));
 	});
 }
 
@@ -283,7 +283,7 @@ function pauseDialog(p, mode, status) {
 			ui.hideModal();
 			resolve(val);
 		};
-		ui.showModal('', [
+		set.openModal('', [
 			E('div', { class: 'ew-parental-modal-head' }, [
 				E('span', { class: `ew-parental-modal-icon${mode === 'allow' ? ' ew-parental-modal-icon-allow' : ''}` }, [
 					data.icon(mode === 'pause' ? 'pause' : 'clock')
@@ -301,7 +301,7 @@ function pauseDialog(p, mode, status) {
 					data.icon(mode === 'pause' ? 'pause' : 'clock'), okLabel
 				])
 			])
-		], 'ew-parental-pause-dialog');
+		], 'ew-parental-pause-dialog', () => close(null));
 	});
 }
 

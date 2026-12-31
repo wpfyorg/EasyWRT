@@ -271,7 +271,7 @@ function listControls(lists, refresh) {
 			refresh(action, JSON.stringify({ name, url: list.url, enabled }), question);
 		function rename() {
 			const title = E('input', { value: list.name, maxlength: 128, 'aria-label': _('List name') });
-			ui.showModal(_('Rename %s').format(list.name), [title, E('div', { class: 'button-row' }, [
+			set.openModal(_('Rename %s').format(list.name), [title, E('div', { class: 'button-row' }, [
 				button(_('Cancel'), () => ui.hideModal(), 'btn', true),
 				button(_('Save'), () => {
 					const name = title.value.trim();
@@ -513,7 +513,7 @@ return view.extend({
 			]);
 			mode.value = client.globalServices ? 'global' : 'custom';
 			updateMode();
-			ui.showModal(_('Blocked services for %s').format(client.name), [
+			set.openModal(_('Blocked services for %s').format(client.name), [
 				note(_('DNS-based service blocking (AdGuard Home). Apps that use a VPN, encrypted DNS or fixed IP addresses can bypass it.')),
 				protection ? '' : note(_('AdGuard Home protection is off, so nothing is blocked until you turn it on.')),
 				mode, custom,
@@ -575,7 +575,7 @@ return view.extend({
 				const steps = review.steps.map(s => text(s?.detail)).filter(Boolean);
 				if (steps.length) extras.push(note(steps.join(' ')));
 			}
-			ui.showModal(modalTitle, [
+			set.openModal(modalTitle, [
 				...modalParagraphs.map(note),
 				...extras,
 				E('div', { class: 'button-row' }, [
@@ -871,7 +871,7 @@ return view.extend({
 			const packages = featurePackages(raw, fallbackPackages);
 			const warnings = Array.isArray(raw.warnings) ? raw.warnings.map(text).filter(Boolean) : [];
 			const steps = Array.isArray(raw.steps) ? raw.steps.map(s => text(s?.detail)).filter(Boolean) : [];
-			ui.showModal(_('Install required packages?'), [
+			set.openModal(_('Install required packages?'), [
 				note(packages.length ? _('Only these packages will be installed: %s.').format(packages.join(', '))
 					: _('Only the missing packages will be installed.')),
 				note(_('No settings or services will be changed.')),

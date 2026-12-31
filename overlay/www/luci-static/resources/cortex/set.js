@@ -619,7 +619,7 @@ return baseclass.extend({
 			[ o.applyLabel || _('Apply Changes') ]);
 		const bar = E('div', { 'class': 'u-ebar' }, [ msg, cancel, save, apply ]);
 		const remove = o.remove ? E('button', { 'type': 'button', 'class': 'u-link u-bad', 'click': () => {
-			ui.showModal(o.removeLabel || _('Remove'), [
+			this.openModal(o.removeLabel || _('Remove'), [
 				E('p', {}, [ o.removeText || _('Remove this entry?') ]),
 				E('div', { 'class': 'right' }, [
 					E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
@@ -820,6 +820,20 @@ return baseclass.extend({
 			return null;
 
 		uci.set(conf, sid, opt, val);
+	},
+
+	/* Open a LuCI modal that takes keyboard focus and closes with Escape.
+	 * onClose replaces the plain hideModal when the caller waits for an answer. */
+	openModal(title, children, cls, onClose) {
+		const opener = document.activeElement;
+		ui.showModal(title, children, ...(cls ? [ cls ] : []));
+		const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+		if (!modal) return;
+		this.modalKeys(modal, { onClose: () => {
+			(onClose || ui.hideModal)();
+			if (opener?.isConnected) opener.focus?.();
+		} });
+		modal.querySelector('input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])')?.focus();
 	},
 
 	/* Keep keyboard focus inside an open modal; Escape closes it unless busy. */

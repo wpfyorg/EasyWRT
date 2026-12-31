@@ -94,7 +94,7 @@ async function panel(overrides = {}, info = { profile: "adguardhome" }, usage = 
 		dnsActivity: { ...Function('baseclass', 'rpc', 'E', '_', activity)({ extend: x => x }, { declare() {} }, E, x => x), snapshot: async () => usage },
 		_: x => x, view: { extend: x => x },
 		dom: { content(node, items) { node.children.splice(0, node.children.length, ...items); } },
-		set: { box: (title, icon, items) => E('section', {}, [title, ...items]), status: (_, text) => text },
+		set: { box: (title, icon, items) => E('section', {}, [title, ...items]), status: (_, text) => text, openModal: (...args) => ui.showModal(...args) },
 		rpc: { declare: ({ method }) => handlers[method] || (async (...args) => { writes.push(args); return { ok: true }; }) }
 	});
 	const root = view.render();
@@ -158,7 +158,7 @@ async function domPanel(options = {}) {
 			node.replaceChildren(...[items].flat(Infinity).filter(x => x != null && x !== false && x !== '')
 				.map(x => x instanceof window.Node ? x : document.createTextNode(String(x))));
 		} },
-		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]), status: (_, text) => text },
+		set: { box: (title, icon, items) => E('section', {}, [E('h3', {}, [title]), ...(items || [])]), status: (_, text) => text, openModal: (...args) => env.ui.showModal(...args) },
 		rpc: { declare: ({ method }) => handlers[method] || (async () => ({ ok: true })) }
 	};
 	const view = vm.runInNewContext(`String.prototype.format = function(...args) { return this.replace(/%[ds]/g, () => args.shift()); }; (function(){${source}})()`, env);

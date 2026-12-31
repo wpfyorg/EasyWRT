@@ -120,16 +120,17 @@ function setup({ status = baseStatus(), review, readonly = false, leases = DEFAU
   const ui = {
     menu: { load: async () => tree },
     showModal(title, children) {
-      const modal = E('div', { class: 'test-modal' });
+      const modal = E('div', { class: 'modal test-modal' });
       modal.append(E('h4', {}, [ title ]));
       for (const item of [ children ].flat(Infinity)) {
         if (item == null || item === false) continue;
         modal.append(item instanceof window.Node ? item : document.createTextNode(String(item)));
       }
       document.body.append(modal);
+      document.body.classList.add('modal-overlay-active');
       modalNodes.push(modal);
     },
-    hideModal() { document.querySelectorAll('.test-modal').forEach((n) => n.remove()); },
+    hideModal() { document.body.classList.remove('modal-overlay-active'); document.querySelectorAll('.test-modal').forEach((n) => n.remove()); },
     changes: { init: async () => { calls.push(['changes.init']); }, apply: () => {} },
     addNotification: (t, m, kind) => { calls.push(['notification', kind]); }
   };
@@ -399,6 +400,18 @@ test('review blockers are shown and no confirm button appears', async () => {
   assert.equal(c.modal(), null);
   assert.ok(!c.buttons().some((b) => b.textContent === 'Turn on parental controls'));
   assert.ok(!c.calls.some((x) => x[0] === 'apply'));
+});
+
+test('dialogs take focus and Escape answers no', async () => {
+  const c = setup();
+  await c.mount();
+  await c.click('Pause', c.find('.u-stbl'));
+  const modal = c.modal(), doc = modal.ownerDocument;
+  assert.equal(doc.activeElement, modal.querySelector('select'));
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  await tick(20);
+  assert.equal(c.modal(), null);
+  assert.ok(!c.calls.some((x) => x[0] === 'pause'));
 });
 
 test('a pause can run until the next morning by the router clock', async () => {
