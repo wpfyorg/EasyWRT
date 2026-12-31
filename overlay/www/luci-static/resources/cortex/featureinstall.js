@@ -31,6 +31,15 @@ function waitJob(id) {
 	});
 }
 
+function str(v) {
+	return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
+}
+
+function sizeText(kb) {
+	if (!Number.isFinite(kb)) return '';
+	return kb >= 1024 ? `${(kb / 1024).toFixed(kb >= 10240 ? 0 : 1)} MB` : `${Math.round(kb)} KB`;
+}
+
 function failure(job) {
 	const blockers = Array.isArray(job?.blockers) ? job.blockers : [];
 	return String(job?.reason || blockers[0] || _('The router did not install the packages.'));
@@ -72,11 +81,15 @@ function reviewInstall(feature, label) {
 					confirm.disabled = cancel.disabled = false;
 				});
 			} }, [ _('Install %s').format(label) ]);
-		const rows = missing.length ? missing : [ label ];
+		const info = Array.isArray(r.package_info) && r.package_info.length
+			? r.package_info : (missing.length ? missing : [ label ]).map((name) => ({ name }));
 		ui.showModal(_('Install %s?').format(label), [
 			E('div', {}, [
 				E('p', {}, [ _('These OpenWrt packages are needed and will be installed:') ]),
-				E('ul', {}, rows.map((p) => E('li', {}, [ p ]))),
+				E('ul', {}, info.map((p) => E('li', {}, [
+					str(p.name) || str(p) || '',
+					sizeText(p.size_kb) ? ' (' + sizeText(p.size_kb) + ')' : ''
+				]))),
 				blockers.length ? E('p', { class: 'u-warn' }, [ blockers.join(' ') ]) : '',
 				!r.can_apply && r.reason ? E('p', { class: 'u-warn' }, [ String(r.reason) ]) : '',
 				status,

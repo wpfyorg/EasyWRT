@@ -1174,3 +1174,59 @@ test('installed add-on with a missing OpenWrt package says what it needs and ope
 	await tick();
 	assert.deepEqual(calls.at(-1), ['reviewInstall', 'sqm', 'sqm-scripts']);
 });
+
+test('package review lists every required package and only installs optional extras when ticked', async () => {
+	const inv = () => fixture([ { id: 'traffic', name: 'Traffic Analytics', summary: 'Usage by device.', installed: false, available: true,
+		state: 'available', version: '1.1.0-r27', action: 'install' } ]);
+	const review = async () => ({ ok: true, ids: ['traffic'], items: [{ id: 'traffic', name: 'Traffic Analytics', action: 'install' }],
+		blockers: [], warnings: [], can_apply: true, reason: '',
+		packages: [ { name: 'nlbwmon', size_kb: 256 }, { name: 'luci-app-nlbwmon', size_kb: 128 } ],
+		optional: [ { name: 'etherwake', label: 'Wake-on-LAN', size_kb: 64 } ] });
+	const apply = async () => ({ ok: true, operation: 'install', ids: ['traffic'], applied: true });
+	const open = async () => {
+		const m = await mount({ review, apply }, inv());
+		filter(m.root, 'available').click();
+		button(m.root.querySelector('[data-addon="traffic"]'), 'Install').click();
+		await tick();
+		await tick();
+		return m;
+	};
+	const first = await open();
+	const modal = first.document.getElementById('test-modal');
+	assert.match(modal.textContent, /nlbwmon/);
+	assert.match(modal.textContent, /256 KB/);
+	assert.match(modal.textContent, /luci-app-nlbwmon/);
+	assert.match(modal.textContent, /etherwake/);
+	assert.match(modal.textContent, /Adds Wake-on-LAN/);
+	const box = modal.querySelector('input[type="checkbox"]');
+	assert.equal(box.checked, false);
+	button(modal, 'Install Traffic Analytics').click();
+	await tick();
+	await tick();
+	assert.equal(JSON.stringify(first.calls.filter((c) => c[0] === 'apply').at(-1)), JSON.stringify([ 'apply', ['traffic'], 'install', true, [] ]));
+
+	const second = await open();
+	const modal2 = second.document.getElementById('test-modal');
+	modal2.querySelector('input[type="checkbox"]').checked = true;
+	button(modal2, 'Install Traffic Analytics').click();
+	await tick();
+	await tick();
+	assert.equal(JSON.stringify(second.calls.filter((c) => c[0] === 'apply').at(-1)), JSON.stringify([ 'apply', ['traffic'], 'install', true, [ 'etherwake' ] ]));
+});
+
+test('blocked package review disables install and shows the reason', async () => {
+	const inv = () => fixture([ { id: 'traffic', name: 'Traffic Analytics', summary: 'Usage by device.', installed: false, available: true,
+		state: 'available', version: '1.1.0-r27', action: 'install' } ]);
+	const review = async () => ({ ok: false, ids: ['traffic'], items: [], blockers: [ 'Installing these packages would also change packages already on the router.' ],
+		warnings: [], can_apply: false, reason: 'Installing these packages would also change packages already on the router.',
+		packages: [ { name: 'nlbwmon', size_kb: 256 } ], optional: [] });
+	const m = await mount({ review }, inv());
+	filter(m.root, 'available').click();
+	button(m.root.querySelector('[data-addon="traffic"]'), 'Install').click();
+	await tick();
+	await tick();
+	const modal = m.document.getElementById('test-modal');
+	assert.match(modal.textContent, /would also change packages/);
+	assert.equal(button(modal, 'Install Traffic Analytics').disabled, true);
+	assert.equal(m.calls.some((c) => c[0] === 'apply'), false);
+});

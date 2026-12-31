@@ -15,6 +15,7 @@
 const callInventory = rpc.declare({ object: 'easywrt.addons', method: 'inventory', reject: true });
 const callReview = rpc.declare({ object: 'easywrt.addons', method: 'review', params: [ 'ids', 'operation' ], reject: true });
 const callApply = rpc.declare({ object: 'easywrt.addons', method: 'apply', params: [ 'ids', 'operation', 'confirm' ], reject: true });
+const callApplyOptional = rpc.declare({ object: 'easywrt.addons', method: 'apply', params: [ 'ids', 'operation', 'confirm', 'optional' ], reject: true });
 const callJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ], reject: true });
 const callAdguardState = rpc.declare({ object: 'easywrt.addons', method: 'adguard_service_state', reject: true });
 const callFeatureReview = rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ], reject: true });
@@ -239,6 +240,12 @@ function normalizeReview(raw, pkg, kind) {
 	})) : [];
 	const list = (v) => Array.isArray(v) ? v.map(str).filter(Boolean) : [];
 	const ids = Array.isArray(src.ids) ? src.ids.map(str).filter(Boolean) : [];
+	const packages = Array.isArray(src.packages) ? src.packages.filter((x) => x && typeof x === 'object' && str(x.name)).map((x) => ({
+		name: str(x.name), size_kb: Number.isFinite(x.size_kb) ? x.size_kb : null
+	})) : null;
+	const optional = Array.isArray(src.optional) ? src.optional.filter((x) => x && typeof x === 'object' && str(x.name)).map((x) => ({
+		name: str(x.name), label: str(x.label) || str(x.name), size_kb: Number.isFinite(x.size_kb) ? x.size_kb : null
+	})) : [];
 	return {
 		ok: src.ok !== false,
 		ids: ids.length ? ids : [ pkg.id ],
@@ -247,7 +254,10 @@ function normalizeReview(raw, pkg, kind) {
 		warnings: list(src.warnings),
 		can_apply: src.can_apply === true,
 		reason: str(src.reason) || null,
-		operation
+		operation,
+		packages,
+		optional,
+		hasPackagePlan: Array.isArray(src.packages)
 	};
 }
 
@@ -594,7 +604,8 @@ return view.extend({
 			const featureReq = feature ? callFeatureReview(feature).catch(() => ({ ok: false, __error: true })) : null;
 			const raw = await callReview([ pkg.id ], kind === 'remove' ? 'remove' : 'install');
 			const review = normalizeReview(raw, pkg, kind);
-			if (featureReq) review.featureReview = await featureReq;
+			if (feature && !review.hasPackagePlan)
+				review.featureReview = await featureReq;
 			this.busy = null;
 			this.draw();
 			this.showReview(pkg, kind, review);
@@ -642,7 +653,8 @@ return view.extend({
 		const removing = kind === 'remove';
 		const fr = review.featureReview || null;
 		const missingPkgs = fr && Array.isArray(fr.missing) ? fr.missing : [];
-		const featureBlocked = !removing && fr && missingPkgs.length > 0 && fr.can_apply !== true;
+		const plan = !removing && review.hasPackagePlan;
+		const featureBlocked = !removing && !plan && fr && missingPkgs.length > 0 && fr.can_apply !== true;
 		const featureReason = featureBlocked
 			? (str(fr.reason) || (fr.blockers && fr.blockers[0]) || _('Its OpenWrt packages cannot be installed right now.'))
 			: null;
@@ -650,18 +662,20 @@ return view.extend({
 		const title = removing ? _('Review removal') : _('Review install');
 		const subtitle = _('%s · EasyWRT add-on').format(pkg.name);
 		const status = E('div', { role: 'status', tabindex: '-1', class: 'u-muted', style: 'margin-top:12px;font-size:13px' });
+		const optionalBoxes = [];
 		const cancel = E('button', { type: 'button', class: 'btn', click: () => {
 			if (this.applying) return;
 			this.closeReview();
 		} }, [ _('Cancel') ]);
 		const confirm = E('button', { type: 'button', class: 'btn primary', disabled: allowed ? null : '', click: () => {
-			this.applyReview(pkg, kind, review, { confirm, cancel, status });
+			const optional = optionalBoxes.filter((b) => b.checked).map((b) => b.getAttribute('data-package'));
+			this.applyReview(pkg, kind, review, { confirm, cancel, status, optional });
 		} }, [ removing ? _('Remove %s').format(pkg.name) : _('Install %s').format(pkg.name) ]);
 
 		const items = (review.items.length ? review.items : [ {
 			id: pkg.id, name: pkg.name, action: kind, reason: pkg.reason || ''
 		} ]).slice();
-		if (!removing && missingPkgs.length)
+		if (!removing && !plan && missingPkgs.length)
 			items.push({ id: null, name: missingPkgs.join(', '), action: 'install', reason: _('OpenWrt package needed by %s').format(pkg.name) });
 		const itemNodes = items.map((item) => E('div', { style: 'padding:4px 0;font-size:13px' }, [
 			E('strong', { style: 'color:var(--u-t1);font-weight:500' }, [ item.name ]),
@@ -669,6 +683,31 @@ return view.extend({
 				[ actionLabel(item.action), item.reason ].filter(Boolean).join(' · ')
 			]) : ''
 		]));
+		if (plan) {
+			for (const p of review.packages) {
+				itemNodes.push(E('div', { style: 'padding:4px 0;font-size:13px' }, [
+					E('strong', { style: 'color:var(--u-t1);font-weight:500' }, [ p.name ]),
+					E('div', { class: 'u-muted', style: 'font-size:12px' }, [
+						[ _('OpenWrt package needed by %s').format(pkg.name), fmtKb(p.size_kb) ].filter(Boolean).join(' · ')
+					])
+				]));
+			}
+		}
+		if (plan && review.optional.length) {
+			for (const opt of review.optional) {
+				const box = E('input', { type: 'checkbox', 'data-package': opt.name });
+				optionalBoxes.push(box);
+				itemNodes.push(E('label', { style: 'display:flex;align-items:flex-start;gap:8px;padding:4px 0;font-size:13px;cursor:pointer' }, [
+					box,
+					E('span', {}, [
+						E('strong', { style: 'color:var(--u-t1);font-weight:500' }, [ opt.name ]),
+						E('span', { class: 'u-muted', style: 'font-size:12px' }, [
+							' · ' + [ _('Adds %s').format(opt.label), fmtKb(opt.size_kb) ].filter(Boolean).join(' · ')
+						])
+					])
+				]));
+			}
+		}
 
 		const caps = this.inv.capabilities;
 		const requirements = [];
@@ -742,11 +781,14 @@ return view.extend({
 		try {
 			const ids = review.ids && review.ids.length ? review.ids : [ pkg.id ];
 			const operation = review.operation === 'remove' ? 'remove' : 'install';
+			const usePlan = operation === 'install' && review.hasPackagePlan === true;
 			const beforeRoutes = this.routeSignature();
 			let removeWarnings = [];
 			const installedIds = [];
 			for (const one of ids) {
-				const res = await callApply(ids.length === 1 ? ids : [ one ], operation, true);
+				const res = usePlan
+					? await callApplyOptional(ids.length === 1 ? ids : [ one ], operation, true, controls.optional || [])
+					: await callApply(ids.length === 1 ? ids : [ one ], operation, true);
 				if (!res || res.ok !== true) {
 					const reason = str(res?.reason) || (res?.error === 'install_unavailable'
 						? _('Installation is not available on this router yet.')
@@ -784,7 +826,7 @@ return view.extend({
 			/* then the OpenWrt packages it needs; a failure here leaves the add-on installed */
 			let packagesNote = '';
 			let packageWarnings = [];
-			const feature = operation === 'install' ? FEATURE_BY_ADDON[pkg.id] : null;
+			const feature = !usePlan && operation === 'install' ? FEATURE_BY_ADDON[pkg.id] : null;
 			if (feature) {
 				const pre = review.featureReview && review.featureReview.ok === true ? review.featureReview : null;
 				const fr = pre || await callFeatureRetry(callFeatureReview, feature).catch(() => null);

@@ -79,6 +79,10 @@ if args[:1] == ['update'] and len(args) == 1:
         sys.exit(1)
     Path(str(CONTROL) + '.updated').write_text('ok')
     sys.exit(0)
+if KIND == 'apk' and args[:1] == ['info'] and len(args) >= 2 and args[1] == '-s':
+    print('installed size:')
+    print('256 KiB')
+    sys.exit(0)
 if KIND == 'apk' and args[:1] == ['info']:
     if len(args) < 3 or args[1] not in ('-e', '-v'):
         mutate(args); sys.exit(2)
@@ -95,6 +99,10 @@ if KIND == 'apk' and args[:2] == ['list', '-I'] and len(args) == 3:
     if pkg in state:
         print(pkg + '-' + state[pkg] + ' noarch {{' + pkg + '}} [installed]')
     sys.exit(0)
+if KIND == 'opkg' and args[:1] == ['info'] and len(args) == 2:
+    print('Package: ' + args[1])
+    print('Installed-Size: 256')
+    sys.exit(0)
 if KIND == 'opkg' and args[:1] == ['status'] and len(args) == 2:
     pkg = args[1]
     if pkg in state:
@@ -104,6 +112,11 @@ if KIND == 'opkg' and args[:1] == ['status'] and len(args) == 2:
     else:
         print('Package: ' + pkg)
         print('Status: deinstall ok config-files')
+    sys.exit(0)
+if (KIND == 'apk' and args[:1] == ['--simulate']) or (KIND == 'opkg' and args[:1] == ['--noaction']):
+    if control().get('simulate') == 'fail':
+        sys.exit(1)
+    print(control().get('simulate_output', ''))
     sys.exit(0)
 if KIND == 'apk' and args[:1] == ['add'] and len(args) >= 2:
     action, pkgs = 'install', args[1:]
@@ -540,8 +553,7 @@ class FeatureRepairTest(unittest.TestCase):
                 self.assertEqual([s['id'] for s in res['steps']], ['feeds', 'packages', 'reload'])
                 self.assertTrue(all(s['status'] == 'ok' for s in res['steps']))
 
-    def test_feed_refresh_failure_still_tries_install_apk_and_opkg(self):
-        # One bad feed fails `update`; packages from the other feeds still install.
+    def test_feed_refresh_failure_stops_before_install_apk_and_opkg(self):
         for kind in ('apk', 'opkg'):
             for needs_update in (False, True):
                 with self.subTest(kind=kind, needs_update=needs_update):
@@ -558,17 +570,14 @@ class FeatureRepairTest(unittest.TestCase):
                     res = self.apply_feature('activity')
                     self.assertFalse(self.fx.lock_dir.exists())
                     self.assertEqual([s['id'] for s in res['steps']], ['feeds', 'packages', 'reload'])
-                    self.assertEqual(res['steps'][0]['detail'], 'Some package feeds could not be refreshed.')
-                    if needs_update:
-                        self.assertFalse(res['ok'])
-                        self.assertEqual(res['error'], 'package_manager_failed')
-                        self.assertIn('Some package feeds could not be refreshed.', res['reason'])
-                        self.assertFalse(res['result']['applied'])
-                        self.assertNotIn('nlbwmon', self.fx.packages())
-                    else:
-                        self.assertTrue(res['ok'], res)
-                        self.assertEqual(res['result']['packages'], ['nlbwmon', 'luci-app-nlbwmon'])
-                        self.assertEqual(res['warnings'], ['Some package feeds could not be refreshed.'])
+                    self.assertEqual(res['steps'][0]['detail'], 'Could not refresh package feeds. Check the internet connection and try again.')
+                    self.assertFalse(res['ok'])
+                    self.assertEqual(res['error'], 'package_manager_failed')
+                    self.assertFalse(res['result']['applied'])
+                    self.assertFalse(res['result']['reloaded'])
+                    self.assertNotIn('nlbwmon', self.fx.packages())
+                    self.assertEqual(self.fx.mutation_calls(), [])
+                    self.assertFalse(self.fx.rpcd_log.exists())
 
     def test_reload_failure_fails_job_and_missing_rpcd_is_tolerated(self):
         self.ready()
