@@ -111,7 +111,12 @@ return view.extend({
 		this.writable = typeof set.canWrite == 'function' ? (await set.canWrite([ 'admin', 'settings', 'internet' ])) !== false : true;
 		const sqm = this.sqmAvailable;
 		const wf = Promise.resolve().then(() => wanform.load()).then(() => {
-			if (!sqm && wanform.have) wanform.have.sqm = false;
+			/* settings left behind by a removed sqm-scripts package cannot run a queue */
+			if (sqm && wanform.sqm?.status?.installed === false) {
+				this.sqmAvailable = false;
+				this.sqmMissing = true;
+			}
+			if (!this.sqmAvailable && wanform.have) wanform.have.sqm = false;
 		});
 		const latP = this.latency ? Promise.resolve().then(() => this.latency.status()).catch(() => null) : Promise.resolve(null);
 		const mwanP = this.multiwan ? Promise.resolve().then(() => this.multiwan.status()).catch(() => null) : Promise.resolve(null);
@@ -326,13 +331,13 @@ return view.extend({
 				const state = x.autorate
 					? (x.autorate.running ? _('Automatic') : _('Automatic (stopped)'))
 					: x.configuredEnabled ? _('On') : _('Off');
-				return E('span', { class: 'u-two' }, [
+				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
 					E('span', {}, [ state ]),
 					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ x.configured ? _('Edit') : _('Set up') ]) : ''
 				]);
 			}
 			if (this.sqmMissing)
-				return E('span', { class: 'u-two' }, [
+				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
 					E('span', { class: 'u-warn' }, [ data.icon('triangle-alert'), ' ', _('Needs sqm-scripts') ]),
 					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ _('Set up') ]) : ''
 				]);

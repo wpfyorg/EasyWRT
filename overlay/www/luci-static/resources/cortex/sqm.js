@@ -263,7 +263,7 @@ return baseclass.extend({
 				help.push(_('Configured, but the live queue was not found on %s.').format(shown));
 		}
 
-		f.check('sqm', _('Smart Queues'), x.sqm, _('Limit traffic to reduce delays when the line is busy'), { show: man, help: help });
+		f.check('sqm', _('Smart Queues'), x.sqm, _('Limit traffic to reduce delays when the line is busy'), { show: man, help: help.join(' ') });
 		f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (safe ? nine(safe.down) : ''), {
 			show: (v) => man(v) && v.sqm, placeholder: safe ? nine(safe.down) : '100', validate: vRate
 		});
