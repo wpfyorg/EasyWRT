@@ -141,12 +141,11 @@ function domainRows(snapshot) {
 	return rows.slice(0, 8);
 }
 
-function clientRows(snap) {
+function clientRows(snap, aps) {
 	const list = Array.isArray(snap?.clients) ? snap.clients : [];
 	const bytes = [], rates = [];
 
-	list.forEach((c) => {
-		if (!c || typeof c !== 'object' || c.online === false) return;
+	data.onlineClients(list, aps).forEach((c) => {
 		const name = c.display || c.name || c.hostname || c.ip || c.mac;
 		if (!name) return;
 
@@ -179,8 +178,9 @@ function table(headers, rows) {
 	]);
 }
 
-function create(snap, liveChart = true, activity) {
+function create(snap, liveChart = true, activity, aps) {
 	let currentSnap = snap || {};
+	let currentAps = aps || [];
 	let domains = null;
 	let historyId = 0, activityId = 0;
 	let chartMod = null, chartObj = null, chartChecked = false;
@@ -246,7 +246,7 @@ function create(snap, liveChart = true, activity) {
 	const section = E('section', { class: 'u-ins u-card' });
 	let tabs, heading, previousRows;
 	function drawRankings() {
-		const clients = clientRows(currentSnap);
+		const clients = clientRows(currentSnap, currentAps);
 		const options = [];
 		if (clients.rows.length) options.push({ id: 'clients', label: _('Active clients') });
 		if (domains?.length) options.push({ id: 'domains', label: _('Top domains') });
@@ -378,7 +378,8 @@ function create(snap, liveChart = true, activity) {
 		});
 	}
 
-	function refresh(nextSnap) {
+	function refresh(nextSnap, nextAps) {
+		if (nextAps !== undefined) currentAps = nextAps || [];
 		if (nextSnap !== undefined) {
 			currentSnap = nextSnap || {};
 			drawRankings();

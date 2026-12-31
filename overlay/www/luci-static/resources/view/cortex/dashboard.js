@@ -257,6 +257,7 @@ return view.extend({
 		this.trafficAvailable = !!this.nlbwMod;
 		this.historyAvailable = !!this.historyMod;
 		this.snap = snap;
+		this.aps = [];
 		this.isp = isp;
 		this.haveSqm = !!this.sqmMod && (sqmHave === true || this.sqmMod.have === true);
 		this.snapAt = Date.now();
@@ -1388,7 +1389,7 @@ return view.extend({
 	draw() {
 		const s = this.snap;
 		const b = s.board || {};
-		const online = s.clients.filter((c) => c.online);
+		const online = data.onlineClients(s.clients, this.aps);
 		const aps = s.radios.filter((r) => !r.disabled).length;
 		const ui = s.uplink?.iface;
 		const ip4 = (ui?.['ipv4-address'] || [])[0]?.address;
