@@ -9,6 +9,7 @@ const EASY_ORIGIN = 'https://' + 'easywrt.bricksgenius.com';
 const PAIR = DIR + '/pair.json';
 const PASS = DIR + '/passphrase';
 const OPTIONS = DIR + '/options.json';
+const LAST_BACKUP = DIR + '/backup.json';
 const STATE = DIR + '/state.json';
 const VSTATE = '/tmp/easywrt-cloud.state.json';
 const CRONTAB = '/etc/crontabs/root';
@@ -404,6 +405,52 @@ function save_private(path, data) {
 	return false;
 }
 
+function sh(cmd) {
+	let p = fs.popen(cmd, 'r');
+	if (!p) return { rc: -1, out: '' };
+	let out = p.read('all') ?? '';
+	let rc = p.close();
+	return { rc: type(rc) == 'int' ? rc : -1, out: out };
+}
+
+function cron_replace(text, mode) {
+	let tmp = CRONTAB + '.easywrt-cloud.new';
+	gentle_unlink(tmp);
+	let f = fs.open(tmp, 'wx', mode);
+	let wrote = f && f.write(text) == length(text);
+	let closed = f && f.close();
+	if (!wrote || !closed) { gentle_unlink(tmp); return false; }
+	if (fs.rename(tmp, CRONTAB)) return true;
+	gentle_unlink(tmp);
+	return false;
+}
+
+function cron_write_backup(hour, minute) {
+	let locked = false;
+	for (let i = 0; i < 50; i++) {
+		if (fs.mkdir(CRONTAB_LOCK, 0o700)) { locked = true; break; }
+		let st = fs.stat(CRONTAB_LOCK);
+		if (st && time() - st.mtime > 30) { fs.rmdir(CRONTAB_LOCK); continue; }
+		system('sleep 0.1');
+	}
+	if (!locked) return { ok: false, changed: false };
+	let old = read_text(CRONTAB, 256 * 1024);
+	let line = sprintf('%d %d * * * %s backup # easywrt-cloud-backup', minute, hour, SERVICE);
+	let next = common.crontab_merge(type(old) == 'string' ? old : '', line, '# easywrt-cloud-backup');
+	let changed = type(old) != 'string' || next != old;
+	let mode = fs.stat(CRONTAB)?.mode ?? 0o600;
+	let ok = true;
+	if (changed) ok = cron_replace(next, mode);
+	fs.rmdir(CRONTAB_LOCK);
+	if (!ok) return { ok: false, changed: false };
+	if (changed && sh(CRON_INIT + ' restart >/dev/null 2>&1').rc != 0) {
+		if (type(old) == 'string') cron_replace(old, mode);
+		else gentle_unlink(CRONTAB);
+		return { ok: false, changed: false };
+	}
+	return { ok: true, changed: changed };
+}
+
 function random_uuid() {
 	let id = trim(fs.readfile('/proc/sys/kernel/random/uuid') || '');
 	return match(id, /^[0-9a-f-]{36}$/) ? id : null;
@@ -439,14 +486,6 @@ function shq(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
 }
 
-function sh(cmd) {
-	let p = fs.popen(cmd, 'r');
-	if (!p) return { rc: -1, out: '' };
-	let out = p.read('all') ?? '';
-	let rc = p.close();
-	return { rc: type(rc) == 'int' ? rc : -1, out: out };
-}
-
 function clean_detail(s) {
 	if (type(s) != 'string') s = '';
 	s = replace(replace(s, /[[:cntrl:]]/g, ' '), /\s+/g, ' ');
@@ -459,6 +498,27 @@ function bytes_equal(a, b) {
 	let diff = 0;
 	for (let i = 0; i < length(a); i++) diff |= ord(a, i) ^ ord(b, i);
 	return diff == 0;
+}
+
+function router_timezone() {
+	let r = sh("uci -q get system.@system[0].zonename 2>/dev/null");
+	let z = r.rc == 0 ? trim(r.out) : '';
+	if (length(z) && length(z) <= 64 && !match(z, /[[:cntrl:]]/)) return z;
+	return 'UTC';
+}
+
+function last_backup_load() {
+	let s = read_private(LAST_BACKUP, 1024);
+	if (type(s) != 'object' || type(s.at) != 'int' || s.at <= 0) return null;
+	if (s.ok === true) return { at: s.at, ok: true };
+	if (s.ok === false && type(s.error) == 'string' && length(s.error) <= 64)
+		return { at: s.at, ok: false, error: s.error };
+	return null;
+}
+
+function last_backup_save(ok, error) {
+	let s = ok ? { at: time(), ok: true } : { at: time(), ok: false, error: clean_detail(error) };
+	return save_private(LAST_BACKUP, sprintf('%J', s));
 }
 
 function options_load() {
@@ -973,7 +1033,7 @@ function state_save(st) {
 }
 
 // `queued` marks a backup the cloud asked for: turning backups off cancels it up to the upload.
-function send_backup(c, queued) {
+function send_backup_once(c, queued) {
 	let pass = passphrase_load();
 	if (!pass) return { error: 'no_passphrase' };
 	if (!backup_available()) return { error: 'unavailable' };
@@ -989,6 +1049,13 @@ function send_backup(c, queued) {
 	if (type(reply) == 'object' && type(reply.id) == 'int' && reply.id > 0 && reply.id <= 9007199254740991)
 		return { ok: true, id: reply.id };
 	return { error: 'invalid_response' };
+}
+
+function send_backup(c, queued) {
+	let r = send_backup_once(c, queued);
+	if (r.ok) last_backup_save(true, null);
+	else if (r.error != 'turned_off') last_backup_save(false, r.error || 'backup_failed');
+	return r;
 }
 
 function execute_action(act, args, c, st, now) {
@@ -1286,6 +1353,10 @@ export function cloud(action, args) {
 			let o = options_load(), pair = pair_load();
 			st.paired = true;
 			st.options = options_public(o);
+			st.backup_hour = o.backup_hour;
+			st.backup_minute = o.backup_min;
+			st.timezone = router_timezone();
+			st.last_backup = last_backup_load();
 			st.dns = o.dns;
 			st.backup_available = backup_available();
 			st.backup_reason = backup_reason();
@@ -1322,7 +1393,7 @@ export function cloud(action, args) {
 				}
 			}
 			cron_install(false);
-			for (let f in [PAIR, PASS, OPTIONS, STATE, VSTATE]) gentle_unlink(f);
+			for (let f in [PAIR, PASS, OPTIONS, STATE, VSTATE, LAST_BACKUP]) gentle_unlink(f);
 		}
 		let out = ok ? { ok: true } : { error: 'storage' };
 		if (length(failures)) out.resume_failures = failures;
@@ -1415,6 +1486,21 @@ export function cloud(action, args) {
 		}
 		if (!save_private(OPTIONS, sprintf('%J', o))) return { error: 'storage' };
 		return { ok: true, options: options_public(o), dns: o.dns };
+	}
+	if (action == 'backup_hour') {
+		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
+		if (type(args) != 'object' || type(args.hour) != 'int' || args.hour < 0 || args.hour > 23 ||
+		    length(keys(args)) != 1) return { error: 'invalid_hour' };
+		let o = options_ensure();
+		if (!o) return { error: 'storage' };
+		let old = { backup_hour: o.backup_hour, backup_min: o.backup_min };
+		let next = { ...o, backup_hour: args.hour, backup_min: 0 };
+		if (!cron_write_backup(next.backup_hour, next.backup_min).ok) return { error: 'storage' };
+		if (!save_private(OPTIONS, sprintf('%J', next))) {
+			cron_write_backup(old.backup_hour, old.backup_min);
+			return { error: 'storage' };
+		}
+		return { ok: true, backup_hour: next.backup_hour, backup_minute: 0 };
 	}
 	if (action == 'set_passphrase') {
 		if (!c || c.provider != 'easywrt') return { error: 'not_configured' };
