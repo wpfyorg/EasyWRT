@@ -7,8 +7,9 @@ const { JSDOM } = require('jsdom');
 
 const cloudSrc = fs.readFileSync('overlay/www/luci-static/resources/cortex/cloud.js', 'utf8');
 
-function render(info, { state = { mode: 'cloud' }, responses = {}, approveAnswer = true } = {}) {
+function render(info, { state = { mode: 'cloud' }, responses = {}, approveAnswer = true, fastTimers = false } = {}) {
   const { window } = new JSDOM('', { url: 'https://router.test/' });
+  if (fastTimers) window.setTimeout = fn => { setImmediate(fn); return 0; };
   const { document } = window;
   window.isSecureContext = true;
   const calls = [];
@@ -163,14 +164,13 @@ test('privacy sentence is near the top and DNS detail depends on DNS uploads', a
   assert.ok(radios.every(r => r.disabled));
   const dependent = node.querySelector('.ew-cloud-dependent');
   assert.equal(dependent.getAttribute('aria-disabled'), 'true');
-  const hints = node.querySelectorAll('.ew-cloud-dns-off');
-  assert.equal(hints.length, 1);
-  assert.equal(hints[0].hidden, false);
+  const offHint = [...node.querySelectorAll('.ew-cloud-dependent p')].find(p => /Turn on DNS uploads to choose what is sent/.test(p.textContent));
+  assert.ok(offHint && !offHint.hidden);
   const on = render(easyInfo());
   await flush();
   assert.ok([...on.node.querySelectorAll('input[name="cloud-scope"]')].every(r => !r.disabled));
-  const onHint = on.node.querySelector('.ew-cloud-dns-off');
-  assert.equal(onHint.hidden, true);
+  const onHint = [...on.node.querySelectorAll('.ew-cloud-dependent p')].find(p => /Turn on DNS uploads to choose what is sent/.test(p.textContent));
+  assert.ok(onHint && onHint.hidden);
 });
 
 test('device list consequence only shows when traffic counting is missing', async () => {
@@ -184,17 +184,29 @@ test('device list consequence only shows when traffic counting is missing', asyn
   assert.doesNotMatch(installed.document.body.textContent, /nlbwmon/);
 });
 
-test('history groups numbers, uses singular, explains totals-only and defaults to 7 days', async () => {
+test('history groups numbers, uses singular, explains totals-only and loads on demand', async () => {
   const responses = { 'easywrt.cloud.history': days => ({ days, windows: 1, total: 15982, dropped: 0, domains: [] }) };
   const { node, calls } = render(easyInfo({ upload_scope: 'totals' }), { responses });
   await flush();
-  assert.deepEqual(calls.find(c => c[1] === 'history')?.slice(2), [7]);
+  assert.equal(calls.some(c => c[1] === 'history'), false);
   const pressed = [...node.querySelectorAll('.u-cap button')];
+  assert.ok(pressed.every(b => b.getAttribute('aria-pressed') === 'false'));
+  pressed.find(b => b.textContent === '7 days').click();
+  await flush();
+  assert.deepEqual(calls.find(c => c[1] === 'history')?.slice(2), [7]);
   assert.equal(pressed.find(b => b.getAttribute('aria-pressed') === 'true')?.textContent, '7 days');
   assert.ok(pressed.every(b => b.classList.contains('active') === (b.getAttribute('aria-pressed') === 'true')));
   assert.match(node.textContent, /15,982 queries · 1 reporting period/);
   assert.match(node.textContent, /only totals were uploaded for this range/);
+  const domains = render(easyInfo(), { responses: { 'easywrt.cloud.history': days => ({ days, windows: 1, total: 7, dropped: 0, domains: [{ name: 'example.com', queries: 7 }] }) } });
+  await flush();
+  domains.node.querySelector('.u-cap button:nth-child(2)').click();
+  await flush();
+  assert.match(domains.node.textContent, /example\.com/);
+  assert.doesNotMatch(domains.node.textContent, /undefined/);
   const plural = render(easyInfo(), { responses: { 'easywrt.cloud.history': days => ({ days, windows: 3, total: 15982, dropped: 0, domains: [] }) } });
+  await flush();
+  plural.node.querySelector('.u-cap button:nth-child(2)').click();
   await flush();
   assert.match(plural.node.textContent, /3 reporting periods/);
   assert.doesNotMatch(plural.node.textContent, /only totals were uploaded/);
@@ -270,6 +282,72 @@ test('already-on missing backups offer Install backup tool without saving a chan
   await flush();
   assert.ok(calls.some(c => c[1] === 'backup_install'));
   assert.ok(calls.some(c => c[0] === 'retry'));
+  assert.ok(!calls.some(c => c[1] === 'options'));
+});
+
+test('install polls through transient status failures and saves backups on when done', async () => {
+  let statusCalls = 0;
+  const { node, window, calls } = render(easyInfo({
+    backup_available: false, backup_reason: 'missing',
+    options: { checkin: true, dns: true, devices: true, backups: false }
+  }), {
+    fastTimers: true,
+    responses: {
+      'easywrt.cloud.backup_install': { ok: true, available: false, job: { done: false } },
+      'easywrt.cloud.backup_install_status': () => {
+        statusCalls++;
+        if (statusCalls <= 2) throw new Error('temporary');
+        if (statusCalls <= 22) return { ok: true, available: false, job: { done: false } };
+        return { ok: true, available: true, job: { done: true, ok: true } };
+      }
+    }
+  });
+  const box = [...node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const toggle = [...box.querySelectorAll('input[type=checkbox]')].pop();
+  window.__modalAnswer = true;
+  toggle.click();
+  for (let i = 0; i < 80 && !calls.some(c => c[1] === 'options'); i++) await new Promise(r => setImmediate(r));
+  assert.ok(statusCalls >= 22);
+  assert.match(box.textContent, /Backup tool installed/);
+  assert.ok(calls.some(c => c[1] === 'options' && c[5] === true));
+});
+
+test('running install resumes after reload and disables the switch while working', async () => {
+  let resolveStatus;
+  const { node, calls } = render(easyInfo({
+    backup_available: false, backup_reason: 'missing', install: { done: false },
+    options: { checkin: true, dns: true, devices: true, backups: true }
+  }), {
+    fastTimers: true,
+    responses: {
+      'easywrt.cloud.backup_install_status': () => new Promise(resolve => { resolveStatus = resolve; })
+    }
+  });
+  const box = [...node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const toggle = [...box.querySelectorAll('input[type=checkbox]')].pop();
+  assert.equal(toggle.disabled, true);
+  assert.match(box.textContent, /Installing openssl-util/);
+  for (let i = 0; i < 20 && !resolveStatus; i++) await new Promise(r => setImmediate(r));
+  resolveStatus({ ok: true, available: true, job: { done: true, ok: true } });
+  for (let i = 0; i < 20 && !calls.some(c => c[0] === 'retry'); i++) await new Promise(r => setImmediate(r));
+  assert.ok(calls.some(c => c[0] === 'retry'));
+  assert.ok(!calls.some(c => c[1] === 'options'));
+});
+
+test('package not offered shows a clear error and leaves backups off', async () => {
+  const { node, window, calls } = render(easyInfo({
+    backup_available: false, backup_reason: 'missing',
+    options: { checkin: true, dns: true, devices: true, backups: false }
+  }), {
+    responses: { 'easywrt.cloud.backup_install': { error: 'not_offered' } }
+  });
+  const box = [...node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const toggle = [...box.querySelectorAll('input[type=checkbox]')].pop();
+  window.__modalAnswer = true;
+  toggle.click();
+  await flush();
+  assert.match(box.textContent, /openssl-util is not available from the router’s package source/);
+  assert.equal(toggle.checked, false);
   assert.ok(!calls.some(c => c[1] === 'options'));
 });
 

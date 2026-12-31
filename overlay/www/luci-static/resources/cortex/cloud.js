@@ -71,9 +71,7 @@ function cloudHistory(h, info = {}) {
 	const group = n => Number(n).toLocaleString();
 	const periods = [1, 7, 30, 90, 365];
 	const buttons = new Map();
-	let current = 7;
 	const load = async days => {
-		current = days;
 		for (const [d, b] of buttons) {
 			b.disabled = true;
 			b.classList.toggle('active', d === days);
@@ -104,8 +102,7 @@ function cloudHistory(h, info = {}) {
 	};
 	for (const days of periods) {
 		const label = days === 1 ? _('1 day') : days === 365 ? _('1 year') : _('%s days').format(days);
-		const b = h.button(label, () => load(days));
-		b.setAttribute('aria-pressed', String(days === current));
+		const b = E('button', { type: 'button', class: '', 'aria-pressed': 'false', click: () => load(days) }, [label]);
 		buttons.set(days, b);
 	}
 	const range = el('div', 'u-cap u-cap-sm', [...buttons.values()]);
@@ -115,7 +112,6 @@ function cloudHistory(h, info = {}) {
 		E('h4', {}, [data.icon('history'), ' ', _('Uploaded history')]),
 		range, output
 	]);
-	load(current);
 	return root;
 }
 
@@ -206,7 +202,7 @@ function pairPanel(info, retry, h, state) {
 
 function easywrtConnected(state, info, privacy, commit, retry, h) {
 	const { E, el, button, note, warn, approve, time, primary, data } = h;
-	const root = el('div', 'ew-stack', []);
+	const root = el('div', 'ew-cloud ew-stack', []);
 	const entryOk = safeEntry();
 	const chip = (label, cls, icon) => E('span', { class: 'u-chip ew-cloud-chip ' + cls }, [data.icon(icon), ' ', label]);
 	const stopLabel = _('Disconnect EasyWRT Cloud');
@@ -218,15 +214,14 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			commit(() => disconnect(), _('Disconnecting EasyWRT Cloud…'), _('Could not confirm disconnection. Check cloud settings.'));
 	}, 'u-link u-bad');
 	stop.prepend(data.icon('trash-2'));
+	stop.className = 'btn u-link u-bad ew-cloud-disconnect';
 	root.append(
 		el('div', 'ew-cloud-head ew-between', [
-			E('h3', {}, [data.icon('globe'), ' ', providerName('easywrt'), ' ', chip(_('Connected'), 'ok', 'circle-check')]),
+			E('h3', {}, [data.icon('globe'), ' ', providerName('easywrt')]),
 			stop
 		]),
 		note(_('EasyWRT Cloud receives router status, internet health, remote action results, your chosen DNS data, device names, traffic totals and encrypted backups. It can see this router’s public IP.'))
 	);
-	if (!info.configured) root.append(warn(_('The cloud configuration is missing or invalid. Disconnect and connect again.'), true));
-	if (!info.curl) root.append(warn(_('Install curl on the router to resume check-ins and uploads.')));
 
 	const options = {
 		checkin: info.options?.checkin !== false,
@@ -235,8 +230,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		backups: info.options?.backups !== false
 	};
 	const saveOptions = (key, value) => {
-		options[key] = value;
-		const next = { ...options };
+		const next = { ...options, [key]: value };
 		commit(() => setOptions(next.checkin, next.dns, next.devices, next.backups),
 			_('Saving cloud settings…'), _('Could not save cloud settings. Check the switches.'));
 	};
@@ -275,7 +269,9 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		toggle('checkin', _('Status check-ins'), _('Every minute: router health, internet status and remote actions.')),
 		!options.checkin ? note(_('Remote actions and status stop while check-ins are off.')) : null
 	].filter(Boolean);
-	const privacyBox = E('div', { class: 'ew-cloud-dependent', 'aria-disabled': String(!options.dns) }, [privacy]);
+	const dnsOffHint = note(_('Turn on DNS uploads to choose what is sent.'));
+	dnsOffHint.hidden = options.dns;
+	const privacyBox = E('div', { class: 'ew-cloud-dependent', 'aria-disabled': String(!options.dns) }, [dnsOffHint, privacy]);
 	privacyBox.querySelectorAll('input').forEach(input => { input.disabled = !options.dns; });
 	const dnsInput = E('input', {
 		type: 'checkbox', class: 'u-toggle', role: 'switch', checked: options.dns ? '' : null,
@@ -283,15 +279,10 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			const on = dnsInput.checked;
 			privacyBox.setAttribute('aria-disabled', String(!on));
 			privacyBox.querySelectorAll('input').forEach(input => { input.disabled = !on; });
-			const hint = privacyBox.querySelector('.ew-cloud-dns-off');
-			if (hint) hint.hidden = on;
+			dnsOffHint.hidden = on;
 			saveOptions('dns', on);
 		}
 	});
-	const dnsOffHint = note(_('Turn on DNS uploads to choose what is sent.'));
-	dnsOffHint.classList.add('ew-cloud-dns-off');
-	dnsOffHint.hidden = options.dns;
-	privacyBox.append(dnsOffHint);
 	sends.push(row(_('DNS uploads'), _('Upload DNS activity snapshots while DNS Activity is collecting.'), dnsInput, [privacyBox]));
 	const nlbw = info.nlbwmon === false;
 	sends.push(toggle('devices', _('Device list'),
@@ -321,7 +312,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			set.openModal(_('Install backup tool?'), [
 				E('p', {}, [_('openssl-util will be downloaded from the router’s package source.')]),
 				note(_('Nothing else will be changed. If the package source would change other packages, installation stops.')),
-				E('div', { class: 'ew-row' }, [cancel, go])
+				E('div', { class: 'button-row' }, [cancel, go])
 			], 'ew-cloud-modal', () => { if (!answered) { answered = true; resolve(false); } });
 		});
 	}
@@ -330,56 +321,76 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		busy: _('Another installation is already running. Wait for it to finish and try again.'),
 		space: _('There is not enough free space on the router to install openssl-util.'),
 		source: _('Could not reach the package source. Check the router’s internet connection and try again.'),
+		not_offered: _('openssl-util is not available from the router’s package source.'),
 		would_change: _('Installing openssl-util would change other packages that are already installed. Nothing was installed.'),
 		too_old: _('openssl-util was installed, but its version is still too old.'),
 		stopped: _('The installation stopped before it finished.'),
-		unsupported: _('This router’s package manager is not supported.')
+		unsupported: _('This router’s package manager is not supported.'),
+		install: _('Could not install openssl-util. Check the router’s internet connection and free space.')
 	};
 
-	async function runInstall(turnOn) {
-		if (installing) return;
-		if (!await confirmInstall()) return;
-		installing = true;
-		if (installButton) installButton.disabled = true;
-		installStatus.replaceChildren(note(_('Installing openssl-util…')));
-		let result = null;
-		try { result = await backupInstall(); } catch { result = null; }
-		let available = !!(result?.ok && result.available);
-		let error = result?.error || null;
-		let job = result?.job || null;
-		if (!available && !error && job && !job.done) {
-			for (let i = 0; i < 240; i++) {
-				await new Promise(resolve => window.setTimeout(resolve, 500));
-				let st = null;
-				try { st = await backupInstallStatus(); } catch { st = null; }
-				if (!st) { error = 'install'; break; }
-				if (st.available) { available = true; break; }
-				job = st.job || job;
-				if (job?.done) {
-					available = !!job.ok;
-					error = job.error || null;
-					break;
-				}
-			}
-			if (!available && !error) error = 'install';
-		} else if (job?.done) {
-			available = available || !!job.ok;
-			error = error || job.error || null;
-		}
-		installing = false;
-		if (installButton) installButton.disabled = false;
+	function setInstalling(on) {
+		installing = on;
+		if (installButton) installButton.disabled = on;
+		if (backupInput) backupInput.disabled = on || (!backupAvailable && backupReason !== 'missing');
+	}
+
+	function showInstallError(error, turnOn) {
+		setInstalling(false);
+		if (turnOn && backupInput) backupInput.checked = false;
+		installStatus.replaceChildren(warn(installErrors[error] || installErrors.install, true));
+	}
+
+	function finishInstall(available, error, turnOn) {
 		if (available) {
+			setInstalling(false);
 			installStatus.replaceChildren(note(_('Backup tool installed.')));
 			if (turnOn) {
-				options.backups = true;
-				const next = { ...options };
+				const next = { ...options, backups: true };
 				commit(() => setOptions(next.checkin, next.dns, next.devices, next.backups),
 					_('Saving cloud settings…'), _('Could not save cloud settings. Check the switches.'));
 			} else retry();
-		} else {
-			if (turnOn) options.backups = false;
-			installStatus.replaceChildren(warn(installErrors[error] || _('Could not install openssl-util. Check the router’s internet connection and free space.'), true));
+		} else showInstallError(error || 'install', turnOn);
+	}
+
+	async function followJob(job, turnOn) {
+		setInstalling(true);
+		installStatus.replaceChildren(note(_('Installing openssl-util…')));
+		let misses = 0;
+		for (let i = 0; i < 1200; i++) {
+			await new Promise(resolve => window.setTimeout(resolve, 500));
+			let st = null;
+			try { st = await backupInstallStatus(); } catch { st = null; }
+			if (!st) {
+				if (++misses < 5) continue;
+				showInstallError('install', turnOn);
+				return;
+			}
+			misses = 0;
+			if (st.available) { finishInstall(true, null, turnOn); return; }
+			const current = st.job || job;
+			if (current?.done) { finishInstall(!!current.ok, current.error || null, turnOn); return; }
+			if (i === 20) installStatus.replaceChildren(note(_('Still installing openssl-util…')));
 		}
+		installStatus.replaceChildren(note(_('Installation is still running. Reload the page to check again.')));
+	}
+
+	async function runInstall(turnOn) {
+		if (installing) return;
+		if (!await confirmInstall()) {
+			if (turnOn && backupInput) backupInput.checked = false;
+			return;
+		}
+		setInstalling(true);
+		installStatus.replaceChildren(note(_('Installing openssl-util…')));
+		let result = null;
+		try { result = await backupInstall(); } catch { result = null; }
+		if (!result) return showInstallError('install', turnOn);
+		if (result.ok && result.available) return finishInstall(true, null, turnOn);
+		if (result.error) return showInstallError(result.error, turnOn);
+		if (result.job?.done) return finishInstall(!!result.job.ok, result.job.error || null, turnOn);
+		if (result.job) return followJob(result.job, turnOn);
+		showInstallError('install', turnOn);
 	}
 
 	const backupInput = E('input', {
@@ -396,7 +407,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		}
 	});
 	const backupBody = [
-		row(_('Encrypted backups'), _('Upload a settings backup once a day when a passphrase is set.'), backupInput)
+		row(_('Back up settings'), _('Upload a settings backup once a day when a passphrase is set.'), backupInput)
 	];
 	if (!backupAvailable) {
 		if (backupReason === 'missing') {
@@ -409,6 +420,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 				])
 			);
 			installButton = backupBody[backupBody.length - 1].querySelector('button');
+			if (info.install && !info.install.done) followJob(info.install, false);
 		} else if (backupReason === 'old') {
 			backupBody.push(
 				el('div', 'ew-row', [chip(_('Not available'), 'warn', 'triangle-alert')]),
@@ -523,7 +535,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 					}
 				});
 				restoreButtons.push(restoreButton);
-				list.append(el('div', 'ew-between', [
+				list.append(el('div', 'ew-cloud-backup-row', [
 					E('span', {}, [_('%s · %s MB').format(time(rowData.at), (rowData.size / 1e6).toFixed(2))]),
 					restoreButton
 				]));
