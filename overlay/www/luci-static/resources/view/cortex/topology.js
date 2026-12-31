@@ -777,8 +777,8 @@ return view.extend({
 				'aria-expanded': String(!folded), 'aria-label': (folded ? _('Expand %s') : _('Collapse %s')).format(n.label) });
 			const txt = el('text', { 'x': n.x, 'y': jy + 4 });
 
-			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 22, 'fill': 'transparent', 'stroke': 'none' }));
-			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 10 }));
+			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 22, 'class': 'u-junc-hit' }));
+			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 10, 'class': 'u-junc-dot' }));
 			txt.textContent = folded ? `+${all.length}` : '−';
 			j.appendChild(txt);
 			const toggle = (byKeyboard) => {

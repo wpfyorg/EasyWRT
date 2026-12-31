@@ -433,3 +433,76 @@ test('guided setup gets the full-screen kind and no settings sidebar', () => {
   assert.match(css, /body\.u-k-wiz \{[^}]*--u-rail-w: 0px;[^}]*--u-side-w: 0px;/);
   assert.match(css, /body\.u-k-wiz #maincontent \{ padding: 0; \}/);
 });
+
+test('settings search finds parental controls and AdGuard Home by keyword and reports no results', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] },
+    { name: 'protection', title: 'AdGuard Home', satisfied: true, children: [] }
+  ] });
+  const { $, window } = await mount('admin/settings/overview', true, tree);
+  const input = $('#u-snav-q');
+  const search = value => {
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return $(side).textContent;
+  };
+  for (const term of ['dns filter', 'adult', 'kids', 'block']) {
+    const text = search(term);
+    assert.match(text, /Parental Controls/, term);
+    assert.match(text, /AdGuard Home/, term);
+  }
+  const none = search('no-such-page');
+  assert.doesNotMatch(none, /Parental Controls|AdGuard Home/);
+  assert.equal($('#u-snav-empty').textContent, 'No settings found');
+  assert.equal($('#u-snav-empty').getAttribute('role'), 'status');
+  assert.equal($('#u-snav-empty').getAttribute('aria-live'), 'polite');
+  search('');
+  assert.equal($('#u-snav-empty').textContent, '');
+});
+
+test('settings search keywords lead to the right installed pages and skip missing ones', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] },
+    { name: 'protection', title: 'AdGuard Home', satisfied: true, children: [] },
+    { name: 'internet', title: 'Internet', satisfied: true, children: [] },
+    { name: 'storage', title: 'Log Storage', satisfied: true, children: [] },
+    { name: 'management', title: 'Management', satisfied: true, children: [] },
+    { name: 'policy', title: 'Policy Engine', satisfied: true, children: [] },
+    { name: 'profiles', title: 'Wi-Fi Optimization', satisfied: true, children: [] },
+    { name: 'wifi', title: 'WiFi', satisfied: true, children: [] }
+  ] });
+  const { $, window } = await mount('admin/settings/overview', true, tree);
+  const input = $('#u-snav-q');
+  const search = value => {
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return $(side).textContent;
+  };
+  const cases = [
+    [ 'Parental Controls', ['person', 'people', 'child', 'kids', 'family', 'bedtime', 'screen time', 'block device'] ],
+    [ 'Internet', ['sqm', 'smart queue', 'smart queues', 'qos', 'cake', 'autorate', 'auto rate', 'bufferbloat', 'lag'] ],
+    [ 'Log Storage', ['cloud', 'usb', 'drive', 'backup to cloud'] ],
+    [ 'Management', ['backup', 'restore', 'password', 'setup wizard', 'router name'] ],
+    [ 'Policy Engine', ['firewall', 'port forward'] ],
+    [ 'Wi-Fi Optimization', ['roaming', 'usteer'] ],
+    [ 'WiFi', ['guest wifi'] ]
+  ];
+  for (const [ title, terms ] of cases) {
+    for (const term of terms)
+      assert.match(search(term), new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), term);
+  }
+  search('no-such-page');
+  assert.equal($('#u-snav-empty').textContent, 'No settings found');
+
+  const partial = menu(true);
+  partial.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] }
+  ] });
+  const missing = await mount('admin/settings/overview', true, partial);
+  const missingInput = missing.$('#u-snav-q');
+  missingInput.value = 'adult';
+  missingInput.dispatchEvent(new missing.window.Event('input', { bubbles: true }));
+  assert.equal(missing.$('#u-snav-empty').textContent, 'No settings found');
+});
