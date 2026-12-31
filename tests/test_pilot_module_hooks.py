@@ -1,5 +1,6 @@
 """Exercise lifecycle hooks for the expanded optional pilot modules."""
 from pathlib import Path
+import json
 import os
 import runpy
 import shutil
@@ -80,6 +81,21 @@ class ModuleHookBase(unittest.TestCase):
         result = subprocess.run(['/bin/sh', str(HOOKS[key])], env=env,
                                 capture_output=True, text=True)
         return result
+
+    def add_ucode(self, env, base):
+        bins = [p / 'ucode' for p in [*sorted((ROOT / '.work').glob('ctest*')),
+                                     ROOT / '.work/ucode-src/build']
+                if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
+        if not bins:
+            self.skipTest('requires local ucode with fs.so')
+        binary = bins[-1]
+        bindir = base / 'bin'
+        bindir.mkdir()
+        wrapper = bindir / 'ucode'
+        wrapper.write_text(f'#!/bin/sh\nexec "{binary}" -L "{binary.parent}/*.so" "$@"\n')
+        wrapper.chmod(0o755)
+        env['PATH'] = f'{bindir}:{env.get("PATH", "")}'
+        return env
 
     def read_log(self, log, name):
         path = log / name
@@ -411,19 +427,106 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertIn('easywrt-parental reload', self.read_log(log, 'init.log'))
         self.assertIn('reload', self.read_log(log, 'rpcd.log'))
 
-    def test_sqm_has_no_daemon_and_only_reloads_luci(self):
-        root, log, env, _ = self.make_root('sqm', extra_commands=('sqm',))
+    def test_sqm_stops_service_and_restores_fixed_on_remove(self):
+        root, log, env, base = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        env = self.add_ucode(env, base)
         config = root / 'etc/config/sqm'
         config.write_text("config queue 'wan'\n\toption enabled '1'\n")
-        names = ('etc/config/sqm',)
-        before = self.snapshot(root, names)
-        for action in ('install', 'upgrade', 'remove', 'post-remove'):
-            result = self.run_hook('sqm', action, env)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(self.snapshot(root, names), before)
-            self.assertFalse((log / 'init.log').exists())
-            self.assertFalse((log / 'mutation.log').exists())
+        before = self.snapshot(root, ('etc/config/sqm',))
+        hand_dir = root / 'etc/cake-autorate'
+        hand_dir.mkdir(parents=True)
+        hand = hand_dir / 'config.hand.sh'
+        hand.write_text("ul_if='eth0'\n")
+        hand_uci = root / 'etc/config/cake-autorate'
+        hand_uci.write_text("config autorate 'hand'\n")
+        ours_uci = root / 'etc/config/easywrt-autorate'
+        ours_uci.write_text("config autorate 'wan'\n")
+        gen_dir = root / 'etc/easywrt-cake-autorate'
+        gen_dir.mkdir(parents=True)
+        gen = gen_dir / 'config.ew_wan.sh'
+        gen.write_text("ul_if='eth0'\n")
+        easywrt = root / 'etc/easywrt'
+        tx = easywrt / 'transactions/autorate.json'
+        tx.parent.mkdir(parents=True, exist_ok=True)
+        tx.write_text('{}')
+        backups = easywrt / 'backups/autorate/snap1'
+        backups.mkdir(parents=True)
+        state = easywrt / 'service-ownership.json'
+        state.write_text(
+            '{"schema":1,"services":{"sqm":{"mode":"managed","wans":{}},'
+            '"autorate":{"mode":"managed","wans":{"ew_wan":"' + 'a' * 64 + '"}}}}')
+
+        result = self.run_hook('sqm', 'install', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((log / 'init.log').exists())
+
+        result = self.run_hook('sqm', 'upgrade', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('easywrt-cake-autorate restart', self.read_log(log, 'init.log'))
+
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        init_log = self.read_log(log, 'init.log')
+        self.assertIn('easywrt-cake-autorate stop', init_log)
+        self.assertIn('easywrt-cake-autorate disable', init_log)
+        self.assertIn('sqm restart', init_log)
+        self.assertFalse(gen.exists())
+        self.assertFalse(gen_dir.exists())
+        self.assertFalse(ours_uci.exists())
+        self.assertFalse(tx.exists())
+        self.assertFalse((easywrt / 'backups/autorate').exists())
+        ownership = json.loads(state.read_text())
+        self.assertNotIn('autorate', ownership['services'])
+        self.assertEqual(ownership['services']['sqm'], {'mode': 'managed', 'wans': {}})
+        self.assertTrue(hand.exists())
+        self.assertTrue(hand_uci.exists())
+        self.assertEqual(self.snapshot(root, ('etc/config/sqm',)), before)
         self.assertIn('reload', self.read_log(log, 'rpcd.log'))
+
+        result = self.run_hook('sqm', 'post-remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(gen.exists())
+        self.assertFalse(gen_dir.exists())
+        self.assertTrue(hand.exists())
+        self.assertTrue(hand_uci.exists())
+        self.assertEqual(self.snapshot(root, ('etc/config/sqm',)), before)
+
+    def test_sqm_remove_does_not_restart_sqm_when_nothing_was_active(self):
+        root, log, env, _ = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        for name in ('easywrt-cake-autorate', 'sqm'):
+            script = root / 'etc/init.d' / name
+            script.write_text(
+                '#!/bin/sh\n'
+                f'echo "{name} $*" >> "$PILOT_TEST_LOG/init.log"\n'
+                '[ "$1" = enabled ] && exit 1\n'
+                'exit 0\n')
+            script.chmod(0o755)
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        init_log = self.read_log(log, 'init.log')
+        self.assertIn('easywrt-cake-autorate stop', init_log)
+        self.assertNotIn('sqm restart', init_log)
+
+    def test_sqm_remove_restarts_sqm_when_generated_config_existed(self):
+        root, log, env, _ = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        for name in ('easywrt-cake-autorate', 'sqm'):
+            script = root / 'etc/init.d' / name
+            script.write_text(
+                '#!/bin/sh\n'
+                f'echo "{name} $*" >> "$PILOT_TEST_LOG/init.log"\n'
+                '[ "$1" = enabled ] && exit 1\n'
+                'exit 0\n')
+            script.chmod(0o755)
+        gen_dir = root / 'etc/easywrt-cake-autorate'
+        gen_dir.mkdir(parents=True)
+        (gen_dir / 'config.ew_wan.sh').write_text("ul_if='eth0'\n")
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('sqm restart', self.read_log(log, 'init.log'))
+        self.assertFalse(gen_dir.exists())
 
     def test_vpn_leaves_wireguard_settings_alone(self):
         root, log, env, _ = self.make_root('vpn', extra_commands=('wg',))
