@@ -877,8 +877,8 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .ew-parental .btn .cx-icon, .ew-parental-editor .btn .cx-icon, .ew-parental-editor .u-link .cx-icon { flex: none; width: 16px; height: 16px; }
 .ew-parental .u-chip { gap: 4px; color: var(--u-t1); }
 .ew-parental .u-chip .cx-icon { flex: none; width: 12px; height: 12px; }
-.ew-parental .u-fradios .u-fcheck > span { display: inline-flex; align-items: center; gap: 6px; }
-.ew-parental .u-fradios .cx-icon { flex: none; width: 14px; height: 14px; }
+:is(.ew-parental, .ew-parental-editor) .u-fradios .u-fcheck > span { display: inline-flex; align-items: center; gap: 6px; }
+:is(.ew-parental, .ew-parental-editor) .u-fradios .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-parental-schedules-head strong, .ew-parental-schedule-head strong { display: inline-flex; align-items: center; gap: 6px; }
 .ew-parental-schedules-head .cx-icon, .ew-parental-schedule-head .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-parental-dns-hint { display: flex; align-items: flex-start; gap: 6px; color: var(--u-t2); }
