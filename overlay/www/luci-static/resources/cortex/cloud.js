@@ -65,7 +65,7 @@ function dnsFailure(info, h) {
 	].filter(Boolean));
 }
 
-function cloudHistory(h, info = {}) {
+function cloudHistory(h, info = {}, auto = false) {
 	const { E, el, note, warn, ranking } = h;
 	const output = E('div', { role: 'status', class: 'ew-stack' });
 	const group = n => Number(n).toLocaleString();
@@ -109,7 +109,7 @@ function cloudHistory(h, info = {}) {
 	range.setAttribute('role', 'group');
 	range.setAttribute('aria-label', _('History range'));
 	const box = set.box(_('Uploaded history'), 'history', [range, output]);
-	load(7);
+	if (auto) load(7);
 	return box;
 }
 
@@ -548,7 +548,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 	}
 	root.append(set.box(_('Encrypted backups'), 'lock', backupBody));
 
-	if (options.dns && info.configured && info.curl) root.append(cloudHistory(h, info));
+	if (options.dns && info.configured && info.curl) root.append(cloudHistory(h, info, true));
 	return root;
 }
 
