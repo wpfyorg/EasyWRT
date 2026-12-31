@@ -134,9 +134,11 @@ async function mountAdminsView({
 			if (modal) modal.remove();
 			modal = E('div', { class: 'modal', 'data-title': title }, children || []);
 			document.body.appendChild(modal);
+			document.body.classList.add('modal-overlay-active');
 			return modal;
 		},
 		hideModal: () => {
+			document.body.classList.remove('modal-overlay-active');
 			if (modal) {
 				modal.remove();
 				modal = null;
@@ -1771,7 +1773,7 @@ test('Phone layout keeps account actions on screen and gives dialog controls 44p
 	const h = await mountAdminsView();
 	const css = h.document.getElementById('ew-admins-css').textContent;
 	assert.match(css, /@media \(max-width: 768px\)/);
-	assert.match(css, /\.ew-adm-act \.u-slinks \{[^}]*flex-wrap: wrap/);
+	assert.match(css, /\.ew-adm-act \.u-slinks \{[^}]*grid-template-columns: 1fr 1fr/);
 	assert.match(css, /\.ew-adm-act \.u-link \{[^}]*min-height: 44px/);
 	assert.match(css, /\.ew-adm-check \{[^}]*min-height: 44px/);
 	assert.match(css, /\.ew-adm-dialog :is\(input|select|button/);

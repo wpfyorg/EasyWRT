@@ -136,12 +136,9 @@ const SCOPED_CSS = `
 .ew-adm .u-slinks .cx-icon, .ew-adm-dialog .u-slinks .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-adm .u-link.u-bad, .ew-adm-dialog .u-link.u-bad { color: var(--u-t1); }
 .ew-adm .u-link.u-bad .cx-icon, .ew-adm-dialog .u-link.u-bad .cx-icon { color: var(--u-red); }
-.ew-adm-check > span { display: inline-flex; align-items: center; gap: 6px; }
-.ew-adm-check .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-adm-user { display: inline-flex; align-items: center; gap: 6px; }
 .ew-adm-user strong { color: var(--u-t1); font-weight: 500; }
 .ew-adm .u-two small { color: var(--u-t2); }
-.ew-adm-tabs button.active { background: var(--u-blue-tint); color: var(--u-t1); }
 .ew-adm-you { color: var(--u-t2); font-size: 12px; }
 .ew-adm-role { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); }
 .ew-adm-role .cx-icon { flex: none; width: 14px; height: 14px; color: var(--u-t2); }
@@ -176,9 +173,10 @@ const SCOPED_CSS = `
 	.ew-adm .u-stbl tr:last-child { border-bottom: 0; }
 	.ew-adm .u-stbl td { display: flex; flex-wrap: wrap; gap: 4px; height: auto; padding: 0; border: 0; white-space: normal; text-align: left; }
 	.ew-adm .u-stbl td::before { content: attr(data-label) ':'; color: var(--u-t3); }
-	.ew-adm .u-stbl td.ew-adm-act { flex-basis: 100%; }
-	.ew-adm .u-stbl td.ew-adm-act::before { display: none; }
-	.ew-adm-act .u-slinks { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 0 16px; }
+	.ew-adm .u-stbl td:first-child, .ew-adm .u-stbl td.ew-adm-act { flex-basis: 100%; }
+	.ew-adm .u-stbl td:first-child::before, .ew-adm .u-stbl td.ew-adm-act::before { display: none; }
+	.ew-adm-act .u-slinks { display: grid; grid-template-columns: 1fr 1fr; width: 100%; gap: 0 16px; }
+	.ew-adm-act .u-slinks > * { margin: 0; justify-content: flex-start; }
 	.ew-adm-act .u-link { min-height: 44px; }
 	.ew-adm-check { min-height: 44px; }
 	.ew-adm-ssh-stepup input[type="password"] { min-height: 44px; }
@@ -970,13 +968,13 @@ return view.extend({
 			}
 		}, [
 			E('label', { 'class': `ew-adm-check${!this.writable ? ' dis' : ''}` }, [
-				enableCb, E('span', {}, [ data.icon('square-terminal'), _('Enable SSH access') ])
+				enableCb, E('span', {}, [ _('Enable SSH access') ])
 			]),
 			E('label', { 'class': `ew-adm-check${pwDisabled ? ' dis' : ''}` }, [
-				pwCb, E('span', {}, [ data.icon('lock'), _('Allow password authentication') ])
+				pwCb, E('span', {}, [ _('Allow password authentication') ])
 			]),
 			E('label', { 'class': `ew-adm-check${rootPwDisabled ? ' dis' : ''}` }, [
-				rootPwCb, E('span', {}, [ data.icon('lock'), _('Allow root password authentication') ])
+				rootPwCb, E('span', {}, [ _('Allow root password authentication') ])
 			]),
 			sshOff ? E('p', { 'class': 'ew-adm-note', 'data-ssh-disabled-controls': '1' }, [
 				_('Enable SSH access before changing password or LAN settings.')
@@ -985,7 +983,7 @@ return view.extend({
 				ERRORS.ssh_lockout_no_keys
 			]) : '',
 			E('label', { 'class': `ew-adm-check${!this.writable ? ' dis' : ''}` }, [
-				lanOnlyCb, E('span', {}, [ data.icon('network'), _('Restrict SSH to LAN only') ])
+				lanOnlyCb, E('span', {}, [ _('Restrict SSH to LAN only') ])
 			]),
 			replaceWrap,
 			customRestriction ? E('p', { 'class': 'ew-adm-note', 'data-custom-restriction': '1' }, [
