@@ -572,6 +572,51 @@ test('device enrolment via #device= preselects a named device and keeps the limi
   assert.equal(apply[4], 'f'.repeat(64));
 });
 
+test('person profile hides network, picks known devices, allows typed MACs and warns on private addresses', async () => {
+  const c = setup();
+  await c.mount();
+  await c.click('Create New');
+  c.input('Name').value = 'Alice';
+  c.fire(c.input('Name'), 'input');
+  const person = c.drawer.querySelector('input[type=radio][value="person"]');
+  assert.ok(person);
+  assert.ok(c.drawer.querySelector('input[type=radio][value="network"]'));
+  assert.match(c.drawer.textContent, /Devices on one network/);
+  assert.match(c.drawer.textContent, /A person's devices/);
+  person.checked = true;
+  c.fire(person, 'change');
+  await tick();
+  assert.equal(c.row('Network').hidden, true);
+  const group = c.drawer.querySelector('[role=group][aria-label="Devices"]');
+  assert.ok(group);
+  assert.match(group.textContent, /Private address — this device may change it\./);
+  assert.match(c.drawer.textContent, /whichever network they use/);
+  const tablet = [ ...group.querySelectorAll('label') ].find((l) => /Kids tablet/.test(l.textContent));
+  tablet.querySelector('input').checked = true;
+  c.fire(tablet.querySelector('input'), 'change');
+  const more = c.input('Other MAC addresses');
+  more.value = '02:00:00:00:00:aa';
+  c.fire(more, 'input');
+  await c.click('Add profile', c.drawer);
+  const profile = c.calls.find((x) => x[0] === 'review')[1].profiles.at(-1);
+  assert.equal(profile.scope, 'person');
+  assert.equal(profile.network, '');
+  assert.deepEqual(profile.macs, ['02:00:00:00:00:06', '02:00:00:00:00:aa']);
+});
+
+test('person profile table shows Any network and saved protected warnings in read-only mode', async () => {
+  const status = baseStatus({
+    config: { profiles: [{ id: 'alice', name: 'Alice', network: '', scope: 'person', macs: ['02:00:00:00:00:06'] }], windows: [] },
+    warnings: [{ code: 'protected_device', message: 'Cannot block aa:bb:cc:dd:ee:01 because it is this router\'s own address.' }]
+  });
+  const c = setup({ status, readonly: true });
+  await c.mount();
+  assert.match(c.find('.u-stbl').textContent, /Any network/);
+  assert.match(c.text(), /Alice/);
+  assert.match(c.text(), /Cannot block aa:bb:cc:dd:ee:01/);
+  assert.equal(c.find('button'), null);
+});
+
 test('typed MAC fallback validates input and is only used when no device is picked', async () => {
   const c = setup();
   await c.mount();
