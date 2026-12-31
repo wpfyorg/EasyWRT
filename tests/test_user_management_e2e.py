@@ -306,6 +306,7 @@ def run_timeline(binary, lines, tz='UTC'):
         return json.loads(out)
 
 
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
 class RoleAclMenuMatrixTest(unittest.TestCase):
     def test_role_acl_matrix_from_real_overlay_files(self):
         all_acls = load_acls()
@@ -415,6 +416,7 @@ class RoleAclMenuMatrixTest(unittest.TestCase):
                 self.assertIn('ssh_settings_set', actual)
 
 
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
 class AccountSessionRevokeTimelineTest(unittest.TestCase):
     def test_account_session_revoke_through_real_plugin(self):
         for binary in BUILDS:
@@ -583,6 +585,7 @@ print(sprintf('%J', { created, revoked, logs }));
                     ])
 
 
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
 class R29UpgradeMigrationTest(unittest.TestCase):
     def test_menu_acl_upgrade_preserves_r29_role_logins_and_plugin_reads_them(self):
         for binary in BUILDS:
@@ -693,6 +696,7 @@ print(sprintf('%J', {{
                     self.assertEqual(json.loads(state_path.read_text()), migrated)
 
 
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
 class TimelineAdminVisibilityTest(unittest.TestCase):
     def test_account_and_ssh_events_hidden_from_non_admins(self):
         for binary in BUILDS:
