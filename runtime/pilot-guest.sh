@@ -95,6 +95,7 @@ usr/share/ucode/cortex/sqm.uc
 etc/init.d/easywrt-parental
 usr/libexec/easywrt-parental
 usr/share/ucode/cortex/parental.uc
+usr/share/ucode/cortex/parental_adguard.uc
 usr/share/rpcd/ucode/easywrt-parental.uc
 usr/share/rpcd/acl.d/easywrt-parental.json
 usr/share/luci/menu.d/easywrt-parental.json
@@ -420,6 +421,7 @@ check_full_install() {
     pkg_owns easywrt-addon-parental etc/init.d/easywrt-parental
     pkg_owns easywrt-addon-parental usr/libexec/easywrt-parental
     pkg_owns easywrt-addon-parental usr/share/ucode/cortex/parental.uc
+    pkg_owns easywrt-addon-parental usr/share/ucode/cortex/parental_adguard.uc
     pkg_owns easywrt-addon-parental usr/share/rpcd/ucode/easywrt-parental.uc
     pkg_owns easywrt-addon-parental usr/share/rpcd/acl.d/easywrt-parental.json
     pkg_owns easywrt-addon-parental usr/share/luci/menu.d/easywrt-parental.json

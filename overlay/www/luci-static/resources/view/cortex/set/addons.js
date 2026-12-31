@@ -732,6 +732,7 @@ return view.extend({
 			const ids = review.ids && review.ids.length ? review.ids : [ pkg.id ];
 			const operation = review.operation === 'remove' ? 'remove' : 'install';
 			const beforeRoutes = this.routeSignature();
+			let removeWarnings = [];
 			const res = await callApply(ids, operation, true);
 			if (!res || res.ok !== true) {
 				const reason = str(res?.reason) || (res?.error === 'install_unavailable'
@@ -753,6 +754,7 @@ return view.extend({
 					showFailure(_('Could not check whether the change finished. Refresh the add-ons list before trying again.'));
 					return;
 				}
+				removeWarnings = (Array.isArray(final.warnings) ? final.warnings : []).map(str).filter(Boolean);
 				if (final.ok !== true || final.result?.applied === false) {
 					showFailure(jobFailureText(final, _('The router did not apply this change.')));
 					review.can_apply = false;
@@ -802,7 +804,8 @@ return view.extend({
 				text: kind === 'remove'
 					? (adguard
 						? _('The add-on files were removed. Any existing service and its settings were left unchanged.')
-						: _('The add-on was removed from the router.'))
+						: _('The add-on was removed from the router.')) +
+					(removeWarnings.length ? ' ' + removeWarnings.join(' ') : '')
 					: (adguard
 						? _('The add-on files were installed. Open %s to install or set up the service.').format(pkg.name)
 						: _('The add-on was installed on the router.')) +
