@@ -211,6 +211,31 @@ function clientHistory(mac, range) {
 	return callHistory(mac, range);
 }
 
+let callRoamHistory = null;
+function roamHistory(mac) {
+	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac' ] });
+	return callRoamHistory(0, 0, mac);
+}
+
+function roamTime(ts) {
+	const d = new Date(Number(ts) * 1000);
+	try {
+		return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+	} catch (e) {
+		return d.toLocaleString();
+	}
+}
+
+function roamBand(band) {
+	return { '2.4': '2.4 GHz', '5': '5 GHz', '6': '6 GHz', wired: _('Wired') }[band] || '';
+}
+
+/* Recorded uplinks carry a name and an internal id; never show the id. */
+function roamName(uplink) {
+	const name = typeof uplink === 'string' ? uplink : uplink?.name;
+	return typeof name === 'string' ? name.trim() : '';
+}
+
 let callWolStatus = null;
 function wolStatus() {
 	if (typeof rpc?.declare !== 'function')
@@ -1017,6 +1042,42 @@ return view.extend({
 		});
 	},
 
+	/* recorded roaming changes (easywrt.timeline.changes), newest first */
+	roaming(c) {
+		const box = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+
+		const draw = (reply) => {
+			const mac = String(c.mac || '').toLowerCase();
+			const moves = (Array.isArray(reply?.items) ? reply.items : [])
+				.filter((x) => x && x.kind === 'roamed' && String(x.mac || '').toLowerCase() === mac)
+				.map((x) => ({
+					time: Number(x.time), from: roamName(x.from), to: roamName(x.to),
+					band: roamBand(x.band),
+					signal: x.signal == null || x.signal === '' || !Number.isFinite(Number(x.signal)) ? null : Number(x.signal)
+				}))
+				.filter((x) => Number.isFinite(x.time) && x.time > 0 && x.from && x.to)
+				.sort((a, b) => b.time - a.time)
+				.slice(0, 5);
+			const first = Number(reply?.first), last = Number(reply?.last);
+			const period = Number.isFinite(first) && first > 0 && Number.isFinite(last) && last > 0
+				? _('Recorded history: %s to %s').format(roamTime(first), roamTime(last)) : '';
+			const list = moves.length
+				? E('ul', { 'class': 'u-plog' }, moves.map((m) => E('li', {}, [
+					E('span', {}, [ roamTime(m.time), ' · ', m.from, ' → ', m.to ]),
+					m.band || m.signal != null
+						? E('div', { 'class': 'u-muted' }, [ [ m.band, m.signal != null ? `${m.signal} dBm` : '' ].filter(Boolean).join(' · ') ])
+						: ''
+				])))
+				: cui.note(_('No roaming recorded for this device.'));
+			dom.content(box, [ list, period ? E('p', { 'class': 'u-muted u-mt8' }, [ period ]) : '' ]);
+		};
+
+		Promise.resolve().then(() => roamHistory(c.mac)).then(draw,
+			() => dom.content(box, [ cui.note(_('No roaming recorded for this device.')) ]));
+
+		return cui.section(_('Roaming History'), [ box ], { id: 'client.roaming' });
+	},
+
 	/* per-client traffic history (cortex.clientid, 1 h / 24 h in RAM), kept per client */
 	history(c) {
 		this.charts ??= {};
@@ -1076,6 +1137,7 @@ return view.extend({
 				])
 			]),
 			this.clientidAvailable ? cui.section(null, [ this.history(c) ]) : '',
+			this.roaming(c),
 			c.rx_bytes == null ? '' : cui.section(_('Period Totals'), [
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),
