@@ -53,7 +53,7 @@ function at(hour, minute, dayOffset = 0) {
 
 function sampleEvents() {
 	return [
-		{ time: at(18, 42), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Connected', detail: 'Garage-2 · 2.4 GHz', signal: '-57', source: 'Main' },
+		{ time: at(18, 52), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Connected', detail: 'Garage-2 · 2.4 GHz', signal: '-57', source: 'Main' },
 		{ time: at(18, 41), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Disconnected', detail: 'Garage-2 · 2.4 GHz', signal: '-78', source: 'Main' },
 		{ time: at(19, 16), category: 'wifi', device: 'AA:BB:CC:DD:EE:02', action: 'Roamed', detail: 'Garage → Main', signal: '-54', source: 'Main' },
 		{ time: at(15, 37), category: 'port', device: 'lan1', action: 'Link up', detail: 'Garage · 1 Gbps', signal: 'Main', source: 'Main' },
@@ -130,7 +130,7 @@ async function setup(opts = {}) {
 		icon: (name, cls = '') => E('i', { class: `icon ${name} ${cls}`.trim() }),
 		portLabel: (dev) => /^lan(\d+)$/.test(String(dev)) ? 'LAN ' + String(dev).slice(3) : String(dev),
 		linkSpeed: (mbps) => mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`,
-		fmtDuration: (s) => `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
+		fmtDuration: (s) => { const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h}h ${m}m` : m ? `${m}m` : `${Math.floor(s)}s`; }
 	};
 	const L = { url: (p) => '/cgi-bin/luci/' + p };
 	const view = window.Function('view', 'rpc', 'dom', 'ui', 'data', 'cui', 'E', 'L', '_', 'window', source)(
@@ -166,7 +166,7 @@ test('timeline renders filters with counts, resolved device names, hour rail and
 	const filters = texts(root.querySelectorAll('.ew-tl-filter'));
 	assert.deepEqual(filters, [ 'All events6', 'Devices0', 'Wi-Fi & mesh3', 'Internet1', 'VPN & routing0', 'System & services1', 'Ethernet ports1' ]);
 	assert.equal(root.querySelector('.ew-tl-title h1').textContent, 'Today’s events');
-	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 events');
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 groups');
 
 	const devices = texts(root.querySelectorAll('.ew-tl-device'));
 	assert.deepEqual(devices, [ 'All devices', 'DNS filter', 'Internet', 'LAN 1', 'Phone', 'Solar inverter' ]);
@@ -199,7 +199,7 @@ test('event type and device filters combine, update hash and show device state',
 	wifi.click();
 	assert.equal(view.category, 'wifi');
 	assert.equal(rows(root).length, 3);
-	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '3 events');
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '3 groups');
 
 	const solar = Array.from(root.querySelectorAll('.ew-tl-device')).find((b) => b.textContent.trim() === 'Solar inverter');
 	solar.click();
@@ -285,7 +285,7 @@ test('date selector and previous day filter by local day', async () => {
 	root.querySelector('.ew-tl-date-btn').click();
 	assert.equal(rows(root).length, 1);
 	assert.equal(rows(root)[0].textContent.includes('Connected'), true);
-	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '1 event');
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '1 group');
 	assert.match(root.querySelector('.ew-tl-head .ew-tl-date-label').textContent, /^Yesterday,/);
 
 	view.dateInput.value = new Date().toLocaleDateString('en-CA');
@@ -299,9 +299,9 @@ test('date selector and previous day filter by local day', async () => {
 	for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
 	assert.equal(rows(root).length, 7);
 	assert.equal(view.days.length, 2);
-	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 1 event$/);
+	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 1 group$/);
 	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h').length, 2);
-	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 events');
+	assert.equal(root.querySelector('.ew-tl-head .ew-tl-count').textContent, '6 groups');
 	// Nothing older is known, so the list ends there.
 	assert.equal(root.querySelector('.ew-tl-more'), null);
 });
@@ -511,7 +511,7 @@ test('timeline css keeps the desktop rail and mobile vertical list', () => {
 
 test('keyboard focus stays on the equivalent control after redraws', async () => {
 	const ctx = await setup();
-	const { root, view, window } = ctx;
+	const { root, view } = ctx;
 	const doc = root.ownerDocument;
 
 	const filter = Array.from(root.querySelectorAll('.ew-tl-filter')).find((b) => b.textContent.includes('Wi-Fi & mesh'));
@@ -659,7 +659,7 @@ test('one reconnect keeps all nine steps, both filters, links and expansion on r
 	assert.equal(row.querySelector('.ew-tl-act').textContent, 'Reconnected');
 	assert.match(row.textContent, /Starlink-mini 2.4 GHz.*−41 dBm/);
 	assert.match(row.querySelector('a').href, /#client=AA/);
-	assert.equal(view.count.textContent, '1 event');
+	assert.equal(view.count.textContent, '1 group');
 	assert.equal(view.events.length, 9);
 	const button = row.querySelector('.ew-tl-toggle');
 	assert.equal(button.getAttribute('aria-expanded'), 'false');
@@ -681,7 +681,7 @@ test('one reconnect keeps all nine steps, both filters, links and expansion on r
 	for (const category of ['wifi', 'device']) {
 		view.setCategory(category);
 		assert.equal(rows(root).length, 1);
-		assert.equal(view.count.textContent, '1 event');
+		assert.equal(view.count.textContent, '1 group');
 		assert.equal(view.deviceItems.length, 1);
 	}
 });
@@ -697,11 +697,11 @@ test('history updates preserve expanded details and standalone leases end discon
 	button.click();
 	ctx.setChanges({ items: [...items, { kind: 'roamed', mac, time: time + 35 }] });
 	await ctx.polls[0].fn();
-	const current = ctx.root.querySelector('.ew-tl-toggle');
 	assert.equal(ctx.view.dayEvents()[0].action, 'Roamed');
-	assert.equal(ctx.root.ownerDocument.activeElement, current);
+	const current = ctx.root.ownerDocument.activeElement;
+	assert.ok(current.classList.contains('ew-tl-toggle'));
 	assert.equal(current.getAttribute('aria-expanded'), 'true');
-	assert.equal(ctx.root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 3);
+	assert.equal(ctx.root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 2);
 });
 
 test('earlier offline history preserves expansion and focus on duplicate disconnects', async () => {
@@ -816,24 +816,52 @@ test('a single DHCP attempt keeps its rows and a retry gap counts from the next 
 	assert.match(list[2].meta, /^3 attempts/);
 });
 
-test('VPN down repeats need the same tunnel and source and stop at recovery, restart or the time limit', async () => {
+test('one VPN outage per tunnel until it recovers, across long gaps, and never across days', async () => {
 	const event = (offset, action = 'VPN down', device = 'wg0', source = 'wg-check') =>
 		({ time: at(10, 0) + offset, category: 'vpn', device, action, source });
 	const events = [event(0), event(300, 'VPN down', 'wg1'), event(600), event(610, 'VPN down', 'wg0', 'netifd'),
 		event(1200), event(1201, 'VPN up'), event(1202), event(1262, 'VPN link down', 'wg0', 'netifd'), event(1802), event(1900, 'VPN restarted'), event(2000),
 		event(2600), event(3200), event(3800), event(4400)];
 	const { view, root } = await setup({ events: { events } });
-	const list = view.dayEvents();
-	assert.deepEqual(list.map(e => [e.time - at(10, 0), e.action, e.steps?.length]), [
-		[4400, 'VPN down', undefined], [3800, 'VPN down', 4], [1900, 'VPN restarted', undefined], [1802, 'VPN down', 2],
-		[1262, 'VPN link down', undefined],
-		[1201, 'VPN up', undefined], [1200, 'VPN down', 3], [610, 'VPN down', undefined], [300, 'VPN down', undefined]]);
-	assert.deepEqual(list[3].steps.map(e => e.time - at(10, 0)), [1202, 1802]);
-	assert.deepEqual(list[6].steps.map(e => e.time - at(10, 0)), [0, 600, 1200]);
-	assert.match(list[6].meta, /^3 occurrences · 10:00–10:20$/);
-	assert.ok(list.every(e => e.category === 'vpn' && !('attempts' in e) === !e.steps));
-	root.querySelectorAll('.ew-tl-toggle')[2].click();
-	assert.equal(root.querySelectorAll('.ew-tl-steps i.lock.warn').length, 3);
+	const list = view.foldRows(view.dayEvents());
+	assert.deepEqual(list.map(e => [e.time - at(10, 0), e.action]), [
+		[4400, 'VPN down'], [1900, 'VPN was down'], [1262, 'VPN link down'], [1201, 'VPN was down'], [300, 'VPN down']]);
+	const [ongoing, ended, , closed, single] = list;
+	assert.equal(ongoing.detail, 'Since 10:33');
+	assert.equal(ongoing.meta, '5 occurrences');
+	assert.deepEqual(ongoing.steps.map(e => e.time - at(10, 0)), [2000, 2600, 3200, 3800, 4400]);
+	assert.equal(ended.detail, '10:20–10:31');
+	assert.equal(ended.meta, 'Lasted 11m · 2 occurrences');
+	assert.deepEqual(ended.steps.map(e => e.time - at(10, 0)), [1202, 1802, 1900]);
+	assert.equal(closed.detail, '10:00–10:20');
+	assert.match(closed.meta, /^Lasted 20m · 4 occurrences$/);
+	assert.deepEqual(closed.steps.map(e => e.time - at(10, 0)), [0, 600, 610, 1200, 1201]);
+	assert.equal(closed.steps[4].action, 'VPN up');
+	assert.equal(single.steps, undefined);
+	assert.ok(list.every(e => e.category === 'vpn'));
+	root.querySelector('.ew-tl-toggle').click();
+	assert.equal(root.querySelectorAll('.ew-tl-steps i.lock.warn').length, 5);
+
+	// Midnight ends an outage; the next day's down event is its own row.
+	const late = at(23, 55), next = at(0, 5, 1);
+	const cross = view.foldRows([
+		{ time: late, category: 'vpn', device: 'wg0', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: next, category: 'vpn', device: 'wg0', action: 'VPN down', detail: '', signal: '', source: 'wg-check' }
+	]);
+	assert.equal(cross.length, 2);
+	assert.equal(cross[0].steps, undefined);
+	assert.equal(cross[1].steps, undefined);
+
+	// Different tunnels stay separate, and a service outage ends on recovery.
+	const mixed = view.foldOutages([
+		{ time: at(10, 0), category: 'vpn', device: 'wg0', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(10, 1), category: 'vpn', device: 'wg1', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(10, 5), category: 'system', device: 'adguardhome', action: 'Service failed', detail: '', signal: '', source: 'service' },
+		{ time: at(10, 6), category: 'system', device: 'adguardhome', action: 'Service recovered', detail: '', signal: '', source: 'service' },
+		{ time: at(10, 7), category: 'vpn', device: 'wg0', action: 'VPN up', detail: '', signal: '', source: 'wg-check' }
+	]);
+	const byAction = mixed.map(e => [e.device, e.action, e.steps?.length]);
+	assert.deepEqual(byAction, [ [ 'wg0', 'VPN was down', 2 ], [ 'wg1', 'VPN down', undefined ], [ 'adguardhome', 'Service was down', 2 ] ]);
 });
 
 test('authentication bursts keep the warning and count without crossing radios or successes', async () => {
@@ -924,8 +952,8 @@ test('AP availability changes read as reports, filter by AP and keep its own log
 	snap.clients.push({ mac: AP, display: 'openwrt', online: true, kind: 'router', dev: { src: 'router.png' } });
 	const ctx = await setup({ snap,
 		events: { events: [ { time: t + 500, category: 'wifi', device: AP, action: 'Disconnected', detail: 'Home', source: 'hostapd' } ] },
-		changes: { first: t, last: t + 400, items: [
-			{ time: t + 400, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_online', from: false, to: true, uplink: null, band: null, signal: null, ip: null },
+		changes: { first: t, last: t + 460, items: [
+			{ time: t + 460, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_online', from: false, to: true, uplink: null, band: null, signal: null, ip: null },
 			{ time: t + 100, mac: AP.toLowerCase(), name: 'Garage', kind: 'ap_offline', from: true, to: false, uplink: null, band: null, signal: null, ip: null },
 			{ time: t + 90, mac: 'aa:bb:cc:dd:ee:02', name: 'Phone', kind: 'offline', from: true, to: false }
 		] } });
@@ -984,7 +1012,7 @@ test('the ruler marker scrolls the list, and the device list at a time opens fro
 	await settle();
 	assert.deepEqual(ctx.changeCalls.at(-1), [ at(0, 0, -1), at(0, 0) - 1 ]);
 	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h').length, 2);
-	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 2 events$/);
+	assert.match(root.querySelector('.ew-tl-dayrow').textContent, /^Yesterday \d\d-\d\d · 2 groups$/);
 	assert.equal(root.querySelectorAll('.ew-tl-rail .ew-tl-day-h ~ .ew-tl-rail-row').length >= 24, true);
 	assert.equal(root.querySelector('.ew-tl-more'), null);
 
@@ -1302,7 +1330,8 @@ test('foldRows collapses flaps and mass disconnects while keeping distinct devic
 	]);
 	assert.equal(flap.length, 1);
 	assert.equal(flap[0].action, 'Frequent reconnects');
-	assert.equal(flap[0].meta, '3 connection changes');
+	assert.equal(flap[0].meta, '3 changes · ended online');
+	assert.equal(flap[0].detail, '10:00–10:10');
 	assert.equal(flap[0].steps.length, 3);
 	assert.equal(flap[0].folded, 'flap');
 
@@ -1310,7 +1339,7 @@ test('foldRows collapses flaps and mass disconnects while keeping distinct devic
 	const spaced = view.foldRows([
 		row(at(10, 0), 'AA:BB:CC:DD:EE:01', 'Connected'),
 		row(at(10, 5), 'AA:BB:CC:DD:EE:01', 'Disconnected'),
-		row(at(11, 0), 'AA:BB:CC:DD:EE:01', 'Reconnected')
+		row(at(12, 0), 'AA:BB:CC:DD:EE:01', 'Reconnected')
 	]);
 	assert.equal(spaced.length, 3);
 
@@ -1338,13 +1367,26 @@ test('foldRows collapses flaps and mass disconnects while keeping distinct devic
 		across.push(row(at(10, 0) + 30 + i * 20, 'AA:BB:CC:DD:EE:1' + i, 'Disconnected'));
 	assert.equal(view.foldRows(across).length, 5);
 
-	// Three changes spread over more than 30 minutes are not one burst.
+	// An ongoing problem keeps extending while the next change is within an hour.
 	const chained = [
 		row(at(10, 0), 'AA:BB:CC:DD:EE:01', 'Connected'),
 		row(at(10, 25), 'AA:BB:CC:DD:EE:01', 'Disconnected'),
 		row(at(10, 50), 'AA:BB:CC:DD:EE:01', 'Reconnected')
 	];
-	assert.equal(view.foldRows(chained).length, 3);
+	const extended = view.foldRows(chained);
+	assert.equal(extended.length, 1);
+	assert.equal(extended[0].steps.length, 3);
+	assert.equal(extended[0].detail, '10:00–10:50');
+	assert.equal(extended[0].meta, '3 changes · ended online');
+	// A gap over an hour or a span over six hours starts a new group.
+	const gapped = [
+		row(at(10, 0), 'AA:BB:CC:DD:EE:01', 'Connected'),
+		row(at(10, 25), 'AA:BB:CC:DD:EE:01', 'Disconnected'),
+		row(at(12, 0), 'AA:BB:CC:DD:EE:01', 'Reconnected')
+	];
+	assert.equal(view.foldRows(gapped).length, 3);
+	const capped = [0, 1, 2, 3, 4, 5, 6, 7].map((h) => row(at(9 + h, 0), 'AA:BB:CC:DD:EE:01', h % 2 ? 'Disconnected' : 'Connected'));
+	assert.equal(view.foldRows(capped).length, 2);
 
 	// Nested connection steps are kept when a folded row is expanded.
 	const nested = [ 0, 5, 10 ].map((min) => ({
@@ -1409,4 +1451,393 @@ test('refresh pages through a truncated range and keeps the server cursor', asyn
 	assert.equal(ctx.view.lastEventsAt, serverTime);
 	assert.ok(ctx.view.events.some((e) => e.action === 'Service started'));
 	assert.ok(ctx.view.events.some((e) => e.action === 'Restarted'));
+});
+
+function pureRow(time, device, action, category = 'wifi', extra = {}) {
+	return { time, category, device, action, detail: '', signal: '', source: 'Main', ...extra };
+}
+
+test('short dropouts fold into one row and never merge across devices, minutes or midnight', async () => {
+	const ctx = await setup();
+	const view = ctx.view;
+	const A = 'AA:BB:CC:DD:EE:01', B = 'AA:BB:CC:DD:EE:02';
+	const one = view.foldDropouts([
+		pureRow(at(23, 36), A, 'Online', 'device', { detail: 'Wired', signal: '-50' }),
+		pureRow(at(23, 35), A, 'Offline', 'device', { detail: 'Wired', signal: '-70' })
+	]);
+	assert.equal(one.length, 1);
+	assert.equal(one[0].action, 'Back online after 1 min');
+	assert.equal(one[0].folded, 'dropout');
+	assert.equal(one[0].tone, 'warn');
+	assert.equal(one[0].chip, 'power');
+	assert.equal(one[0].meta, '23:35–23:36');
+	assert.deepEqual(one[0].steps.map(e => e.action), [ 'Offline', 'Online' ]);
+	assert.equal(one[0].steps[0].time < one[0].steps[1].time, true);
+	const four = view.foldDropouts([
+		pureRow(at(10, 0), A, 'Offline', 'device'),
+		pureRow(at(10, 4), A, 'Online', 'device')
+	]);
+	assert.equal(four[0].action, 'Back online after 4 min');
+
+	// More than five minutes, the wrong order, two devices or midnight stay separate.
+	const late = view.foldDropouts([
+		pureRow(at(10, 0), A, 'Offline', 'device'),
+		pureRow(at(10, 6), A, 'Online', 'device')
+	]);
+	assert.equal(late.length, 2);
+	assert.equal(view.foldDropouts([
+		pureRow(at(10, 0), A, 'Online', 'device'),
+		pureRow(at(10, 1), A, 'Offline', 'device')
+	]).length, 2);
+	assert.equal(view.foldDropouts([
+		pureRow(at(10, 0), A, 'Offline', 'device'),
+		pureRow(at(10, 1), B, 'Online', 'device')
+	]).length, 2);
+	const midnight = view.foldDropouts([
+		pureRow(at(23, 58), A, 'Offline', 'device'),
+		pureRow(at(0, 1, 1), A, 'Online', 'device')
+	]);
+	assert.equal(midnight.length, 2);
+	assert.equal(midnight.some(e => e.steps), false);
+});
+
+test('ongoing instability extends by gap up to a six hour cap and keeps each device separate', async () => {
+	const ctx = await setup();
+	const view = ctx.view;
+	const A = 'AA:BB:CC:DD:EE:01', B = 'AA:BB:CC:DD:EE:02';
+	const flap = view.foldFlaps([
+		pureRow(at(22, 18), A, 'Offline', 'device'),
+		pureRow(at(22, 55), A, 'Online', 'device'),
+		pureRow(at(23, 35), A, 'Offline', 'device'),
+		pureRow(at(23, 50), A, 'Online', 'device')
+	]);
+	assert.equal(flap.length, 1);
+	assert.equal(flap[0].action, 'Frequent reconnects');
+	assert.equal(flap[0].detail, '22:18–23:50');
+	assert.equal(flap[0].meta, '4 changes · ended online');
+	assert.equal(flap[0].chip, 'triangle-alert');
+	assert.deepEqual(flap[0].steps.map(e => e.time), [ at(22, 18), at(22, 55), at(23, 35), at(23, 50) ]);
+
+	const offline = view.foldFlaps([
+		pureRow(at(10, 0), A, 'Online', 'device'),
+		pureRow(at(10, 5), A, 'Offline', 'device'),
+		pureRow(at(10, 10), A, 'Online', 'device'),
+		pureRow(at(10, 15), A, 'Offline', 'device')
+	]);
+	assert.equal(offline[0].meta, '4 changes · ended offline');
+
+	// A gap over an hour starts a new group; two changes alone are not instability.
+	const split = view.foldFlaps([
+		pureRow(at(10, 0), A, 'Online', 'device'),
+		pureRow(at(10, 5), A, 'Offline', 'device'),
+		pureRow(at(11, 10), A, 'Online', 'device')
+	]);
+	assert.equal(split.length, 3);
+	assert.equal(view.foldFlaps([
+		pureRow(at(10, 0), A, 'Online', 'device'),
+		pureRow(at(10, 5), A, 'Offline', 'device')
+	]).length, 2);
+
+	// The six hour cap splits a long evening; another MAC with the same name stays separate.
+	const capped = view.foldFlaps([0, 1, 2, 3, 4, 5, 6, 7].map((h) =>
+		pureRow(at(9 + h, 0), A, h % 2 ? 'Offline' : 'Online', 'device')));
+	assert.equal(capped.length, 2);
+	const named = view.foldFlaps([
+		pureRow(at(10, 0), A, 'Online', 'device', { name: 'arnabs-Mac-mini' }),
+		pureRow(at(10, 5), A, 'Offline', 'device', { name: 'arnabs-Mac-mini' }),
+		pureRow(at(10, 10), A, 'Online', 'device', { name: 'arnabs-Mac-mini' }),
+		pureRow(at(10, 0), B, 'Online', 'device', { name: 'arnabs-Mac-mini' }),
+		pureRow(at(10, 5), B, 'Offline', 'device', { name: 'arnabs-Mac-mini' }),
+		pureRow(at(10, 10), B, 'Online', 'device', { name: 'arnabs-Mac-mini' })
+	]);
+	assert.equal(named.length, 2);
+	assert.deepEqual(named.map(e => e.device).sort(), [ A, B ]);
+
+	// Midnight splits the group so it is never counted in two days.
+	const midnight = view.foldFlaps([
+		pureRow(at(23, 40), A, 'Online', 'device'),
+		pureRow(at(23, 45), A, 'Offline', 'device'),
+		pureRow(at(23, 50), A, 'Online', 'device'),
+		pureRow(at(0, 5, 1), A, 'Offline', 'device')
+	]);
+	assert.equal(midnight.length, 2);
+	assert.deepEqual(midnight.map(e => e.steps ? e.steps.length : 1).sort(), [ 1, 3 ]);
+	assert.ok(midnight.every(e => (e.steps || [ e ]).every(s =>
+		new Date(s.time * 1000).toDateString() === new Date(e.time * 1000).toDateString())));
+});
+
+test('a roam merges only the related disconnect for the same device and time', async () => {
+	const ctx = await setup();
+	const view = ctx.view;
+	const A = 'AA:BB:CC:DD:EE:01', B = 'AA:BB:CC:DD:EE:02';
+	const roamRow = (time, extra = {}) => pureRow(time, A, 'Roamed', 'wifi', { detail: 'Router → Garage', ...extra });
+	const disc = (time, device = A, detail = 'Router') => pureRow(time, device, 'Disconnected', 'wifi', { detail, signal: '-69' });
+	for (const [ list, order ] of [
+		[ [ disc(at(0, 2)), roamRow(at(0, 2) + 40) ], [ 'Disconnected', 'Roamed' ] ],
+		[ [ roamRow(at(0, 2)), disc(at(0, 2) + 20) ], [ 'Roamed', 'Disconnected' ] ],
+		[ [ disc(at(0, 2), A, 'Home · 5 GHz'), roamRow(at(0, 2) + 20, { network: 'Home' }) ], [ 'Disconnected', 'Roamed' ] ]
+	]) {
+		const out = view.foldRoams(list);
+		assert.equal(out.length, 1);
+		assert.equal(out[0].action, 'Roamed');
+		assert.equal(out[0].detail, 'Router → Garage');
+		assert.equal(out[0].folded, 'roam');
+		assert.deepEqual(out[0].steps.map(e => e.action), order);
+	}
+	// A different network does not prove the disconnect came from this move.
+	assert.equal(view.foldRoams([ disc(at(0, 2), A, 'Starlink 5 GHz'), roamRow(at(0, 2) + 40, { network: 'Home' }) ]).length, 2);
+	// Over a minute, another device, or midnight does not merge.
+	assert.equal(view.foldRoams([ disc(at(0, 2)), roamRow(at(0, 3) + 1) ]).length, 2);
+	assert.equal(view.foldRoams([ disc(at(0, 2), B), roamRow(at(0, 2) + 10) ]).length, 2);
+	assert.equal(view.foldRoams([ disc(at(23, 59)), roamRow(at(0, 0, 1)) ]).length, 2);
+	// Only the closest related disconnect joins the roam; the other stays visible.
+	const two = view.foldRoams([ disc(at(0, 1) + 50), disc(at(0, 2) + 30), roamRow(at(0, 2) + 40) ]);
+	assert.equal(two.length, 2);
+	assert.equal(two.find(e => e.action === 'Roamed').steps.length, 2);
+	assert.equal(two.filter(e => e.action === 'Disconnected').length, 1);
+});
+
+test('two devices with the same name are told apart and never share a group', async () => {
+	const snap = sampleSnap();
+	snap.clients = [
+		{ mac: 'AA:BB:CC:DD:EE:01', display: 'arnabs-Mac-mini', name: 'arnabs-Mac-mini', online: true, kind: 'laptop',
+			ip: '10.1.1.103', ipaddrs: [ '10.1.1.103' ], via: 'Wired' },
+		{ mac: 'AA:BB:CC:DD:EE:02', display: 'arnabs-Mac-mini', name: 'arnabs-Mac-mini', online: true, kind: 'laptop',
+			ip: '10.1.1.137', ipaddrs: [ '10.1.1.137' ], wireless: { iface: { ssid: 'Home', radio: { band: '5 GHz' } } } }
+	];
+	const events = [];
+	for (const mac of [ 'AA:BB:CC:DD:EE:01', 'AA:BB:CC:DD:EE:02' ]) {
+		events.push(
+			{ time: at(10, 0), category: 'wifi', device: mac, action: 'Connected', detail: 'Home', signal: '-50', source: 'hostapd' },
+			{ time: at(10, 5), category: 'wifi', device: mac, action: 'Disconnected', detail: 'Home', signal: '-70', source: 'hostapd' },
+			{ time: at(10, 10), category: 'wifi', device: mac, action: 'Connected', detail: 'Home', signal: '-50', source: 'hostapd' }
+		);
+	}
+	const ctx = await setup({ snap, events: { events } });
+	const deviceLabels = texts(ctx.root.querySelectorAll('.ew-tl-device'));
+	assert.ok(deviceLabels.includes('arnabs-Mac-mini · Wired'));
+	assert.ok(deviceLabels.includes('arnabs-Mac-mini · Wi-Fi'));
+	const list = rows(ctx.root);
+	assert.equal(list.length, 2, 'one group per device');
+	assert.deepEqual(list.map((r) => r.querySelector('.ew-tl-dev').textContent).sort(),
+		[ 'arnabs-Mac-mini · Wi-Fi', 'arnabs-Mac-mini · Wired' ].sort());
+	assert.ok(list.every((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects'));
+});
+
+test('grouped rows survive filters, day changes, the at-time view and live refresh while open', async () => {
+	const mac = 'AA:BB:CC:DD:EE:01';
+	const events = [ 0, 5, 10, 15 ].map((m, i) => ({
+		time: at(10, m), category: 'wifi', device: mac, action: i % 2 ? 'Connected' : 'Disconnected',
+		detail: 'Home', signal: '-60', source: 'hostapd'
+	}));
+	events.push({ time: at(11, 0), category: 'system', device: 'router', action: 'Service started', detail: '', signal: '', source: 'procd' });
+	const ctx = await setup({ events: { events } });
+	const { root, view } = ctx;
+	let group = rows(root).find((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects');
+	assert.ok(group);
+	assert.equal(group.querySelector('.ew-tl-detail > span').textContent, '10:00–10:15');
+	const toggle = group.querySelector('.ew-tl-toggle');
+	toggle.focus();
+	toggle.click();
+	assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+
+	// Device and type filters keep the group together with all its steps.
+	view.setDevice('mac:' + mac, mac);
+	assert.equal(rows(root).length, 1);
+	assert.equal(rows(root)[0].querySelector('.ew-tl-act').textContent, 'Frequent reconnects');
+	assert.equal(root.querySelector('.ew-tl-toggle').getAttribute('aria-expanded'), 'true');
+	view.setDevice(null, '');
+	view.setCategory('device');
+	assert.equal(rows(root).length, 0);
+	view.setCategory(null);
+	group = rows(root).find((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects');
+	assert.equal(group.querySelector('.ew-tl-toggle').getAttribute('aria-expanded'), 'true');
+	group.querySelector('.ew-tl-toggle').focus();
+
+	// A live refresh extends the same group; the open toggle stays open and focused.
+	ctx.setEvents({ events: [ { time: at(10, 20), category: 'wifi', device: mac, action: 'Disconnected',
+		detail: 'Home', signal: '-60', source: 'hostapd' } ], persistent: true, truncated: false });
+	await ctx.polls[0].fn();
+	group = rows(root).find((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects');
+	assert.equal(group.querySelector('.ew-tl-detail > span').textContent, '10:00–10:20');
+	assert.equal(group.querySelector('.ew-tl-meta').textContent, '5 changes · ended offline');
+	const current = root.ownerDocument.activeElement;
+	assert.ok(current.classList.contains('ew-tl-toggle'));
+	assert.equal(current.getAttribute('aria-expanded'), 'true');
+	assert.equal(root.querySelector('#' + current.getAttribute('aria-controls')).children.length, 5);
+
+	// Opening the at-time device view leaves the group and its open state alone.
+	view.atBtn.click();
+	await settle();
+	assert.equal(root.querySelector('.ew-tl-at').hidden, false);
+	assert.equal(rows(root).find((r) => r.querySelector('.ew-tl-act').textContent === 'Frequent reconnects')
+		.querySelector('.ew-tl-toggle').getAttribute('aria-expanded'), 'true');
+});
+
+test('the hour rail shows one labelled chip per hour, led by the worst tone', async () => {
+	const events = [
+		{ time: at(10, 25, -1), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Connected', detail: 'Home', signal: '-50', source: 'hostapd' },
+		{ time: at(10, 5, -1), category: 'wifi', device: 'AA:BB:CC:DD:EE:01', action: 'Disconnected', detail: 'Home', signal: '-80', source: 'hostapd' }
+	];
+	const ctx = await setup({ events: { events } });
+	ctx.root.querySelector('.ew-tl-more').click();
+	await settle();
+	// Later in the day today has a 10:00 row too; yesterday is listed last.
+	const row = Array.from(ctx.root.querySelectorAll('.ew-tl-rail-row'))
+		.filter((r) => r.querySelector('.ew-tl-hour').textContent === '10:00').pop();
+	assert.ok(row);
+	const chips = row.querySelectorAll('.ew-tl-chip');
+	assert.equal(chips.length, 1);
+	assert.equal(chips[0].textContent, '2');
+	assert.equal(chips[0].className, 'ew-tl-chip warn');
+	assert.equal(chips[0].getAttribute('role'), 'img');
+	assert.equal(chips[0].getAttribute('aria-label'), '10:00: 2 groups');
+	assert.equal(chips[0].getAttribute('data-time'), String(at(10, 5, -1)));
+	assert.ok(chips[0].querySelector('i.icon.wifi-off'));
+});
+
+test('screenshot evening groups flaps, dropout, VPN outage and roam with every step reachable', async () => {
+	const mac = 'AA:BB:CC:DD:EE:01', garage = 'AA:BB:CC:DD:EE:02', phone = 'AA:BB:CC:DD:EE:03';
+	const items = [
+		{ time: at(22, 18), mac, name: 'arnabs-Mac-mini', kind: 'offline', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.103' },
+		{ time: at(22, 55), mac, name: 'arnabs-Mac-mini', kind: 'online', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.103' },
+		{ time: at(23, 35), mac, name: 'arnabs-Mac-mini', kind: 'offline', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.103' },
+		{ time: at(23, 50), mac, name: 'arnabs-Mac-mini', kind: 'online', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.103' },
+		{ time: at(23, 35), mac: garage, name: 'Garage', kind: 'offline', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.2' },
+		{ time: at(23, 36), mac: garage, name: 'Garage', kind: 'online', uplink: { name: 'Router' }, band: 'wired', ssid: 'Home', ip: '10.1.1.2' },
+		{ time: at(0, 2) + 40, mac: phone, name: 'Arnab-s-A15', kind: 'roamed', from: { name: 'Router' }, to: { name: 'Garage' },
+			uplink: { name: 'Garage' }, band: '5 GHz', ssid: 'Home', signal: -69, ip: '10.1.1.137' }
+	];
+	const events = [
+		{ time: at(23, 0), category: 'vpn', device: 'vpn', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(23, 40), category: 'vpn', device: 'vpn', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(23, 50), category: 'vpn', device: 'vpn', action: 'VPN down', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(23, 55), category: 'vpn', device: 'vpn', action: 'VPN up', detail: '', signal: '', source: 'wg-check' },
+		{ time: at(0, 2), category: 'wifi', device: phone, action: 'Disconnected', detail: 'Starlink 5 GHz', signal: '-69', source: 'hostapd' }
+	];
+	const ctx = await setup({ events: { events }, changes: { first: at(0, 0), last: at(23, 55), items } });
+	const { root, view } = ctx;
+	const list = rows(root);
+	assert.equal(list.length, 5);
+	assert.equal(view.count.textContent, '5 groups');
+	const acts = list.map((r) => r.querySelector('.ew-tl-act').textContent);
+	assert.deepEqual(acts, [ 'VPN was down', 'Frequent reconnects', 'Back online after 1 min', 'Roamed', 'Disconnected' ]);
+	const byAct = (name) => list.find((r) => r.querySelector('.ew-tl-act').textContent === name);
+	const flap = byAct('Frequent reconnects');
+	assert.equal(flap.querySelector('.ew-tl-detail > span').textContent, '22:18–23:50');
+	assert.equal(flap.querySelector('.ew-tl-meta').textContent, '4 changes · ended online');
+	assert.ok(flap.querySelector('.ew-tl-act.warn i.icon.triangle-alert'));
+	const dropout = byAct('Back online after 1 min');
+	assert.equal(dropout.querySelector('.ew-tl-meta').textContent, '23:35–23:36');
+	assert.ok(dropout.querySelector('.ew-tl-act.warn i.icon.power'));
+	const outage = byAct('VPN was down');
+	assert.equal(outage.querySelector('.ew-tl-detail > span').textContent, '23:00–23:55');
+	assert.equal(outage.querySelector('.ew-tl-meta').textContent, 'Lasted 55m · 3 occurrences');
+	const roam = byAct('Roamed');
+	assert.equal(roam.querySelector('.ew-tl-detail > span').textContent, 'Router → Garage');
+	// The phone disconnected on a different network, so it is not this roam.
+	assert.equal(byAct('Disconnected').querySelector('.ew-tl-detail').textContent, 'Starlink 5 GHz');
+
+	const expand = (row) => {
+		const button = row.querySelector('.ew-tl-toggle');
+		button.click();
+		return Array.from(row.querySelectorAll('.ew-tl-steps > div'), (s) => s.children[1].textContent);
+	};
+	assert.deepEqual(expand(flap), [ 'Offline', 'Online', 'Offline', 'Online' ]);
+	assert.deepEqual(expand(dropout), [ 'Offline', 'Online' ]);
+	assert.deepEqual(expand(outage), [ 'VPN down', 'VPN down', 'VPN down', 'VPN up' ]);
+
+	// Filters keep the groups whole.
+	view.setCategory('wifi');
+	assert.deepEqual(rows(root).map((r) => r.querySelector('.ew-tl-act').textContent), [ 'Roamed', 'Disconnected' ]);
+	view.setCategory('device');
+	assert.deepEqual(rows(root).map((r) => r.querySelector('.ew-tl-act').textContent), [ 'Frequent reconnects', 'Back online after 1 min' ]);
+	view.setCategory(null);
+});
+
+test('a full day of 400+ events renders quickly and keeps the day cache', async () => {
+	const events = [];
+	for (let i = 0; i < 420; i++)
+		events.push({ time: at(0, 0) + i, category: 'system', device: 'svc', action: 'Service started', detail: 'demo', signal: '', source: 'service' });
+	const start = Date.now();
+	const ctx = await setup({ events: { events, persistent: true, truncated: false } });
+	const elapsed = Date.now() - start;
+	assert.equal(rows(ctx.root).length, 420);
+	assert.equal(ctx.view.dayEvents() === ctx.view.dayEvents(), true);
+	assert.ok(elapsed < 4000, `rendered in ${elapsed}ms`);
+});
+
+test('one row per port while a cable goes up and down', async () => {
+	const { view } = await setup();
+	const row = (sec, action, device = 'lan1', detail = '') => ({ time: at(9, 0) + sec, category: 'port', device, action, detail, source: 'kernel' });
+	const bounce = (sec, device) => [ row(sec, 'Port disabled', device, 'br-lan'), row(sec, 'Link down', device), row(sec + 3, 'Link up', device, '1Gbps/Full'), row(sec + 3, 'Port enabled', device, 'br-lan') ];
+
+	const [ many, other ] = view.foldRows([ ...bounce(0), ...bounce(60), ...bounce(120), row(130, 'Link down', 'lan2') ]);
+	assert.equal(many.action, 'Link dropped 3 times');
+	assert.equal(many.meta, '09:00–09:02 · ended up');
+	assert.equal(many.detail, '1Gbps/Full');
+	assert.equal(many.steps.length, 12);
+	assert.equal(other.device, 'lan2', 'ports are never mixed');
+
+	const [ once ] = view.foldRows(bounce(0));
+	assert.deepEqual([ once.action, once.tone, once.meta ], [ 'Link back up', 'ok', '' ]);
+	const [ out ] = view.foldRows(bounce(0).slice(0, 2));
+	assert.deepEqual([ out.action, out.tone, out.detail ], [ 'Link down', 'warn', '' ]);
+	assert.equal(view.foldRows([ ...bounce(0), ...bounce(700) ]).length, 2, 'ten quiet minutes end a group');
+});
+
+test('an access point that keeps dropping out is one row, apart from its client entry', async () => {
+	const { view } = await setup();
+	const mac = 'AA:BB:CC:DD:EE:0A';
+	const row = (min, action, ap = true) => ({ time: at(9, min), category: 'device', device: mac, action, detail: 'Access Point', signal: '', source: '', ap });
+	const rows = view.foldRows([ row(0, 'Stopped reporting'), row(1, 'Reporting again'), row(2, 'Stopped reporting'), row(3, 'Reporting again'), row(4, 'Online', false) ]);
+	assert.deepEqual(rows.map((r) => r.action), [ 'Reports keep stopping', 'Online' ]);
+	assert.equal(rows[0].meta, '4 changes · ended reporting');
+});
+
+test('folded steps and access point rows say what really happened', async () => {
+	const { view } = await setup();
+	const port = (sec, action) => ({ time: at(9, 0) + sec, category: 'port', device: 'lan1', action, detail: '' });
+	const [ link ] = view.foldRows([ port(0, 'Link down'), port(3, 'Link up') ]);
+	assert.deepEqual(link.steps.map((s) => s.chip), [ 'ethernet-port', 'ethernet-port' ]);
+
+	const ap = (n) => ({ time: at(9, 0) + n, category: 'device', device: `AA:BB:CC:DD:EE:0${n}`, action: 'Stopped reporting', kind: 'ap_offline', ap: true });
+	const silent = view.foldRows([ 1, 2, 3, 4, 5 ].map(ap));
+	assert.deepEqual(new Set(silent.map((r) => r.action)), new Set([ 'Stopped reporting' ]), 'silent is not disconnected');
+	assert.equal(silent.length, 5);
+});
+
+test('folds use the kind of a change, not its translated text', async () => {
+	const { view } = await setup();
+	const mac = 'AA:BB:CC:DD:EE:0A';
+	const row = (sec, kind, action, extra) => ({ time: at(9, 0) + sec, category: 'device', device: mac, kind, action, detail: 'Garage', ...extra });
+	const [ drop, ...none ] = view.foldRows([ row(0, 'offline', 'Getrennt'), row(120, 'online', 'Verbunden') ]);
+	assert.equal(drop.folded, 'dropout');
+	assert.equal(none.length, 0);
+	const [ roam, ...rest ] = view.foldRows([ row(0, undefined, 'Disconnected'), row(5, 'roamed', 'Gewechselt', { roamFrom: 'Garage', roamTo: 'Hall' }) ]);
+	assert.equal(roam.folded, 'roam');
+	assert.equal(rest.length, 0);
+	const flap = [ 0, 400, 800, 1200 ].map((s, i) => row(s, i % 2 ? 'online' : 'offline', 'x'));
+	assert.deepEqual(view.foldRows([ ...flap, row(5000, 'offline', 'x'), row(5100, 'online', 'x') ]).map((r) => r.folded).sort(), [ 'dropout', 'flap' ]);
+});
+
+test('an hour chip points at the outage row in the list', async () => {
+	const vpn = (min, action) => ({ time: at(10, min, -1), category: 'vpn', device: 'wg0', action, detail: '', signal: '', source: 'netifd' });
+	const { root } = await setup({ events: { events: [ vpn(0, 'VPN down'), vpn(5, 'VPN up') ], persistent: true, truncated: false } });
+	root.querySelector('.ew-tl-more').click();
+	await settle();
+	const chips = root.querySelectorAll('.ew-tl-chip');
+	assert.equal(chips.length, 1);
+	assert.equal(chips[0].getAttribute('data-time'), String(at(10, 5, -1)));
+	assert.ok(root.querySelector(`[data-time="${at(10, 5, -1)}"]:not(.ew-tl-chip)`));
+});
+
+test('two devices with the same name, connection and address still get different labels', async () => {
+	const snap = sampleSnap();
+	const client = (n) => ({ mac: `AA:BB:CC:DD:EE:0${n}`, display: 'Camera', name: 'Camera', online: true, kind: 'generic', ip: '10.1.1.9', ipaddrs: [ '10.1.1.9' ], via: 'Wired' });
+	snap.clients = [ client(1), client(2) ];
+	const events = [ 1, 2 ].map((n) => ({ time: at(10, n), category: 'wifi', device: client(n).mac, action: 'Connected', detail: 'Home', signal: '', source: 'hostapd' }));
+	const ctx = await setup({ snap, events: { events } });
+	const labels = texts(ctx.root.querySelectorAll('.ew-tl-device')).filter((l) => l.startsWith('Camera'));
+	assert.deepEqual(labels.sort(), [ 1, 2 ].map((n) => `Camera · Wired · 10.1.1.9 · ${client(n).mac}`));
 });
