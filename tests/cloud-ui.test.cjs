@@ -355,6 +355,88 @@ test('package not offered shows a clear error and leaves backups off', async () 
   assert.ok(!calls.some(c => c[1] === 'options'));
 });
 
+test('backup time offers whole hours in router time and saves the chosen hour', async () => {
+  const { node, window, calls, commits } = render(easyInfo({
+    backup_hour: 4, backup_minute: 0, timezone: 'Asia/Kolkata'
+  }));
+  await flush();
+  const box = [...node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const select = box.querySelector('select');
+  assert.ok(select, 'backup time select');
+  assert.match(box.textContent, /Back up at/);
+  assert.match(box.textContent, /Router time: Asia\/Kolkata/);
+  assert.equal(select.options.length, 24);
+  assert.deepEqual([...select.options].map(o => o.value), Array.from({ length: 24 }, (_, i) => String(i)));
+  assert.equal(select.value, '4');
+  assert.equal(select.options[4].textContent, '04:00');
+  select.value = '7';
+  select.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(calls.filter(c => c[1] === 'backup_hour'), [['easywrt.cloud', 'backup_hour', 7]]);
+  assert.equal(commits.length, 1);
+});
+
+test('backup time shows a non-whole current schedule and still lets every hour be picked', async () => {
+  const { node, window, calls } = render(easyInfo({
+    backup_hour: 4, backup_minute: 37, timezone: 'Europe/Berlin'
+  }));
+  await flush();
+  const box = [...node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const select = box.querySelector('select');
+  assert.equal(select.options.length, 25);
+  assert.equal(select.options[0].disabled, true);
+  assert.match(select.options[0].textContent, /Currently 04:37/);
+  assert.equal(select.value, '');
+  assert.match(box.textContent, /Pick an hour to move the backup to the start of that hour/);
+  select.value = '4';
+  select.dispatchEvent(new window.Event('change'));
+  await flush();
+  assert.deepEqual(calls.filter(c => c[1] === 'backup_hour'), [['easywrt.cloud', 'backup_hour', 4]]);
+
+  const invalid = render(easyInfo({ backup_hour: 4, backup_minute: 0, timezone: 'UTC' }));
+  await flush();
+  const ibox = [...invalid.node.querySelectorAll('section.u-sbox')].find(s => /Encrypted backups/.test(s.textContent));
+  const iselect = ibox.querySelector('select');
+  iselect.append(invalid.document.createElement('option'));
+  iselect.options[iselect.options.length - 1].value = '24';
+  iselect.value = '24';
+  iselect.dispatchEvent(new invalid.window.Event('change'));
+  await flush();
+  assert.ok(!invalid.calls.some(c => c[1] === 'backup_hour'));
+});
+
+test('backup time is hidden when backups are off or not available', async () => {
+  const off = render(easyInfo({
+    backup_hour: 4, backup_minute: 0, timezone: 'UTC',
+    options: { checkin: true, dns: true, devices: true, backups: false }
+  }));
+  await flush();
+  assert.doesNotMatch(off.node.textContent, /Back up at/);
+  assert.ok(!off.node.querySelector('section.u-sbox select'));
+
+  const unavailable = render(easyInfo({
+    backup_hour: 4, backup_minute: 0, timezone: 'UTC',
+    backup_available: false, backup_reason: 'old'
+  }));
+  await flush();
+  assert.doesNotMatch(unavailable.node.textContent, /Back up at/);
+  assert.ok(!unavailable.node.querySelector('section.u-sbox select'));
+});
+
+test('last backup result is shown when the router knows it', async () => {
+  const ok = render(easyInfo({ last_backup: { at: 1700000000, ok: true } }));
+  await flush();
+  assert.match(ok.node.textContent, /Last backup succeeded: T1700000000/);
+
+  const failed = render(easyInfo({ last_backup: { at: 1700000001, ok: false, error: 'transport' } }));
+  await flush();
+  assert.match(failed.node.textContent, /Last backup failed on T1700000001: Could not reach EasyWRT Cloud/);
+
+  const none = render(easyInfo({ last_backup: null }));
+  await flush();
+  assert.doesNotMatch(none.node.textContent, /Last backup/);
+});
+
 test('other providers still render their connection and history', async () => {
   const { document } = render({ configured: true, provider: 'cloudflare', origin: 'https://x.workers.dev', curl: true, active: true, lastError: null, lastUpload: 1 }, { state: { mode: 'cloud' } });
   await flush();

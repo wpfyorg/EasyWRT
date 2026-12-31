@@ -15,6 +15,7 @@ const history = rpc.declare({ object: 'easywrt.cloud', method: 'history', params
 const pairStart = rpc.declare({ object: 'easywrt.cloud', method: 'pair_start', nobatch: true });
 const pairPoll = rpc.declare({ object: 'easywrt.cloud', method: 'pair_poll', nobatch: true });
 const setOptions = rpc.declare({ object: 'easywrt.cloud', method: 'options', params: ['checkin', 'dns', 'devices', 'backups'], nobatch: true });
+const setBackupHour = rpc.declare({ object: 'easywrt.cloud', method: 'backup_hour', params: ['hour'], nobatch: true });
 const setPassphrase = rpc.declare({ object: 'easywrt.cloud', method: 'set_passphrase', params: ['passphrase'], nobatch: true });
 const backupNow = rpc.declare({ object: 'easywrt.cloud', method: 'backup_now', nobatch: true });
 const backups = rpc.declare({ object: 'easywrt.cloud', method: 'backups', nobatch: true });
@@ -63,6 +64,28 @@ function dnsFailure(info, h) {
 		warn(text, dropped || unauthorized),
 		info.lastUpload ? note(_('Last successful DNS upload: %s').format(time(info.lastUpload))) : null
 	].filter(Boolean));
+}
+
+const backupErrors = {
+	no_passphrase: () => _('No backup passphrase is saved.'),
+	unavailable: () => _('Backups are not available on this router.'),
+	missing: () => _('openssl-util is not installed.'),
+	old: () => _('OpenSSL 3 is required.'),
+	storage: () => _('The router could not save the backup.'),
+	no_space: () => _('The router ran out of space.'),
+	http: () => _('EasyWRT Cloud did not accept the backup.'),
+	transport: () => _('Could not reach EasyWRT Cloud. Check the internet connection.'),
+	unauthorized: () => _('This router is no longer connected to EasyWRT Cloud.'),
+	curl_missing: () => _('curl is not installed.'),
+	turned_off: () => _('Backups were turned off.'),
+	invalid_response: () => _('EasyWRT Cloud sent an unexpected reply.')
+};
+function lastBackupStatus(info, h) {
+	const last = info.last_backup;
+	if (!last || !Number.isInteger(last.at)) return null;
+	if (last.ok) return h.note(_('Last backup succeeded: %s').format(h.time(last.at)));
+	const reason = backupErrors[last.error] ? backupErrors[last.error]() : _('The router could not finish the backup.');
+	return h.warn(_('Last backup failed on %s: %s').format(h.time(last.at), reason));
 }
 
 function cloudHistory(h, info = {}, auto = false) {
@@ -442,6 +465,28 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			note(info.passphrase ? _('A backup passphrase is saved on this router. It is not included in backups.') : _('Set a passphrase to encrypt backups before they leave the router.'))
 		);
 		if (backupsOn) {
+			if (Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
+				const currentMinute = Number.isInteger(info.backup_minute) ? info.backup_minute : 0;
+				const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
+				const clock = (hour, minute) => String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+				const choices = [];
+				if (currentMinute > 0) choices.push(E('option', { value: '', disabled: '' }, [_('Currently %s').format(clock(info.backup_hour, currentMinute))]));
+				for (let hour = 0; hour < 24; hour++) choices.push(E('option', { value: String(hour) }, [clock(hour, 0)]));
+				const select = E('select', { change: () => {
+					if (select.value === '') return;
+					const hour = Number(select.value);
+					if (!Number.isInteger(hour) || hour < 0 || hour > 23) return;
+					select.disabled = true;
+					commit(() => setBackupHour(hour), _('Saving the backup time…'), _('Could not save the backup time. The previous time is still in use.'));
+				} }, choices);
+				select.value = currentMinute > 0 ? '' : String(info.backup_hour);
+				backupBody.push(el('label', 'ew-field', [
+					_('Back up at'), select,
+					note(currentMinute > 0
+						? _('Router time: %s. Pick an hour to move the backup to the start of that hour.').format(zone)
+						: _('Router time: %s').format(zone))
+				]));
+			}
 			const actions = el('div', 'ew-row', []);
 			if (!entryOk) {
 				backupBody.push(warn(_('Open settings over HTTPS before entering your backup passphrase.')),
@@ -487,6 +532,9 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		} else {
 			backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		}
+
+		const lastBackup = lastBackupStatus(info, h);
+		if (lastBackup) backupBody.push(lastBackup);
 
 		const list = el('div', 'ew-stack', []);
 		const listStatus = E('div', { role: 'status' });
