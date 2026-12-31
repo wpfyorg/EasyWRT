@@ -81,6 +81,17 @@
 			]
 		}
 	},
+	"admin/hardware": {
+		"action": {
+			"type": "alias",
+			"path": "admin/ports"
+		},
+		"depends": {
+			"acl": [
+				"easywrt-monitoring"
+			]
+		}
+	},
 	"admin/insights": {
 		"title": "Insights",
 		"order": 6,

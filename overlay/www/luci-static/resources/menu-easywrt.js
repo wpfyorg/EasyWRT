@@ -83,9 +83,20 @@ const GROUPS = [
 const SEP_AFTER = { overview: 1, traffic: 1 };
 
 /* Native EasyWRT sections precede the installed LuCI pages. */
-const NATIVE_SECTION = { overview: 0, ports: 3, storage: 3, policy: 2, management: 3, admins: 2 };
-const NATIVE_SECTION_TITLES = [ _('Overview'), _('Network'), _('Security'), _('System') ];
-const NATIVE_ICON = { overview: 'binoculars', ports: 'cpu', wifi: 'wifi', accesspoints: 'router', activity: 'chart-line', protection: 'shield', storage: 'hard-drive', profiles: 'radio-tower', networks: 'network', internet: 'globe', vpn: 'lock',
+const NATIVE_SECTION = {
+	overview: 0,
+	internet: 1, networks: 1, accesspoints: 1, multiwan: 1, profiles: 1,
+	protection: 2, activity: 2, vpn: 2, policy: 2,
+	management: 3, admins: 3, notify: 3, storage: 3, ports: 3, addons: 3
+};
+const NATIVE_SECTION_TITLES = [ '', _('Network'), _('Security'), _('System') ];
+const NATIVE_ORDER = [
+	[ 'overview' ],
+	[ 'internet', 'networks', 'accesspoints', 'multiwan', 'profiles' ],
+	[ 'protection', 'activity', 'vpn', 'policy' ],
+	[ 'management', 'admins', 'notify', 'storage', 'ports', 'addons' ]
+];
+const NATIVE_ICON = { overview: 'binoculars', ports: 'cpu', wifi: 'wifi', accesspoints: 'radio-tower', multiwan: 'split', activity: 'chart-line', protection: 'shield', storage: 'hard-drive', profiles: 'wand-sparkles', networks: 'network', internet: 'globe', vpn: 'lock',
 	policy: 'list', zones: 'grid-2x2', objects: 'box', table: 'list-checks', routing: 'route',
 	management: 'server-cog', addons: 'puzzle', admins: 'key-round', notify: 'info' };
 
@@ -462,6 +473,14 @@ return baseclass.extend({
 		this.hasRadio = !!(radios && Object.keys(radios).length);
 		this.wifiNode = admin.children?.wifi && admin.children.wifi.satisfied !== false && admin.children.wifi.title ? admin.children.wifi : null;
 		this.parentalNode = admin.children?.settings?.children?.parental && admin.children.settings.children.parental.satisfied !== false && admin.children.settings.children.parental.title ? admin.children.settings.children.parental : null;
+		this.hasMultiwan = true;
+		if (typeof L.require === 'function') {
+			try {
+				const mw = await Promise.resolve(L.require('cortex/multiwan')).catch(() => null);
+				this.hasMultiwan = !!(mw && typeof mw.status === 'function' && typeof mw.settings === 'function');
+			}
+			catch (e) { this.hasMultiwan = false; }
+		}
 
 		const path = L.env.dispatchpath || [];
 		const cats = ui.menu.getChildren(admin);
@@ -704,6 +723,9 @@ return baseclass.extend({
 		};
 
 		draw('');
+		const active = list.querySelector('a.active');
+		if (active && typeof active.scrollIntoView === 'function')
+			active.scrollIntoView({ block: 'nearest' });
 		query?.addEventListener('input', () => draw(query.value));
 
 		/* Phone (10.6 web at 412 px): no bar above the page; a 48 px menu
@@ -733,13 +755,20 @@ return baseclass.extend({
 	/* Native pages in their 11.1 sections, then "Advanced (LuCI)" holding
 	   the grouped LuCI pages. */
 	nativeNav(groups, native, cur, q, setCur) {
+		const path = L.env.dispatchpath || [];
+		const hash = typeof location !== 'undefined' ? location.hash : '';
 		const hit = (t) => !q || t.toLowerCase().indexOf(q) >= 0;
 		const nodes = [];
 		const advCur = groups.some((g) => g.pages.some(cur));
 		const sections = [ [], [], [], [] ];
 		const sep = () => E('li', { 'class': 'u-snav-sep', 'role': 'separator' });
 		const row = (p, name, crumb) => {
-			const c = cur(p);
+			let c = cur(p);
+
+			if (name == 'multiwan')
+				c = path[1] == 'settings' && path[2] == 'internet' && hash == '#multiwan';
+			else if (name == 'internet' && hash == '#multiwan')
+				c = false;
 
 			if (c)
 				setCur({ group: crumb, page: p });
@@ -754,7 +783,15 @@ return baseclass.extend({
 			sections[NATIVE_SECTION[name] ?? 1].push(Object.assign({ name }, p));
 		});
 
+		if (this.hasMultiwan && native.some((p) => p.key == 'settings/internet'))
+			sections[1].push({ name: 'multiwan', key: 'settings/internet', url: L.url('admin/settings/internet') + '#multiwan', title: _('WAN Failover') });
+
 		sections.forEach((sec, i) => {
+			const order = NATIVE_ORDER[i] || [];
+			sec.sort((a, b) => {
+				const ai = order.indexOf(a.name), bi = order.indexOf(b.name);
+				return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+			});
 			const items = [];
 
 			sec.forEach((p) => {
@@ -814,9 +851,6 @@ return baseclass.extend({
 					'class': cur(p) ? 'active' : null, 'href': p.url }, [ p.title ])))) : ''
 			]);
 		}).filter(Boolean);
-
-		if (!q && native.length)
-			nodes.push(E('li', { 'class': 'u-snav-cap u-snav-model' }, [ document.querySelector('.u-appname')?.title || _('Router') ]));
 
 		if (adv.length) {
 			if (nodes.length && !nodes[nodes.length - 1].classList.contains('u-snav-sep'))

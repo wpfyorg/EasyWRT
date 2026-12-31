@@ -50,7 +50,7 @@ class OverlayTest(unittest.TestCase):
                       'admin/admins'):
             self.assertNotIn(route, core)
         wifi = json.loads((menu_dir / 'easywrt-wifi.json').read_text())
-        self.assertEqual(list(wifi), ['admin/wifi', 'admin/settings/wifi'])
+        self.assertEqual(list(wifi), ['admin/wifi', 'admin/settings/wifi', 'admin/channels'])
         self.assertEqual(wifi['admin/wifi']['action'], {'type': 'view', 'path': 'cortex/set/wifi'})
         self.assertEqual(wifi['admin/settings/wifi']['action'], {'type': 'alias', 'path': 'admin/wifi'})
         self.assertEqual(wifi['admin/settings/wifi']['depends']['acl'], ['easywrt-wifi'])

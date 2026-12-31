@@ -138,6 +138,7 @@
 			<ul class="u-snav-list" id="u-snav-list"></ul>
 			<div class="u-snav-empty" id="u-snav-empty" role="status" aria-live="polite"></div>
 			<div class="u-snav-foot">
+				<span class="u-snav-model">{{ entityencode(boardinfo.model ?? '', true) }}</span>
 				<span>{{ entityencode(version.distname, true) }} {{ entityencode(version.distversion, true) }}</span>
 				{% if (lua_active): %}<span>{{ _('Lua compatibility mode active') }}</span>{% endif %}
 			</div>

@@ -270,6 +270,7 @@ class RbacAclTest(unittest.TestCase):
             'admin/clients': ['easywrt-monitoring'],
             'admin/timeline': ['easywrt-monitoring', 'easywrt-timeline'],
             'admin/ports': ['easywrt-monitoring'],
+            'admin/hardware': ['easywrt-monitoring'],
             'admin/insights': ['easywrt-monitoring'],
             'admin/status/logs/events': ['easywrt-monitoring'],
             'admin/settings/overview': ['easywrt-network'],
@@ -310,8 +311,8 @@ class RbacAclTest(unittest.TestCase):
                     if set(node['depends']['acl']).issubset(groups)}
 
         monitoring = {'admin/status/easywrt', 'admin/dashboard', 'admin/topology',
-                      'admin/devices', 'admin/clients', 'admin/ports', 'admin/insights',
-                      'admin/status/logs/events'}
+                      'admin/devices', 'admin/clients', 'admin/ports', 'admin/hardware',
+                      'admin/insights', 'admin/status/logs/events'}
         viewer = monitoring | {'admin/timeline'}
         network = (monitoring | {'admin/timeline', 'admin/settings/overview',
                    'admin/settings/networks', 'admin/settings/internet',
@@ -319,7 +320,7 @@ class RbacAclTest(unittest.TestCase):
                    'admin/settings/policy/objects', 'admin/settings/policy/table',
                    'admin/settings/policy/routing', 'admin/settings/policy/policies',
                    'admin/settings/protection', 'admin/wifi',
-                   'admin/wifi/chanai', 'admin/settings/wifi',
+                   'admin/wifi/chanai', 'admin/settings/wifi', 'admin/channels',
                    'admin/settings/wifi/chanai', 'admin/settings/activity',
                    'admin/settings/accesspoints', 'admin/settings/profiles',
                    'admin/settings/notify', 'admin/settings/vpn'})
@@ -348,7 +349,7 @@ class RbacAclTest(unittest.TestCase):
             menu.update(json.loads(path.read_text()))
         leaf = {k: v for k, v in menu.items() if v.get('action', {}).get('type') != 'firstchild'}
         old_cortex_only = {
-            'admin/clients', 'admin/dashboard', 'admin/devices', 'admin/insights', 'admin/ports',
+            'admin/clients', 'admin/dashboard', 'admin/devices', 'admin/hardware', 'admin/insights', 'admin/ports',
             'admin/settings/internet', 'admin/settings/management', 'admin/settings/networks',
             'admin/settings/overview', 'admin/settings/policy/objects',
             'admin/settings/policy/policies', 'admin/settings/policy/routing',

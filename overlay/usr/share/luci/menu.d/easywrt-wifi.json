@@ -22,5 +22,16 @@
 				"easywrt-wifi"
 			]
 		}
+	},
+	"admin/channels": {
+		"action": {
+			"type": "alias",
+			"path": "admin/wifi"
+		},
+		"depends": {
+			"acl": [
+				"easywrt-wifi"
+			]
+		}
 	}
 }

@@ -632,6 +632,8 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 .u-snav-i .u-snav-chev { width: 22px; height: 22px; margin-left: auto; color: var(--u-t1); transition: transform .15s var(--u-ease); }
 .u-snav-par[aria-expanded="false"] .u-snav-chev { transform: rotate(180deg); }
 .u-snav-kids { margin: 0; list-style: none; }
+.u-snav-kids .u-snav-i { padding-left: 28px; }
+.u-snav-kids .u-snav-i .cx-icon { width: 18px; height: 18px; }
 .u-snav-kids .u-snav-i.active { background: none; }
 .u-snav-adv a.cur { color: var(--u-t1); font-weight: 600; }
 .u-snav-adv .u-snav-sub { margin: 0; }
@@ -646,6 +648,7 @@ body.u-k-side #tabmenu { margin: 12px 16px 0; }
 	line-height: 16px;
 }
 
+.u-snav-foot span { display: block; }
 .u-snav-foot a { display: block; margin-bottom: 4px; color: var(--u-t2); }
 /* the version line, like 11.1's "Network 11.1.61" */
 .u-snav-foot a:first-child { color: var(--u-t1); }
