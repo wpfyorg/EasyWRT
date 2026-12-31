@@ -4,6 +4,7 @@
 'require ui';
 'require rpc';
 'require cortex.set as set';
+'require cortex.data as data';
 
 /*
  * Admins: administrator accounts, roles, and active LuCI/rpcd sessions.
@@ -59,18 +60,21 @@ const ROLES = [
 	{
 		id: 'admin',
 		label: _('Administrator'),
+		icon: 'shield',
 		chip: 'u-chip info',
 		desc: _('Full access to router settings, backups, updates, and accounts.')
 	},
 	{
 		id: 'network_admin',
 		label: _('Network Admin'),
+		icon: 'network',
 		chip: 'u-chip ok',
 		desc: _('Manage networks, Wi-Fi, firewall, and VPN. No system backups, updates, or accounts.')
 	},
 	{
 		id: 'viewer',
 		label: _('Viewer'),
+		icon: 'eye',
 		chip: 'u-chip off',
 		desc: _('Read-only access to status, clients, and timeline. Can change own password.')
 	}
@@ -129,8 +133,18 @@ const SCOPED_CSS = `
 .ew-adm .u-sbox { margin-inline: 0; }
 .ew-adm .u-stbl td { height: 48px; vertical-align: middle; }
 .ew-adm .u-stbl th:last-child, .ew-adm .u-stbl td.ew-adm-act { text-align: right; }
+.ew-adm .u-chip { gap: 4px; color: var(--u-t1); }
+.ew-adm .u-chip .cx-icon { flex: none; width: 12px; height: 12px; }
+.ew-adm .u-slinks .u-link, .ew-adm-dialog .u-slinks .u-link { display: inline-flex; align-items: center; gap: 4px; }
+.ew-adm .u-slinks .cx-icon, .ew-adm-dialog .u-slinks .cx-icon { flex: none; width: 14px; height: 14px; }
+.ew-adm .u-link.u-bad, .ew-adm-dialog .u-link.u-bad { color: var(--u-t1); }
+.ew-adm .u-link.u-bad .cx-icon, .ew-adm-dialog .u-link.u-bad .cx-icon { color: var(--u-red); }
+.ew-adm-check > span { display: inline-flex; align-items: center; gap: 6px; }
+.ew-adm-check .cx-icon { flex: none; width: 14px; height: 14px; }
 .ew-adm-user { display: inline-flex; align-items: center; gap: 6px; }
 .ew-adm-user strong { color: var(--u-t1); font-weight: 500; }
+.ew-adm .u-two small { color: var(--u-t2); }
+.ew-adm-tabs button.active { background: var(--u-blue-tint); color: var(--u-t1); }
 .ew-adm-num { font-variant-numeric: tabular-nums; }
 .ew-adm-act .u-slinks { margin: 0; justify-content: flex-end; gap: 0; }
 .ew-adm-act .u-link:disabled { color: var(--u-t4); cursor: not-allowed; }
@@ -191,7 +205,9 @@ function roleInfo(role) {
 
 function roleBadge(role, fallbackLabel) {
 	const info = roleInfo(role);
-	return E('span', { 'class': info.chip }, [ info.label || fallbackLabel || role ]);
+	return E('span', { 'class': info.chip }, [
+		info.icon ? data.icon(info.icon) : '', info.label || fallbackLabel || role
+	]);
 }
 
 function errorText(res, fallback) {
@@ -599,23 +615,23 @@ return view.extend({
 				const editBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'edit', 'data-user': a.username,
 					'click': () => this.openEditModal(a)
-				}, [ _('Edit') ]);
+				}, [ data.icon('pencil'), _('Edit') ]);
 				const resetBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'reset-password', 'data-user': a.username,
 					'disabled': g.resetLock ? '' : null, 'title': g.resetLock || null,
 					'click': () => this.openResetPasswordModal(a)
-				}, [ _('Reset password') ]);
+				}, [ data.icon('key-round'), _('Reset password') ]);
 				const toggleBtn = E('button', {
 					'type': 'button', 'class': 'u-link', 'data-action': 'toggle-status', 'data-user': a.username,
 					'disabled': (!a.disabled && g.disableLock) ? '' : null,
 					'title': (!a.disabled && g.disableLock) ? g.disableLock : null,
 					'click': () => this.openToggleStatusModal(a)
-				}, [ a.disabled ? _('Enable') : _('Disable') ]);
+				}, [ data.icon(a.disabled ? 'circle-check' : 'ban'), a.disabled ? _('Enable') : _('Disable') ]);
 				const delBtn = E('button', {
 					'type': 'button', 'class': 'u-link u-bad', 'data-action': 'delete', 'data-user': a.username,
 					'disabled': g.deleteLock ? '' : null, 'title': g.deleteLock || null,
 					'click': () => this.openDeleteModal(a)
-				}, [ _('Delete') ]);
+				}, [ data.icon('trash-2'), _('Delete') ]);
 
 				return E('div', { 'class': 'u-slinks' }, [ editBtn, resetBtn, toggleBtn, delBtn ]);
 			}, 'ew-adm-act' ]);
@@ -632,7 +648,7 @@ return view.extend({
 		const cols = [
 			[ _('Account'), (s) => E('span', { 'class': 'ew-adm-user' }, [
 				E('strong', {}, [ s.username ]),
-				s.is_current ? E('span', { 'class': 'u-chip' }, [ _('Current session') ]) : ''
+				s.is_current ? E('span', { 'class': 'u-chip info' }, [ data.icon('clock'), _('Current session') ]) : ''
 			]) ],
 			[ _('Role'), (s) => roleBadge(s.role, s.role_label) ],
 			[ _('Remaining'), (s) => E('span', { 'class': 'ew-adm-num' }, [ fmtRemaining(s.expires) ]) ]
@@ -648,7 +664,7 @@ return view.extend({
 					'disabled': s.is_current ? '' : null,
 					'title': s.is_current ? _('Current session') : null,
 					'click': () => this.revokeSingleSession(s, btn)
-				}, [ _('Sign out') ]);
+				}, [ data.icon('log-out'), _('Sign out') ]);
 				return E('div', { 'class': 'u-slinks' }, [ btn ]);
 			}, 'ew-adm-act' ]);
 		}
@@ -718,7 +734,7 @@ return view.extend({
 			timeoutMsg
 		]);
 
-		const timeoutBox = set.box(_('Session timeout'), null, [ timeoutForm ]);
+		const timeoutBox = set.box(_('Session timeout'), 'clock', [ timeoutForm ]);
 
 		return E('div', {}, [ sessionsBox, timeoutBox ]);
 	},
@@ -785,12 +801,12 @@ return view.extend({
 						'disabled': locked ? '' : null,
 						'title': locked ? ERRORS.ssh_lockout_last_key : null,
 						'click': () => this.openDeleteSshKeyModal(k)
-					}, [ _('Remove') ])
+					}, [ data.icon('trash-2'), _('Remove') ])
 				]);
 			}, 'ew-adm-act' ]);
 		}
 
-		const keysBox = set.box(_('Authorized SSH Keys'), null, [
+		const keysBox = set.box(_('Authorized SSH Keys'), 'key-round', [
 			set.table(cols, keys, null, _('No authorized SSH keys.')),
 			(this.writable && anyDeleteLocked) ? E('p', { 'class': 'ew-adm-note', 'data-lockout-note': 'last-key' }, [
 				ERRORS.ssh_lockout_last_key
@@ -954,13 +970,13 @@ return view.extend({
 			}
 		}, [
 			E('label', { 'class': `ew-adm-check${!this.writable ? ' dis' : ''}` }, [
-				enableCb, E('span', {}, [ _('Enable SSH access') ])
+				enableCb, E('span', {}, [ data.icon('square-terminal'), _('Enable SSH access') ])
 			]),
 			E('label', { 'class': `ew-adm-check${pwDisabled ? ' dis' : ''}` }, [
-				pwCb, E('span', {}, [ _('Allow password authentication') ])
+				pwCb, E('span', {}, [ data.icon('lock'), _('Allow password authentication') ])
 			]),
 			E('label', { 'class': `ew-adm-check${rootPwDisabled ? ' dis' : ''}` }, [
-				rootPwCb, E('span', {}, [ _('Allow root password authentication') ])
+				rootPwCb, E('span', {}, [ data.icon('lock'), _('Allow root password authentication') ])
 			]),
 			sshOff ? E('p', { 'class': 'ew-adm-note', 'data-ssh-disabled-controls': '1' }, [
 				_('Enable SSH access before changing password or LAN settings.')
@@ -969,7 +985,7 @@ return view.extend({
 				ERRORS.ssh_lockout_no_keys
 			]) : '',
 			E('label', { 'class': `ew-adm-check${!this.writable ? ' dis' : ''}` }, [
-				lanOnlyCb, E('span', {}, [ _('Restrict SSH to LAN only') ])
+				lanOnlyCb, E('span', {}, [ data.icon('network'), _('Restrict SSH to LAN only') ])
 			]),
 			replaceWrap,
 			customRestriction ? E('p', { 'class': 'ew-adm-note', 'data-custom-restriction': '1' }, [
@@ -996,7 +1012,7 @@ return view.extend({
 			this.writable ? E('div', { 'class': 'ew-adm-ssh-stepup' }, [ curPwIn, saveBtn, msgEl ]) : ''
 		]);
 
-		const hardeningBox = set.box(_('SSH Hardening'), null, [ hardeningForm ]);
+		const hardeningBox = set.box(_('SSH Hardening'), 'lock', [ hardeningForm ]);
 
 		return E('div', {}, [ keysBox, hardeningBox ]);
 	},
