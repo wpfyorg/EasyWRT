@@ -975,8 +975,10 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.ew-parental-status-actions { gap: 6px; }
 	.ew-parental-status-actions .btn { padding-inline: 8px; font-size: 12px; }
 	.ew-parental-status-actions .btn .cx-icon { width: 14px; height: 14px; }
-	.ew-parental-switch { min-height: 44px; gap: 0; }
+	.ew-parental-switch { min-height: 44px; min-width: 44px; justify-content: center; gap: 0; }
 	.ew-parental-switch > span { display: none; }
+	.ew-parental-days { gap: 4px; }
+	.ew-parental-day { min-width: 44px; height: 44px; min-height: 44px; padding: 0 2px; }
 	.ew-parental .u-stbl { display: block; width: 100%; min-width: 0; }
 	.ew-parental .u-stbl thead { display: none; }
 	.ew-parental .u-stbl tbody { display: block; }

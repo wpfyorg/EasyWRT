@@ -905,3 +905,10 @@ test('DNS filter status warning is visible in read-only mode without edit contro
   assert.equal(c.find('button'), null);
   assert.equal(c.find('.u-set input, .u-set select'), null);
 });
+
+test('Parental phone layout gives day buttons and the page toggle a 44px tap area', () => {
+  const css = fs.readFileSync(path.join(resources, 'cortex/set.css'), 'utf8');
+  assert.match(css, /\.ew-parental-days \{ gap: 4px; \}/);
+  assert.match(css, /\.ew-parental-day \{ min-width: 44px; height: 44px; min-height: 44px; padding: 0 2px; \}/);
+  assert.match(css, /\.ew-parental-switch \{ min-height: 44px; min-width: 44px;/);
+});
