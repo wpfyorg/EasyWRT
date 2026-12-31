@@ -1,6 +1,6 @@
 // rpcd ucode plugin: object "easywrt.autorate" (optional Automatic speed).
 //
-//   status  -> read-only state, packages, presets, ping hosts and per-WAN status
+//   status  -> read-only state, packages, suggested rates, ping hosts and per-WAN status
 //   review  -> reviewed diff for enable/update/disable (never writes)
 //   apply   -> confirmed, serialized write with rollback
 //   disable -> confirmed turn-off of one owned Automatic speed connection
