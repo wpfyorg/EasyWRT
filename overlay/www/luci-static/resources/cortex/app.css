@@ -1092,7 +1092,8 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-ov .u-stbl-wrap { margin: 0 -4px; }
 
 /* Settings › WiFi (WF02): Channel Plan grids and the page-wide AP rows */
-.u-cp-sub { margin: -6px 0 16px; font-size: 11px; line-height: 16px; }
+.u-set.ew-wifi { max-width: none; }
+.u-cp-sub { margin: 0 0 12px; font-size: 12px; line-height: 18px; }
 .u-cp { display: grid; grid-template-columns: minmax(0, 378px) minmax(0, 1fr); gap: 24px 32px; }
 .u-cp-h { display: flex; align-items: center; gap: 12px; height: 16px; margin-bottom: 8px; font-size: 11px; line-height: 16px; }
 .u-cp-grid { display: grid; gap: 6px 4px; align-items: center; font-size: 10px; }
@@ -1133,8 +1134,11 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .u-wfc-b .u-chips-ro { flex-wrap: nowrap; }
 .u-wf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.u-wf-actbtn { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.u-wf-actbtn .cx-icon { width: 14px; height: 14px; }
+.u-wf-actbtn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.u-wf-actbtn .cx-icon { flex: none; width: 14px; height: 14px; }
+.u-wf-open, .u-wf-cwarn { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.u-wf-open { color: var(--u-orange); }
+.u-wf-open .cx-icon, .u-wf-cwarn .cx-icon { flex: none; width: 14px; height: 14px; }
 .u-wf-radio { padding: 10px 0; border-bottom: 1px solid var(--u-div); }
 .u-wf-radio:first-child { padding-top: 4px; }
 .u-wf-radio:last-child { padding-bottom: 0; border-bottom: 0; }
@@ -1143,10 +1147,13 @@ button.u-link.u-wrestore[disabled] { color: var(--u-t4); }
 .u-wf-rhead .u-two strong { color: var(--u-t1); font-weight: 600; }
 .u-wf-rstat { display: inline-flex; align-items: center; gap: 6px; }
 .u-wf-rstate { display: inline-flex; align-items: center; gap: 4px; color: var(--u-t2); font-size: 12px; }
+.u-wf-rstate.on { color: var(--u-green); }
+.u-wf-rstate.off { color: var(--u-t3); }
 .u-wf-rstate .cx-icon, .u-wf-warn .cx-icon { width: 16px; height: 16px; }
 .u-wf-warn { display: inline-flex; color: var(--u-orange); }
-.u-wf-rkv { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 16px; }
-.u-wf-rkv .u-kv { min-height: 28px; }
+.u-wf-rkv { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.u-wf-rkv .u-kv { gap: 6px; min-height: 24px; }
+.u-wf-rkv .u-kv > :last-child { flex: none; text-align: left; }
 .u-wf-tool { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--u-div); }
 .u-wf-tool:first-child { padding-top: 4px; }
 .u-wf-tool:last-child { padding-bottom: 0; border-bottom: 0; }

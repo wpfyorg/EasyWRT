@@ -203,7 +203,7 @@ return view.extend({
 		this.freq = {};
 		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set ew-wifi' });
 
 		if ((location.pathname || '').indexOf('/admin/settings/wifi') >= 0)
 			history.replaceState(null, '', location.pathname.replace('/admin/settings/wifi', '/admin/wifi') + location.search + location.hash);
@@ -338,7 +338,7 @@ return view.extend({
 					return c;
 				})), 'u-wfc-b' ],
 				/* a station joins another network: the WiFi Internet connection */
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) :
+				[ _('Security'), (g) => g.mode == 'ap' ? (enc(g.ifaces[0]) == 'none' ? E('span', { 'class': 'u-wf-open' }, [ data.icon('triangle-alert'), _('No password') ]) : (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0]))) :
 					g.mode == 'sta' ? (g.ifaces.some((x) => x['.name'] == repeater.find()?.sid) ? _('WiFi Repeater') : _('Internet connection')) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ],
 				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
 				...(this.readOnly ? [ [ _('Schedule'), (g) => {
@@ -375,7 +375,7 @@ return view.extend({
 			const info = this.rinfo?.[name] || {};
 			const iw = info.iwinfo || {};
 			const down = !off && Object.keys(info).length > 0 && info.up === false;
-			const state = E('span', { 'class': 'u-wf-rstate' }, [ data.icon(off ? 'wifi-off' : 'wifi'), E('span', {}, [ off ? _('Off') : _('On') ]) ]);
+			const state = E('span', { 'class': `u-wf-rstate ${off ? 'off' : 'on'}` }, [ data.icon(off ? 'wifi-off' : 'wifi'), E('span', {}, [ off ? _('Off') : _('On') ]) ]);
 			const warn = down ? E('span', { 'class': 'u-wf-warn', 'title': _('This radio is on but not active yet.'),
 				'aria-label': _('This radio is on but not active yet.') }, [ data.icon('triangle-alert') ]) : '';
 			const head = E('div', { 'class': 'u-wf-rhead' }, [
@@ -385,13 +385,18 @@ return view.extend({
 			]);
 			const kv = (label, val) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ label ]), E('span', {}, [ val ]) ]);
 			const width = widthOf(d.htmode);
+			const caps = this.caps(d);
+			const countryWarn = !d.country && d.band == '5g' && caps && (!caps.dfs.available || !caps.w160.available);
+			const country = d.country ? d.country : countryWarn ? E('span', { 'class': 'u-wf-cwarn' }, [
+				E('span', { 'class': 'u-wf-warn' }, [ data.icon('triangle-alert'), _('Not set') ]),
+				this.readOnly ? '' : E('button', { 'type': 'button', 'class': 'u-link u-wf-actbtn', 'click': () => this.editRadio(name) }, [ _('Set') ])
+			]) : _('Not set');
 
 			return E('div', { 'class': 'u-wf-radio' }, [ head, E('div', { 'class': 'u-wf-rkv' }, [
-				kv(_('Band'), BAND[d.band] || d.band),
 				kv(_('Channel'), d.channel && d.channel != 'auto' ? String(d.channel) : _('Auto')),
 				kv(_('Width'), width ? `${width} MHz` : _('Auto')),
 				kv(_('Power'), d.txpower ? `${d.txpower} dBm` : _('Auto')),
-				kv(_('Country'), d.country || _('Not set'))
+				kv(_('Country'), country)
 			]) ]);
 		});
 
@@ -554,11 +559,16 @@ return view.extend({
 			msg
 		].filter(Boolean);
 
-		const box = set.box(_('Channel Plan'), null, [
+		const planId = typeof data.store === 'function' ? 'wifi-plan' : null;
+		if (planId && data.store(`cortex.box.${planId}`) === null)
+			data.store(`cortex.box.${planId}`, true);
+		const summary = devs.map((d) => `${BAND[d.band] || d.band}: ${d.channel && d.channel != 'auto' ? d.channel : _('Auto')}`).join(' · ');
+		const box = set.box(`${_('Channel Plan')} · ${summary}`, null, [
 			this.readOnly ? '' : E('div', { 'class': 'u-muted u-cp-sub' }, [ _('Click a channel number to leave it out of automatic selection.') ]),
 			E('div', { 'class': 'u-cp' }, grids),
 			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'dfs', _('DFS') ], [ 'na', _('Not available') ], [ 'off', _('Left out') ] ]
 				.map(([ k, t ]) => E('span', {}, [ E('i', { 'class': `u-cp-${k}` }), t ]))),
+			E('p', { 'class': 'u-muted u-cp-sub' }, [ _('Not available means this radio cannot use the channel here: for example it is a DFS channel without radar detection, or the width is not allowed.') ]),
 			allNotes.length ? E('ul', { 'class': 'u-cp-notes' }, allNotes.map((t) => E('li', {}, [ t ]))) : '',
 			planLinks.length ? E('div', { 'class': 'u-slinks' }, planLinks) : '',
 			this.readOnly ? '' : E('div', { 'class': 'u-cp-restore' }, [
@@ -566,7 +576,7 @@ return view.extend({
 				E('button', { 'type': 'button', 'class': 'btn', 'disabled': anyOff ? null : '', 'data-tip': anyOff ? null : _('Nothing is left out.'),
 					'click': restore }, [ _('Restore to Defaults') ])
 			])
-		]);
+		], null, planId);
 
 		box.id = 'u-plan';
 
@@ -908,13 +918,13 @@ return view.extend({
 		if (g && this.schedAvailable) {
 			if (this.readOnly) {
 				if (curSched?.enabled) {
-					f.head(_('Wi-Fi Schedule'));
+					f.head(_('WiFi Schedule'));
 					f.text(_('Pause Schedule'), formatScheduleSummary(curSched));
 				}
 			}
 			else {
 				const curDays = curSched?.days?.length ? curSched.days.map(String) : ALL_DAYS;
-				f.head(_('Wi-Fi Schedule'));
+				f.head(_('WiFi Schedule'));
 				f.check('sched_enabled', _('Pause Schedule'), !!curSched?.enabled, _('Enable pause schedule'), {
 					toggle: true,
 					validate: (v, all) => {
@@ -946,7 +956,7 @@ return view.extend({
 						return null;
 					}
 				});
-				f.text('', set.info(_('Turns off this local router Wi-Fi during the chosen hours. Reloads the radio briefly at each change; remote access points are not affected. Schedule changes save immediately.')), {
+				f.text('', set.info(_('Turns off this local router WiFi during the chosen hours. Reloads the radio briefly at each change; remote access points are not affected. Schedule changes save immediately.')), {
 					show: (v) => v.sched_enabled
 				});
 				if (this.cronOk === false) {
@@ -1060,7 +1070,7 @@ return view.extend({
 				if (this.schedAvailable && !this.readOnly && this.scheduleOf(g.ssid) && callDeleteSchedule) {
 					const res = await callDeleteSchedule(g.ssid);
 					if (!res?.ok)
-						throw new Error(res?.error || _('Could not remove Wi-Fi schedule.'));
+						throw new Error(res?.error || _('Could not remove WiFi schedule.'));
 					if (Array.isArray(res.schedules)) {
 						this.schedules = res.schedules;
 						this.cronOk = res.cron_ok !== false;
@@ -1135,13 +1145,13 @@ return view.extend({
 			if (!curSched?.enabled || daysChanged || timeChanged) {
 				res = await callSetSchedule(g.ssid, true, (v.sched_days || []).map(Number), v.sched_start, v.sched_end);
 				if (!res?.ok)
-					throw new Error(res?.error || _('Could not save Wi-Fi schedule.'));
+					throw new Error(res?.error || _('Could not save WiFi schedule.'));
 			}
 		}
 		else if (curSched?.enabled && callDeleteSchedule) {
 			res = await callDeleteSchedule(g.ssid);
 			if (!res?.ok)
-				throw new Error(res?.error || _('Could not remove Wi-Fi schedule.'));
+				throw new Error(res?.error || _('Could not remove WiFi schedule.'));
 		}
 
 		if (Array.isArray(res?.schedules)) {
