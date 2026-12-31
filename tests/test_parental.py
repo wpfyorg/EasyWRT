@@ -1173,11 +1173,12 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             data = body.get('data') or {}
             ids = set(x.lower() for x in data.get('ids', []))
             for i, c in enumerate(self.server.clients):
+                if c['name'] != name and ids & set(x.lower() for x in c.get('ids', [])):
+                    return self._reply(400, {'message': 'already used'})
+            for i, c in enumerate(self.server.clients):
                 if c['name'] == name:
                     self.server.clients[i] = copy.deepcopy(data)
                     return self._reply(200)
-                if ids & set(x.lower() for x in c.get('ids', [])):
-                    return self._reply(400, {'message': 'already used'})
             return self._reply(400, {'message': 'not found'})
         if self.path == '/control/clients/delete':
             if body.get('name') in self.server.fail_names:
@@ -1341,6 +1342,7 @@ class ParentalDnsTest(unittest.TestCase):
 
     def test_foreign_mac_conflict_is_reported_not_taken_over(self):
         srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
         srv.clients = [{'name': 'My Tablet', 'ids': ['02:00:00:00:00:01'], 'filtering_enabled': False}]
         draft = self.dns_draft([
             {'id': 'kid', 'name': 'Kid', 'network': 'kids', 'scope': 'devices',
@@ -1421,6 +1423,22 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertEqual(self.fx.run('status')['dns']['state'], 'off')
         self.assertIsNone(self.fx.run('status')['dns']['message'])
         self.assertTrue(self.fx.run('dns_cleanup', {})['ok'])
+
+    def test_levels_in_a_hand_edited_config_are_normalised(self):
+        for raw, level in (('Kids', 'kids'), (' STRICT ', 'strict'), ('OFF', ''), ('off', ''), ('ultra', 'ultra')):
+            text = f"config profile 'p1'\n\toption name 'P'\n\toption dns '{raw}'\n"
+            self.assertEqual(self.fx.run('parse_config', text)['profiles'][0]['dns'], level)
+
+    def test_unreachable_adguard_leaves_nothing_to_clean_up(self):
+        srv = self.fake_adguard()
+        srv.shutdown()
+        srv.server_close()
+        self.apply(self.one_kid())
+        self.assertFalse(self.fx.run('dns_sync', {})['ok'])
+        self.assertFalse((self.fx.root / 'etc/easywrt-parental/dns-clients').exists())
+        self.apply(self.dns_draft([], enabled=False))
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        self.assertIsNone(self.fx.run('status')['dns']['message'])
 
     def one_kid(self):
         return self.dns_draft([
@@ -1645,6 +1663,22 @@ class ParentalDnsTest(unittest.TestCase):
                          ['02:00:00:00:00:02', '192.168.30.8'])
         self.assertEqual(by['easywrt-parental:teen']['ids'],
                          ['02:00:00:00:00:01', '192.168.30.7'])
+
+        # A release that fails half way through a swap heals on the next sync.
+        kid['macs'], teen['macs'] = teen['macs'], kid['macs']
+        self.apply(self.dns_draft([kid, teen]))
+        srv.fail_names = {'easywrt-parental:teen'}
+        self.assertFalse(self.fx.run('dns_sync', {})['ok'])
+        srv.fail_names = set()
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:kid']['ids'],
+                         ['02:00:00:00:00:01', '192.168.30.7'])
+        self.assertEqual(by['easywrt-parental:teen']['ids'],
+                         ['02:00:00:00:00:02', '192.168.30.8'])
+        kid['macs'], teen['macs'] = teen['macs'], kid['macs']
+        self.apply(self.dns_draft([kid, teen]))
 
         # A new address on another network is picked up by the next sync.
         self.write_neigh([

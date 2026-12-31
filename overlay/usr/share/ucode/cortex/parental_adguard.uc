@@ -1050,18 +1050,22 @@ export function sync_members(members, opts) {
 			const payload = build_client_payload(m, strict_services, name ? plan.ids[name] : null);
 			if (!payload)
 				continue;
-			const kept = [];
+			/* one foreign id drops the whole profile: half a filter would contradict the reported conflict */
+			let clash = false;
 			for (let id in payload.ids) {
-				if (exists(foreign_ids, id))
+				if (exists(foreign_ids, id)) {
+					clash = true;
 					push(conflicts, { profile: m.id, mac: id, client: foreign_ids[id] });
-				else
-					push(kept, id);
+				}
 			}
-			if (length(kept)) {
-				payload.ids = kept;
+			if (!clash)
 				desired[payload.name] = payload;
-			}
 		}
+
+		/* the caller records that clients may exist before the first one does */
+		if ((length(keys(desired)) || length(keys(managed_existing))) &&
+		    type(opts.before_write) == 'function' && !opts.before_write())
+			die('dependency');
 
 		let added = 0;
 		let updated = 0;

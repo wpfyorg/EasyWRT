@@ -434,7 +434,7 @@ export function parse_config_text(text) {
 				network: o.network ?? '',
 				scope: o.scope ?? 'network',
 				macs: list_of(o.mac ?? o.macs ?? null),
-				dns: o.dns ?? '',
+				dns: type(o.dns) == 'string' && lc(trim(o.dns)) != 'off' ? lc(trim(o.dns)) : (o.dns == null || type(o.dns) == 'string' ? '' : o.dns),
 				_options: keys(o)
 			};
 			push(out.profiles, p);
@@ -1308,8 +1308,7 @@ export function dns_sync(opts) {
 					sopts[k] = opts[k];
 				sopts.lan_devices = lan_devices;
 				let members = map(dns_profiles(config), (p) => ({ id: p.id, dns: p.dns, macs: p.macs ?? [] }));
-				if (!dns_clients_pending() && !atomic_write(DNS_CLIENTS_MARKER, '1', 0o600))
-					die('marker');
+				sopts.before_write = () => dns_clients_pending() || atomic_write(DNS_CLIENTS_MARKER, '1', 0o600);
 				out = adguard.sync_members(members, sopts);
 				delete out.ids;
 				if (out.conflicts) out.conflicts = slice(out.conflicts, 0, 10);
