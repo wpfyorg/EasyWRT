@@ -639,11 +639,37 @@ function history_event(item) {
 };
 
 let historyCache = null;
+let storeModule = null;
+let historyModule = null;
+let stateModule = null;
 
-function history_stamp() {
+function store_module() {
+	if (storeModule) return storeModule;
 	try {
 		const mod = loadstring("import * as mod from 'cortex.analyticsstore'; return mod;")();
-		if (mod && type(mod.stamp) == 'function') return mod.stamp('events');
+		if (mod && type(mod.stamp) == 'function') {
+			storeModule = mod;
+			return mod;
+		}
+	} catch (e) {}
+	return null;
+};
+
+function history_stamp() {
+	const mod = store_module();
+	if (!mod) return null;
+	try { return mod.stamp('events'); } catch (e) {}
+	return null;
+};
+
+function history_module() {
+	if (historyModule) return historyModule;
+	try {
+		const mod = loadstring("import * as mod from 'cortex.eventhistory'; return mod;")();
+		if (mod && type(mod.history) == 'function') {
+			historyModule = mod;
+			return mod;
+		}
 	} catch (e) {}
 	return null;
 };
@@ -657,8 +683,8 @@ function read_history(from, to, include_admins) {
 		if (historyCache && stamp != null && historyCache.stamp == stamp)
 			all = historyCache.events;
 		else {
-			const mod = loadstring("import * as mod from 'cortex.eventhistory'; return mod;")();
-			if (!mod || type(mod.history) != 'function') return { events: out, truncated };
+			const mod = history_module();
+			if (!mod) return { events: out, truncated };
 			const list = mod.history();
 			if (type(list) != 'array') return { events: out, truncated };
 			all = [];
@@ -682,13 +708,24 @@ function read_history(from, to, include_admins) {
 	return { events: out, truncated };
 };
 
-function enrich_events(events) {
+function state_module() {
+	if (stateModule) return stateModule;
 	try {
 		const load = loadstring("import * as mod from 'cortex.devicestate'; return mod;");
-		if (type(load) != 'function') return events;
+		if (type(load) != 'function') return null;
 		const mod = load();
-		if (mod && type(mod.enrich) == 'function') return mod.enrich(events);
+		if (mod && type(mod.enrich) == 'function') {
+			stateModule = mod;
+			return mod;
+		}
 	} catch (e) {}
+	return null;
+};
+
+function enrich_events(events) {
+	const mod = state_module();
+	if (!mod) return events;
+	try { return mod.enrich(events); } catch (e) {}
 	return events;
 };
 

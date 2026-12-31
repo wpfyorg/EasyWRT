@@ -124,10 +124,13 @@ export function merge(saved, live) {
 	return type(saved) == 'array' ? combine(saved, live) : null;
 };
 
-export function capture() {
+export function capture(events) {
 	const loaded = history();
 	let recent = [];
-	try { recent = timeline.recent(); } catch (e) { recent = []; }
+	if (type(events) == 'array') recent = events;
+	else {
+		try { recent = timeline.recent(); } catch (e) { recent = []; }
+	}
 	const keep = combine(loaded, recent);
 
 	if (!marked || sprintf('%J', loaded) != sprintf('%J', keep)) {
