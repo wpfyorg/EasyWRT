@@ -796,6 +796,12 @@ test('successful add-on install without route changes still closes the modal, fo
 });
 
 
+test('Settings pages share mobile heading clearance below the settings menu button', () => {
+	assert.ok(setCss.includes('.u-set, .u-set.ew-protection, .u-set.u-mgmt { padding: 68px 12px 0 16px; }'));
+	assert.doesNotMatch(setCss, /\.u-set\.u-mgmt \{ padding: 4px/);
+	assert.doesNotMatch(setCss, /\.u-mgmt-title \{[^}]*padding-left: 44px/);
+});
+
 test('QA regression: broken onboarding packages need repair, hide broken links and partial installs never say did not run', async () => {
 	const inv = defaultInventory();
 	const adguard = inv.packages.find((x) => x.id === 'adguard');

@@ -276,7 +276,7 @@ button.u-fold[aria-expanded="true"] .cx-icon { transform: rotate(180deg); }
 .u-sbox.u-alert { border-color: var(--u-orange); }
 
 @media (max-width: 768px) {
-	.u-set { padding: 60px 12px 0 16px; }
+	.u-set, .u-set.ew-protection, .u-set.u-mgmt { padding: 68px 12px 0 16px; }
 	.u-set .u-sbox { margin-inline: -16px 0; }
 	.u-frow { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 6px 0; }
 	.u-flabel { padding: 0 0 4px; }
@@ -726,9 +726,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.u-mgmt-pw .btn { width: 100%; }
 }
 @media (max-width: 768px) {
-	#maincontent:has(.u-mgmt) > .u-setbar { position: absolute; }
-	.u-set.u-mgmt { padding: 4px 4px 0 0; }
-	.u-mgmt-title { padding-left: 44px; min-height: 48px; justify-content: center; flex-direction: column; }
+	.u-mgmt-title { min-height: 48px; justify-content: center; flex-direction: column; }
 }
 
 /* Internet: ISP cell of the WAN table */
@@ -843,9 +841,8 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.u-set .u-mgmt-toggle { height: auto; min-height: 44px; }
 }
 @media (max-width: 480px) {
-	.u-set { box-sizing: border-box; max-width: 100%; padding-inline: 12px; }
+	.u-set, .u-set.ew-protection, .u-set.u-mgmt { box-sizing: border-box; max-width: 100%; padding-inline: 12px; }
 	.u-set .u-sbox { box-sizing: border-box; max-width: 100%; margin-inline: -12px; padding-inline: 12px; }
-	.u-mgmt-title { padding-left: 0; }
 	.u-mgmt-title .u-mgmt-setup { width: 100%; justify-content: center; }
 	.u-set :is(.u-form, .u-mgmt-settings, .u-mgmt-grid, .u-mgmt-side, .u-mgmt-pw, .u-setup-editor) { max-width: 100%; box-sizing: border-box; }
 	.u-set :is(pre, code, textarea) { max-width: 100%; overflow-wrap: anywhere; }
