@@ -311,8 +311,8 @@ test('mobile settings pages leave room for the fixed menu button', () => {
   const css = readFileSync(`${__dirname}/../overlay/www/luci-static/resources/cortex/set.css`, 'utf8');
   const mobile = css.match(/@media \(max-width: 768px\) \{([\s\S]*?)\n\}/);
   assert.ok(mobile);
-  const rule = mobile[1].match(/\.u-set \{ padding: ([^;]+); \}/);
-  assert.ok(rule);
+  const rule = mobile[1].match(/\.u-set, \.u-set\.ew-protection, \.u-set\.u-mgmt \{ padding: ([^;]+); \}/);
+  assert.ok(rule, 'every settings page variant shares the top padding');
   const top = Number((rule[1].match(/^(\d+)px/) || [])[1]);
   assert.ok(top >= 48, `expected top padding >= 48px, got ${rule[1]}`);
 });
