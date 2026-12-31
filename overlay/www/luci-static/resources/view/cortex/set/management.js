@@ -808,9 +808,15 @@ return view.extend({
 		}
 
 		if (this.snap.error)
-			nodes.push(E('p', { class: 'u-warn', role: 'alert' }, [ this.snap.error ]));
+			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ this.snap.error ])
+			]));
 		else if (this.snap.status)
-			nodes.push(E('p', { class: 'u-ok', role: 'status' }, [ this.snap.status ]));
+			nodes.push(E('div', { class: 'u-sinfo ok', role: 'status' }, [
+				data.icon('check'),
+				E('span', {}, [ this.snap.status ])
+			]));
 
 		if (!list.length) {
 			nodes.push(E('p', { class: 'u-muted' }, [ _('No snapshots saved yet.') ]));
