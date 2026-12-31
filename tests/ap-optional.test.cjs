@@ -120,6 +120,8 @@ function dashboardEnv(copy, modules) {
     _: s => s, E, window, document, L,
     uci: { get_first: () => null, sections: () => [] },
     data: {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       loadOpt: async () => [], useStyles: async () => {}, load: async () => snap, loadCss: async () => {},
       isp: async () => null, poll() {}, info: async () => snap.info,
       netLabel: s => s, fmtDuration: String, fmtRate: String, fmtMs: String, fmtBytes: String,
@@ -223,6 +225,8 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
     { mac: 'AA:00:00:00:00:02', display: 'WiFi', wireless: { iface: { ssid: 'Home' } }, online: true }
   ];
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     CLASS_GROUP: {}, CLASS_NAME: {}, SIGNAL_TIERS: [], useStyles() {}, poll: fn => pollers.push(fn),
     load: async () => ({ clients: native, llonly: [], identify: options.identify !== false }), experience: () => 'Good',
     fmtRate: String, fmtDuration: String, fmtBytes: String, ip2n: () => 1, isULA: () => false,
@@ -417,6 +421,8 @@ function topologyEnv(copy, modules, permission, stored = {}) {
     aps: [], managed: new Set(), local: new Map(), wifaces: [], devices: {}
   };
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     load: async () => snap, useStyles: async () => {}, isp: async () => null, poll: fn => pollers.push(fn),
     kindName: k => k, artName: () => null, devImage: () => null, ispLogo: () => null, fmtRate: String, fmtDuration: String,
     fmtBytes: String, linkSpeed: s => `${s} Mbps`, bridgeText: () => '', icon: () => E('span'), signalLevel: () => ({ tone: 'ok', word: 'Good' })
@@ -535,6 +541,8 @@ function portsEnv(copy, modules, permission) {
     radios: [], clients: [], devices: {}
   };
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     load: async () => snap, useStyles: async () => {}, poll: fn => pollers.push(fn),
     icon: () => E('span'), linkSpeed: s => `${s} Mbps`, fmtBytes: String, fmtRate: String,
     rrdPath: (h, d) => `/rrd/${h}/${d}`
@@ -638,6 +646,8 @@ function profilesEnv(copy, modules, permission, overrides = {}) {
   const pollers = [];
   const L = moduleLoader(copy, modules);
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     BAND: {}, loadCss: async () => {}, load: async () => ({ clients: [] }), poll: fn => pollers.push(fn),
     bandLabel: b => b || '', icon: () => E('span'), signalLevel: () => ({ tone: 'ok', word: 'Good' })
   };
@@ -747,6 +757,8 @@ function devicesEnv(copy, modules, permission) {
     clients: [], radios: [], ports: [], devices: {}, lan: { 'ipv4-address': [{ address: '192.168.1.1' }] }, info: { uptime: 100 }
   };
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz' }, HOSTNAME: /^[a-z0-9-]+$/i,
     icon: () => E('span'), store: () => null, useStyles: async () => {}, poll: fn => pollers.push(fn),
     load: async () => snap, loadOpt: async () => [], fmtDuration: String, fmtBytes: String, fmtRate: String,

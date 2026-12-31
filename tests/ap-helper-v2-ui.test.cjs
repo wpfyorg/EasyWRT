@@ -54,6 +54,8 @@ async function loadDevices({ withAp = true, writable = true, ap = null, deployAp
     require: async (name) => name === 'cortex.accesspoints' ? apMod : null
   };
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' },
     useStyles: async () => {},
     load: async () => ({ board: { hostname: 'Gateway' }, clients: [], radios: [], ports: [], devices: {} }),
@@ -409,6 +411,8 @@ async function loadClientsActions({ withAp = true, apWritable = true, ap = null,
     require: async (name) => name === 'cortex.accesspoints' ? apMod : null
   };
   const data = {
+    apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
+    onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     CLASS_GROUP: {}, IP4: /^\d+\.\d+\.\d+\.\d+$/, HOSTNAME: /^[a-z0-9-]+$/i,
     useStyles: async () => {}, poll() {}, experience: () => 'Good',
     load: async () => ({ board: { hostname: 'Gateway' }, clients: localClient ? [localClient] : [] }),

@@ -49,6 +49,23 @@ const RAIL_ALIAS = {};
 /* Nodes that are not settings pages. */
 const NOT_SETTINGS = { dashboard: 1, topology: 1, devices: 1, clients: 1, timeline: 1, insights: 1, logout: 1, wifi: 1, 'settings/parental': 1 };
 
+/* Extra words people search for, by installed page key. */
+const KEYWORDS = {
+	'settings/parental': [ 'dns filter', 'adult', 'kids', 'block', 'parental', 'family', 'content', 'person', 'people', 'child', 'bedtime', 'screen time', 'block device' ],
+	'settings/protection': [ 'dns filter', 'adult', 'kids', 'block', 'adguard', 'ads', 'tracking' ],
+	'settings/internet': [ 'sqm', 'smart queue', 'smart queues', 'qos', 'cake', 'autorate', 'auto rate', 'bufferbloat', 'lag', 'wan' ],
+	'settings/storage': [ 'cloud', 'usb', 'drive', 'backup to cloud', 'easywrt cloud', 'log storage', 'logs' ],
+	'settings/management': [ 'backup', 'restore', 'password', 'setup wizard', 'router name', 'hostname', 'management' ],
+	'settings/policy': [ 'firewall', 'port forward', 'port forwarding', 'rules', 'zones', 'security', 'policy engine', 'policy table', 'routing table' ],
+	'settings/profiles': [ 'roaming', 'usteer', 'band steering', 'wifi optimization', 'wi-fi optimization' ],
+	'admin/wifi': [ 'guest wifi', 'guest wi-fi', 'guest network', 'wireless', 'ssid', 'channels', 'channel analysis', 'channel ai' ],
+	'settings/management': [ 'backup', 'restore', 'password', 'setup wizard', 'router name', 'hostname', 'management', 'hardware', 'admins' ]
+};
+
+function pageHit(q, p) {
+	return !q || ((p.title || '') + ' ' + (KEYWORDS[p.key] || []).join(' ')).toLowerCase().indexOf(q) >= 0;
+}
+
 /*
  * Settings groups. A page goes to the first group listing its exact path
  * ("cat/page"); failing that, to the first group listing its category
@@ -633,21 +650,24 @@ return baseclass.extend({
 				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/wifi') }, [ icon('wifi'), E('span', {}, [ _(this.wifiNode.title) ]) ]))
 				: null;
 			const parental = this.parentalNode;
-			const parentalHit = q && parental && /parental/.test(q)
+			const parentalHit = q && parental && pageHit(q, { key: 'settings/parental', title: parental.title })
 				? E('li', {}, E('a', { 'class': 'u-snav-i', 'href': L.url('admin/settings/parental') }, [ icon('users-round'), E('span', {}, [ _(parental.title) ]) ]))
 				: null;
 
 			if (native.length) {
-				const nodes = this.nativeNav(groups, native, cur, q, (c) => current = current || c);
+				const hits = this.nativeNav(groups, native, cur, q, (c) => current = current || c);
 				if (parentalHit)
-					nodes.unshift(parentalHit);
+					hits.unshift(parentalHit);
 				if (wifiHit)
-					nodes.unshift(wifiHit);
-				return list.replaceChildren(...nodes);
+					hits.unshift(wifiHit);
+				list.replaceChildren(...hits);
+				const empty = byId('u-snav-empty');
+				if (empty) empty.textContent = q && !list.children.length ? _('No settings found') : '';
+				return;
 			}
 
 			groups.forEach((g) => {
-				const hit = (p) => !q || g.title.toLowerCase().indexOf(q) >= 0 || p.title.toLowerCase().indexOf(q) >= 0;
+				const hit = (p) => pageHit(q, p) || (q && g.title.toLowerCase().indexOf(q) >= 0);
 				const shown = g.pages.filter(hit);
 				const isCur = g.pages.some(cur);
 
@@ -679,6 +699,8 @@ return baseclass.extend({
 			if (wifiHit)
 				nodes.unshift(wifiHit);
 			list.replaceChildren(...nodes);
+			const empty = byId('u-snav-empty');
+			if (empty) empty.textContent = q && !nodes.length ? _('No settings found') : '';
 		};
 
 		draw('');
@@ -736,13 +758,13 @@ return baseclass.extend({
 			const items = [];
 
 			sec.forEach((p) => {
-				const kids = (p.kids || []).filter((k) => hit(k.title) || hit(p.title));
+				const kids = (p.kids || []).filter((k) => hit(k.title) || pageHit(q, p));
 
 				if (p.kids && i == 3)
 					return kids.forEach((k) => items.push(row(k, k.name, { title: k.title, pages: [ k ] })));
 
 				if (!p.kids)
-					return (hit(p.title) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
+					return (pageHit(q, p) || (p.name == 'protection' && hit(_('Ad Blocking'))) ||
 						(p.name == 'profiles' && (hit(_('Steering & Roaming')) || hit(_('Band Steering'))))) ? items.push(row(p, p.name, { title: p.title, pages: [ p ] })) : null;
 
 				if (!kids.length)
@@ -777,7 +799,7 @@ return baseclass.extend({
 		});
 
 		const adv = groups.map((g) => {
-			const shown = g.pages.filter((p) => hit(p.title) || hit(g.title) || hit(_('Advanced (LuCI)')));
+			const shown = g.pages.filter((p) => pageHit(q, p) || hit(g.title) || hit(_('Advanced (LuCI)')));
 			const isCur = g.pages.some(cur);
 
 			if (!shown.length)

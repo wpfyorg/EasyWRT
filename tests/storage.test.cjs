@@ -36,11 +36,16 @@ function setup(responses = {}, url = 'https://router.test/') {
   const data = {icon: () => E('i'), loadCss: async () => {}, repoUrl: path => 'https://github.com/wpfyorg/EasyWRT' + path};
   const translate = x => ({toString: () => x, format: s => x.replace('%s', s)});
   const loader = {url: route => route, require: name => name === 'cortex.cloud' ? Promise.resolve(cloud) : Promise.reject(new Error(name))};
-  const cloud = Function('baseclass','rpc','data','window','E','_','L',cloudSrc)(
-    {extend: x => x}, rpc, data, window, E, translate, loader);
-  const mod = Function('baseclass','rpc','window','E','_','ui','L','fs','data',src)(
+  const set = { box: (title, _icon, body) => E('section', {class:'u-sbox'}, body), openModal(title, children, cls, onClose) {
+    ui.showModal(title, children);
+    const onKey = ev => { if (ev.key === 'Escape') { ev.preventDefault(); document.removeEventListener('keydown', onKey, true); (onClose || ui.hideModal)(); } };
+    document.addEventListener('keydown', onKey, true);
+  } };
+  const cloud = Function('baseclass','rpc','data','window','E','_','L','set','ui',cloudSrc)(
+    {extend: x => x}, rpc, data, window, E, translate, loader, set, ui);
+  const mod = Function('baseclass','rpc','window','E','_','ui','L','fs','data','set',src)(
     {extend: x => x}, rpc, window, E, translate,
-    ui, loader, {exec_direct: async (...args) => { calls.push(args); return responses.install; }}, data);
+    ui, loader, {exec_direct: async (...args) => { calls.push(args); return responses.install; }}, data, set);
   const show = state => document.body.append(mod.editor(state));
   const find = selector => document.querySelector(selector);
   const click = label => {
@@ -90,6 +95,20 @@ test('first-run dashboard remembers dismissal, can commit memory, and does not r
   other.click('Use temporary'); await tick();
   assert.deepEqual(other.calls.slice(-2), [['save','ram'], ['status']]);
   assert.equal(other.find('fieldset'), null);
+});
+
+test('first-run prompt uses plain words, Escape means Not now, and dismissal survives a new session', async () => {
+  const c = setup({status:{...memory, first:true}});
+  await c.mod.prompt();
+  assert.ok(c.find('fieldset'));
+  assert.match(c.text(), /websites visited/);
+  assert.doesNotMatch(c.text(), /DNS history/);
+  c.window.sessionStorage.clear();
+  c.document.dispatchEvent(new c.window.KeyboardEvent('keydown', { key:'Escape', bubbles:true, cancelable:true }));
+  assert.equal(c.find('fieldset'), null);
+  assert.equal(c.window.localStorage.getItem('easywrt-storage-prompt'), '1');
+  await c.mod.prompt();
+  assert.equal(c.find('fieldset'), null);
 });
 
 test('retired manual uploads and collection off are independent of destination selection', async () => {

@@ -166,6 +166,7 @@ function makeHarness({
     return n == null ? null : (n & maskOf(bits)) >>> 0;
   };
   const data = {
+    store: (() => { const saved = {}; return (k, v) => v === undefined ? saved[k] : (saved[k] = v); })(),
     IP4, MAC: /^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/, HOSTNAME: /^[a-zA-Z0-9-]+$/,
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz' },
     RELAY_PROTO: 'relay', CH5_BLOCKS: { 40: [36, 44], 80: [36], 160: [36] },
@@ -305,7 +306,7 @@ test('Edit drawer saves, validates, updates, renames and deletes Wi-Fi schedules
 
   // Open Home (no existing schedule)
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.match(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.match(h.drawer.box.textContent, /WiFi Schedule/);
 
   const toggle = findRowByText(h.drawer.box, 'Pause Schedule').querySelector('input[type="checkbox"]');
   const daysRow = findRowByText(h.drawer.box, 'Days');
@@ -329,7 +330,7 @@ test('Edit drawer saves, validates, updates, renames and deletes Wi-Fi schedules
   );
   assert.match(
     h.drawer.box.textContent,
-    /Turns off this local router Wi-Fi during the chosen hours\. Reloads the radio briefly at each change; remote access points are not affected\./,
+    /Turns off this local router WiFi during the chosen hours\. Reloads the radio briefly at each change; remote access points are not affected\./,
   );
 
   // Validation: identical start & end time rejected
@@ -420,9 +421,9 @@ test('Read-only session hides editable schedule controls and never mutates sched
   assert.equal(h.drawer.box.querySelector('input[type="time"]'), null);
   assert.equal(findRowByText(h.drawer.box, 'Days'), undefined);
 
-  // Unscheduled SSID hides Wi-Fi Schedule section entirely in read-only mode
+  // Unscheduled SSID hides WiFi Schedule section entirely in read-only mode
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
   assert.equal(h.rpcCalls.filter((c) => c.method !== 'schedules').length, 0);
 });
 
@@ -432,7 +433,7 @@ test('Gracefully degrades when easywrt.wifi RPC is unavailable or set_schedule f
   const root = await hAbsent.mount();
   assert.ok(root.querySelector('table'));
   hAbsent.wifi.edit(hAbsent.wifi.groups().find((g) => g.ssid === 'Home'));
-  assert.doesNotMatch(hAbsent.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(hAbsent.drawer.box.textContent, /WiFi Schedule/);
 
   // 2. set_schedule failure surfaces error without staging UCI changes
   const hFail = makeHarness({
@@ -565,11 +566,11 @@ test('Creating a new SSID hides immediate-commit schedule controls and disabled 
   });
   await h.mount();
 
-  // Create New / Guest drawers hide Wi-Fi Schedule so Save for Later + Revert cannot orphan schedules
+  // Create New / Guest drawers hide WiFi Schedule so Save for Later + Revert cannot orphan schedules
   h.wifi.edit(null);
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
   h.wifi.edit(null, 'guest');
-  assert.doesNotMatch(h.drawer.box.textContent, /Wi-Fi Schedule/);
+  assert.doesNotMatch(h.drawer.box.textContent, /WiFi Schedule/);
 
   // Editing password on Home with a pre-existing disabled schedule must NOT delete that schedule
   h.wifi.edit(h.wifi.groups().find((g) => g.ssid === 'Home'));

@@ -346,10 +346,7 @@ async function snapshot(refresh) {
 	const upper = m => String(m || '').toUpperCase();
 	const apMacs = new Map();
 	for (const ap of remote.aps) {
-		for (const m of [ ap.mac, ...(ap.mesh_macs || []), ...(ap.ports || []).map(p => p.mac) ]) {
-			const u = upper(m);
-			if (u) apMacs.set(u, ap);
-		}
+		for (const u of data.apMacAddresses(ap)) apMacs.set(u, ap);
 	}
 
 	// The router can see a shared port, not the downstream AP's Ethernet jack.
