@@ -217,7 +217,7 @@ function reviewSummary(r, enabled, wasEnabled, okLabel) {
 	}
 	for (const n of (r.notices || []))
 		nodes.push(E('p', { class: 'u-muted' }, [ text(n.message || n.code) ]));
-	nodes.push(E('p', { class: 'u-muted' }, [ _('A network pause blocks routed traffic both ways. Device rules only block outgoing requests. Existing connections may continue until they close; reconnect the device if needed. Saving ends temporary overrides. Other firewall rules still apply.') ]));
+	nodes.push(E('p', { class: 'u-muted' }, [ _('A network pause blocks routed traffic both ways. Device rules only block outgoing requests. Saving ends temporary overrides. Other firewall rules still apply.') ]));
 	return confirmDialog(_('Review changes'), [ E('div', { class: 'ew-parental-review' }, nodes) ], okLabel);
 }
 
@@ -226,10 +226,10 @@ function pauseDialog(p, mode) {
 	const okLabel = mode === 'pause' ? _('Pause') : _('Allow');
 	const detailText = (label) => mode === 'pause'
 		? (p.scope === 'person'
-			? _('Block requests from %s\'s devices for %s? This will not block all incoming traffic. Existing connections may continue until they close.').format(p.name, label)
+			? _('Block requests from %s\'s devices for %s? This will not block all incoming traffic.').format(p.name, label)
 			: p.scope === 'devices'
-			? _('Block requests from %s on %s for %s? This will not block all incoming traffic. Existing connections may continue until they close.').format(p.name, p.network, label)
-			: _('Pause routed traffic on %s for %s? Devices on the same network can still reach each other. Existing connections may continue until they close.').format(p.name, label))
+			? _('Block requests from %s on %s for %s? This will not block all incoming traffic.').format(p.name, p.network, label)
+			: _('Pause routed traffic on %s for %s? Devices on the same network can still reach each other.').format(p.name, label))
 		: _('Skip this schedule for %s for %s? Other firewall rules still apply.').format(p.name, label);
 	if (typeof ui === 'undefined' || typeof ui.showModal !== 'function') {
 		const ok = typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(detailText(pauseLabel(60)));
@@ -497,8 +497,8 @@ return view.extend({
 			const syncPickerHelp = () => {
 				const scope = f.values().scope;
 				pickerHelp.textContent = scope === 'person'
-					? _('Blocks this person\'s devices on whichever network they use. Only outgoing requests are blocked; incoming traffic may still get through. Existing connections may continue until they close. Private addresses may change.')
-					: _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through. Existing connections may continue until they close.');
+					? _('Blocks this person\'s devices on whichever network they use. Only outgoing requests are blocked; incoming traffic may still get through. Private addresses may change.')
+					: _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through.');
 			};
 			picker.append(
 				E('div', { class: 'ew-parental-picker-head' }, [ E('strong', {}, [ _('Devices') ]), count ]),

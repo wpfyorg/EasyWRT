@@ -1055,7 +1055,12 @@ export function status() {
 	let now = time();
 	let states = evaluate(parsed, now, rt.pauses, rt.allows);
 	let members = device_memberships(parsed, networks, now, rt.pauses, rt.allows);
-	let warnings = lockout_blockers(parsed, {});
+	let warnings = map(lockout_blockers(parsed, {}), (b) => {
+		let name = filter(parsed.profiles, (p) => p.id == b.profile)[0]?.name ?? b.profile;
+		b.message = sprintf('%s includes %s, which belongs to %s. Its restrictions still apply. Remove it from the profile.',
+			name, b.mac, b.kind == 'router' ? 'this router' : 'an enrolled access point');
+		return b;
+	});
 	let table = nft_list_table();
 	let pauses = {};
 	for (let id, exp in rt.pauses) if (exp > now) pauses[id] = exp;

@@ -1054,6 +1054,8 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(st['enabled'])
         self.assertIn('protected_device', [w['code'] for w in st['warnings']])
         self.assertIn('aa:bb:cc:dd:ee:01', st['warnings'][0]['message'])
+        self.assertIn('Its restrictions still apply', st['warnings'][0]['message'])
+        self.assertNotIn('Cannot block', st['warnings'][0]['message'])
         r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'protected_device')
