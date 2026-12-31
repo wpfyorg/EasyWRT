@@ -11,6 +11,11 @@ const flags = [ 'events', 'regions', 'usb' ];
 const allowedDays = [ 1, 7, 30, 90 ];
 const maxLookup = 256;
 const stopWait = 5000;
+const trafficDir = '/etc/easywrt/nlbwmon';
+const trafficHelper = '/usr/libexec/easywrt-traffic-persist';
+const watchdogInit = '/etc/init.d/easywrt-nlbwmon-watchdog';
+const logreadBin = '/sbin/logread';
+const uciBin = 'uci';
 let seq = 0;
 
 function optional(name) {
@@ -139,6 +144,62 @@ function usbInfo() {
 	} catch (e) { return null; }
 }
 
+function commandOutput(command) {
+	let p = null, out = '', rc = 1;
+	try {
+		p = fs.popen(command, 'r');
+		if (p) {
+			out = p.read('all') || '';
+			rc = p.close();
+			p = null;
+		}
+	} catch (e) { rc = 1; }
+	try { if (p) p.close(); } catch (e) {}
+	return { rc: rc, out: out };
+}
+
+function trafficLastRestart() {
+	let res = commandOutput("'" + logreadBin + "' 2>/dev/null");
+	if (res.rc != 0) return null;
+	let last = null;
+	for (let line in split(res.out, '\n')) {
+		if (length(line) > 1024) continue;
+		if (!match(line, /easywrt-nlbwmon-watchdog:/)) continue;
+		if (!match(line, /restarting service/)) continue;
+		let stamp = match(line, /^([A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}) /);
+		if (stamp) last = stamp[1];
+	}
+	return last;
+}
+
+function trafficInfo() {
+	let saved = commandOutput(uciBin + " -q get 'nlbwmon.@nlbwmon[0].database_directory' 2>/dev/null");
+	let enabled = saved.rc == 0 && trim(saved.out) == trafficDir;
+	let size = null, present = false;
+	let st = null;
+	try { st = fs.lstat(trafficDir); } catch (e) { st = null; }
+	if (st && st.type == 'directory') {
+		present = true;
+		size = 0;
+		try {
+			for (let name in (fs.lsdir(trafficDir) || [])) {
+				let f = fs.lstat(trafficDir + '/' + name);
+				if (f && f.type == 'file') size += f.size;
+			}
+		} catch (e) {}
+	}
+	let watchdog = false;
+	if (fs.access(watchdogInit, 'x')) watchdog = system([watchdogInit, 'running']) == 0;
+	return {
+		enabled: enabled,
+		path: trafficDir,
+		present: present,
+		size: size,
+		watchdog: watchdog,
+		lastRestart: trafficLastRestart()
+	};
+}
+
 function status() {
 	let state = snapshot();
 	let out = {
@@ -146,7 +207,8 @@ function status() {
 		regions: state.regions,
 		usb: state.usb,
 		geoip: geoipAvailable(),
-		running: serviceRunning()
+		running: serviceRunning(),
+		traffic: trafficInfo()
 	};
 	if (providersAvailable()) out.providers = true;
 	if (state.usb) {
@@ -158,6 +220,19 @@ function status() {
 		}
 	}
 	return out;
+}
+
+function trafficSwitch(req) {
+	let on = req?.args?.on;
+	if (type(on) != 'bool') return { error: 'invalid' };
+	if (!fs.access(trafficHelper, 'x')) return { error: 'unavailable' };
+	let res = commandOutput("'" + trafficHelper + "' " + (on ? 'enable' : 'disable') + " 2>&1");
+	if (res.rc != 0) {
+		let detail = trim(res.out);
+		if (length(detail) > 400) detail = substr(detail, 0, 400);
+		return { error: 'failed', detail: detail };
+	}
+	return status();
 }
 
 function requested(args, base) {
@@ -300,5 +375,6 @@ return { 'easywrt.analytics': {
 	lookup: { args: { ips: [] }, call: lookup },
 	flows: { args: { q: '', geoip: false, providers: false, filters: {} }, call: flows },
 	geoip_status: { call: geoipStatus },
-	geoip_download: { call: geoipDownload }
+	geoip_download: { call: geoipDownload },
+	traffic_switch: { args: { on: false }, call: trafficSwitch }
 } };

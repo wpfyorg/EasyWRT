@@ -47,8 +47,32 @@ function setup({ delay = 0, stopWait = null } = {}) {
   const marker = path.join(base, 'owner');
   const mounts = path.join(tmp, 'mounts');
   const log = path.join(tmp, 'service.log');
-  for (const p of [ path.join(etc, 'init.d'), dir, ram, activity, path.join(mod, 'cortex'), point ])
+  const trafficDir = path.join(etc, 'easywrt/nlbwmon');
+  const trafficHelper = path.join(tmp, 'easywrt-traffic-persist');
+  const watchdogInit = path.join(etc, 'init.d/easywrt-nlbwmon-watchdog');
+  const logread = path.join(tmp, 'logread');
+  const uci = path.join(tmp, 'uci');
+  const trafficLog = path.join(tmp, 'traffic.log');
+  const wdLog = path.join(tmp, 'watchdog.log');
+  const logfile = path.join(tmp, 'messages.log');
+  const helperRc = path.join(tmp, 'helper.rc');
+  const helperOut = path.join(tmp, 'helper.out');
+  const wdRc = path.join(tmp, 'watchdog.rc');
+  for (const p of [ path.join(etc, 'init.d'), dir, ram, activity, path.join(mod, 'cortex'), point, trafficDir ])
     fs.mkdirSync(p, { recursive: true });
+  fs.writeFileSync(path.join(trafficDir, '20261201.db'), 'traffic-data!');
+  fs.writeFileSync(uci,
+    `#!/bin/sh\n[ -f '${tmp}/uci.out' ] || exit 1\ncat '${tmp}/uci.out'\n`);
+  fs.writeFileSync(trafficHelper,
+    `#!/bin/sh\necho "$1" >> '${trafficLog}'\n` +
+    `rc=$(cat '${helperRc}' 2>/dev/null || echo 0)\n` +
+    `if [ "$rc" = 0 ]; then\n` +
+    `  if [ "$1" = enable ]; then printf '%s\\n' '${trafficDir}' > '${tmp}/uci.out'; else rm -f '${tmp}/uci.out'; fi\n` +
+    `fi\ncat '${helperOut}' 2>/dev/null\nexit "$rc"\n`);
+  fs.writeFileSync(watchdogInit,
+    `#!/bin/sh\necho "$1" >> '${wdLog}'\nexit $(cat '${wdRc}' 2>/dev/null || echo 0)\n`);
+  fs.writeFileSync(logread, `#!/bin/sh\ncat '${logfile}' 2>/dev/null\nexit 0\n`);
+  for (const p of [ uci, trafficHelper, watchdogInit, logread ]) fs.chmodSync(p, 0o755);
   for (const p of [ dir, ram, activity, base, point, mod ]) fs.chmodSync(p, 0o700);
   fs.symlinkSync(fsSo, path.join(mod, 'fs.so'));
   const lockProbe = path.join(tmp, 'lockprobe.uc');
@@ -134,7 +158,12 @@ function setup({ delay = 0, stopWait = null } = {}) {
 
   let source = rewrite(fs.readFileSync(backendPath, 'utf8'), {
     '/etc/easywrt-analytics': dir,
-    '/etc/init.d/easywrt-analytics': init
+    '/etc/init.d/easywrt-analytics': init,
+    '/etc/easywrt/nlbwmon': trafficDir,
+    '/usr/libexec/easywrt-traffic-persist': trafficHelper,
+    '/etc/init.d/easywrt-nlbwmon-watchdog': watchdogInit,
+    '/sbin/logread': logread,
+    "const uciBin = 'uci';": `const uciBin = '${uci}';`
   });
   source = source.replace('const owner = 0;', 'const owner = ' + process.getuid() + ';');
   if (stopWait != null) source = source.replace('const stopWait = 5000;', `const stopWait = ${stopWait};`);
@@ -165,14 +194,15 @@ function setup({ delay = 0, stopWait = null } = {}) {
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
   }
   function cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); }
-  return { tmp, dir, init, ram, activity, mod, marker, mounts, point, log, call, callAsync, actions, cleanup };
+  return { tmp, dir, init, ram, activity, mod, marker, mounts, point, log, trafficDir, trafficHelper, watchdogInit, logread, uci, trafficLog, wdLog, logfile, helperRc, helperOut, wdRc, call, callAsync, actions, cleanup };
 }
 
 test('analytics RPC uses real geoip and regional modules', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false,
+      traffic: { enabled: false, path: fx.trafficDir, present: true, size: 13, watchdog: true, lastRestart: null } });
     assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
     assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);

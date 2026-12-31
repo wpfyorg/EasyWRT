@@ -34,6 +34,7 @@ class TrafficPersistTest(unittest.TestCase):
     'nlbwmon.@nlbwmon[0].commit_interval') echo 24h;;
     *) exit 1;; esac;;
  'set '*) printf %s "${2#*=}" > db;;
+ '-q delete') [ -z "${delete_fail:-}" ] || exit 1; : > db;;
  'commit nlbwmon') if [ -n "$rollback_commit_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then exit 1; fi;;
  *) exit 1;; esac''',
             'service': '''case "$1" in
@@ -48,7 +49,8 @@ class TrafficPersistTest(unittest.TestCase):
     touch running;; esac''',
             'nlbw': '''case "$2" in
  commit) test -z "$commit_fail" || exit 1; echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
- list) test -z "$bad_start" || ! grep -q easywrt db;; esac''',
+ list) if [ -n "${bad_start:-}" ] && grep -q easywrt db; then exit 1; fi
+    if [ -n "${bad_ram_start:-}" ] && ! grep -q easywrt db; then exit 1; fi;; esac''',
             'flock': 'exit 0',
             'sleep': '[ "$1" = 6 ] && exec /bin/sleep 1; exit 0',
         }.items():
@@ -60,10 +62,16 @@ class TrafficPersistTest(unittest.TestCase):
                        .replace('src=/var/', f'src={self.root}/var/').replace('= /tmp/lib/', f'= {self.root}/tmp/lib/')
                        .replace('"${old:-$src}" = "$src"', '"${old:-/var/lib/nlbwmon}" = /var/lib/nlbwmon'))
 
-    def enable(self, **env):
-        return subprocess.run(['sh', '-c', self.script, 'test', 'enable'], cwd=self.root,
+    def run_helper(self, action, **env):
+        return subprocess.run(['sh', '-c', self.script, 'test', action], cwd=self.root,
                               env=dict(env, PATH=f'{self.root}:{os.environ["PATH"]}'),
                               capture_output=True, text=True, timeout=10)
+
+    def enable(self, **env):
+        return self.run_helper('enable', **env)
+
+    def disable(self, **env):
+        return self.run_helper('disable', **env)
 
     def test_migrates_committed_history_and_preserves_original(self):
         result = self.enable()
@@ -116,3 +124,68 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertEqual((self.dest / self.file).read_bytes(), (self.src / self.file).read_bytes())
         self.assertEqual((self.root / 'service.log').read_text().splitlines(),
                          ['stop', 'start', 'stop', 'start'])
+
+    def test_disable_returns_to_ram_and_keeps_saved_copy(self):
+        self.assertEqual(self.enable().returncode, 0)
+        saved = (self.dest / self.file).read_bytes()
+        result = self.disable()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list((self.root / 'tmp/lib').glob('.nlbwmon.*')))
+        self.assertEqual(self.disable().returncode, 1)
+
+    def test_disable_refuses_when_not_enabled_and_keeps_destination(self):
+        self.dest.mkdir()
+        (self.dest / self.file).write_bytes(gzip.compress(b'kept'))
+        result = self.disable()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), '/var/lib/nlbwmon')
+        self.assertTrue((self.dest / self.file).exists())
+        self.assertTrue((self.root / 'running').exists())
+
+    def test_disable_rejects_hostile_saved_entries_and_keeps_everything(self):
+        self.assertEqual(self.enable().returncode, 0)
+        saved = (self.dest / self.file).read_bytes()
+        (self.root / 'outside').write_bytes(b'outside')
+        bad = self.dest / '20261101.db'
+        bad.symlink_to(self.root / 'outside')
+        result = self.disable()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unsafe database entry', result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.root / 'outside').read_bytes(), b'outside')
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list((self.root / 'tmp/lib').glob('.nlbwmon.*')))
+        bad.unlink()
+        (self.dest / '20261101.db.gz').write_bytes(b'not gzip')
+        result = self.disable()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Invalid compressed database', result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+
+    def test_disable_failed_ram_start_restores_saved_configuration(self):
+        self.assertEqual(self.enable().returncode, 0)
+        saved = (self.dest / self.file).read_bytes()
+        result = self.disable(bad_ram_start='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('RAM database did not start', result.stderr)
+        self.assertIn('Previous traffic history setting restored', result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertTrue((self.root / 'running').exists())
+
+    def test_disable_configuration_failure_restores_service_and_keeps_copy(self):
+        self.assertEqual(self.enable().returncode, 0)
+        saved = (self.dest / self.file).read_bytes()
+        result = self.disable(delete_fail='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list((self.root / 'tmp/lib').glob('.nlbwmon.*')))

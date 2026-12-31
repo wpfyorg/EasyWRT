@@ -157,3 +157,26 @@
 	.u-net-grid .u-net-countries { max-height: 170px; }
 	.u-net-row { grid-template-columns: minmax(0, 1fr) 22% 46px; }
 }
+
+/* Saved traffic history switch in Collection settings. */
+.u-traffic-persist {
+	display: flex; flex-direction: column; gap: 6px;
+	margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--u-div);
+}
+.u-traffic-switch { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); font-weight: 500; }
+.u-traffic-state { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--u-t1); }
+.u-traffic-mark { flex: none; display: inline-flex; }
+.u-traffic-mark .cx-icon { display: block; width: 14px; height: 14px; margin-top: 3px; }
+.u-traffic-state.on .u-traffic-mark .cx-icon { color: var(--u-green); }
+.u-traffic-state.off .u-traffic-mark .cx-icon { color: var(--u-t3); }
+.u-traffic-msg { display: flex; align-items: flex-start; gap: 6px; }
+.u-traffic-msg.busy .u-traffic-mark .cx-icon { color: var(--u-muted); }
+.u-traffic-msg.error { color: var(--u-red); }
+.u-traffic-msg.error .u-traffic-mark .cx-icon { color: var(--u-red); }
+.u-traffic-confirm {
+	display: flex; flex-direction: column; gap: 8px;
+	padding: 10px; border: 1px solid var(--u-div); border-radius: 6px;
+	background: var(--u-panel, transparent);
+}
+.u-traffic-confirm[hidden] { display: none; }
+.u-traffic-confirm p { margin: 0; }

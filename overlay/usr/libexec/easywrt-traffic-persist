@@ -2,7 +2,8 @@
 # One-time, local administrator migration. Never run by a package hook.
 set -eu
 umask 077
-[ "$#" = 1 ] && [ "$1" = enable ] || { echo 'Usage: easywrt-traffic-persist enable' >&2; exit 1; }
+[ "$#" = 1 ] && { [ "$1" = enable ] || [ "$1" = disable ]; } || { echo 'Usage: easywrt-traffic-persist enable|disable' >&2; exit 1; }
+action=$1
 init=/etc/init.d/nlbwmon
 src=/var/lib/nlbwmon
 parent=/etc/easywrt
@@ -31,7 +32,7 @@ healthy() {
     return 1
 }
 
-[ -e "$parent" ] || mkdir "$parent"
+[ "$action" != enable ] || [ -e "$parent" ] || mkdir "$parent"
 [ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
 exec 9<"$parent"
 flock -n 9 || fail 'Another migration is running'
@@ -41,20 +42,33 @@ changes=$(uci changes nlbwmon) || fail 'Cannot read pending changes'
 [ "$(uci -q get "$section")" = nlbwmon ] || fail 'Missing nlbwmon section'
 if uci -q get 'nlbwmon.@nlbwmon[1]' >/dev/null; then fail 'Multiple nlbwmon sections'; fi
 old=$(uci -q get "$section.database_directory" || :)
-[ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
-[ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
+ram_parent=$(dirname "$src")
+if [ "$action" = enable ]; then
+    [ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
+    [ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Existing destination; not replacing it'
+    [ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
+    target_fs=$parent
+    source_dir=$src
+else
+    [ "$old" = "$dest" ] || fail 'Traffic history is not saved on the router'
+    [ -d "$dest" ] && [ ! -L "$dest" ] || fail 'Saved history folder is missing or unsafe'
+    [ -d "$ram_parent" ] && [ ! -L "$ram_parent" ] || fail 'Expected RAM database'
+    target_fs=$ram_parent
+    source_dir=$dest
+fi
 case "$(uci -q get "$section.commit_interval" || :)" in
     ''|6h|12h|24h|1d) ;;
     *) fail 'Nonstandard commit interval; check flash write frequency first' ;;
 esac
-[ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Existing destination; not replacing it'
 [ "$(readlink -f "$src")" = /tmp/lib/nlbwmon ] && [ ! -L "$src" ] || fail 'Expected RAM database'
 "$init" enabled && "$init" running || fail 'nlbwmon must be enabled and running'
 query commit || fail 'Could not commit the current history'
 
-stage=$(mktemp -d "$parent/.nlbwmon.XXXXXX") || fail 'Cannot stage history'
+stage=$(mktemp -d "$target_fs/.nlbwmon.XXXXXX") || fail 'Cannot stage history'
 stopped=0
 changed=0
+ram_created=0
 rollback() {
     trap - EXIT HUP INT TERM
     rm -rf "$stage"
@@ -71,6 +85,7 @@ rollback() {
             uci commit nlbwmon || commit_failed=1
         fi
     fi
+    [ "$ram_created" = 0 ] || rm -rf "$src"
     start_failed=0
     "$init" start || start_failed=1
     if ! healthy || [ "$start_failed" = 1 ]; then
@@ -80,18 +95,18 @@ rollback() {
     if [ "$commit_failed" = 1 ]; then
         fail 'Check nlbwmon configuration; both copies retained'
     fi
-    echo 'Original RAM service restored; check retained history before retrying' >&2
+    echo 'Previous traffic history setting restored; check retained history before retrying' >&2
 }
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
 stopped=1
 "$init" stop || fail 'Could not stop nlbwmon'
 if "$init" running; then fail 'nlbwmon is still running'; fi
-free=$(df -Pk "$parent" | awk 'END {print $4}')
-used=$(du -sk "$src" | awk '{print $1}')
+free=$(df -Pk "$target_fs" | awk 'END {print $4}')
+used=$(du -sk "$source_dir" | awk '{print $1}')
 [ "$used" -le 8192 ] && [ "$free" -gt $((used + 4096)) ] || fail 'History too large or insufficient space'
 name=
-for file in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || fail 'Unsafe database entry'
     name=${file##*/}
@@ -102,14 +117,31 @@ for file in "$src"/* "$src"/.[!.]* "$src"/..?*; do
     esac
     cp "$file" "$stage/$name" && chmod 600 "$stage/$name" && cmp -s "$file" "$stage/$name" || fail 'Database copy failed'
 done
-[ -n "${name:-}" ] || fail 'No history to migrate'
-[ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Destination changed'
-mv "$stage" "$dest"
-sync
-uci set "$section.database_directory=$dest"
-changed=1
-uci commit nlbwmon
-"$init" start && healthy || fail 'Persistent database did not start'
-stopped=0
-trap - EXIT HUP INT TERM
-echo "Traffic history enabled at $dest"
+if [ "$action" = enable ]; then
+    [ -n "${name:-}" ] || fail 'No history to migrate'
+    [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Destination changed'
+    mv "$stage" "$dest"
+    sync
+    uci set "$section.database_directory=$dest" || fail 'Could not save nlbwmon configuration'
+    changed=1
+    uci commit nlbwmon || fail 'Could not save nlbwmon configuration'
+    "$init" start && healthy || fail 'Persistent database did not start'
+    stopped=0
+    trap - EXIT HUP INT TERM
+    echo "Traffic history enabled at $dest"
+else
+    if [ -e "$src" ] || [ -L "$src" ]; then
+        [ -d "$src" ] && [ ! -L "$src" ] || fail 'Expected RAM database'
+        rm -rf "$src" || fail 'Could not clear stale RAM database'
+    fi
+    mv "$stage" "$src"
+    ram_created=1
+    sync
+    uci -q delete "$section.database_directory" || fail 'Could not save nlbwmon configuration'
+    changed=1
+    uci commit nlbwmon || fail 'Could not save nlbwmon configuration'
+    "$init" start && healthy || fail 'RAM database did not start'
+    stopped=0
+    trap - EXIT HUP INT TERM
+    echo "Traffic history is now kept in RAM; saved copy kept at $dest"
+fi
