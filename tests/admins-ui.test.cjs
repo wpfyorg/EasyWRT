@@ -1767,6 +1767,19 @@ test('Escape does not dismiss a dialog while its request is running', async () =
 	assert.equal(h.getModal(), null);
 });
 
+test('Phone layout keeps account actions on screen and gives dialog controls 44px targets', async () => {
+	const h = await mountAdminsView();
+	const css = h.document.getElementById('ew-admins-css').textContent;
+	assert.match(css, /@media \(max-width: 768px\)/);
+	assert.match(css, /\.ew-adm-act \.u-slinks \{[^}]*flex-wrap: wrap/);
+	assert.match(css, /\.ew-adm-act \.u-link \{[^}]*min-height: 44px/);
+	assert.match(css, /\.ew-adm-check \{[^}]*min-height: 44px/);
+	assert.match(css, /\.ew-adm-dialog :is\(input|select|button/);
+	assert.match(css, /\.ew-adm-dialog button[^{]*\{[^}]*min-height: 44px/);
+	assert.equal(h.root.querySelector('td.ew-adm-act').getAttribute('data-label'), 'Actions');
+	assert.ok(h.root.querySelector('td[data-label="Account"]'));
+});
+
 async function mountMenu({ includeAdminsRoute, dispatchpath = ['admin', 'admins'] }) {
 	const node = (name, title, children = [], satisfied = true) => ({ name, title, children, satisfied });
 	const adminChildren = [

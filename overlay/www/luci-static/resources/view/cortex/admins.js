@@ -152,6 +152,28 @@ const SCOPED_CSS = `
 .ew-adm-ssh-form { display: flex; flex-direction: column; gap: 10px; }
 .ew-adm-ssh-stepup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid var(--u-border, rgba(128,128,128,.2)); }
 .ew-adm-ssh-stepup input[type="password"] { min-width: 200px; height: 32px; }
+@media (max-width: 768px) {
+	.ew-adm { padding-inline: 12px; }
+	.ew-adm .u-stbl-wrap { overflow-x: visible; }
+	.ew-adm .u-stbl { display: block; min-width: 0; width: 100%; }
+	.ew-adm .u-stbl thead { display: none; }
+	.ew-adm .u-stbl tbody { display: block; }
+	.ew-adm .u-stbl tr { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--u-div); }
+	.ew-adm .u-stbl tr:last-child { border-bottom: 0; }
+	.ew-adm .u-stbl td { display: flex; flex-wrap: wrap; gap: 4px; height: auto; padding: 0; border: 0; white-space: normal; text-align: left; }
+	.ew-adm .u-stbl td::before { content: attr(data-label) ':'; color: var(--u-t3); }
+	.ew-adm .u-stbl td.ew-adm-act { flex-basis: 100%; }
+	.ew-adm .u-stbl td.ew-adm-act::before { display: none; }
+	.ew-adm-act .u-slinks { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 0 16px; }
+	.ew-adm-act .u-link { min-height: 44px; }
+	.ew-adm-check { min-height: 44px; }
+	.ew-adm-ssh-stepup input[type="password"] { min-height: 44px; }
+	.ew-adm-dialog input:not([type="checkbox"]):not([type="radio"]),
+	.ew-adm-dialog select,
+	.ew-adm-dialog textarea,
+	.ew-adm-dialog button,
+	.ew-adm-dialog .btn { min-height: 44px; }
+}
 `;
 
 function injectStyles() {
@@ -303,6 +325,7 @@ function showOwnedModal(title, content, opts = {}) {
 	const form = nodes.find((n) => n && n.tagName == 'FORM') || nodes[0] || null;
 	ui.showModal(title, content);
 	const modal = document.querySelector('#modal_overlay .modal') || document.querySelector('.modal');
+	modal?.classList.add('ew-adm-dialog');
 	const current = () => seq === dialogSeq && !!form && form.isConnected === true;
 	const restoreFocus = () => {
 		let target = opener && opener.isConnected ? opener : null;
