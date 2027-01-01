@@ -13,7 +13,7 @@ const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status', p
 const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ], expect: {} });
 const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ], expect: {} });
 const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
-const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'target', 'confirm', 'caller_ip' ], expect: {} });
+const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'target', 'confirm' ], expect: {} });
 const callAllow = rpc.declare({ object: 'easywrt.parental', method: 'allow', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
 
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
@@ -495,7 +495,7 @@ return view.extend({
 
 		async function resumePerson(p) {
 			try {
-				const res = await callResume('person:' + p.id, true, callerIp());
+				const res = await callResume('person:' + p.id, true);
 				if (!res || res.ok !== true) throw new Error(errorText(res));
 				state.status = res;
 				state.error = '';
