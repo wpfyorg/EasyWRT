@@ -93,13 +93,27 @@ file_matches_applied() {
 		[ ! -e "$ETC_CONFIG/$c" ]
 	fi
 }
+suspect=""
 record_later_conflicts() {
-	[ "$applied" = 1 ] || return 0
+	if [ "$applied" != 1 ]; then
+		suspect=""
+		return 0
+	fi
+	now=""
 	for c in $CONFIGS; do
 		file_matches_old "$c" && continue
 		file_matches_applied "$c" && continue
-		grep -qx "$c" "$CONFLICT" 2>/dev/null || printf '%s\n' "$c" >> "$CONFLICT"
+		now="$now $c"
+		case " $suspect " in
+			*" $c "*) grep -qx "$c" "$CONFLICT" 2>/dev/null || printf '%s\n' "$c" >> "$CONFLICT" ;;
+		esac
 	done
+	suspect=$now
+}
+final_conflicts() {
+	record_later_conflicts
+	sleep 1
+	record_later_conflicts
 }
 old_matches() {
 	[ -n "$OLD_DIR" ] || return 1
@@ -218,7 +232,7 @@ if old_matches; then
 	cleanup_saved
 	exit 0
 fi
-record_later_conflicts
+final_conflicts
 
 restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp" $CONFIGS
 rc=$?

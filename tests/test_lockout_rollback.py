@@ -243,6 +243,15 @@ class WatcherTest(unittest.TestCase):
     def write_pending(self, pending_id=PENDING_ID, end=None, configs='network'):
         (self.dir / 'pending').write_text(pending_text(token=pending_id, end=end, configs=configs))
 
+    def wait_applied(self, timeout=5):
+        deadline = time.time() + timeout
+        applied = self.dir / 'applied.sha'
+        while time.time() < deadline:
+            if applied.exists():
+                return
+            time.sleep(0.02)
+        self.fail('watcher did not record the applied checksums')
+
     def test_deletes_copy_when_apply_never_starts(self):
         self.write_pending(end=time.time() + 1)
         subprocess.run(['/bin/sh', str(self.script()), PENDING_ID, '1'], env=self.env, timeout=6, check=True)
@@ -256,7 +265,7 @@ class WatcherTest(unittest.TestCase):
         (self.state / 'network').write_text('one')
         proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '10'], env=self.env)
         try:
-            time.sleep(1.4)
+            self.wait_applied()
             self.assertTrue((self.dir / 'config.tar.gz').exists(), 'copy kept while rpcd is applying')
             shutil.rmtree(self.state)
             proc.wait(timeout=5)
@@ -278,7 +287,7 @@ class WatcherTest(unittest.TestCase):
         delta.write_text("network.lan.ipaddr='192.168.78.1'\n")
         proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '10'], env=self.env)
         try:
-            time.sleep(1.2)
+            self.wait_applied()
             shutil.rmtree(self.state)
             proc.wait(timeout=5)
         finally:
@@ -309,17 +318,17 @@ class WatcherTest(unittest.TestCase):
 
     def test_timeout_rollback_without_other_change_writes_no_notice(self):
         self.pidfile.write_text('4242\n')
-        self.write_pending(end=time.time() + 4)
+        self.write_pending(end=time.time() + 5)
         (self.etc / 'config' / 'network').write_text('new\n')
         self.state.mkdir()
         (self.state / 'network').write_text('one')
-        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '5'], env=self.env)
         try:
-            time.sleep(1.4)
+            self.wait_applied()
             # rpcd has put the old files back, but its snapshot directory is
             # still there: the watcher must not call this a later change.
             (self.etc / 'config' / 'network').write_text('old\n')
-            proc.wait(timeout=8)
+            proc.wait(timeout=10)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -330,15 +339,15 @@ class WatcherTest(unittest.TestCase):
 
     def test_timeout_rollback_with_real_other_change_keeps_notice(self):
         self.pidfile.write_text('4242\n')
-        self.write_pending(end=time.time() + 4)
+        self.write_pending(end=time.time() + 5)
         (self.etc / 'config' / 'network').write_text('new\n')
         self.state.mkdir()
         (self.state / 'network').write_text('one')
-        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '5'], env=self.env)
         try:
-            time.sleep(1.4)
+            self.wait_applied()
             (self.etc / 'config' / 'network').write_text('later\n')
-            proc.wait(timeout=8)
+            proc.wait(timeout=10)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -357,24 +366,46 @@ class WatcherTest(unittest.TestCase):
 
     def test_timeout_rollback_with_one_file_already_restored_writes_no_notice(self):
         self.pidfile.write_text('4242\n')
-        self.write_pending(end=time.time() + 4, configs='network,dhcp')
+        self.write_pending(end=time.time() + 5, configs='network,dhcp')
         make_archive(self.dir / 'config.tar.gz', { 'network': 'old-network\n', 'dhcp': 'old-dhcp\n' })
         (self.etc / 'config' / 'network').write_text('new-network\n')
         (self.etc / 'config' / 'dhcp').write_text('new-dhcp\n')
         self.state.mkdir()
         (self.state / 'network').write_text('one')
-        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '5'], env=self.env)
         try:
-            time.sleep(1.4)
+            self.wait_applied()
             # rpcd has put back the first of two files; the second is still new.
             (self.etc / 'config' / 'network').write_text('old-network\n')
-            proc.wait(timeout=8)
+            proc.wait(timeout=10)
         finally:
             if proc.poll() is None:
                 proc.kill()
         self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old-network\n')
         self.assertEqual((self.etc / 'config' / 'dhcp').read_text(), 'old-dhcp\n')
         self.assertFalse((self.dir / 'notice').exists())
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
+
+    def test_empty_file_during_rewrite_is_not_a_conflict(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 5)
+        (self.etc / 'config' / 'network').write_text('new\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '5'], env=self.env)
+        try:
+            self.wait_applied()
+            cfg = self.etc / 'config' / 'network'
+            cfg.write_text('')
+            time.sleep(0.5)
+            cfg.write_text('old\n')
+            proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old\n')
+        self.assertFalse((self.dir / 'notice').exists())
+        self.assertFalse((self.dir / 'conflict').exists())
         self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
 
     def test_removes_ram_copy_when_kept(self):
