@@ -207,7 +207,17 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 @media (max-width: 768px) {
 	.u-cl-bar > .u-search { flex-basis: 100%; max-width: none; }
 	.u-cl-totals { margin-left: 0; }
-	.u-cl-spark { width: 66px; }
+}
+@media (max-width: 1279px) {
+	.u-list .u-tbl th.u-c-live { width: 150px !important; min-width: 150px !important; }
+	.u-list .u-tbl td.u-c-live { max-width: 150px !important; }
+	.u-list .u-tbl th.u-c-name { width: 180px !important; min-width: 180px !important; }
+	.u-list .u-tbl td.u-c-name { max-width: 180px !important; }
+	.u-list .u-tbl th:nth-child(3), .u-list .u-tbl td:nth-child(3) { width: 96px !important; min-width: 96px !important; max-width: 96px !important; }
+	.u-list .u-tbl th:nth-child(4), .u-list .u-tbl td:nth-child(4) { width: 128px !important; min-width: 128px !important; max-width: 128px !important; }
+	.u-list .u-tbl th:nth-child(5), .u-list .u-tbl td:nth-child(5) { width: 88px !important; min-width: 88px !important; max-width: 88px !important; }
+	.u-cl-live { gap: 6px; }
+	.u-cl-live .u-cl-spark { width: 48px; }
 }
 
 .u-tbl-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 24px; padding: 12px 0 24px; font-size: 11px; line-height: 16px; }
