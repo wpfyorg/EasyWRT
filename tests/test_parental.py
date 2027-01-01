@@ -224,6 +224,7 @@ class Fixture:
         repl = {
             '/etc/init.d/easywrt-parental': str(init),
             '/etc/config/easywrt_parental': str(self.etc / 'config/easywrt_parental'),
+            '/etc/config/easywrt_people': str(self.etc / 'config/easywrt_people'),
             '/etc/config/network': str(self.etc / 'config/network'),
             '/etc/config/firewall': str(self.etc / 'config/firewall'),
             '/etc/easywrt-parental': str(self.etc / 'easywrt-parental'),
@@ -434,6 +435,10 @@ config interface 'guest'
         return self.etc / 'config/easywrt_parental'
 
     @property
+    def people_path(self):
+        return self.etc / 'config/easywrt_people'
+
+    @property
     def state_dir(self):
         return self.etc / 'easywrt-parental'
 
@@ -555,10 +560,16 @@ class ParentalPureTest(unittest.TestCase):
         rec = self.fx.run('reconcile')
         self.assertTrue(rec.get('ok'), rec)
         migrated = self.fx.config_path.read_text()
-        self.assertIn("option schema '2'", migrated)
+        self.assertNotIn("option schema '2'", migrated)
         self.assertIn('config profile "ram"', migrated)
-        parsed = self.fx.run('parse_config', migrated)
+        people_text = self.fx.people_path.read_text()
+        self.assertIn("option schema '2'", people_text)
+        parsed = self.fx.run('parse_config', people_text)
         self.assertEqual(parsed.get('schema'), 2)
+        parsed['legacy_profiles'] = legacy['profiles']
+        parsed['legacy_windows'] = legacy['windows']
+        parsed['profiles'] = legacy['profiles']
+        parsed['windows'] = legacy['windows']
         start = int(datetime.datetime(2026, 3, 28, tzinfo=datetime.timezone.utc).timestamp())
         end = start + 7 * 86400
         now = start
@@ -1067,8 +1078,12 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertIn('kids', r['paused'])
         self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        people = self.fx.people_path.read_text()
+        self.assertIn("config pause", people)
+        self.assertIn('option target "kids"', people)
         rt = json.loads(self.fx.runtime_path.read_text())
-        self.assertIn('kids', rt['pauses'])
+        self.assertNotIn('pauses', rt)
+        self.assertEqual(stat.S_IMODE(self.fx.people_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.fx.runtime_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.fx.runtime_path.parent.stat().st_mode), 0o700)
         r = self.fx.run('resume', {'profile': 'kids', 'confirm': False})
@@ -1089,28 +1104,29 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertNotIn('"br-lan.20"', self.fx.table_text())
 
-    def test_config_overrides_do_not_shadow_runtime_pause_and_resume(self):
+    def test_pause_saved_on_flash_survives_reconcile_and_unrelated_save(self):
         self.fx.apply_draft(self.fx.draft(windows=[]))
-        until = str(int(time.time()) + 3600)
-        with open(self.fx.config_path, 'a') as f:
-            f.write("\nconfig pause 'pause_kids'\n\toption target 'kids'\n\toption until '%s'\n" % until)
-            f.write("\nconfig allow 'allow_kids'\n\toption target 'kids'\n\toption until '%s'\n" % until)
-        state_path = self.fx.state_dir / 'state.json'
-        state = json.loads(state_path.read_text())
-        state['generation'] = hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest()
-        state_path.write_text(json.dumps(state))
-        r = self.fx.run('reconcile')
-        self.assertTrue(r['ok'], r)
-        self.assertEqual(self.fx.run('status')['paused'], [])
-        self.assertNotIn('"br-lan.20"', self.fx.table_text())
         r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
         self.assertTrue(r['ok'], r)
         self.assertIn('kids', r['paused'])
         self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertIn('kids', self.fx.run('status')['paused'])
+        draft = self.fx.draft(windows=[])
+        draft['profiles'][0]['name'] = 'Children renamed'
+        self.assertTrue(self.fx.apply_draft(draft)['ok'])
+        self.assertIn('kids', self.fx.run('status')['paused'])
+        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        r = self.fx.run('allow', {'profile': 'kids', 'minutes': 15, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('kids', self.fx.run('status')['paused'])
         r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
         self.assertTrue(r['ok'], r)
         self.assertEqual(r['paused'], [])
+        self.assertFalse(r['still_paused'])
         self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        self.assertIn('table inet easywrt_parental', self.fx.table_text())
 
     def test_disable_keeps_valid_v1_with_many_devices_as_v1(self):
         macs = ['02:00:00:00:%02x:%02x' % (i // 256, i % 256) for i in range(64)]
@@ -1283,8 +1299,8 @@ class ParentalRuntimeTest(unittest.TestCase):
                         env={'PARENTAL_TEST_FAIL_VALIDATE': '1'})
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'nft_validate')
-        rt = json.loads(self.fx.runtime_path.read_text())
-        self.assertNotIn('kids', rt['pauses'])
+        self.assertNotIn("config pause", self.fx.people_path.read_text())
+        self.assertEqual(self.fx.run('status')['paused'], [])
         self.assertNotIn('"br-lan.20"', self.fx.table_text())
 
     def test_recover_rebuilds_after_manual_deletion(self):
@@ -1306,7 +1322,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         draft = self.fx.draft(windows=[], name='Children')
         cuts = {
             'let error = null;\n\tif (current_generation() !== gen': 'old',
-            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": 'old',
+            "let result = model.enabled ? reconcile_model(model, { sync: 'always' }) : cleanup_disabled();": 'old',
             "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": 'new',
         }
         for line, kept in cuts.items():
@@ -1334,7 +1350,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         source = module.read_text()
         self.assertTrue(self.fx.apply_draft()['ok'])
         for line, on in {
-            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": False,
+            "let result = model.enabled ? reconcile_model(model, { sync: 'always' }) : cleanup_disabled();": False,
             "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": True,
         }.items():
             with self.subTest(on=on):
@@ -1540,8 +1556,8 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.fx.apply_draft(draft)
         r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
         self.assertTrue(r['ok'], r)
-        text = self.fx.config_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
-        self.fx.config_path.write_text(text)
+        text = self.fx.people_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
+        self.fx.people_path.write_text(text)
         state_path = self.fx.state_dir / 'state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
@@ -1567,8 +1583,8 @@ class ParentalRuntimeTest(unittest.TestCase):
             {'id': 'alice', 'name': 'Alice', 'scope': 'person', 'macs': ['02:00:00:00:00:aa', '02:00:00:00:00:01']},
             {'id': 'bob', 'name': 'Bob', 'scope': 'person', 'macs': ['02:00:00:00:00:bb', '02:00:00:00:00:02']}]
         self.fx.apply_draft(draft)
-        text = self.fx.config_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
-        self.fx.config_path.write_text(text)
+        text = self.fx.people_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
+        self.fx.people_path.write_text(text)
         state_path = self.fx.state_dir / 'state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
@@ -1693,6 +1709,179 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertEqual(self.fx.config_path.read_text(), text)
         self.assertFalse(self.fx.run('status')['migration'].get('migrated'))
 
+
+    def test_two_files_old_module_accepts_v1_and_blocks_same_devices(self):
+        legacy = {
+            'enabled': True,
+            'profiles': [
+                {'id': 'netlan', 'name': 'Net', 'network': 'lan', 'scope': 'network', 'macs': [], 'dns': ''},
+                {'id': 'ram', 'name': 'Ram', 'network': 'kids', 'scope': 'devices',
+                 'macs': ['02:00:00:00:00:21', '02:00:00:00:00:22'], 'dns': 'kids'},
+                {'id': 'teens', 'name': 'Teens', 'scope': 'person', 'macs': ['02:00:00:00:00:24'], 'dns': 'strict'},
+            ],
+            'windows': [
+                {'id': 'w1', 'profile': 'netlan', 'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
+                 'start': '21:00', 'end': '07:00', 'enabled': True},
+                {'id': 'w2', 'profile': 'ram', 'days': ['fri'], 'start': '21:00', 'end': '07:00', 'enabled': True},
+                {'id': 'w3', 'profile': 'teens', 'days': ['mon'], 'start': '20:00', 'end': '22:00', 'enabled': True},
+            ],
+        }
+        text = self.fx.run('render_config', legacy)
+        self.write_legacy_config(text)
+        rec = self.fx.run('reconcile')
+        self.assertTrue(rec.get('ok'), rec)
+        v1 = self.fx.config_path.read_text()
+        parsed_new = self.fx.run('parse_config', self.fx.people_path.read_text())
+        self.assertNotIn("option schema '2'", v1)
+        self.assertEqual(parsed_new.get('schema'), 2)
+        old_source = subprocess.check_output(
+            ['git', 'show', 'origin/main:overlay/usr/share/ucode/cortex/parental.uc'], cwd=ROOT, text=True)
+        module = self.fx.mod / 'parental.uc'
+        current_source = module.read_text()
+        times = [1767648600, 1767627000, 1767475800, 1767553800, 1767685200, 1767661200]
+        try:
+            module.write_text(old_source)
+            old_parsed = self.fx.run('parse_config', v1)
+            self.assertEqual([p['id'] for p in old_parsed['profiles']], ['netlan', 'ram', 'teens'])
+            val = self.fx.run('validate', old_parsed, NETWORKS, OFF, True)
+            self.assertTrue(val['ok'], val)
+            for t in times:
+                old_m = sorted((x['device'], tuple(sorted(x.get('profiles') or [])), x['timeout'])
+                               for x in self.fx.run('memberships', old_parsed, NETWORKS, t, {}, {}))
+                old_e = sorted((x['profile'], tuple(sorted(x.get('reasons') or [])))
+                               for x in self.fx.run('evaluate', old_parsed, t, {}, {}))
+                module.write_text(current_source)
+                new_m = sorted((x['device'], tuple(sorted(x.get('profiles') or [])), x['timeout'])
+                               for x in self.fx.run('memberships', parsed_new, NETWORKS, t, {}, {}))
+                new_e = sorted((x['profile'], tuple(sorted(x.get('reasons') or [])))
+                               for x in self.fx.run('evaluate', parsed_new, t, {}, {}))
+                module.write_text(old_source)
+                self.assertEqual(old_m, new_m, t)
+                self.assertEqual(old_e, new_e, t)
+        finally:
+            module.write_text(current_source)
+        # Pause, then an older version edits and saves only the v1 file.
+        r = self.fx.run('pause', {'profile': 'teens', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        try:
+            module.write_text(old_source)
+            edited = self.fx.run('parse_config', v1)
+            edited['windows'][0]['start'] = '23:00'
+            edited['windows'][0]['end'] = '06:00'
+            edited['windows'][0]['days'] = ['wed']
+            edited_v1 = self.fx.run('render_config', edited)
+            module.write_text(current_source)
+            self.fx.config_path.write_text(edited_v1)
+            self.fx.config_path.chmod(0o600)
+            r = self.fx.run('reconcile')
+            self.assertTrue(r['ok'], r)
+            st = self.fx.run('status')
+            self.assertIn('teens', st['pauses'])
+            imported = self.fx.run('parse_config', self.fx.config_path.read_text())
+            self.assertEqual(imported['windows'][0]['start'], '23:00')
+            self.assertIn("option until", self.fx.people_path.read_text())
+            model = self.fx.run('parse_config', self.fx.people_path.read_text())
+            at_wed = int(time.mktime((2026, 1, 7, 23, 30, 0, 0, 0, -1))) - time.timezone
+            states = self.fx.run('evaluate_model', model, int(__import__('datetime').datetime(2026, 1, 7, 23, 30, tzinfo=__import__('datetime').timezone.utc).timestamp()), {}, {})
+            self.assertIn('netlan', [x['profile'] for x in states])
+            module.write_text(old_source)
+            again = self.fx.run('parse_config', self.fx.config_path.read_text())
+            self.assertTrue(self.fx.run('validate', again, NETWORKS, OFF, True)['ok'])
+        finally:
+            module.write_text(current_source)
+
+    def test_disagreeing_files_apply_stricter_until_next_save(self):
+        draft = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids', 'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
+                                        'start': '22:00', 'end': '07:00', 'enabled': True}])
+        text = self.fx.run('render_config', draft)
+        self.write_legacy_config(text)
+        self.assertTrue(self.fx.run('reconcile').get('ok'))
+        old_v1 = self.fx.config_path.read_text()
+        model = {'schema': 2, 'enabled': True,
+                 'people': [{'id': 'p_kids', 'name': 'Kids', 'macs': ['02:00:00:00:00:21'], 'legacy_profile': 'kids'}],
+                 'lists': [],
+                 'rules': [{'id': 'r_new_kids', 'name': 'New', 'who': 'person', 'person': 'p_kids',
+                            'what': 'internet', 'always': False, 'days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                            'start': '10:00', 'end': '11:00', 'enabled': True, 'legacy_profile': 'kids'}]}
+        val = self.fx.run('validate', model, NETWORKS, OFF, True)
+        self.assertTrue(val['ok'], val)
+        people_text = self.fx.run('render_config', val['config'])
+        people_text = people_text.replace("\toption schema '2'\n",
+            "\toption schema '2'\n\toption v1_sha256 \"" + '0' * 64 + "\"\n", 1)
+        self.assertIn('v1_sha256', people_text)
+        self.fx.people_path.write_text(people_text)
+        self.fx.people_path.chmod(0o600)
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'], st)
+        m = st['model']
+        import datetime
+        mon10 = int(datetime.datetime(2026, 1, 5, 10, 30, tzinfo=datetime.timezone.utc).timestamp())
+        mon22 = int(datetime.datetime(2026, 1, 5, 22, 30, tzinfo=datetime.timezone.utc).timestamp())
+        mon15 = int(datetime.datetime(2026, 1, 5, 15, 0, tzinfo=datetime.timezone.utc).timestamp())
+        self.assertTrue(self.fx.run('evaluate_model', m, mon10, {}, {}))
+        self.assertTrue(self.fx.run('evaluate_model', m, mon22, {}, {}))
+        self.assertFalse(self.fx.run('evaluate_model', m, mon15, {}, {}))
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.config_path.read_text(), old_v1)
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 5, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'], st)
+        v1 = self.fx.run('parse_config', self.fx.config_path.read_text())
+        starts = sorted(w['start'] for w in v1['windows'])
+        self.assertIn('10:00', starts)
+        self.assertIn('22:00', starts)
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        v1 = self.fx.run('parse_config', self.fx.config_path.read_text())
+        self.assertIn('10:00', [w['start'] for w in v1['windows']])
+        self.assertIn('22:00', [w['start'] for w in v1['windows']])
+        self.assertTrue(self.fx.run('reconcile')['ok'])
+
+    def test_pause_stays_on_flash_after_reboot_and_with_unset_clock(self):
+        wall, mono = 1800000000, 1000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text(str(mono))
+        self.fx.write_module(fake_clock=True)
+        self.assertTrue(self.fx.apply_draft(self.fx.draft(windows=[]))['ok'])
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        people = self.fx.people_path.read_text()
+        self.assertIn("config pause", people)
+        self.assertIn('option until "' + str(wall + 3600) + '"', people)
+        shutil.rmtree(self.fx.root / 'tmp/easywrt-parental', ignore_errors=True)
+        self.fx.nft_state.unlink(missing_ok=True)
+        r = self.fx.run('start')
+        self.assertTrue(r['ok'], r)
+        self.assertIn('kids', self.fx.run('status')['paused'])
+        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        rt = json.loads(self.fx.runtime_path.read_text())
+        self.assertNotIn('pauses', rt)
+        self.assertNotIn('allows', rt)
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        (self.fx.root / 'clock-wall').write_text('50')
+        (self.fx.root / 'clock-mono').write_text('10')
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIn('kids', st['paused'])
+        self.assertIn("option until \"0\"", self.fx.people_path.read_text())
+        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text(str(mono + 5000))
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIn('kids', st['paused'])
+        left = st['pauses']['kids'] - st['time']
+        self.assertGreater(left, 0)
+        self.assertLessEqual(left, 1800)
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('kids', self.fx.run('status')['paused'])
 
 class FakeAdGuardHandler(BaseHTTPRequestHandler):
     def _auth(self):
