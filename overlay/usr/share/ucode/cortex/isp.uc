@@ -22,6 +22,7 @@ import { readfile } from 'fs';
 
 export const DIR = '/tmp/cortex';
 
+
 /* an answer is fresh for a day; a failed one is retried after 10 minutes,
    and so is an attempt for the same key */
 export const MAX_AGE = 86400, RETRY = 600;

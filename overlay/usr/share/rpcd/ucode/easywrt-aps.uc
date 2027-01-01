@@ -1,5 +1,6 @@
 'use strict';
 import * as fs from 'fs';
+import { private_dir } from 'cortex.common';
 
 const base = '/etc/easywrt-aps', cache = '/tmp/easywrt-aps';
 const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key', 'deployed', 'deployed.json', 'pending-deploy.json'];
@@ -50,10 +51,6 @@ function put(dir, key, value) {
 function ensureBase() {
 	if (!fs.access(base) && !fs.mkdir(base, 0700)) return false;
 	return fs.lstat(base)?.type == 'directory' && !!fs.chmod(base, 0700);
-}
-function ensureCache() {
-	if (!fs.access(cache) && !fs.mkdir(cache, 0700)) return false;
-	return fs.lstat(cache)?.type == 'directory' && !!fs.chmod(cache, 0700);
 }
 function readJson(path, fallback) {
 	try {
@@ -231,10 +228,12 @@ function pollRead(args, limit) {
 	return raw;
 }
 function touchActive() {
-	try { fs.writefile(cache + '/active', '' + time() + '\n'); } catch (e) {}
+	let missing = !fs.lstat(cache);
+	if (private_dir(cache)) writePrivate(cache + '/active', '' + time() + '\n');
+	return missing;
 }
 function staleAps(now) {
-	if (fs.lstat(base + '/poll-disabled')) return false;
+	if (!private_dir(cache) || fs.lstat(base + '/poll-disabled')) return false;
 	for (let id in (fs.lsdir(base) || [])) {
 		if (!match(id, /^[a-f0-9]{12}$/)) continue;
 		let dir = base + '/' + id;
@@ -248,10 +247,11 @@ function staleAps(now) {
 function list(req) {
 	let light = req?.args?.light === true;
 	let now = time();
-	touchActive();
+	const firstBoot = touchActive();
 	// In the background: a hung AP must not hold rpcd for its 8 s timeout.
-	if (staleAps(now)) system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
+	if (firstBoot || staleAps(now)) system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
 	let aps = [];
+	const cacheOk = private_dir(cache);
 	for (let id in (fs.lsdir(base) || [])) {
 		let dir = base + '/' + id;
 		if (!match(id, /^[a-f0-9]{12}$/) || fs.lstat(dir)?.type != 'directory') continue;
@@ -261,7 +261,7 @@ function list(req) {
 		if (!ap.pending) {
 			ap.error = 'waiting';
 			try {
-				let raw = fs.readfile(cache + '/' + id + '.json', 262144);
+				let raw = cacheOk ? fs.readfile(cache + '/' + id + '.json', 262144) : null;
 				let r = raw ? json(raw) : null;
 				if (r && type(r.ts) == 'int' && r.ts <= time() + 5 && time() - r.ts < 180 && type(r.clients) == 'array') {
 					ap.updated = r.ts;
@@ -706,7 +706,7 @@ function deployApply(req) {
 			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'too_large', backup: ts });
 			continue;
 		}
-		if (!ensureCache()) {
+		if (!private_dir(cache)) {
 			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save', backup: ts });
 			continue;
 		}
