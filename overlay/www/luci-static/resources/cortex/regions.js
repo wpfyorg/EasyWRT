@@ -139,10 +139,10 @@ function trafficError(detail) {
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
 	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
-	if (/Earlier RAM history copy .* differs/.test(d)) return _('An earlier copy of traffic counted since a restart is already stored on router storage. Move it before trying again.');
 	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
 	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
 	if (/Saved history folder is missing or unsafe/.test(d)) return _('The saved history folder is missing or unsafe. Nothing was changed.');
+	if (/Check nlbwmon; automatic recovery failed/.test(d)) return _('Traffic activity did not restart correctly and the previous setting was not restored. Check Traffic activity and saved traffic history before trying again.');
 	if (/Persistent database did not start|RAM database did not start|Check nlbwmon/.test(d)) return _('Traffic activity did not restart correctly. The previous setting was restored; check Traffic activity before trying again.');
 	if (/Missing or unsafe|Unsafe configuration|Missing nlbwmon section|Multiple nlbwmon sections|Expected RAM database/.test(d)) return _('The traffic settings are not in the expected state. Nothing was changed.');
 	return _('Could not change saved traffic history. Check Traffic activity and try again.');

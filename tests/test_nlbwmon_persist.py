@@ -52,6 +52,10 @@ class TrafficPersistTest(unittest.TestCase):
  list) if [ -n "${bad_start:-}" ] && grep -q easywrt db; then exit 1; fi
     if [ -n "${bad_ram_start:-}" ] && ! grep -q easywrt db; then exit 1; fi;; esac''',
             'flock': 'exit 0',
+            'mv': '''if [ -n "${fail_aside_replace:-}" ]; then
+  case "$2" in */nlbwmon.ram) case "$1" in */.nlbwmon.ram.*) exit 1;; esac;; esac
+fi
+exec /bin/mv "$@"''',
             'sleep': '[ "$1" = 6 ] && exec /bin/sleep 1; exit 0',
         }.items():
             path = self.root / name
@@ -184,33 +188,121 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertTrue((self.root / 'running').exists())
         self.assertFalse(list((self.dest.parent).glob('.nlbwmon.old.*')))
 
-    def test_ram_aside_failure_rolls_back_and_keeps_aside_single_set(self):
+    def test_three_off_restart_on_rounds_keep_only_latest_ram_set(self):
+        self.assertEqual(self.enable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        (self.dest / self.file).write_bytes(saved)
+        aside = self.dest.parent / 'nlbwmon.ram'
+        for round_no in range(1, 4):
+            self.assertEqual(self.disable().returncode, 0)
+            ram = gzip.compress(f'recorded after restart {round_no}'.encode())
+            (self.src / self.file).write_bytes(ram)
+            (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+            result = self.enable(keep_commit='1')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('RAM history not merged', result.stdout)
+            self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+            self.assertEqual((self.dest / self.file).read_bytes(), saved)
+            self.assertEqual((aside / self.file).read_bytes(), ram)
+            self.assertEqual([p.name for p in aside.iterdir()], [self.file])
+            self.assertEqual((self.src / self.file).read_bytes(), ram)
+            self.assertTrue((self.root / 'running').exists())
+            self.assertFalse(list(self.dest.parent.glob('.nlbwmon.ram.*')))
+            self.assertFalse(list(self.dest.parent.glob('.nlbwmon.ramold.*')))
+
+    def test_same_month_different_extension_is_one_active_file(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = b'saved plain database'
+        ram = gzip.compress(b'ram compressed database')
+        (self.dest / self.file).unlink()
+        (self.dest / '20261201.db').write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('RAM history not merged', result.stdout)
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), ['20261201.db'])
+        self.assertEqual((self.dest / '20261201.db').read_bytes(), saved)
+        self.assertFalse((self.dest / self.file).exists())
+        aside = self.dest.parent / 'nlbwmon.ram'
+        self.assertEqual((aside / self.file).read_bytes(), ram)
+        self.assertEqual(self.disable().returncode, 0)
+        (self.src / '20261201.db').unlink()
+        continued = gzip.compress(b'ram continued compressed')
+        (self.src / self.file).write_bytes(continued)
+        result = self.enable(keep_commit='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('RAM history not merged', result.stdout)
+        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), [self.file])
+        self.assertEqual((self.dest / self.file).read_bytes(), continued)
+        self.assertFalse((self.dest / '20261201.db').exists())
+        previous = self.dest.parent / 'nlbwmon.previous'
+        self.assertEqual((previous / '20261201.db').read_bytes(), saved)
+
+    def test_failed_ram_aside_replacement_keeps_earlier_set(self):
         self.assertEqual(self.enable().returncode, 0)
         self.assertEqual(self.disable().returncode, 0)
         saved = gzip.compress(b'saved before restart')
-        ram = gzip.compress(b'recorded after restart')
+        first = gzip.compress(b'first ram set')
+        second = gzip.compress(b'second ram set')
         (self.dest / self.file).write_bytes(saved)
-        (self.src / self.file).write_bytes(ram)
+        (self.src / self.file).write_bytes(first)
         (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
-        result = self.enable(bad_start='1', keep_commit='1')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual((self.dest / self.file).read_bytes(), saved)
-        self.assertEqual((self.src / self.file).read_bytes(), ram)
-        self.assertFalse((self.dest.parent / 'nlbwmon.ram').exists())
-        self.assertFalse(list((self.dest.parent).glob('.nlbwmon.ram.*')))
         result = self.enable(keep_commit='1')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.dest.parent / 'nlbwmon.ram' / self.file).read_bytes(), ram)
-        # A second different RAM copy is not silently dropped over the first.
+        aside = self.dest.parent / 'nlbwmon.ram'
+        self.assertEqual((aside / self.file).read_bytes(), first)
         self.assertEqual(self.disable().returncode, 0)
-        newer = gzip.compress(b'recorded after another restart')
-        (self.src / self.file).write_bytes(newer)
+        (self.src / self.file).write_bytes(second)
+        (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1', fail_aside_replace='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).read_bytes(), second)
+        self.assertEqual((aside / self.file).read_bytes(), first)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list(self.dest.parent.glob('.nlbwmon.ram.*')))
+        self.assertFalse(list(self.dest.parent.glob('.nlbwmon.ramold.*')))
+        self.assertFalse(list(self.dest.parent.glob('.nlbwmon.old.*')))
+
+    def test_unsafe_ram_aside_is_left_untouched_and_switch_succeeds(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        (self.dest / self.file).write_bytes(saved)
+        aside = self.dest.parent / 'nlbwmon.ram'
+        outside = self.root / 'outside'
+        outside.write_bytes(b'outside')
+        aside.mkdir()
+        link = aside / 'link'
+        link.symlink_to(outside)
+        for round_no in range(1, 3):
+            ram = gzip.compress(f'ram {round_no}'.encode())
+            (self.src / self.file).write_bytes(ram)
+            if (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').exists():
+                (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+            result = self.enable(keep_commit='1')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('RAM history not merged', result.stdout)
+            self.assertNotIn('kept at', result.stdout)
+            self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+            self.assertEqual((self.dest / self.file).read_bytes(), saved)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual([p.name for p in aside.iterdir()], ['link'])
+            self.assertEqual(outside.read_bytes(), b'outside')
+            self.assertEqual(self.disable().returncode, 0)
+        link.unlink()
+        (aside / 'notes.txt').write_text('mine')
+        (self.src / self.file).write_bytes(gzip.compress(b'ram odd'))
         (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
         result = self.enable(keep_commit='1')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Earlier RAM history copy', result.stderr)
-        self.assertEqual((self.dest.parent / 'nlbwmon.ram' / self.file).read_bytes(), ram)
-        self.assertEqual((self.src / self.file).read_bytes(), newer)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('RAM history not merged', result.stdout)
+        self.assertNotIn('kept at', result.stdout)
+        self.assertEqual((aside / 'notes.txt').read_text(), 'mine')
+        self.assertEqual([p.name for p in aside.iterdir()], ['notes.txt'])
         self.assertEqual((self.dest / self.file).read_bytes(), saved)
 
     def test_failed_enable_restores_saved_copy_and_keeps_previous(self):

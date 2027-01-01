@@ -59,9 +59,6 @@ if [ "$action" = enable ]; then
     target_fs=$parent
     source_dir=$src
     aside=$parent/nlbwmon.ram
-    if [ -e "$aside" ] || [ -L "$aside" ]; then
-        [ -d "$aside" ] && [ ! -L "$aside" ] || fail 'Earlier RAM history folder is missing or unsafe'
-    fi
 else
     [ "$old" = "$dest" ] || fail 'Traffic history is not saved on the router'
     [ -d "$dest" ] && [ ! -L "$dest" ] || fail 'Saved history folder is missing or unsafe'
@@ -85,7 +82,8 @@ ram_created=0
 marker_written=0
 backup=
 aside_stage=
-aside_created=0
+aside_old=
+aside_new=0
 dest_new=0
 continued=0
 notice=0
@@ -103,6 +101,25 @@ copy_entry() {
     cp "$1" "$stage/$name" && chmod 600 "$stage/$name" && cmp -s "$1" "$stage/$name" || fail 'Database copy failed'
     have=1
 }
+aside_entry_safe() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 1
+    case "${1##*/}" in
+        ????????.db.gz) gzip -t "$1" >/dev/null 2>&1 || return 1 ;;
+        ????????.db) ;;
+        *) return 1 ;;
+    esac
+}
+aside_safe=1
+if [ -e "$aside" ] || [ -L "$aside" ]; then
+    if [ -d "$aside" ] && [ ! -L "$aside" ]; then
+        for file in "$aside"/* "$aside"/.[!.]* "$aside"/..?*; do
+            [ -e "$file" ] || [ -L "$file" ] || continue
+            if ! aside_entry_safe "$file"; then aside_safe=0; break; fi
+        done
+    else
+        aside_safe=0
+    fi
+fi
 restore_saved() {
     [ -n "$backup" ] || return 0
     if [ "$dest_new" = 1 ] && { [ -e "$dest" ] || [ -L "$dest" ]; }; then
@@ -134,8 +151,13 @@ rollback() {
     fi
     restore_failed=0
     restore_saved || restore_failed=1
-    if [ "$aside_created" = 1 ] && [ -e "$aside" ]; then
+    if [ "$aside_new" = 1 ] && { [ -e "$aside" ] || [ -L "$aside" ]; }; then
         rm -rf "$aside" || :
+    fi
+    if [ -n "$aside_old" ] && { [ -e "$aside_old" ] || [ -L "$aside_old" ]; }; then
+        if [ ! -e "$aside" ] && [ ! -L "$aside" ]; then
+            mv "$aside_old" "$aside" || echo "Traffic history: earlier RAM copy kept at $aside_old" >&2
+        fi
     fi
     if [ "$changed" = 1 ]; then
         if [ -n "$old" ]; then
@@ -171,7 +193,7 @@ if "$init" running; then fail 'nlbwmon is still running'; fi
 free=$(df -Pk "$target_fs" | awk 'END {print $4}')
 set -- "$source_dir"
 [ -z "$saved" ] || set -- "$@" "$saved"
-[ -z "$aside" ] || [ ! -d "$aside" ] || set -- "$@" "$aside"
+[ -z "$aside" ] || [ "$aside_safe" != 1 ] || [ ! -d "$aside" ] || set -- "$@" "$aside"
 used=$(du -skc "$@" | awk 'END {print $1}')
 [ "$used" -le 8192 ] && [ "$free" -gt $((used + 4096)) ] || fail 'History too large or insufficient space'
 have=0
@@ -185,22 +207,24 @@ if [ -n "$saved" ]; then
         [ -e "$file" ] || [ -L "$file" ] || continue
         check_entry "$file"
         name=${file##*/}
-        if [ -e "$stage/$name" ]; then
+        period=${name%.gz}
+        period=${period%.db}
+        existing=
+        for candidate in "$stage/$period.db" "$stage/$period.db.gz"; do
+            if [ -e "$candidate" ] || [ -L "$candidate" ]; then existing=$candidate; break; fi
+        done
+        if [ -n "$existing" ]; then
             if [ "$continued" = 1 ]; then continue; fi
-            cmp -s "$file" "$stage/$name" && continue
+            cmp -s "$file" "$existing" && continue
             notice=1
-            if [ -e "$aside/$name" ] || [ -L "$aside/$name" ]; then
-                [ -f "$aside/$name" ] && [ ! -L "$aside/$name" ] || fail 'Earlier RAM history copy is missing or unsafe'
-                if cmp -s "$stage/$name" "$aside/$name"; then
-                    copy_entry "$file"
-                    continue
+            if [ "$aside_safe" = 1 ]; then
+                if [ -z "$aside_stage" ]; then
+                    aside_stage=$(mktemp -d "$target_fs/.nlbwmon.ram.XXXXXX") || fail 'Cannot stage RAM history'
                 fi
-                fail "Earlier RAM history copy $aside/$name differs; move it before switching on"
+                aside_name=${existing##*/}
+                cp "$existing" "$aside_stage/$aside_name" && chmod 600 "$aside_stage/$aside_name" && cmp -s "$existing" "$aside_stage/$aside_name" || fail 'RAM history copy failed'
             fi
-            if [ -z "$aside_stage" ]; then
-                aside_stage=$(mktemp -d "$target_fs/.nlbwmon.ram.XXXXXX") || fail 'Cannot stage RAM history'
-            fi
-            cp "$stage/$name" "$aside_stage/$name" && chmod 600 "$aside_stage/$name" && cmp -s "$stage/$name" "$aside_stage/$name" || fail 'RAM history copy failed'
+            rm -f "$existing" || fail 'Could not replace database entry'
             copy_entry "$file"
             continue
         fi
@@ -223,17 +247,13 @@ if [ "$action" = enable ]; then
     "$init" start && healthy || fail 'Persistent database did not start'
     if [ -n "$aside_stage" ]; then
         if [ -e "$aside" ] || [ -L "$aside" ]; then
-            for file in "$aside_stage"/*; do
-                [ -e "$file" ] || continue
-                mv "$file" "$aside/${file##*/}" || fail 'Could not keep RAM history copy'
-            done
-            rm -rf "$aside_stage" || :
-            aside_stage=
-        else
-            mv "$aside_stage" "$aside" || fail 'Could not keep RAM history copy'
-            aside_stage=
-            aside_created=1
+            aside_old=$(mktemp -d "$parent/.nlbwmon.ramold.XXXXXX") || fail 'Cannot stage earlier RAM copy'
+            rmdir "$aside_old" || fail 'Cannot stage earlier RAM copy'
+            mv "$aside" "$aside_old" || fail 'Could not set the earlier RAM copy aside'
         fi
+        mv "$aside_stage" "$aside" || fail 'Could not keep RAM history copy'
+        aside_stage=
+        aside_new=1
         sync
     fi
     if [ -n "$backup" ]; then
@@ -244,10 +264,20 @@ if [ "$action" = enable ]; then
         rm -rf "$backup" || :
         backup=
     fi
+    if [ -n "$aside_old" ]; then
+        rm -rf "$aside_old" || :
+        aside_old=
+    fi
     rm -f "$marker" 2>/dev/null || :
     stopped=0
     trap - EXIT HUP INT TERM
-    [ "$notice" = 0 ] || echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at $aside)"
+    if [ "$notice" = 1 ]; then
+        if [ "$aside_safe" = 1 ]; then
+            echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at $aside)"
+        else
+            echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month"
+        fi
+    fi
     echo "Traffic history enabled at $dest"
 else
     if [ -e "$src" ] || [ -L "$src" ]; then
