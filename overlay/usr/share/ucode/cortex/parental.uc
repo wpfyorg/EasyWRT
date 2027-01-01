@@ -554,7 +554,10 @@ function legacy_to_model(legacy) {
 		let shared = false;
 		for (let m in macs) if (seenMac[m]) shared = true;
 		for (let m in macs) seenMac[m] = true;
-		if (shared) { profileKind[id] = 'devices'; continue; }
+		/* A devices profile was limited to one network in the old model.
+		 * Keep it as a device rule so it does not become stricter (all networks)
+		 * or weaker. Only a person profile becomes a person. */
+		if (scope == 'devices' || shared) { profileKind[id] = 'devices'; continue; }
 		let person_id = fit_id('p_', id, '');
 		personIds[id] = person_id;
 		profileKind[id] = 'person';
@@ -1145,19 +1148,33 @@ function pause_state(config, target, now, pauses) {
 		let left = exp - set;
 		if (left < 0) left = 0;
 		if (type(config?.pause_uptime?.[target]) == 'int' && config.pause_uptime[target] >= 0) {
-			if (now >= exp) return { active: false, expires: 0 };
 			let up = config.pause_uptime[target];
 			let boot = type(config?.pause_boot?.[target]) == 'string' ? config.pause_boot[target] : '';
 			let curBoot = current_boot_id(), curUp = up_secs();
-			let elapsed = 0;
-			if (type(curUp) == 'int') {
+			let remaining = left;
+			if (type(curUp) == 'int' && curUp >= 0) {
 				let sameBoot = boot && curBoot ? boot == curBoot : true;
-				if (sameBoot && curUp >= up) elapsed = curUp - up;
-				else if (!sameBoot || curUp < up) elapsed = curUp;
+				if (sameBoot && curUp >= up) {
+					/* Within one boot, monotonic elapsed time counts even when the wall clock steps back. */
+					let monoLeft = left - (curUp - up);
+					let wallLeft = exp - now;
+					remaining = monoLeft < wallLeft ? monoLeft : wallLeft;
+				} else {
+					/* Across a reboot: bound by the original wall expiry, the original
+					 * duration, and time already served before the reboot. */
+					let wallServed = now - set;
+					let elapsed = wallServed > curUp ? wallServed : curUp;
+					if (elapsed < 0) elapsed = 0;
+					let byServed = left - elapsed;
+					let wallLeft = exp - now;
+					remaining = byServed < wallLeft ? byServed : wallLeft;
+				}
+			} else {
+				let wallLeft = exp - now;
+				remaining = left < wallLeft ? left : wallLeft;
 			}
-			left = left - elapsed;
-			if (left <= 0) return { active: false, expires: 0 };
-			return { active: true, expires: now + left };
+			if (remaining <= 0) return { active: false, expires: 0 };
+			return { active: true, expires: now + remaining };
 		}
 		let cap = now + left;
 		let e = exp < cap ? exp : cap;
@@ -1408,6 +1425,9 @@ function migrate_legacy_preview(parsed) {
 	let seenMac = {}, shared = [];
 	for (let p in (val.config.profiles ?? [])) {
 		if ((p.scope ?? 'network') != 'person' && (p.scope ?? 'network') != 'devices') continue;
+		if (p.scope == 'devices' && p.network)
+			push(notes, { code: 'devices_network_kept', profile: p.id,
+				message: 'A device profile limited to one network was kept as a device rule on that network.' });
 		for (let m in (p.macs ?? [])) {
 			if (seenMac[m] && index(shared, m) < 0) push(shared, m);
 			seenMac[m] = true;
@@ -1794,7 +1814,8 @@ function config_owned() {
 	let pr = read_people_text();
 	if (pr == null) return false;
 	let pp = parse_config_text(pr);
-	return pp?.schema == 2;
+	let h = sha256_file(PEOPLE_PATH);
+	return !!(pp?.schema == 2 && h && state?.generation === h);
 };
 /* -------------------------------------------------------------------------
  * DNS filtering level sync (AdGuard Home persistent clients)
@@ -1819,12 +1840,10 @@ function dns_state_write(doc) {
 function dns_rule_active(config, r, now) {
 	let pauses = config?.pauses ?? {}, allows = config?.allows ?? {};
 	if (!rule_matches(r, now, pauses, allows, config)) return false;
-	let targets = [ 'rule:' + r.id ];
-	if (r.who == 'person') push(targets, 'person:' + r.person);
-	for (let t in targets) {
-		if (pause_state(config, t, now, pauses).active) return false;
-	}
+	/* A manual pause only stops internet rules; DNS filtering stays as before. */
 	if (!r.always) {
+		let targets = [ 'rule:' + r.id ];
+		if (r.who == 'person') push(targets, 'person:' + r.person);
 		for (let t in targets) {
 			if (target_allowed(t, now, allows)) return false;
 		}
@@ -1833,9 +1852,21 @@ function dns_rule_active(config, r, now) {
 };
 
 export function dns_profiles(config) {
-	let out = [], now = time();
+	let now = time();
 	let listMap = {};
 	for (let l in (config?.lists ?? [])) listMap[l.id] = l;
+	let perMac = {}, macOrder = [], sourceMacs = {};
+	let addMac = function(mac, level, services, domains, sourceId) {
+		if (!perMac[mac]) {
+			perMac[mac] = { level: '', services: {}, domains: {}, sources: {} };
+			push(macOrder, mac);
+		}
+		let p = perMac[mac];
+		if (index(DNS_LEVELS, level) > index(DNS_LEVELS, p.level)) p.level = level;
+		for (let a in services) p.services[a] = true;
+		for (let d in domains) p.domains[d] = true;
+		p.sources[sourceId] = true;
+	};
 	for (let r in (config?.rules ?? [])) {
 		if (r.what != 'lists' || !dns_rule_active(config, r, now)) continue;
 		let macs = [], id = r.id;
@@ -1843,7 +1874,7 @@ export function dns_profiles(config) {
 			let p = filter(config?.people ?? [], (x) => x.id == r.person)[0];
 			if (!p) continue;
 			macs = p.macs ?? [];
-			id = 'person:' + p.id;
+			id = p.id;
 		} else if (r.who == 'devices') macs = r.macs ?? [];
 		else continue;
 		let level = '', services = {}, domains = {};
@@ -1860,21 +1891,42 @@ export function dns_profiles(config) {
 			for (let d in (l.domains ?? [])) domains[d] = true;
 		}
 		if (!level) continue;
-		let key = join(',', sort(clone_doc(macs)));
-		let existing = filter(out, (x) => x.key == key)[0];
-		if (!existing) {
-			existing = { key: key, id: id, dns: level, macs: macs, services: {}, domains: {} };
-			push(out, existing);
-		} else if (index(DNS_LEVELS, level) > index(DNS_LEVELS, existing.dns)) {
-			existing.dns = level;
-		}
-		for (let a in keys(services)) existing.services[a] = true;
-		for (let d in keys(domains)) existing.domains[d] = true;
+		let ms = sort(clone_doc(macs));
+		let mk = join(',', ms);
+		if (sourceMacs[id] == null) sourceMacs[id] = mk;
+		else if (sourceMacs[id] != mk) sourceMacs[id] = '';
+		for (let m in ms) addMac(m, level, services, domains, id);
 	}
-	return map(out, (x) => ({ id: x.id, dns: x.dns, macs: x.macs,
-		services: sort(keys(x.services)), domains: sort(keys(x.domains)) }));
+	/* Every MAC belongs to one client, carrying the union of all rules that
+	 * apply to it. Devices with the same combined policy share a client. */
+	let groups = {}, order = [];
+	for (let m in macOrder) {
+		let p = perMac[m];
+		let key = p.level + '|' + join(',', sort(keys(p.services))) + '|' + join(',', sort(keys(p.domains)));
+		if (!groups[key]) {
+			groups[key] = { dns: p.level, macs: [], services: {}, domains: {}, sources: {} };
+			push(order, key);
+		}
+		let g = groups[key];
+		push(g.macs, m);
+		for (let a in keys(p.services)) g.services[a] = true;
+		for (let d in keys(p.domains)) g.domains[d] = true;
+		for (let s in keys(p.sources)) g.sources[s] = true;
+	}
+	let out = [];
+	for (let k in order) {
+		let g = groups[k];
+		let macs = sort(clone_doc(g.macs));
+		let mk = join(',', macs);
+		let srcs = keys(g.sources);
+		let id = null;
+		if (length(srcs) == 1 && sourceMacs[srcs[0]] === mk) id = srcs[0];
+		if (!id) id = 'g_' + substr(sha256_text(mk), 0, 20);
+		push(out, { id: id, dns: g.dns, macs: macs,
+			services: sort(keys(g.services)), domains: sort(keys(g.domains)) });
+	}
+	return out;
 };
-
 function dns_wanted(config) {
 	return !!(config?.enabled) && length(dns_profiles(config)) > 0;
 };
@@ -2510,6 +2562,43 @@ function import_legacy(ctx, opts) {
 		write_runtime(rt);
 		return { ok: false, error: code, blockers: val.blockers };
 	}
+	let rt = read_runtime();
+	let addExp = function(dest, key, exp) {
+		if (type(exp) == 'int' && exp > now) dest[key] = exp;
+	};
+	let mapTarget = function(oldId, exp, dest) {
+		let clean = clean_model_id(oldId);
+		let pid = fit_id('p_', clean, '');
+		if (filter(val.config.people ?? [], (x) => x.id == pid)[0])
+			addExp(dest, 'person:' + pid, exp);
+		let prof = filter(parsed.profiles ?? [], (x) => clean_model_id(x.id) == clean)[0];
+		if (!prof) return;
+		for (let w in (parsed.windows ?? [])) {
+			if (clean_model_id(w.profile) != clean) continue;
+			let rid = fit_id('r_', clean_model_id(w.id), '');
+			for (let r in (val.config.rules ?? []))
+				if (r.id == rid || (length(r.id) > length(rid) && substr(r.id, 0, length(rid)) == rid && substr(r.id, length(rid), 1) == '_')) addExp(dest, 'rule:' + r.id, exp);
+		}
+		let drid = fit_id('r_', clean, '_all');
+		for (let r in (val.config.rules ?? []))
+			if (r.id == drid || (length(r.id) > length(drid) && substr(r.id, 0, length(drid)) == drid && substr(r.id, length(drid), 1) == '_')) addExp(dest, 'rule:' + r.id, exp);
+	};
+	let pauses = {}, allows = {};
+	for (let t, e in (rt.pauses ?? {})) mapTarget(t, e, pauses);
+	for (let t, e in (rt.allows ?? {})) mapTarget(t, e, allows);
+	val.config.pauses = val.config.pauses ?? {};
+	val.config.allows = val.config.allows ?? {};
+	val.config.pause_set = val.config.pause_set ?? {};
+	val.config.pause_boot = val.config.pause_boot ?? {};
+	val.config.pause_uptime = val.config.pause_uptime ?? {};
+	for (let k, e in pauses) {
+		val.config.pauses[k] = e;
+		val.config.pause_set[k] = now;
+		let b = current_boot_id();
+		if (length(b)) val.config.pause_boot[k] = b;
+		val.config.pause_uptime[k] = up_secs();
+	}
+	for (let k, e in allows) val.config.allows[k] = e;
 	return save_model_files(val.config, current_generation(), ctx.peopleRaw,
 		{ label: 'before import', extra: { migrated: true } });
 }
@@ -2636,7 +2725,12 @@ function override(args, mode) {
 		}
 		if (!key) return { ok: false, error: 'not_found' };
 		if (mode == 'pause') {
-			let pseudo = person ? { people: [ person ], rules: [] } : { people: [], rules: [ rule ] };
+			let pseudoPeople = person ? [ person ] : [];
+			if (!person && rule?.who == 'person') {
+				let rp = filter(config.people ?? [], (x) => x.id == rule.person)[0];
+				if (rp) push(pseudoPeople, rp);
+			}
+			let pseudo = { people: pseudoPeople, rules: person ? [] : [ rule ] };
 			let blockers = lockout_blockers(pseudo, { caller_ip: args.caller_ip });
 			if (length(blockers))
 				return { ok: false, error: 'protected_device', blockers: blockers };
@@ -2664,8 +2758,8 @@ function override(args, mode) {
 				} else {
 					config.pauses[key] = now + minutes * 60;
 					config.pause_set[key] = now;
-					delete config.pause_boot[key];
-					delete config.pause_uptime[key];
+					config.pause_boot[key] = current_boot_id();
+					config.pause_uptime[key] = up_secs();
 				}
 			} else {
 				config.allows[key] = now + minutes * 60;
@@ -2675,8 +2769,7 @@ function override(args, mode) {
 		let rr = save_model_files(config, gen, ctx.peopleRaw, { label: 'before ' + mode });
 		if (!rr.ok) return { ok: false, error: rr.error, rollback: rr.rollback ?? 'unverified' };
 		let s = state_response(true);
-		s.still_paused = false;
-		if (s.pauses && type(s.pauses[key]) == 'int' && s.pauses[key] > time()) s.still_paused = true;
+		s.still_paused = index(s.paused ?? [], key) >= 0;
 		return s;
 	});
 };
@@ -2692,13 +2785,24 @@ export function recover() {
 		if (tx && gen === tx.after && gen !== st?.generation) {
 			let rb = rollback_files(tx);
 			if (!rb.ok) return rb;
+			if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+			if (tx.snapshot) delete_snapshot('parental', tx.snapshot);
+			tx = null;
 		}
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let ctx = load_context();
 		if (ctx.drift_extra === true) return { ok: false, error: 'drift' };
 		if (ctx.mode == 'absent') {
-			if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };
-			if (tx?.snapshot) delete_snapshot('parental', tx.snapshot);
+			if (tx) {
+				if (!set_boot(false)) return { ok: false, error: 'startup' };
+				let cd = cleanup_disabled();
+				if (!cd.ok) return cd;
+				if (tx.had_runtime && type(tx.runtime_raw) == 'string')
+					if (!(ensure_runtime_dir() && atomic_write(RUNTIME_PATH, tx.runtime_raw, 0o600)))
+						return { ok: false, error: 'runtime' };
+				if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+				if (tx.snapshot) delete_snapshot('parental', tx.snapshot);
+			}
 			return state_response(true);
 		}
 		let parsed = ctx.parsed;

@@ -766,6 +766,54 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertEqual(r['paused'], [])
 
+    def test_resume_keeps_still_paused_when_a_schedule_is_active(self):
+        draft = self.fx.draft(rules=[{
+            'id': 'r_now', 'name': 'Now', 'who': 'person', 'person': 'p_kids',
+            'what': 'internet', 'always': True, 'enabled': True}])
+        self.fx.apply_draft(draft)
+        r = self.pause()
+        self.assertTrue(r['ok'], r)
+        r = self.fx.run('resume', {'target': 'person:p_kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['still_paused'])
+
+    def test_legacy_devices_profile_keeps_its_network(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(legacy.encode()).hexdigest(),
+            'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
+        self.assertTrue(st['migration']['ok'], st['migration'])
+        self.assertIn('devices_network_kept', [n['code'] for n in st['migration']['notes']])
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        rule = st['model']['rules'][0]
+        self.assertEqual(rule['who'], 'devices')
+        self.assertEqual(rule['network'], 'kids')
+        self.assertEqual(rule['macs'], ['aa:bb:cc:dd:ee:01'])
+
     def test_manual_pause_and_resume(self):
         self.fx.apply_draft(self.fx.draft(rules=[]))
         bad = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 60, 'confirm': False})
@@ -1074,6 +1122,21 @@ class ParentalRuntimeTest(unittest.TestCase):
         left = st['pauses']['person:p_kids'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
+
+    def test_runtime_remaining_time_falls_after_backward_clock_step(self):
+        wall, mono = 2000000000, 1000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text(str(mono))
+        self.fx.write_module(fake_clock=True)
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.pause()
+        self.assertTrue(r['ok'], r)
+        (self.fx.root / 'clock-wall').write_text(str(wall - 3600))
+        (self.fx.root / 'clock-mono').write_text(str(mono + 600))
+        st = self.fx.run('status')
+        left = st['pauses']['person:p_kids'] - st['time']
+        self.assertLessEqual(left, 3000)
+        self.assertGreater(left, 2900)
 
     def test_runtime_failure_branch_does_not_extend_pause_on_backward_clock(self):
         wall, mono = 2000000000, 1000
@@ -1910,13 +1973,53 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertEqual(by['easywrt-parental:kid']['ids'],
                          ['02:00:00:00:00:02', '192.168.20.9'])
 
+    def test_overlapping_dns_rules_put_each_mac_in_one_client_with_union(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        draft = {
+            'schema': 2, 'enabled': True,
+            'people': [{'id': 'p_kid', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
+            'lists': [
+                {'id': 'l_kids', 'name': 'Kids', 'builtin': 'kids'},
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+            ],
+            'rules': [
+                {'id': 'r_person', 'name': 'Person', 'who': 'person', 'person': 'p_kid',
+                 'what': 'lists', 'lists': ['l_kids'], 'always': True, 'enabled': True},
+                {'id': 'r_devices', 'name': 'Devices', 'who': 'devices',
+                 'macs': ['02:00:00:00:00:01', '02:00:00:00:00:02'],
+                 'what': 'lists', 'lists': ['l_social'], 'always': True, 'enabled': True},
+            ],
+            'pauses': {}, 'allows': {}, 'pause_set': {}, 'pause_boot': {}, 'pause_uptime': {},
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        clients = [c for c in srv.clients if c['name'].startswith('easywrt-parental:')]
+        self.assertEqual(len(clients), 2)
+        mac_counts = {}
+        for c in clients:
+            for mid in c['ids']:
+                if mid.startswith('02:00:00:00:00:'):
+                    mac_counts[mid] = mac_counts.get(mid, 0) + 1
+        self.assertEqual(mac_counts, {'02:00:00:00:00:01': 1, '02:00:00:00:00:02': 1})
+        by_mac = {}
+        for c in clients:
+            for mid in c['ids']:
+                if mid.startswith('02:00:00:00:00:'):
+                    by_mac[mid] = c
+        self.assertIn('tiktok', by_mac['02:00:00:00:00:01']['blocked_services'])
+        self.assertIn('tiktok', by_mac['02:00:00:00:00:02']['blocked_services'])
+        self.assertTrue(by_mac['02:00:00:00:00:01']['parental_enabled'])
+        self.assertFalse(by_mac['02:00:00:00:00:02']['parental_enabled'])
+
     def test_one_failed_client_does_not_stop_the_others(self):
         srv = self.fake_adguard()
         self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
         srv.fail_names = {'easywrt-parental:bad'}
         draft = self.dns_draft([
             {'id': 'bad', 'name': 'Bad', 'network': 'kids', 'scope': 'devices',
-             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'},
+             'macs': ['02:00:00:00:00:01'], 'dns': 'strict'},
             {'id': 'good', 'name': 'Good', 'network': 'kids', 'scope': 'devices',
              'macs': ['02:00:00:00:00:02'], 'dns': 'kids'},
         ])
