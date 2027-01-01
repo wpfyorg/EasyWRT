@@ -81,13 +81,13 @@ test('storage and cloud own separate files, RPCs and ACL grants', () => {
     ['save', 'checkpoint', 'usbOptions', 'usbApply', 'attach', 'disconnect', 'download']);
   assert.deepEqual(storageAcl.write.file, { '/usr/libexec/easywrt-usb-prepare *': ['exec'] });
   const cloudAcl = JSON.parse(read('usr/share/rpcd/acl.d/easywrt-cloud.json'))['easywrt-cloud'];
-  assert.deepEqual(cloudAcl.read, { ubus: { 'easywrt.cloud': ['status', 'summary'] } });
-  assert.deepEqual(cloudAcl.write, { ubus: { 'easywrt.cloud': ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'] } });
+  assert.deepEqual(cloudAcl.read, { ubus: { 'easywrt.cloud': ['status', 'summary', 'throughput'] } });
+  assert.deepEqual(cloudAcl.write, { ubus: { 'easywrt.cloud': ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'throughput_opt', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'] } });
 
   const storageRpc = read('usr/share/rpcd/ucode/easywrt-storage.uc');
   assert.doesNotMatch(storageRpc, /easywrt\.cloud|cloudStatus|cloudScope|cloudDisconnect|\bconnect:/);
   const cloudRpc = read('usr/share/rpcd/ucode/easywrt-cloud.uc');
-  for (const method of ['status', 'connect', 'disconnect', 'scope', 'history', 'interval', 'usage', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'])
+  for (const method of ['status', 'connect', 'disconnect', 'scope', 'history', 'interval', 'usage', 'throughput', 'throughput_opt', 'pair_start', 'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore', 'backup_install', 'backup_install_status'])
     assert.match(cloudRpc, new RegExp(`\\b${method}:`), method);
   assert.match(cloudRpc, /'easywrt\.cloud'/);
 
@@ -98,7 +98,7 @@ test('storage and cloud own separate files, RPCs and ACL grants', () => {
   assert.doesNotMatch(cloudSrc, /\bsetInterval\b/);
   for (const line of cloud.split('\n'))
     if (line.includes('https://') && !line.includes('workers.dev') && !line.includes("'https://'")) assert.fail(line);
-  assert.doesNotMatch(cloud, /fetch\(/);
+  assert.doesNotMatch(cloud, /\bfetch\(/);
 
   const init = read('etc/init.d/easywrt-cloud');
   assert.match(init, /\[ -s \/etc\/easywrt-cloud\/config\.json \] \|\| return 0/);

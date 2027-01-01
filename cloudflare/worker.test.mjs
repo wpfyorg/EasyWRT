@@ -217,3 +217,45 @@ test('data usage sums segments of a period, keeps the newest totals and can excl
     assert.equal((await put(bad)).status, 400);
   assert.equal((await call('usage?period=bad')).status, 400);
 });
+
+test('throughput uploads rows, upserts duplicates, reads a range and validates input', async () => {
+  const { call, sql } = setup();
+  const put = body => call('throughput', { method: 'PUT', body: JSON.stringify(body) });
+  const get = q => call('throughput?' + q).then(r => r.json());
+  const t = at - 300;
+  assert.deepEqual(await (await put({ dev: 'wan', rows: [[t, 10.5, 20], [t + 300, 1, 2]] })).json(),
+    { ok: true, count: 2 });
+  assert.deepEqual(await (await put({ dev: 'wan', rows: [[t, 11, 22]] })).json(), { ok: true, count: 1 });
+  assert.deepEqual(await get(`dev=wan&since=${t}&until=${t + 300}`),
+    { dev: 'wan', rows: [[t, 11, 22], [t + 300, 1, 2]] });
+  assert.deepEqual(await get(`dev=wan&since=${t + 301}`), { dev: 'wan', rows: [] });
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM throughput').get().n, 2);
+
+  for (const bad of [
+    { dev: 'bad/name', rows: [] }, { dev: '', rows: [] }, { dev: '.', rows: [] }, { dev: '..', rows: [] },
+    { dev: 'wan', rows: 'x' },
+    { dev: 'wan', rows: [[t, 1]] }, { dev: 'wan', rows: [[t, -1, 1]] },
+    { dev: 'wan', rows: [[t, 1, '2']] }, { dev: 'wan', rows: [[t, NaN, 1]] },
+    { dev: 'wan', rows: [[at - 32 * day, 1, 1]] }, { dev: 'wan', rows: [[at + 400, 1, 1]] },
+    { dev: 'wan', rows: Array.from({ length: 501 }, (_, i) => [t + i, 1, 1]) },
+    { dev: 'wan', rows: [], extra: 1 },
+  ]) assert.equal((await put(bad)).status, 400);
+  for (const q of ['dev=bad/name', 'dev=..', `dev=wan&since=x`, `dev=wan&since=${t}&until=x`])
+    assert.equal((await call('throughput?' + q)).status, 400);
+});
+
+test('throughput prunes rows older than 31 days in scheduled runs', async () => {
+  const { sql, cron } = setup();
+  const insert = sql.prepare('INSERT INTO throughput (dev, ts, rx, tx) VALUES (?, ?, ?, ?)');
+  insert.run('wan', at - 32 * day, 1, 1);
+  insert.run('wan', at - 30 * day, 1, 1);
+  await cron();
+  assert.deepEqual(sql.prepare('SELECT ts FROM throughput').all().map(r => r.ts), [at - 30 * day]);
+});
+
+test('scheduled archiving succeeds when the throughput table does not exist yet', async () => {
+  const { sql, cron, objects } = setup();
+  sql.exec('DROP TABLE throughput');
+  await cron();
+  assert.equal(objects.size, 0);
+});

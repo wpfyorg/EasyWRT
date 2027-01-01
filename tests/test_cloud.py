@@ -157,6 +157,53 @@ print(sprintf('%J', { monitor_empty, admin_first, monitor_cached, admin_cached, 
                     self.assertEqual(c['params']['object'], 'luci-app-cortex')
                     self.assertEqual(c['params']['function'], 'read')
 
+    def test_rpcd_throughput_is_cache_only_and_opt_in(self):
+        for binary in BUILDS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                (base / 'cortex').mkdir()
+                (base / 'cortex/cloud.uc').write_text(r"""import * as fs from 'fs';
+export function cloud(action) {
+    let p = fs.popen("echo " + action + " >> cloud_calls", 'r');
+    if (p) p.close();
+    if (action == 'status') return { throughput: fs.access('enabled') };
+    return { ok: true };
+};
+export function usage_extra() { return { error: 'not_ready' }; };
+""")
+                (base / 'cortex/storage.uc').write_text("export function storage() { return { ok: true }; };\n")
+                cache = base / 'throughput-cache.json'
+                cache.write_text(json.dumps({'updated': 1700000000, 'devs': {'wan': {'fetched': 1700000000,
+                    'rows': [[1000, 10.5, 20], [1300, 1, 2], [1600, 3, 4]]}}}))
+                src = (ROOT / 'overlay/usr/share/rpcd/ucode/easywrt-cloud.uc').read_text()
+                src = src.replace("const TP_CACHE = '/tmp/easywrt-cloud-throughput-cache.json';",
+                                  f"const TP_CACHE = '{cache}';")
+                (base / 'cloud.uc').write_text(src)
+
+                def run(expr):
+                    return json.loads(subprocess.check_output(
+                        [binary, '-L', str(binary.parent / '*.so'), '-L', str(base / '*.uc'), '-e', expr],
+                        cwd=base, text=True, timeout=10))
+
+                got = run("let p = loadfile('cloud.uc')()['easywrt.cloud']; "
+                          "print(sprintf('%J', { invalid: p.throughput.call({ args: { dev: 'bad/name' } }), "
+                          "disabled: p.throughput.call({ args: { dev: 'wan', since: 1000, until: 2000 } }) }));")
+                self.assertEqual(got['invalid'], {'error': 'invalid_throughput'})
+                self.assertEqual(got['disabled'], {'error': 'disabled'})
+                self.assertNotIn('throughput_get', (base / 'cloud_calls').read_text())
+                (base / 'cloud_calls').unlink()
+                (base / 'enabled').write_text('1')
+                got = run("let p = loadfile('cloud.uc')()['easywrt.cloud']; "
+                          "print(sprintf('%J', { all: p.throughput.call({ args: { dev: 'wan', since: 1000, until: 1600 } }), "
+                          "range: p.throughput.call({ args: { dev: 'wan', since: 1300, until: 2000 } }), "
+                          "missing: p.throughput.call({ args: { dev: 'eth0', since: 1000, until: 2000 } }) }));")
+                self.assertEqual(got['all'], {'dev': 'wan', 'rows': [[1000, 10.5, 20], [1300, 1, 2], [1600, 3, 4]],
+                                              'cached': True})
+                self.assertEqual(got['range'], {'dev': 'wan', 'rows': [[1300, 1, 2], [1600, 3, 4]], 'cached': True})
+                self.assertEqual(got['missing'], {'error': 'not_ready'})
+                calls = (base / 'cloud_calls').read_text().split()
+                self.assertTrue(calls and all(c == 'status' for c in calls))
+
     def test_cloud(self):
         for binary in BUILDS:
             with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
@@ -197,7 +244,7 @@ print(sprintf('%J', { monitor_empty, admin_first, monitor_cached, admin_cached, 
                     return json.loads(out)
 
                 self.assertEqual(run('status'), {'configured': False, 'provider': 'cloudflare',
-                    'interval': 30, 'origin': '', 'url': '', 'curl': False})
+                    'interval': 30, 'origin': '', 'url': '', 'curl': False, 'throughput': False, 'throughputUpgrade': False})
                 (base / 'expected').write_text(token)
                 curl.write_text('''#!/usr/bin/env python3
 import sys
@@ -228,7 +275,7 @@ print(Path('code').read_text(), end='')
                 self.assertEqual(run('connect', **creds), {'ok': True})
                 self.assertEqual(conf.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(run('status'), {'configured': True, 'provider': 'cloudflare',
-                    'interval': 30, 'origin': origin, 'url': '', 'curl': True})
+                    'interval': 30, 'origin': origin, 'url': '', 'curl': True, 'throughput': False, 'throughputUpgrade': False})
                 self.assertEqual(calls.read_text(), origin+'/v1/status\n')
                 code.write_text('302')
                 self.assertIn('error', run('connect', origin=origin.replace('my-', 'other-'), token=token))
@@ -435,7 +482,7 @@ print(Path('code').read_text(), end='')
                 conf.write_text(json.dumps(dict(origin=origin, token='a' * 64)))
                 conf.chmod(0o600)
                 self.assertEqual(run('status'), {'configured': True, 'provider': 'cloudflare',
-                    'interval': 5, 'origin': origin, 'url': '', 'curl': True})
+                    'interval': 5, 'origin': origin, 'url': '', 'curl': True, 'throughput': False, 'throughputUpgrade': False})
                 conf.unlink()
 
                 connect_reply = {'results': [
@@ -462,7 +509,7 @@ print(Path('code').read_text(), end='')
                 self.assertTrue(reqs[4]['stmt']['sql'].startswith('SELECT count(*)'))
                 self.assertEqual(reqs[5], {'type': 'close'})
                 self.assertEqual(run('status'), {'configured': True, 'provider': 'turso',
-                    'interval': 60, 'origin': '', 'url': 'https://' + host, 'curl': True})
+                    'interval': 60, 'origin': '', 'url': 'https://' + host, 'curl': True, 'throughput': False, 'throughputUpgrade': False})
                 self.assertIn('error', run('interval', interval=7))
                 self.assertEqual(run('interval', interval=5), {'ok': True})
                 self.assertEqual(run('status')['interval'], 5)
@@ -921,6 +968,45 @@ class CloudUsageTest(unittest.TestCase):
         self.assertEqual(self.puts()[0], usage)
         (self.base / 'get.json').write_text(json.dumps(dict(period='2026-12-01', segments=-1, rx=1, tx=1)))
         self.assertEqual(self.action('usage_get', period='2026-12-01', exclude=seg), {'error': 'invalid_response'})
+
+    def test_cloudflare_throughput_request_shape_and_reply_parsing(self):
+        import time as t
+        now = int(t.time())
+        rows = [[now - 300, 10.5, 20], [now, 1, 2]]
+        self.assertEqual(self.action('throughput_put', dev='wan', rows=rows), {'ok': True})
+        self.assertEqual(self.puts()[0], {'dev': 'wan', 'rows': rows})
+        (self.base / 'get.json').write_text(json.dumps({'dev': 'wan', 'rows': rows}))
+        self.assertEqual(self.action('throughput_get', dev='wan', since=now - 300, until=now),
+                         {'dev': 'wan', 'rows': rows})
+        (self.base / 'get.json').write_text(json.dumps({'dev': 'wan', 'rows': [[now, -1, 2]]}))
+        self.assertEqual(self.action('throughput_get', dev='wan', since=now - 300, until=now),
+                         {'error': 'invalid_response'})
+        for bad in [dict(dev='bad/name', rows=rows), dict(dev='wan', rows=[]),
+                    dict(dev='wan', rows=[[now, -1, 2]]), dict(dev='wan', rows=[[now, 1]])]:
+            self.assertEqual(self.action('throughput_put', **bad), {'error': 'invalid_throughput'})
+        self.assertEqual(self.action('throughput_get', dev='bad/name', since=now - 300, until=now),
+                         {'error': 'invalid_throughput'})
+
+    def test_throughput_opt_is_opt_in_and_defaults_off(self):
+        st = self.action('status')
+        self.assertFalse(st['throughput'])
+        self.assertFalse(st['throughputUpgrade'])
+        state = self.base / 'ram-throughput.json'
+        state.write_text(json.dumps({'last_upload': 0, 'next_try': 0, 'devs': {}, 'upgrade_needed': True}))
+        self.assertTrue(self.action('status')['throughputUpgrade'])
+        self.assertEqual(self.action('throughput_opt', enabled=True), {'ok': True, 'throughput': True})
+        cfg = json.loads((self.base / 'conf/config.json').read_text())
+        self.assertTrue(cfg['throughput'])
+        self.assertTrue(self.action('status')['throughput'])
+        self.assertFalse(self.action('status')['throughputUpgrade'])
+        self.assertEqual(self.action('throughput_opt', enabled=False), {'ok': True, 'throughput': False})
+        cfg = json.loads((self.base / 'conf/config.json').read_text())
+        self.assertFalse(cfg['throughput'])
+        self.assertFalse(self.action('status')['throughput'])
+        (self.base / 'conf/config.json').write_text(json.dumps(dict(
+            provider='turso', url='https://my-db.turso.io', token='aaa.bbb.ccc', interval=5)))
+        (self.base / 'conf/config.json').chmod(0o600)
+        self.assertEqual(self.action('throughput_opt', enabled=True), {'error': 'not_configured'})
 
     def test_turso_usage_put_and_get_request_shape_and_reply_parsing(self):
         import time as t
@@ -1436,7 +1522,7 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertEqual(self.uc('pair_poll'), {'ok': True, 'status': 'expired'})
         self.assertFalse(pair_file.exists())
         self.assertEqual(self.uc('status'), {'configured': False, 'provider': 'cloudflare',
-            'interval': 30, 'origin': '', 'url': '', 'curl': True})
+            'interval': 30, 'origin': '', 'url': '', 'curl': True, 'throughput': False, 'throughputUpgrade': False})
 
         self.respond(pair_reply)
         self.assertTrue(self.uc('pair_start')['ok'])
@@ -1474,7 +1560,7 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
             self.assertFalse((self.conf / name).exists())
         self.assertEqual(self.cron.read_text().strip(), '')
         self.assertEqual(self.uc('status'), {'configured': False, 'provider': 'cloudflare',
-            'interval': 30, 'origin': '', 'url': '', 'curl': True})
+            'interval': 30, 'origin': '', 'url': '', 'curl': True, 'throughput': False, 'throughputUpgrade': False})
 
     def test_checkin_actions_and_devices(self):
         now = 1797220800
@@ -2187,3 +2273,256 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertEqual(self.uc('status')['backup_reason'], 'missing')
         self.assertEqual(self.uc('backups')['reason'], 'missing')
         self.assertEqual(self.uc('backup_now'), {'error': 'unavailable'})
+
+
+@unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+class CloudThroughputSyncTest(unittest.TestCase):
+    """1D throughput sync: WAN priority and rotation, hourly clamp, 404 backoff, cache fetch and prune."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.base = Path(self.tmp.name)
+        self.token = secrets.token_hex(32)
+        conf = base / 'conf'
+        conf.mkdir(mode=0o700)
+        (conf / 'config.json').write_text(json.dumps(dict(
+            provider='cloudflare', origin='https://w.a.workers.dev', token=self.token,
+            interval=60, throughput=True)))
+        (conf / 'config.json').chmod(0o600)
+
+        (base / 'curl').write_text('''#!/usr/bin/env python3
+import json, sys, urllib.parse
+from pathlib import Path
+a = sys.argv[1:]
+url = a[-1]
+out = a[a.index('-o') + 1]
+if '-X' in a:
+    body_path = a[a.index('--data-binary') + 1][1:]
+    with open('puts', 'a') as f:
+        f.write(Path(body_path).read_text() + '\\n')
+    with open('calls', 'a') as f:
+        f.write('PUT ' + url + '\\n')
+    resp = Path('put_response').read_text() if Path('put_response').exists() else '{"ok":true}'
+    code = Path('put_code').read_text().strip() if Path('put_code').exists() else '200'
+else:
+    with open('calls', 'a') as f:
+        f.write('GET ' + url + '\\n')
+    dev = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get('dev', [''])[0]
+    data = json.loads(Path('get.json').read_text()) if Path('get.json').exists() else {}
+    if isinstance(data, dict) and 'dev' not in data and dev:
+        data['dev'] = dev
+    resp = json.dumps(data)
+    code = Path('get_code').read_text().strip() if Path('get_code').exists() else '200'
+Path(out).write_text(resp)
+print(code, end='')
+''')
+        (base / 'rrdtool').write_text('''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+a = sys.argv[1:]
+with open('rrdtool.log', 'a') as f:
+    f.write(json.dumps(a) + '\\n')
+if a and a[0] == 'fetch':
+    now = int(os.environ['EW_NOW'])
+    dev = Path(a[1]).parent.name[len('interface-'):]
+    cfg = json.loads(Path('rrd.json').read_text()).get(dev, {})
+    since = a[a.index('-s') + 1]
+    print('                              if_octets')
+    if since.startswith('-'):
+        off = cfg.get('oldest_offset')
+        if off is None:
+            print(f'{now - 86400}: nan nan')
+        else:
+            print(f'{now - 86400}: nan nan')
+            print(f'{now + off}: 1.0e+00 2.0e+00')
+    else:
+        since_i = int(since)
+        for row in cfg.get('rows', []):
+            ts = now + row[0]
+            if ts < since_i or ts > now - 300:
+                continue
+            print(f'{ts}: {row[1]} {row[2]}')
+''')
+        (base / 'ubus').write_text('''#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+with open('ubus.log', 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1:4] == ['call', 'network.interface', 'dump']:
+    print(Path('ubus.json').read_text())
+''')
+        for f in (base / 'curl', base / 'rrdtool', base / 'ubus'):
+            f.chmod(0o755)
+
+        (base / 'cortex').mkdir()
+        (base / 'cortex' / 'common.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
+        (base / 'cortex' / 'update.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/update.uc').read_text())
+        module = (ROOT / 'overlay/usr/share/ucode/cortex/cloud.uc').read_text()
+        (base / 'cloud.uc').write_text(module.replace('/usr/bin/curl', str(base / 'curl'))
+            .replace('/usr/bin/rrdtool', str(base / 'rrdtool'))
+            .replace('/bin/ubus', str(base / 'ubus'))
+            .replace('/tmp/rrd', str(base / 'rrd'))
+            .replace('/tmp/easywrt-cloud-', str(base / 'ram-'))
+            .replace('/proc/sys/kernel/random/uuid', str(base / 'id'))
+            .replace('st.uid == 0', f'st.uid == {os.getuid()}')
+            .replace('st.uid != 0', f'st.uid != {os.getuid()}'))
+        self.env = dict(os.environ, EW=str(base), PATH=f'/usr/bin:/bin')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def add_rrd(self, dev):
+        d = self.base / 'rrd' / 'host' / f'interface-{dev}'
+        d.mkdir(parents=True, exist_ok=True)
+        (d / 'if_octets.rrd').write_bytes(b'x')
+
+    def set_rrd(self, mapping):
+        (self.base / 'rrd.json').write_text(json.dumps(mapping))
+
+    def set_ubus(self, interfaces):
+        (self.base / 'ubus.json').write_text(json.dumps({'interface': interfaces}))
+
+    def wan_iface(self, name, l3_device, target='0.0.0.0'):
+        return dict(interface=name, up=True, l3_device=l3_device, device='eth9',
+                    route=[dict(target=target, mask=0)])
+
+    def write_state(self, st):
+        (self.base / 'ram-throughput.json').write_text(json.dumps(st))
+
+    def sync(self, now):
+        (self.base / 'id').write_text(str(uuid.uuid4()))
+        env = dict(self.env, EW_NOW=str(now))
+        out = subprocess.check_output([BUILDS[0], '-L', str(BUILDS[0].parent / '*.so'),
+            '-L', str(self.base / '*.uc'), '-e',
+            f'import {{ throughput_sync }} from "cloud"; print(throughput_sync({now}));'],
+            cwd=self.base, env=env, timeout=10)
+        self.assertNotIn(self.token, out.decode())
+        return json.loads(out)
+
+    def puts(self, clear=True):
+        f = self.base / 'puts'
+        rows = [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+        if clear:
+            f.unlink(missing_ok=True)
+        return rows
+
+    def calls(self, clear=False):
+        f = self.base / 'calls'
+        rows = f.read_text().splitlines() if f.exists() else []
+        if clear:
+            f.unlink(missing_ok=True)
+        return rows
+
+    def test_active_wan_is_first_and_interfaces_rotate(self):
+        now = 1800000000
+        devs = ['pppoe-wan'] + [f'eth{i}' for i in range(7)]
+        for dev in devs:
+            self.add_rrd(dev)
+        self.set_rrd({dev: dict(oldest_offset=-86400,
+                                rows=[[-3600, 10.5, 20.0], [-3300, 1, 2]])
+                      for dev in devs})
+        self.set_ubus([
+            self.wan_iface('wan', 'pppoe-wan'),
+            dict(interface='lan', up=True, l3_device='br-lan', device='br-lan',
+                 route=[dict(target='192.168.1.0', mask=24)]),
+        ])
+
+        self.assertEqual(self.sync(now), {'ok': True, 'uploaded': 4})
+        self.assertEqual([p['dev'] for p in self.puts()],
+                         ['pppoe-wan', 'eth0', 'eth1', 'eth2'])
+
+        self.assertEqual(self.sync(now + 3600), {'ok': True, 'uploaded': 4})
+        self.assertEqual([p['dev'] for p in self.puts()],
+                         ['pppoe-wan', 'eth3', 'eth4', 'eth5'])
+
+        self.assertEqual(self.sync(now + 7200), {'ok': True, 'uploaded': 4})
+        self.assertEqual([p['dev'] for p in self.puts()],
+                         ['pppoe-wan', 'eth6', 'eth0', 'eth1'])
+
+        ubus_calls = [json.loads(line) for line in (self.base / 'ubus.log').read_text().splitlines()]
+        self.assertEqual(len(ubus_calls), 3)
+        for call in ubus_calls:
+            self.assertEqual(call, ['call', 'network.interface', 'dump'])
+
+    def test_old_device_fetch_is_clamped_to_65_minutes(self):
+        now = 1800000000
+        self.add_rrd('wan')
+        self.set_rrd({'wan': dict(oldest_offset=-86400, rows=[[-1800, 1, 2]])})
+        self.set_ubus([self.wan_iface('wan', 'wan')])
+        self.write_state(dict(last_upload=now - 3600, next_try=0,
+                              devs={'wan': now - 9000}, cursor=0, upgrade_needed=False))
+
+        self.assertEqual(self.sync(now), {'ok': True, 'uploaded': 1})
+        fetches = [json.loads(line) for line in (self.base / 'rrdtool.log').read_text().splitlines()
+                   if json.loads(line)[0] == 'fetch']
+        since_values = [a[a.index('-s') + 1] for a in fetches]
+        self.assertIn(str(now - 3900), since_values)
+        self.assertNotIn(str(now - 9300), since_values)
+
+    def test_404_breaks_first_interface_and_sets_one_hour_backoff(self):
+        now = 1800000000
+        devs = ['wan', 'eth0', 'eth1', 'eth2', 'eth3']
+        for dev in devs:
+            self.add_rrd(dev)
+        self.set_rrd({dev: dict(oldest_offset=-86400, rows=[[-1800, 1, 2]]) for dev in devs})
+        self.set_ubus([self.wan_iface('wan', 'wan')])
+        (self.base / 'put_code').write_text('404')
+        (self.base / 'put_response').write_text('{"error":"not_found"}')
+
+        self.assertEqual(self.sync(now), {'ok': True, 'uploaded': 0, 'upgrade_needed': True})
+        puts = self.puts()
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(puts[0]['dev'], 'wan')
+        state = json.loads((self.base / 'ram-throughput.json').read_text())
+        self.assertTrue(state['upgrade_needed'])
+        self.assertEqual(state['next_try'], now + 3600)
+        self.assertEqual([c.split()[0] for c in self.calls()], ['PUT'])
+
+    def test_cache_fetches_short_rrd_and_prunes_full_and_stale_entries(self):
+        now = 1800000000
+        for dev in ('wan', 'eth8', 'eth9'):
+            self.add_rrd(dev)
+        self.set_rrd({
+            'wan': dict(oldest_offset=-80000, rows=[]),
+            'eth8': dict(oldest_offset=-86400, rows=[]),
+            'eth9': dict(oldest_offset=-80000, rows=[]),
+        })
+        self.set_ubus([self.wan_iface('wan', 'wan')])
+        (self.base / 'ram-throughput-cache.json').write_text(json.dumps({
+            'updated': now - 1000,
+            'devs': {
+                'wan': {'fetched': now - 1000, 'rows': [[now - 90000, 1, 2]]},
+                'eth8': {'fetched': now - 1000, 'rows': [[now - 1000, 1, 2]]},
+                'eth9': {'fetched': now - 1000,
+                         'rows': [[now - 90000, 5, 6], [now - 1000, 7, 8]]},
+                'gone': {'fetched': now - 1000, 'rows': [[now - 1000, 9, 10]]},
+            },
+        }))
+        self.write_state(dict(last_upload=now, next_try=0, devs={}, cursor=0,
+                              upgrade_needed=False))
+        fetched_rows = [[now - 7200, 10.5, 20.0], [now - 3600, 1, 2]]
+        (self.base / 'get.json').write_text(json.dumps({'rows': fetched_rows}))
+
+        self.assertEqual(self.sync(now), {'ok': True, 'uploaded': 0})
+        gets = [c for c in self.calls() if c.startswith('GET ')]
+        self.assertEqual(len(gets), 1)
+        self.assertIn('dev=wan', gets[0])
+        cache = json.loads((self.base / 'ram-throughput-cache.json').read_text())
+        self.assertEqual(cache['updated'], now)
+        self.assertEqual(set(cache['devs']), {'wan', 'eth9'})
+        self.assertEqual(cache['devs']['wan']['rows'], fetched_rows)
+        self.assertEqual(cache['devs']['eth9']['rows'], [[now - 1000, 7, 8]])
+
+        # Once the local RRD covers 24h, the cached device is pruned and no fetch runs.
+        now2 = now + 400
+        self.set_rrd({
+            'wan': dict(oldest_offset=-86400, rows=[]),
+            'eth8': dict(oldest_offset=-86400, rows=[]),
+            'eth9': dict(oldest_offset=-86400, rows=[]),
+        })
+        self.calls(clear=True)
+        self.assertEqual(self.sync(now2), {'ok': True, 'uploaded': 0})
+        self.assertFalse([c for c in self.calls() if c.startswith('GET ')])
+        cache = json.loads((self.base / 'ram-throughput-cache.json').read_text())
+        self.assertEqual(cache['updated'], now2)
+        self.assertEqual(cache['devs'], {})

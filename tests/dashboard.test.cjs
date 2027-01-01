@@ -443,3 +443,145 @@ test('chain counts expose their meaning and number to assistive tech and touch',
   const css = fs.readFileSync(`${root}/../easywrt/cascade.css`, 'utf8');
   assert.match(css, /\[data-tip\]:focus::after/);
 });
+
+function historyMock({ range = '1d', facing = false, archive, cloud, cloudUse } = {}) {
+  const calls = [];
+  let frame;
+  const d = liveMock({
+    rpc: { declare: (opts) => {
+      if (opts?.method === 'throughput') return async (...args) => {
+        calls.push(args);
+        return typeof cloud === 'function' ? cloud(...args) : cloud;
+      };
+      return async () => null;
+    } },
+    chart: { RANGES: { '1h': {}, '1d': {} }, labels: () => [], rrd: async () => archive },
+    data: { rrdPath: () => 'wan' },
+    L: { resolveDefault: p => p }
+  });
+  d.dev = { name: 'wan', facing };
+  let draws = 0;
+  Object.assign(d, {
+    range, historyMod: {}, snap: { board: { hostname: 'router' } },
+    metricMenu: { value: 'average' }, chartBody: {}, healthEl: {}, historyRequest: 0,
+    chart: { legend: { children: [] }, update(f) { frame = f; } },
+    selectedKey: `wan:${!!facing}`, drawHealth() {}, latHist: async () => [], alignLat: () => [],
+    drawRecent() { draws++; }, cloudUse
+  });
+  return { d, calls, frame: () => frame, draws: () => draws };
+}
+
+test('1D history fills null buckets from Cloudflare, preserves local points and renders', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, null, null, 3, 4], [null, null, null, 6, 7]] };
+  const rows = times.map((t, i) => [t / 1000, 10 + i, 20 + i]);
+  const { d, calls, frame } = historyMock({ archive, cloud: async () => ({ dev: 'wan', rows }) });
+  await d.history();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], ['wan', base / 1000, (base + 4 * step) / 1000]);
+  assert.equal(d.liveFallback, false);
+  assert.equal(d.historyNote.hidden, true);
+  assert.deepEqual(frame().values[0], [80, 88, 96, 24, 32]);
+  assert.deepEqual(frame().values[1], [160, 168, 176, 48, 56]);
+  assert.deepEqual(frame().detail.avg[0], [80, 88, 96, 24, 32]);
+});
+
+test('1D cloud gap-fill respects facing direction', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 4 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, 2, 3, 4], [null, 5, 6, 7]] };
+  const rows = times.map((t, i) => [t / 1000, 10 + i, 20 + i]);
+  const { d, frame } = historyMock({ facing: true, archive, cloud: async () => ({ dev: 'wan', rows }) });
+  await d.history();
+  assert.equal(d.liveFallback, false);
+  assert.deepEqual(frame().values[0], [160, 40, 48, 56]);
+  assert.deepEqual(frame().values[1], [80, 16, 24, 32]);
+});
+
+test('1D history ignores cloud errors and keeps the live fallback', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, null, null, 1, null], [null, null, null, 2, null]] };
+  for (const cloud of [() => Promise.reject(Error('offline')), async () => ({ error: 'not_configured' })]) {
+    const { d, calls, draws } = historyMock({ archive, cloud });
+    await d.history();
+    assert.equal(calls.length, 1);
+    assert.equal(d.liveFallback, true);
+    assert.equal(d.historyNote.hidden, false);
+    assert.equal(draws(), 1);
+  }
+});
+
+test('1D history skips the cloud RPC when local RRD has no gaps', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]] };
+  let called = 0;
+  const { d, frame } = historyMock({
+    archive,
+    cloud: async () => { called++; return { dev: 'wan', rows: [] }; }
+  });
+  await d.history();
+  assert.equal(called, 0);
+  assert.equal(d.liveFallback, false);
+  assert.deepEqual(frame().values[0], [8, 16, 24, 32, 40]);
+});
+
+test('1D history skips cloud RPC for a single trailing null bucket', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[1, 2, 3, 4, null], [5, 6, 7, 8, null]] };
+  let called = 0;
+  const { d, frame } = historyMock({
+    archive,
+    cloud: async () => { called++; return { dev: 'wan', rows: [] }; }
+  });
+  await d.history();
+  assert.equal(called, 0);
+  assert.equal(d.liveFallback, false);
+  assert.deepEqual(frame().values[0], [8, 16, 24, 32, null]);
+});
+
+test('1W history skips the cloud RPC even when local RRD has gaps', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, null, null, 1, 2], [null, null, null, 3, 4]] };
+  let called = 0;
+  const { d } = historyMock({
+    range: '1w', archive,
+    cloud: async () => { called++; return { dev: 'wan', rows: [] }; }
+  });
+  await d.history();
+  assert.equal(called, 0);
+});
+
+test('1D history remembers not_configured and disabled and skips later cloud RPCs', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, null, null, 1, 2], [null, null, null, 3, 4]] };
+  for (const error of ['not_configured', 'disabled']) {
+    let called = 0;
+    const { d } = historyMock({
+      archive,
+      cloud: async () => { called++; return { error }; }
+    });
+    await d.history();
+    assert.equal(called, 1);
+    assert.equal(d.cloudNoThroughput, true);
+    await d.history();
+    assert.equal(called, 1);
+  }
+});
+
+test('1D cloud gap-fill leaves the peak series null on filled slots', async () => {
+  const base = 1700000000000, step = 300000;
+  const times = Array.from({ length: 5 }, (_, i) => base + i * step);
+  const archive = { times, cols: [[null, null, null, 3, 4], [null, null, null, 6, 7]] };
+  const rows = times.map((t, i) => [t / 1000, 10 + i, 20 + i]);
+  const { d, frame } = historyMock({ archive, cloud: async () => ({ dev: 'wan', rows }) });
+  await d.history();
+  assert.deepEqual(frame().detail.avg[0], [80, 88, 96, 24, 32]);
+  assert.deepEqual(frame().detail.peak[0], [null, null, null, 24, 32]);
+  assert.deepEqual(frame().detail.peak[1], [null, null, null, 48, 56]);
+});

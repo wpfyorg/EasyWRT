@@ -104,8 +104,9 @@ class RbacAclTest(unittest.TestCase):
             {'status', 'routes', 'lookup', 'flows', 'summary', 'geoip_status'},
         )
         self.assertEqual(set(ubus['easywrt.activity']), {'snapshot', 'uploaded'})
-        self.assertEqual(set(ubus['easywrt.cloud']), {'usage', 'summary'})
+        self.assertEqual(set(ubus['easywrt.cloud']), {'usage', 'summary', 'throughput'})
         self.assertNotIn('status', ubus['easywrt.cloud'])
+        self.assertNotIn('throughput_opt', ubus['easywrt.cloud'])
         self.assertEqual(set(ubus['easywrt.logs']), {'events'})
         self.assertEqual(set(ubus['easywrt.wireless']), {'status'})
         self.assertNotIn('network.wireless', ubus)
