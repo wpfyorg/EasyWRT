@@ -143,6 +143,10 @@ export const job_finish = function(id, result) {
 	});
 };
 
+function shq(s) {
+	return "'" + replace('' + s, "'", "'\\''") + "'";
+}
+
 export const launch_job = function(op, payload) {
 	if (type(op) != 'string' || index(OPS, op) < 0)
 		return { ok: false, error: 'invalid_action', reason: 'Unsupported Smart Queue action.' };
@@ -186,7 +190,3 @@ export const launch_job = function(op, payload) {
 	});
 	return result;
 };
-
-function shq(s) {
-	return "'" + replace('' + s, "'", "'\\''") + "'";
-}
