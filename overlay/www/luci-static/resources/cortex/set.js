@@ -26,6 +26,7 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout' ], expect: { ok: false } });
 
 /* the address helpers are data.js's */
 const IP4 = data.IP4;
@@ -610,7 +611,7 @@ return baseclass.extend({
 				leave?.();
 				if (ready && applyNow) {
 					if (o.apply)
-						o.apply();
+						await o.apply();
 					else
 						ui.changes.apply(true);
 				}
@@ -942,6 +943,9 @@ return baseclass.extend({
 		};
 		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
 		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
+		const armed = await callArmRollback(secs).catch((e) => ({ ok: false, error: e?.message }));
+		if (!armed || armed.ok !== true)
+			throw new Error(armed?.error || _('Could not save the current settings. Nothing was changed.'));
 		const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token, persist: 1 } }).catch((e) => e);
 		if (r?.status == 204)
 			throw new Error(_('There are no changes to apply.'));
@@ -991,7 +995,7 @@ return baseclass.extend({
 			status.className = 'u-muted';
 			dom.content(status, _('Confirmed. Opening %s …').format(`${origin(target)}/`));
 			dom.content(left, '');
-			await wait(target == here ? 400 : 800);
+			await wait(1200);
 			go(target);
 			return true;
 		}
@@ -1012,8 +1016,8 @@ return baseclass.extend({
 			up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
 			if (!up) await wait(2000);
 		}
-		/* the old settings are back; the router drops its saved copy now */
-		await L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } }).catch(() => {});
+		/* the old settings are back; refresh the header's change count */
+		try { await ui.changes.init(); } catch (e) { await wait(1000); try { await ui.changes.init(); } catch (e2) {} }
 		open(_('Old settings restored'), E('div', {}, [
 			E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(`${origin(target)}/`, secs) ]),
 			E('p', {}, [ _('This page is at %s again.').format(`${origin(here)}/`) ]), actions

@@ -69,7 +69,7 @@ function dialog(title, body, label, act, negative) {
 			console.warn('cortex.repeater apply', e);
 			go.disabled = false;
 			msg.className = 'u-bad';
-			dom.content(msg, _('The router did not accept the changes. Reload this page to try again.'));
+			dom.content(msg, e?.message || _('The router did not accept the changes. Reload this page to try again.'));
 		}
 	});
 	ui.showModal(title, [].concat(body, [ msg, E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ', go ]) ]));

@@ -61,12 +61,12 @@ function loadModule(file, env) {
 
 function loadSet(opts = {}) {
 	const { window, document, E } = makeDom();
-	const calls = { request: [], modals: [], apply: 0 };
+	const calls = { request: [], modals: [], apply: 0, arm: [], changes: 0 };
 	const ui = Object.assign({
 		showModal(title, children) { calls.modals.push({ title, children }); return children; },
 		hideModal() {},
 		pingDevice() { return Promise.resolve(); },
-		changes: { init: async () => {}, apply: async () => { calls.apply++; } },
+		changes: { init: async () => { calls.changes++; }, apply: async () => { calls.apply++; } },
 		addNotification() {}
 	}, opts.ui || {});
 	const location = Object.assign({
@@ -81,7 +81,9 @@ function loadSet(opts = {}) {
 		dom: { content(el, v) { el.textContent = ''; if (v != null && v !== '') el.append(v.nodeType ? v : document.createTextNode(String(v))); } },
 		uci: { save: async () => {}, get() {}, sections: () => [], unload() {}, load: async () => {} },
 		ui,
-		rpc: { declare: () => async () => ({}) },
+		rpc: { declare: (def) => def.method === 'rollback_arm'
+			? async (timeout) => { calls.arm.push(timeout); return opts.arm ? opts.arm(timeout) : { ok: true }; }
+			: async () => ({}) },
 		data: { IP4: /^[\d.]+$/, ip2n: () => 0, n2ip: () => '0.0.0.0', v6expand: (x) => x, icon: () => E('i') },
 		L: {
 			env: Object.assign({ sessionid: 'sid', token: 'tok', apply_rollback: 2 }, opts.env || {}),
@@ -99,11 +101,37 @@ const applyOk = (calls, token = 'rb') => async (url, options) => {
 	return { status: 204 };
 };
 
-test('applyRollback confirms a same-origin change at the current address and stays on it', async () => {
+test('applyRollback arms before apply_rollback and confirms a same-origin change', async () => {
 	const h = loadSet({ request: applyOk({ request: [] }) });
 	const ok = await h.set.applyRollback();
 	assert.equal(ok, true);
+	assert.deepEqual(h.calls.arm, [ 2 ]);
 	assert.equal(h.location.href, 'http://192.168.1.1/cgi-bin/luci/admin/network/network');
+	assert.equal(h.calls.changes, 0);
+});
+
+test('applyRollback does not apply when arming the rollback copy fails', async () => {
+	const requests = [];
+	const h = loadSet({
+		arm: () => ({ ok: false, error: 'Could not save the current settings. Nothing was changed.' }),
+		request: async (url) => { requests.push(url); return { status: 200, json: () => ({ token: 'rb' }) }; }
+	});
+	await assert.rejects(() => h.set.applyRollback('192.168.2.1'), /Nothing was changed/);
+	assert.equal(requests.length, 0);
+	assert.equal(h.calls.modals.length, 0);
+});
+
+test('applyRollback arms before calling apply_rollback, not after', async () => {
+	const events = [];
+	const h = loadSet({
+		arm: () => { events.push('arm'); return { ok: true }; },
+		request: async (url) => {
+			events.push(url.endsWith('admin/uci/apply_rollback') ? 'apply' : url);
+			return url.endsWith('admin/uci/apply_rollback') ? { status: 200, json: () => ({ token: 'rb' }) } : { status: 204 };
+		}
+	});
+	await h.set.applyRollback();
+	assert.deepEqual(events.slice(0, 2), [ 'arm', 'apply' ]);
 });
 
 test('applyRollback follows the new address, confirms there, and opens it', async () => {
@@ -131,9 +159,13 @@ test('applyRollback follows the new address, confirms there, and opens it', asyn
 
 test('applyRollback puts the old settings back by itself when the new address never confirms', async () => {
 	let pings = 0;
+	const requests = [];
 	const h = loadSet({
 		env: { apply_rollback: 1 },
-		request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
+		request: async (url) => {
+			requests.push(url);
+			return { status: 200, json: () => ({ token: 'rb' }) };
+		},
 		fetch: async () => { throw new Error('unreachable'); },
 		ui: { pingDevice: async () => { pings++; if (pings < 2) throw new Error('down'); } }
 	});
@@ -143,6 +175,9 @@ test('applyRollback puts the old settings back by itself when the new address ne
 	const last = h.calls.modals[2].children;
 	assert.match(textOf(last), /did not answer at http:\/\/192\.168\.2\.1\/ within 1 seconds/);
 	assert.match(textOf(last), /old settings are back/);
+	assert.equal(requests.filter((u) => u.endsWith('admin/uci/confirm')).length, 0, 'never confirms after the deadline');
+	assert.equal(h.calls.arm[0], 1);
+	assert.ok(h.calls.changes > 0, 'refreshes the Unsaved Changes header');
 	const button = findButton(last, 'Open http://192.168.1.1/');
 	assert.ok(button);
 	button.dispatchEvent(new h.document.defaultView.Event('click'));
@@ -264,44 +299,53 @@ test('networks LAN address change is wired to applyRollback with the new IPv4 ad
 	assert.match(src, /If its address changes, this page follows the new address and confirms it there/);
 });
 
-test('applyRollback keeps a rollback copy on the router and clears it after the timeout', async () => {
-	const requests = [];
-	let pings = 0;
+test('applyRollback warning says closing the page or a restart still rolls back', async () => {
 	const h = loadSet({
 		env: { apply_rollback: 1 },
-		request: async (url, options) => {
-			requests.push({ url, options });
-			if (url.endsWith('admin/uci/apply_rollback'))
-				return { status: 200, json: () => ({ token: 'rb' }) };
-			return { status: 204 };
-		},
+		request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
 		fetch: async () => { throw new Error('unreachable'); },
-		ui: { pingDevice: async () => { pings++; if (pings < 2) throw new Error('down'); } }
+		ui: { pingDevice: async () => {} }
 	});
-	const ok = await h.set.applyRollback('192.168.2.1');
-	assert.equal(ok, false);
-	const apply = requests.find((r) => r.url.endsWith('admin/uci/apply_rollback'));
-	assert.equal(apply.options.query.persist, 1);
-	const clears = requests.filter((r) => r.url.endsWith('admin/uci/confirm') && r.options.query.token === 'rb');
-	assert.ok(clears.length >= 1, 'sends confirm after the deadline to clear the saved copy');
+	await h.set.applyRollback('192.168.2.1');
 	assert.match(textOf(h.calls.modals[0].children), /router restarts/);
+	assert.match(textOf(h.calls.modals[0].children), /close this page/);
 });
 
-test('the LuCI rollback hook keeps its copy and cron timer on flash', () => {
-	const fs = require('node:fs');
-	const path = require('node:path');
-	const uci = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/ucode/luci/controller/admin/uci.uc'), 'utf8');
-	assert.match(uci, /mkdir\(ROLLBACK_DIR, 0o700\)/);
-	assert.match(uci, /\/bin\/tar/);
-	assert.match(uci, /\/usr\/share\/easywrt\/cortex-rollback\.sh/);
-	assert.match(uci, /crontab_update\(/);
-	assert.match(uci, /pending\.token == token && time\(\) >= pending\.deadline/);
-	assert.match(uci, /rollback_arm\(token, time\(\) \+ wait\)/);
-	const scriptPath = path.join(__dirname, '../overlay/usr/share/easywrt/cortex-rollback.sh');
-	const sh = fs.readFileSync(scriptPath, 'utf8');
-	assert.ok(fs.statSync(scriptPath).mode & 0o111);
-	assert.match(sh, /tar -xf "\$BACKUP" -C \//);
-	assert.match(sh, /reload_config/);
-	assert.match(sh, /cortex-lockout/);
-	assert.match(sh, /"\$\(date \+%s\)" -ge "\$DEADLINE"/);
+test('the panel does not override LuCI and uses the saved rollback copy', () => {
+	assert.ok(!fs.existsSync(path.join(__dirname, '../overlay/usr/share/ucode/luci/controller/admin/uci.uc')));
+	const wan = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/rpcd/ucode/cortex-wan.uc'), 'utf8');
+	assert.match(wan, /rollback_arm:/);
+	assert.match(wan, /const RB_DIR = '\/etc\/cortex-rollback';/);
+	assert.match(wan, /const RB_ARCHIVE = RB_DIR \+ '\/config\.tar\.gz';/);
+	assert.match(wan, /mkdir\(RB_DIR, 0o700\)/);
+	assert.match(wan, /chmod\(tmp, 0o600\)/);
+	assert.match(wan, /system\('sync'\)/);
+	assert.match(wan, /rename\(tmp, RB_ARCHIVE\)/);
+	assert.match(wan, /access\(RB_ARCHIVE\) \|\| access\(RB_PENDING\)/);
+	assert.match(wan, /\/usr\/share\/easywrt\/cortex-rollback\.sh/);
+	assert.match(wan, /'-czf', tmp, '-C', '\/', 'etc\/config'/);
+	assert.doesNotMatch(wan, /crontab_update|cron/);
+});
+
+test('boot hook and packaging are wired for the saved rollback copy', () => {
+	const initPath = path.join(__dirname, '../overlay/etc/init.d/easywrt-lockout-rollback');
+	const init = fs.readFileSync(initPath, 'utf8');
+	assert.ok(fs.statSync(initPath).mode & 0o111);
+	assert.match(init, /\nSTART=13\n/);
+	assert.match(init, /\.restore-pending/);
+	assert.match(init, /tar -tzf "\$backup"/);
+	assert.match(init, /tar -xzf "\$backup" -C "\$tmp"/);
+	assert.match(init, /rm -rf \/etc\/config/);
+	assert.match(init, /mv "\$tmp\/etc\/config" \/etc\/config/);
+	const activate = fs.readFileSync(path.join(__dirname, '../packaging/activate.sh'), 'utf8');
+	assert.match(activate, /easywrt-lockout-rollback enable/);
+	const deactivate = fs.readFileSync(path.join(__dirname, '../packaging/deactivate.sh'), 'utf8');
+	assert.match(deactivate, /easywrt-lockout-rollback disable/);
+	assert.match(deactivate, /easywrt-lockout-rollback.*disable/s);
+	const removed = fs.readFileSync(path.join(__dirname, '../packaging/removed.sh'), 'utf8');
+	assert.match(removed, /S09easywrt-lockout-rollback/);
+	const watcher = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/easywrt/cortex-rollback.sh'), 'utf8');
+	assert.match(watcher, /\/var\/run\/rpcd\/snapshot-files/);
+	assert.match(watcher, /-lt 20/);
+	assert.doesNotMatch(watcher, /cron/);
 });

@@ -1,0 +1,33 @@
+#!/bin/sh /etc/rc.common
+# Puts the saved config back when the router restarts before a lockout
+# change was confirmed. Runs before network and wireless start.
+
+START=13
+
+boot() {
+	dir=/etc/cortex-rollback
+	backup="$dir/config.tar.gz"
+	if [ -e /etc/easywrt-backups/.restore-pending ]; then
+		rm -f "$backup" "$dir/pending" "$backup.tmp" "$dir/pending.tmp"
+		return 0
+	fi
+	[ -f "$backup" ] || return 0
+
+	tmp="$dir/restore.tmp"
+	rm -rf "$tmp"
+	if ! mkdir -p "$tmp" ||
+	   ! tar -tzf "$backup" >/dev/null 2>&1 ||
+	   ! tar -xzf "$backup" -C "$tmp" >/dev/null 2>&1 ||
+	   [ ! -d "$tmp/etc/config" ]; then
+		logger -t easywrt-lockout "saved settings could not be read; left the current settings alone"
+		rm -rf "$tmp" "$backup" "$dir/pending"
+		return 0
+	fi
+
+	rm -rf /etc/config
+	mv "$tmp/etc/config" /etc/config
+	rm -rf "$tmp" "$backup" "$dir/pending"
+	sync
+	logger -t easywrt-lockout "restored the old settings after a restart before the change was confirmed"
+	return 0
+}

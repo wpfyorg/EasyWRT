@@ -1,23 +1,37 @@
 #!/bin/sh
-# Puts the saved config back when an apply-and-confirm never got confirmed,
-# even if the router restarted while it was waiting.
+# Started detached by the panel before an apply with rollback. Removes the
+# saved config once rpcd's own rollback window has ended (confirmed or
+# rolled back), or if the apply never started. Boot restores the copy if the
+# router restarts before this runs.
 
+trap 'exit 0' TERM INT HUP
+
+TOKEN=$1
+LIMIT=${2:-90}
 DIR=/etc/cortex-rollback
+ARCHIVE="$DIR/config.tar.gz"
 PENDING="$DIR/pending"
-BACKUP="$DIR/config.tar"
+STATE=/var/run/rpcd/snapshot-files
 
-[ -f "$PENDING" ] && [ -f "$BACKUP" ] || exit 0
-read -r TOKEN DEADLINE < "$PENDING" || exit 0
-[ -n "$DEADLINE" ] || exit 0
-[ "$(date +%s)" -ge "$DEADLINE" ] || exit 0
+start=$(date +%s)
+end=$((start + LIMIT + 30))
+started=0
+i=0
+while [ "$i" -lt 20 ]; do
+	if [ -d "$STATE" ]; then
+		started=1
+		break
+	fi
+	sleep 1
+	i=$((i + 1))
+done
 
-# Give rpcd's own rollback a moment to finish first.
-sleep 2
-read -r TOKEN2 DEADLINE2 < "$PENDING" 2>/dev/null || exit 0
-[ "$TOKEN2" = "$TOKEN" ] && [ "$DEADLINE2" = "$DEADLINE" ] || exit 0
+if [ "$started" = 1 ]; then
+	while [ -d "$STATE" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
+fi
 
-tar -xf "$BACKUP" -C / || exit 1
-rm -f "$PENDING" "$BACKUP"
-sed -i '/# cortex-lockout$/d' /etc/crontabs/root
-/etc/init.d/cron reload 2>/dev/null
-/sbin/reload_config >/dev/null 2>&1 || /etc/init.d/network reload
+# rpcd is still running after confirm, timeout or rollback. During a reboot
+# its runtime directory disappears; leave the saved copy for boot to restore.
+[ -d /var/run/rpcd ] || exit 0
+[ -f "$PENDING" ] && [ "$(cat "$PENDING" 2>/dev/null)" = "$TOKEN" ] || exit 0
+rm -f "$ARCHIVE" "$PENDING" "$ARCHIVE.tmp" "$PENDING.tmp"

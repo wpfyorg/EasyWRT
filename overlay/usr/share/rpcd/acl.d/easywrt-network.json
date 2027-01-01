@@ -61,7 +61,8 @@
 					"confirm"
 				],
 				"cortex.wan": [
-					"mtu_probe"
+					"mtu_probe",
+					"rollback_arm"
 				]
 			},
 			"uci": [
