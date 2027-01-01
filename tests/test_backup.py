@@ -734,6 +734,51 @@ return backup.create(DATA.args, o);
                 self.assertFalse(marker.exists(), 'restore child kept writing during rollback')
                 self.assertEqual(len(restore_log.read_text().splitlines()), 2)
 
+    def test_restore_failure_removes_files_created_by_failed_restore(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-newfile-{exe.parent.name}'
+                work = self.base / f'restore-newfile-tools-{exe.parent.name}'
+                work.mkdir()
+                root = work / 'root'
+                restore_log = work / 'restore.log'
+                count = work / 'count'
+                fresh = work / 'fresh.tar.gz'
+                fresh.write_bytes(self.good_archive())
+                sysup = work / 'sysupgrade'
+                sysup.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = "-b" ]; then\n'
+                    f'  cp "{fresh}" "$2" && chmod 600 "$2" || exit 1\n'
+                    '  exit 0\n'
+                    'fi\n'
+                    'if [ "$1" = "-r" ]; then\n'
+                    f'  printf \'%s\\n\' "$2" >> "{restore_log}"\n'
+                    f'  n=$(cat "{count}" 2>/dev/null || echo 0)\n'
+                    f'  n=$((n + 1)); echo "$n" > "{count}"\n'
+                    '  if [ "$n" -eq 1 ]; then\n'
+                    f'    mkdir -p "{root}/etc/config"\n'
+                    f'    echo created > "{root}/etc/config/oldservice"\n'
+                    '    exit 1\n'
+                    '  fi\n'
+                    '  exit 0\n'
+                    'fi\n'
+                    'exit 1\n'
+                )
+                sysup.chmod(0o755)
+                reboot = work / 'reboot'
+                reboot.write_text('#!/bin/sh\nexit 0\n')
+                reboot.chmod(0o755)
+                opts = self.restore_opts(sysup, reboot, bdir, restore_root=str(root))
+                archive = self.good_archive(extra=[('etc/config/oldservice', b'old')])
+                snap = self.create_for_restore(exe, archive, opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res['error'], 'restore_failed', res)
+                self.assertTrue(res['rolled_back'], res)
+                self.assertFalse((root / 'etc/config/oldservice').exists())
+                self.assertEqual(len(restore_log.read_text().splitlines()), 2)
+
     def test_restore_stops_before_apply_when_fresh_snapshot_fails(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):

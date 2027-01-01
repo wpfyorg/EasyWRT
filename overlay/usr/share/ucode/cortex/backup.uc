@@ -849,6 +849,16 @@ function restore_target(opts) {
 	return opts?.reboot ?? '/sbin/reboot';
 };
 
+function restore_root(opts) {
+	let root = type(opts?.restore_root) == 'string' ? opts.restore_root : '';
+	while (length(root) > 1 && substr(root, -1) == '/') root = substr(root, 0, -1);
+	return root == '/' ? '' : root;
+};
+
+function restore_path(opts, name) {
+	return restore_root(opts) + '/' + name;
+};
+
 function schedule_reboot(opts) {
 	let delay = type(opts?.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
 	let cmd = '(sleep ' + delay + '; ' + shell_quote(restore_target(opts)) + ') >/dev/null 2>&1 &';
@@ -958,11 +968,20 @@ export function restore(args, opts) {
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
+	let introduced = [];
+	for (let name in check.files) {
+		if (!fs.lstat(restore_path(opts, name))) push(introduced, name);
+	}
 	let rc = run_argv_timeout(argv, timeout);
 	if (rc !== 0) {
 		cleanup();
+		let removed = true;
+		for (let name in introduced) {
+			let target = restore_path(opts, name);
+			if (fs.lstat(target) && !fs.unlink(target)) removed = false;
+		}
 		let rollback = build_restore_argv(opts, fresh_path);
-		let rolled_back = !!(rollback && run_argv_timeout(rollback, timeout) === 0);
+		let rolled_back = !!(removed && rollback && run_argv_timeout(rollback, timeout) === 0);
 		lock.close();
 		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
 	}
