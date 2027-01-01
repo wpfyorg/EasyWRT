@@ -216,9 +216,9 @@ function clientHistory(mac, range) {
 }
 
 let callRoamHistory = null;
-function roamHistory(mac) {
-	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac' ] });
-	return callRoamHistory(0, 0, mac);
+function roamHistory(mac, version) {
+	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac', 'version', 'kind' ] });
+	return callRoamHistory(0, 0, mac, version || '', 'roamed');
 }
 
 function roamTime(ts) {
@@ -1082,46 +1082,71 @@ return view.extend({
 	},
 
 	/* recorded roaming changes (easywrt.timeline.changes), newest first */
-	roaming(c) {
-		const box = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
-		const macKey = String(c.mac || '').toLowerCase();
-		const cached = this.roamCache?.get(macKey);
-		const fresh = cached && Date.now() - cached.at < 30000;
+	roamState(reply, mac) {
+		const key = String(mac || '').toLowerCase();
+		const moves = (Array.isArray(reply?.items) ? reply.items : [])
+			.filter((x) => x && x.kind === 'roamed' && String(x.mac || '').toLowerCase() === key)
+			.map((x) => ({
+				time: Number(x.time), from: roamName(x.from), to: roamName(x.to),
+				band: roamBand(x.band),
+				signal: x.signal == null || x.signal === '' || !Number.isFinite(Number(x.signal)) ? null : Number(x.signal)
+			}))
+			.filter((x) => Number.isFinite(x.time) && x.time > 0 && x.from && x.to)
+			.sort((a, b) => b.time - a.time)
+			.slice(0, 5);
+		return {
+			moves,
+			first: Number(reply?.first), last: Number(reply?.last),
+			recording: reply?.recording !== false,
+			version: typeof reply?.version === 'string' ? reply.version : ''
+		};
+	},
 
-		const draw = (reply) => {
-			const mac = String(c.mac || '').toLowerCase();
-			const moves = (Array.isArray(reply?.items) ? reply.items : [])
-				.filter((x) => x && x.kind === 'roamed' && String(x.mac || '').toLowerCase() === mac)
-				.map((x) => ({
-					time: Number(x.time), from: roamName(x.from), to: roamName(x.to),
-					band: roamBand(x.band),
-					signal: x.signal == null || x.signal === '' || !Number.isFinite(Number(x.signal)) ? null : Number(x.signal)
-				}))
-				.filter((x) => Number.isFinite(x.time) && x.time > 0 && x.from && x.to)
-				.sort((a, b) => b.time - a.time)
-				.slice(0, 5);
-			const first = Number(reply?.first), last = Number(reply?.last);
+	roaming(c) {
+		const box = E('div');
+		const macKey = String(c.mac || '').toLowerCase();
+		this.roamCache ??= new Map();
+		this.roamPending ??= new Map();
+		const cached = this.roamCache.get(macKey);
+		const draw = (state, failed) => {
+			if (!state) {
+				dom.content(box, [ cui.note(failed ? _('Could not load roaming history.') : _('Loading…')) ]);
+				return;
+			}
+			const first = Number(state.first), last = Number(state.last);
 			const period = Number.isFinite(first) && first > 0 && Number.isFinite(last) && last > 0
 				? _('Recorded history: %s to %s').format(roamTime(first), roamTime(last)) : '';
-			const list = moves.length
-				? E('ul', { 'class': 'u-plog' }, moves.map((m) => E('li', {}, [
+			const list = state.moves.length
+				? E('ul', { 'class': 'u-plog' }, state.moves.map((m) => E('li', {}, [
 					E('span', {}, [ roamTime(m.time), ' · ', m.from, ' → ', m.to ]),
 					m.band || m.signal != null
 						? E('div', { 'class': 'u-muted' }, [ [ m.band, m.signal != null ? `${m.signal} dBm` : '' ].filter(Boolean).join(' · ') ])
 						: ''
 				])))
-				: cui.note(_('No roaming recorded for this device.'));
+				: cui.note(state.recording ? _('No roaming recorded for this device.')
+					: _('History recording is off. Turn on Keep timeline events to record roaming.'));
 			dom.content(box, [ list, period ? E('p', { 'class': 'u-muted u-mt8' }, [ period ]) : '' ]);
 		};
-
-		const load = fresh ? Promise.resolve(cached.reply) : Promise.resolve().then(() => roamHistory(c.mac)).then((reply) => {
-			this.roamCache ??= new Map();
-			this.roamCache.set(macKey, { at: Date.now(), reply });
-			return reply;
-		});
-
-		load.then(draw, () => dom.content(box, [ cui.note(_('Could not load roaming history.')) ]));
-
+		draw(cached, false);
+		const fresh = cached && Date.now() - cached.at < 30000;
+		if (!fresh) {
+			let pending = this.roamPending.get(macKey);
+			if (!pending) {
+				pending = Promise.resolve().then(() => roamHistory(c.mac, cached?.version || '')).then((reply) => {
+					if (reply?.same === true && cached) {
+						cached.at = Date.now();
+						return cached;
+					}
+					const state = { ...this.roamState(reply, c.mac), at: Date.now() };
+					this.roamCache.set(macKey, state);
+					return state;
+				}).finally(() => {
+					if (this.roamPending.get(macKey) === pending) this.roamPending.delete(macKey);
+				});
+				this.roamPending.set(macKey, pending);
+			}
+			pending.then((state) => draw(state, false), () => { if (!cached) draw(null, true); });
+		}
 		return cui.section(_('Roaming History'), [ box ], { id: 'client.roaming' });
 	},
 

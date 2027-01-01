@@ -68,7 +68,7 @@ const methods = {
 		call: state
 	},
 	changes: {
-		args: { from: 0, to: 0, mac: '', ticks: 0, known: '', version: '' },
+		args: { from: 0, to: 0, mac: '', ticks: 0, known: '', version: '', kind: '' },
 		call: changes
 	}
 };

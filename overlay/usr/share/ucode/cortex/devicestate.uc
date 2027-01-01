@@ -625,25 +625,27 @@ export function changes(args) {
 	let a = type(args) == 'object' && args ? args : {};
 	let now = time();
 	let from = (type(a.from) == 'int' || type(a.from) == 'double') ? int(a.from) : 0;
-	let to = (type(a.to) == 'int' || type(a.to) == 'double') && a.to > 0 ? int(a.to) : now;
+	let toArg = (type(a.to) == 'int' || type(a.to) == 'double') && a.to > 0 ? int(a.to) : 0;
+	let to = toArg || now;
 	let fmac = null, macKey = '';
 	if (type(a.mac) == 'string' && a.mac != '') {
 		fmac = normMac(a.mac);
 		macKey = fmac || '!';
 	}
+	let fkind = type(a.kind) == 'string' && a.kind != '' ? a.kind : null;
 	// Version covers every file and argument the reply depends on, so an
 	// unchanged poll returns before parsing the store.
 	let token = null;
 	if (type(a.version) == 'string' && !a.ticks) {
 		let sig = [ statSig(MARKER), statSig(RAM_DIR, true), statSig(STATES) ];
 		if (sig[0] != null && sig[1] != null && sig[2] != null)
-			token = sprintf('%s|%s|%s|%d|%d|%s|%s', sig[0], sig[1], sig[2],
-				from, to, macKey, type(a.known) == 'string' ? a.known : '');
+			token = sprintf('%s|%s|%s|%d|%d|%s|%s|%s', sig[0], sig[1], sig[2],
+				from, toArg, macKey, type(a.known) == 'string' ? a.known : '', fkind || '');
 	}
 	if (token != null && a.version != '' && a.version == token)
 		return { same: true, version: token };
 	if (!on()) {
-		let empty = { first: null, last: null, items: [] };
+		let empty = { first: null, last: null, items: [], recording: false };
 		if (token != null) empty.version = token;
 		return empty;
 	}
@@ -675,6 +677,7 @@ export function changes(args) {
 	// Topology has 201 tick positions. Keep one actual change per position.
 	let span = max(1, min(to, end) - doc.first);
 	function add(list, t) {
+		if (fkind) list = filter(list, (x) => x && x.kind == fkind);
 		if (!a.ticks) {
 			for (let item in list) push(items, item);
 		} else if (length(list)) {

@@ -65,6 +65,7 @@ function setupView(opts = {}) {
 				if (spec.object === 'easywrt' && spec.method === 'wol_status') return { available: false };
 				if (spec.object === 'easywrt.timeline' && spec.method === 'changes') {
 					if (opts.changesError) throw opts.changesError;
+					if (opts.changesHandler) return opts.changesHandler(args);
 					return opts.changes ?? { first: null, last: null, items: [] };
 				}
 				if (spec.object === 'cortex.clientid' && spec.method === 'get_settings') return { device_icons: false };
@@ -191,5 +192,69 @@ test('Roaming History reuses a recent reply while the panel refreshes', async ()
 		await tick();
 		await tick();
 		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'easywrt.timeline' && c[1] === 'changes').length, 1);
+	} finally { ctx.cleanup(); }
+});
+
+
+test('Roaming History says recording is off instead of no roaming recorded', async () => {
+	const ctx = setupView({ changes: { first: null, last: null, items: [], recording: false } });
+	try {
+		await ctx.load();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		const text = textOf({ children: ctx.sections.find((s) => s.title === 'Roaming History').children });
+		assert.match(text, /History recording is off/);
+		assert.doesNotMatch(text, /No roaming recorded/);
+	} finally { ctx.cleanup(); }
+});
+
+test('Roaming History asks the router for roamed events with the cached version and keeps the list on same replies', async () => {
+	let reply = {
+		version: 'v1', first: 1700000000, last: 1700086400,
+		items: [ { time: 1700080000, mac: '02:AA:BB:CC:DD:EE', kind: 'roamed', from: { id: 'a', name: 'Office' }, to: { id: 'b', name: 'Hall' }, band: '5', signal: -60 } ]
+	};
+	const calls = [];
+	const ctx = setupView({ changesHandler: (args) => { calls.push(args); return reply; } });
+	try {
+		await ctx.load();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		assert.deepEqual(calls[0], [ 0, 0, '02:AA:BB:CC:DD:EE', '', 'roamed' ]);
+		ctx.view.roamCache.get('02:aa:bb:cc:dd:ee').at = Date.now() - 31000;
+		reply = { same: true, version: 'v1' };
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		assert.deepEqual(calls[1], [ 0, 0, '02:AA:BB:CC:DD:EE', 'v1', 'roamed' ]);
+		const text = textOf({ children: ctx.sections.filter((s) => s.title === 'Roaming History').at(-1).children });
+		assert.match(text, /Office → Hall/);
+	} finally { ctx.cleanup(); }
+});
+
+test('Roaming History sends one request at a time per device and keeps the old list while refreshing', async () => {
+	let resolveRefresh;
+	let n = 0;
+	const ctx = setupView({ changesHandler: () => {
+		n++;
+		if (n === 1) return { version: 'v1', first: 1700000000, last: 1700086400, items: [ { time: 1700080000, mac: '02:AA:BB:CC:DD:EE', kind: 'roamed', from: { id: 'a', name: 'Office' }, to: { id: 'b', name: 'Hall' }, band: '5', signal: -60 } ] };
+		return new Promise((resolve) => { resolveRefresh = resolve; });
+	} });
+	try {
+		await ctx.load();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		ctx.view.roamCache.get('02:aa:bb:cc:dd:ee').at = Date.now() - 31000;
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		assert.equal(n, 2);
+		const text = textOf({ children: ctx.sections.filter((s) => s.title === 'Roaming History').at(-1).children });
+		assert.match(text, /Office → Hall/);
+		resolveRefresh({ version: 'v2', first: 1700000000, last: 1700086400, items: [] });
+		await tick();
+		await tick();
 	} finally { ctx.cleanup(); }
 });
