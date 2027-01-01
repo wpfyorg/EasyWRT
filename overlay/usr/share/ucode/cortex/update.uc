@@ -1375,13 +1375,18 @@ export function run_job(cfg, id) {
 	if (!job || job.id != id || !match(id ?? '', JOB_RE)) return;
 	let token = 'job:' + id;
 	let journalExists = journal_present(cfg);
+	let splitNow = installed_split(cfg);
+	let needLock = cfg.pilot_lock || length(splitNow) > 0 || journalExists ||
+		lock_owner(cfg) == token || !!fs.stat(cfg.lock);
 	let held = false;
-	if (lock_owner(cfg) == token) held = true;
-	else if (lock_acquire_or_recover(cfg, token)) held = true;
-	if (!held) {
-		// Never remove or take over a live lock owned by another operation.
-		finish_job(cfg, job, false, 'running', 'Another package operation is in progress.');
-		return;
+	if (needLock) {
+		if (lock_owner(cfg) == token) held = true;
+		else if (lock_acquire_or_recover(cfg, token)) held = true;
+		if (!held) {
+			// Never remove or take over a live lock owned by another operation.
+			finish_job(cfg, job, false, 'running', 'Another package operation is in progress.');
+			return;
+		}
 	}
 	let p = pid();
 	job.pid = +p;
@@ -1699,9 +1704,14 @@ export function start_job(cfg) {
 	let split = installed_split(cfg);
 	let journal = journal_present(cfg);
 	let locked = false;
-	if (!lock_acquire_or_recover(cfg, token))
+	let needLock = cfg.pilot_lock || length(split) > 0 || journal;
+	if (!needLock && !!fs.stat(cfg.lock) && lock_owner(cfg) != token && !lock_is_stale(cfg))
 		return { ok: false, error: 'running', job: job_view(cfg, read_job(cfg)) };
-	locked = true;
+	if (needLock) {
+		if (!lock_acquire_or_recover(cfg, token))
+			return { ok: false, error: 'running', job: job_view(cfg, read_job(cfg)) };
+		locked = true;
+	}
 	if (journal) {
 		let j = read_split_journal(cfg);
 		if (!j) {
