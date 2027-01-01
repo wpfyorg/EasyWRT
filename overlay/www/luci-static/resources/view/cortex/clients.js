@@ -128,18 +128,25 @@ function signalCell(c) {
 	return E('span', { 'class': `u-cl-sig u-${level.tone}`, 'title': level.word }, [ data.signalBars(c.signal), `${c.signal} dBm` ]);
 }
 
-/* recent [ up, down ] samples as mirrored bars, newest right: upload above
-   the midline, download below, scaled to the row's highest sample; idle
-   samples keep a short stub, so an idle client shows a dotted midline */
+/* recent [ up, down ] samples as mirrored lines across the full width,
+   oldest left and newest right: upload above the midline, download below,
+   scaled to the row's highest sample; no data draws a flat full-width line */
 function spark(samples) {
-	const top = Math.max(1, ...samples.flat());
+	let pts = (Array.isArray(samples) ? samples : []).filter((s) =>
+		Array.isArray(s) && s.length >= 2 && Number.isFinite(+s[0]) && Number.isFinite(+s[1]));
+
+	if (!pts.length) pts = [ [ 0, 0 ] ];
+	if (pts.length === 1) pts = [ pts[0], pts[0] ];
+
+	const top = Math.max(1, ...pts.map((s) => Math.max(0, +s[0], +s[1])));
+	const x = (i) => (i * 110 / (pts.length - 1)).toFixed(2);
+	const line = (k, dir) => pts.map((s, i) =>
+		`${i ? 'L' : 'M'}${x(i)} ${(13 + dir * Math.max(0, +s[k]) / top * 11).toFixed(2)}`).join('');
 	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 110 26', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
-	const bars = (k, dir) => samples.map((s, i) =>
-		`M${(110 - (samples.length - i - 0.5) * 2.75).toFixed(2)} 13v${(dir * Math.max(1, s[k] / top * 12)).toFixed(1)}`).join('');
 
 	svg.appendChild(data.svgEl('path', { 'class': 'u-cl-mid', 'd': 'M0 13H110' }));
-	svg.appendChild(data.svgEl('path', { 'class': 'u-up', 'd': bars(0, -1) }));
-	svg.appendChild(data.svgEl('path', { 'class': 'u-down', 'd': bars(1, 1) }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-up', 'd': line(0, -1) }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-down', 'd': line(1, 1) }));
 
 	return svg;
 }
@@ -681,7 +688,7 @@ return view.extend({
 			}
 
 			if (up != null && down != null)
-				rates[c.mac] = (this.rates[c.mac] || []).concat([ [ up, down ] ]).slice(-40);
+				rates[c.mac] = (this.rates[c.mac] || c.rate_history || []).concat([ [ up, down ] ]).slice(-40);
 		}
 
 		this.rates = rates;

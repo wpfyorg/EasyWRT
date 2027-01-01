@@ -24,6 +24,9 @@ export const SAMPLE_S = 30;
 // live per-client rates are sampled this often while the collector runs
 export const LIVE_S = 2;
 
+// live rate samples kept in RAM per client for the table sparklines
+export const LIVE_HISTORY = 40;
+
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
 	'1d': { step: 300, n: 288, key: 'c' }
@@ -46,6 +49,7 @@ export function create(opts) {
 		max_totals: opts?.max_totals ?? 1024,
 		totals: {},    // MAC -> [ rx, tx ] at the last sample
 		rings: {},     // MAC -> ring
+		live: {},      // MAC -> { active, samples: [ [ up, down ], ... ] }
 		first: null,   // time of the first sample
 		last: null     // time of the last sample
 	};
@@ -242,6 +246,50 @@ export function rates(st, now, rows, max_macs, period) {
 	for (let mac in keys(st))
 		if (!out[mac])
 			delete st[mac];
+
+	return out;
+};
+
+/* Remember the latest live rate pair per client in RAM, oldest first at
+ * most max samples per client and h.max clients in total. */
+export function remember(h, now, rates, max) {
+	max = max ?? LIVE_HISTORY;
+
+	for (let mac, e in rates) {
+		if (e?.up == null || e?.down == null)
+			continue;
+
+		let r = h.live[mac];
+
+		if (!r) {
+			if (length(h.live) >= h.max) {
+				let old = null;
+
+				for (let m, x in h.live)
+					if (old == null || x.active < h.live[old].active)
+						old = m;
+
+				if (old != null)
+					delete h.live[old];
+			}
+
+			r = h.live[mac] = { active: now, samples: [] };
+		}
+
+		push(r.samples, [ e.up, e.down ]);
+
+		if (length(r.samples) > max)
+			shift(r.samples);
+
+		r.active = now;
+	}
+};
+
+export function live_history(h) {
+	const out = {};
+
+	for (let mac, r in h.live)
+		out[mac] = r.samples;
 
 	return out;
 };

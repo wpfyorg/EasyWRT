@@ -56,10 +56,11 @@ test('clientid list lite poll returns rates and a token, full reply keeps client
       .replace("export const RUNDIR = '/tmp/cortex-clientid';", `export const RUNDIR = '${run}';`));
     const now = Math.floor(Date.now() / 1000);
     const rates = { [MAC]: { conns: 2, rx: 100, tx: 200, down: 300, up: 400 } };
+    const history = { [MAC]: [ [ 300, 400 ], [ 500, 600 ] ] };
     fs.writeFileSync(path.join(run, 'clients.json'), JSON.stringify({
       updated: now - 5, clients: { [MAC]: { name: 'Phone', class: 'phone', last_seen: now } }
     }));
-    fs.writeFileSync(path.join(run, 'rates.json'), JSON.stringify({ updated: now, rates }));
+    fs.writeFileSync(path.join(run, 'rates.json'), JSON.stringify({ updated: now, rates, history }));
     fs.writeFileSync(path.join(tmp, 'cortex'), "config client\n\toption mac 'aa:bb:cc:dd:ee:ff'\n\toption name 'OldName'\n");
 
     const out = runList(builds[0], tmp, `
@@ -70,9 +71,11 @@ test('clientid list lite poll returns rates and a token, full reply keeps client
     `);
     assert.deepEqual(out.lite.rates, rates);
     assert.deepEqual(Object.keys(out.lite).sort(), [ 'now', 'rates', 'token' ]);
+    assert.equal('rate_history' in out.lite, false, 'lite poll does not carry rate history');
     assert.equal(typeof out.lite.token, 'string');
     assert.equal(Object.values(out.full.clients)[0].name, 'Phone');
     assert.deepEqual(out.full.rates, rates);
+    assert.deepEqual(out.full.rate_history, history);
     assert.equal(typeof out.full.token, 'string');
     assert.ok(out.old.clients && Object.keys(out.old.clients).length === 1, 'old no-arg caller still gets clients');
 
@@ -84,6 +87,7 @@ test('clientid list lite poll returns rates and a token, full reply keeps client
     const afterCfg = runList(builds[0], tmp, "print(sprintf('%J\\n', methods.list.call({ args: { lite: 1 } })));");
     assert.notEqual(afterCfg.token, token0, 'config edit changes token');
     assert.deepEqual(Object.keys(afterCfg).sort(), [ 'now', 'rates', 'token' ]);
+    assert.equal('rate_history' in afterCfg, false);
 
     // The daemon rewrites clients.json by rename, as it does on a new client.
     fs.writeFileSync(path.join(run, 'clients.json.new'), JSON.stringify({
@@ -157,6 +161,37 @@ test('data.liveRates makes one lite-only call and returns its rates', async () =
   assert.equal(listCalls(calls).length, 1);
   assert.equal(listCalls(calls)[0].params.includes('lite'), true);
   assert.equal(calls.filter(c => c.method === 'list' && !c.params.includes('lite')).length, 0);
+});
+
+test('history keeps at most 40 live rate samples per client in memory', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-history-live-ring-'));
+  try {
+    const runner = path.join(tmp, 'run.uc');
+    fs.writeFileSync(runner, `
+      import * as h from 'cortex.clientid.history';
+      let st = h.create({ max_clients: 2 });
+      for (let i = 1; i <= 45; i++)
+        h.remember(st, i, { A: { up: i, down: 2 * i }, B: { up: null, down: null } }, 40);
+      h.remember(st, 46, { C: { up: 7, down: 8 } }, 40);
+      let out = h.live_history(st);
+      print(sprintf('%J', { a: out.A, b: out.B, c: out.C, keys: sort(keys(out)) }));
+    `);
+    const res = spawnSync(builds[0].exe, [
+      '-L', path.join(builds[0].dir, '*.so'),
+      '-L', path.join(root, 'overlay/usr/share/ucode/*.uc'),
+      runner
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    assert.equal(out.a.length, 40);
+    assert.deepEqual(out.a[0], [ 6, 12 ]);
+    assert.deepEqual(out.a[39], [ 45, 90 ]);
+    assert.equal(out.b, null);
+    assert.deepEqual(out.c, [ [ 7, 8 ] ]);
+    assert.deepEqual(out.keys, [ 'A', 'C' ], 'a new client evicts the least recently active ring');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test('history live rates use the 2 s period for the stale cutoff', (t) => {

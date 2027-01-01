@@ -224,7 +224,7 @@ test('live rates keep the last 40 polled samples per client, from WiFi counters 
 	finally { Date.now = now; }
 });
 
-test('the Live Rate cell draws mirrored bars and compact rates, and sorts by the newest sample', async () => {
+test('the Live Rate cell draws mirrored lines across the full width, compact rates, and sorts by the newest sample', async () => {
 	const svg = [];
 	const svgEl = (tag, attrs) => { const n = { tag, attrs, kids: [], appendChild: k => n.kids.push(k) }; if (tag == 'svg') svg.push(n); return n; };
 	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [] }, data: { svgEl }, nlbw: { dependencies: async () => ({ ok: true, missing: {} }) } });
@@ -235,10 +235,21 @@ test('the Live Rate cell draws mirrored bars and compact rates, and sorts by the
 	const [ mid, up, down ] = svg[0].kids;
 	assert.equal(svg[0].attrs.viewBox, '0 0 110 26');
 	assert.equal(mid.attrs.d, 'M0 13H110');
-	assert.equal(up.attrs.d, 'M105.88 13v-1.0M108.63 13v-12.0');
-	assert.equal(down.attrs.d, 'M105.88 13v1.0M108.63 13v1.4');
+	assert.equal(up.attrs.d, 'M0.00 13.00L110.00 2.00');
+	assert.equal(down.attrs.d, 'M0.00 13.00L110.00 14.32');
+	view.rates.C = [ [ 0, 0 ] ];
+	view.liveCell({ mac: 'C' });
+	assert.equal(svg[1].kids[1].attrs.d, 'M0.00 13.00L110.00 13.00', 'no data is a flat full-width line');
+	assert.equal(svg[1].kids[2].attrs.d, 'M0.00 13.00L110.00 13.00');
 	assert.equal(view.liveCell({ mac: 'B' }), null);
 	assert.equal(view.table.cols.find(c => c.key == 'live').value({ mac: 'A' }), 3.7e6 + 445e3);
+});
+
+test('Live Rate starts from the router rate_history prefilled in the first snapshot', async () => {
+	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [] } });
+	view.snap = { clients: [ { mac: 'A', up: 400, down: 800, rate_history: [ [ 100, 200 ], [ 300, 400 ] ] } ] };
+	view.sample();
+	assert.deepEqual(view.rates.A, [ [ 100, 200 ], [ 300, 400 ], [ 400, 800 ] ]);
 });
 
 test('the client panel shows a head with live facts, the connection path and folded logs', async () => {

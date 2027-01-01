@@ -1208,7 +1208,10 @@ function sample_traffic() {
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself
-	const o = { updated: now, rates: hist.rates(rate_state, now, rows, undefined, hist.LIVE_S) };
+	const r = hist.rates(rate_state, now, rows, undefined, hist.LIVE_S);
+	hist.remember(traffic, now, r);
+
+	const o = { updated: now, rates: r, history: hist.live_history(traffic) };
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);

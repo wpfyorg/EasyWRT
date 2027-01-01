@@ -81,6 +81,16 @@ function rates() {
 	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * LIVE_S) ? r.rates : null;
 }
 
+/* the collector's recent per-client rate samples for the sparklines */
+function rate_history() {
+	let r = null;
+
+	try { r = json(readfile(RATES) ?? 'null'); }
+	catch (e) { r = null; }
+
+	return (type(r?.history) == 'object' && time() - (r.updated ?? 0) < 3 * LIVE_S) ? r.history : null;
+}
+
 /* A small change token for pollers: the daemon and UCI both replace their
    files by rename, so inode/size/mtime/ctime catches a same-second,
    same-size rewrite from another browser without reading the config. */
@@ -247,7 +257,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
+			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), rate_history: rate_history(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
 		}
 	},
 
