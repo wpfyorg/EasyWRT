@@ -599,8 +599,13 @@ function historyError(code) {
 
 function historyPanel(opts = {}) {
 	const readonly = !!opts?.readonly;
-	const body = el('div', 'ew-stack ew-history');
+	const root = el('div', 'ew-stack ew-history');
+	const body = el('div', 'ew-stack ew-history-body');
 	const section = set.box(_('Keep history in EasyWRT Cloud'), null, [body]);
+	const unpairBody = el('div', 'ew-stack');
+	const unpair = set.box(_('Unpairing this router'), null, [unpairBody]);
+	unpair.hidden = true;
+	root.append(section, unpair);
 	let info = null;
 	let busy = false;
 	let blocked = null;
@@ -701,7 +706,8 @@ function historyPanel(opts = {}) {
 	function sentInfo() {
 		const rows = [
 			[data.icon('activity'), _('Timeline'), _('When devices come and go.')],
-			[data.icon('hard-drive'), _('History and traffic totals'), _('How much each device used, by day, and regional totals.')]
+			[data.icon('monitor'), _('Device states'), _('Which devices were online.')],
+			[data.icon('globe'), _('Regional traffic'), _('Traffic by country and service.')]
 		];
 		return el('div', 'ew-stack', [
 			E('strong', {}, [_('What is sent')]),
@@ -728,17 +734,13 @@ function historyPanel(opts = {}) {
 			disabled: readonly || busy ? '' : null,
 			change: (ev) => setEnabled(ev.currentTarget.checked, ev.currentTarget)
 		});
-		const parts = [];
-		parts.push(el('div', 'ew-cloud-row', [
-			el('div', 'ew-cloud-text', [
-				E('label', { class: 'u-fcheck u-ftoggle' }, [
-					E('span', {}, [
-						E('strong', {}, [enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.')])
-					]),
-					toggle
-				])
-			])
-		]));
+		let head = section.querySelector('.u-sbox-h');
+		if (!head) {
+			head = el('div', 'u-sbox-h');
+			section.prepend(head);
+		}
+		head.replaceChildren(E('span', {}, [_('Keep history in EasyWRT Cloud')]), toggle);
+		const parts = [note(enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.'))];
 
 		if (notice) parts.push(warn(notice, noticeError));
 		if (state === 'needs_passphrase') {
@@ -776,23 +778,24 @@ function historyPanel(opts = {}) {
 		parts.push(sentInfo());
 		parts.push(note(_('Clear history and the %s-day limit also apply to the cloud copy, even while this router is offline.').format(info.days || 30)));
 
-		if (info.paired && (info.enabled || info.pieces || info.used)) {
+		body.replaceChildren(...parts);
+		const showUnpair = !!(info.paired && (info.enabled || info.pieces || info.used));
+		unpair.hidden = !showUnpair;
+		if (showUnpair) {
 			const actions = [];
 			if (!readonly && info.passphrase && info.backup_available && state !== 'restoring')
 				actions.push(button(_('Restore from EasyWRT Cloud'), restoreCopy, 'ew-link'));
 			if (!readonly && state !== 'restoring')
-				actions.push(button(_('Delete cloud copy'), removeCopy, 'ew-link'));
-			parts.push(el('div', 'ew-stack', [
-				E('strong', {}, [_('Unpairing this router')]),
-				note(_('Your cloud copy stays for 30 days, then is deleted. You can delete it now instead.')),
-				el('div', 'ew-row', actions)
-			]));
+				actions.push(button(_('Delete cloud copy'), removeCopy, 'cbi-button-negative'));
+			unpairBody.replaceChildren(
+				note(_('Your cloud copy stays for 30 days, then is deleted. You can delete it now instead. This router keeps its own history.')),
+				actions.length ? el('div', 'ew-row', actions) : ''
+			);
 		}
-		body.replaceChildren(...parts);
 	}
 
 	load();
-	return section;
+	return root;
 }
 
 function transfer(opts = {}) {

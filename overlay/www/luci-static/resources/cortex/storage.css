@@ -107,8 +107,18 @@
 	.ew-confirm { padding: 16px; }
 }
 
+.ew-storage .ew-history > .u-sbox { margin-inline: 0; border-radius: 8px; padding: 20px; background: var(--u-card); border: 1px solid var(--u-div); }
+.ew-history .u-sbox-h { height: auto; min-height: 24px; margin-bottom: 8px; font-size: 16px; font-weight: 600; }
+.ew-history .u-sbox-h .u-toggle { flex: none; margin-left: auto; }
+.ew-history-body { gap: 16px; }
+.ew-history .ew-stack > strong { font-size: 14px; font-weight: 600; }
+.ew-history .ew-notice { padding: 12px 14px; border-radius: 6px; background: rgba(var(--u-orange-rgb, 245, 165, 36), .14); }
+.ew-history .ew-notice.ok { background: rgba(var(--u-green-rgb, 56, 204, 101), .12); }
+.ew-history .ew-notice.info { background: var(--u-blue-tint); }
+.ew-history .ew-notice.ew-error { background: rgba(var(--u-red-rgb, 240, 56, 59), .1); }
 .ew-history .ew-notice.ok > .cx-icon { color: var(--u-green); }
 .ew-history .ew-notice.info > .cx-icon { color: var(--u-blue); }
 .ew-history .ew-notice > .btn { margin-top: 6px; }
 .ew-history .ew-row { align-items: flex-start; }
 .ew-history .ew-row > .cx-icon { flex: none; width: 20px; height: 20px; color: var(--u-blue); }
+.ew-history .ew-row > .ew-stack { flex: 1; min-width: 0; }
