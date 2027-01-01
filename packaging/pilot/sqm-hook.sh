@@ -34,8 +34,13 @@ let pid = int(j.pid ?? 0, 10);
 if (pid > 0) {
     let st = fs.readfile("/proc/" + pid + "/stat", 4096);
     if (st != null) {
-        let m = match(st, /\) ([A-Z]) /);
-        if (m && (m[1] == "Z" || m[1] == "X")) exit(1);
+        let m = match(st, /\) ([A-Z]) (.*)/);
+        if (!m || m[1] == "Z" || m[1] == "X") exit(1);
+        let start = j.starttime ?? null;
+        if (start != null && start != 0) {
+            let f = split(m[2], " ");
+            if (int(f[18] ?? 0, 10) != int(start, 10)) exit(1);
+        }
         exit(0);
     }
     exit(1);

@@ -1221,6 +1221,37 @@ class SqmRpcTest(unittest.TestCase):
         self.assertEqual(st['job']['error'], 'stopped')
         self.assertTrue(st['job']['reason'])
 
+    def test_reused_pid_with_other_start_time_is_not_a_running_job(self):
+        import os
+        import time
+        start = None
+        try:
+            with open('/proc/self/stat') as f:
+                start = int(f.read().rsplit(') ', 1)[1].split()[19])
+        except OSError:
+            pass
+        self.fx.job_dir.mkdir(exist_ok=True)
+        job = {'id': 'j1-1-reused', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'running', 'phase': 'running', 'pid': os.getpid(),
+               'starttime': (start or 0) + 12345,
+               't0': int(time.time()), 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        st = self.fx.run('status')
+        self.assertFalse(st['busy'], st)
+        self.assertEqual(st['job']['state'], 'failed')
+        self.assertEqual(st['job']['error'], 'stopped')
+        if start is not None:
+            job['starttime'] = start
+            path.write_text(json.dumps(job))
+            st = self.fx.run('status')
+            self.assertTrue(st['busy'], st)
+        del job['starttime']
+        path.write_text(json.dumps(job))
+        st = self.fx.run('status')
+        self.assertTrue(st['busy'], 'legacy job without start time must still use the pid')
+
     def test_persistent_package_lock_file_does_not_block_jobs(self):
         import fcntl
         import time
