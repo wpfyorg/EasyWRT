@@ -1,0 +1,512 @@
+// NODE_PATH=.work/tests/node_modules node --test tests/sqm-autorate-page.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { JSDOM } = require('jsdom');
+
+const resources = path.join(__dirname, '../overlay/www/luci-static/resources');
+const tick = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+const format = function (...args) {
+  return this.replace(/%(?:\.\d+)?[sd]|%\.\d+f/g, (m) => {
+    const v = args.shift();
+    if (m.endsWith('f')) return Number(v).toFixed(Number(m.match(/\.(\d+)f/)[1]));
+    return v;
+  });
+};
+String.prototype.format ||= format;
+
+function makeDom() {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/admin/settings/internet' });
+  const { window } = dom;
+  const { document } = window;
+  window.matchMedia = () => ({ matches: true, addEventListener() {} });
+  window.requestAnimationFrame = () => 0;
+  window.String.prototype.format = format;
+  function E(tag, attrs, children = []) {
+    const el = document.createElement(tag);
+    for (const [key, val] of Object.entries(attrs || {})) {
+      if (typeof val === 'function') el.addEventListener(key, val);
+      else if (val != null && val !== false) el.setAttribute(key, val);
+    }
+    el.append(...[children].flat(Infinity).filter((x) => x != null && x !== false));
+    return el;
+  }
+  return { window, document, E };
+}
+
+function loadModule(file, env) {
+  return Function(...Object.keys(env), fs.readFileSync(path.join(resources, file), 'utf8'))(...Object.values(env));
+}
+
+function fakeForm(E) {
+  function Form() {
+    this.rows = [];
+    this.node = E('div');
+  }
+  Form.prototype.add = function (f, label) {
+    f.label = label;
+    if (!f.ctl) f.ctl = E('div');
+    if (!f.err) f.err = E('div');
+    if (!f.row) f.row = E('div', { 'class': 'u-frow' }, [ label ? E('div', { 'class': 'u-flabel' }, [ label ]) : '', f.ctl, f.err ]);
+    this.node.appendChild(f.row);
+    this.rows.push(f);
+    return f;
+  };
+  Form.prototype.input = function (key, label, val, o = {}) {
+    const i = E('input', { 'type': 'text', 'aria-label': label, 'value': val ?? '' });
+    const f = this.add({ key, ctl: i, o, get: () => i.value.trim(), set: (v) => { i.value = v ?? ''; } }, label);
+    if (o.help) f.row.appendChild(E('div', { 'class': 'u-fhelp' }, [ o.help ]));
+    return f;
+  };
+  Form.prototype.check = function (key, label, val, text, o = {}) {
+    const input = E('input', { 'type': 'checkbox' });
+    input.checked = !!val;
+    const ctl = E('label', { 'class': 'u-fcheck u-ftoggle' }, [ E('span', {}, [ text || '' ]), input ]);
+    return this.add({ key, ctl, o, get: () => input.checked }, label);
+  };
+  Form.prototype.text = function (label, node, o = {}) { return this.add({ ctl: node, o }, label); };
+  Form.prototype.values = function () {
+    const v = {};
+    this.rows.forEach((f) => { if (f.key && f.get) v[f.key] = f.get(); });
+    return v;
+  };
+  Form.prototype.validate = function () {
+    const v = this.values();
+    let ok = true;
+    this.rows.forEach((f) => {
+      const msg = f.o?.validate ? f.o.validate(v[f.key], v) : null;
+      if (f.err) f.err.textContent = msg || '';
+      if (msg) ok = false;
+    });
+    return ok;
+  };
+  Form.prototype.refresh = function () {};
+  Form.prototype.changed = function () {};
+  return Form;
+}
+
+function makeSet(E) {
+  const set = {
+    Form: fakeForm(E),
+    loadOpt: async () => [],
+    box(title, icon, body) {
+      return E('section', { 'class': 'u-sbox' }, [
+        E('div', { 'class': 'u-sbox-h' }, [ E('span', {}, [ title ]) ]),
+        E('div', { 'class': 'u-sbox-b' }, [].concat(body))
+      ]);
+    }
+  };
+  return set;
+}
+
+function autoOptions(dl = {}, ul = {}) {
+  return {
+    download: { min: dl.min ?? '30', base: dl.base ?? '80', max: dl.max ?? '100' },
+    upload: { min: ul.min ?? '6', base: ul.base ?? '16', max: ul.max ?? '20' }
+  };
+}
+
+function autoSuggested(dl = {}, ul = {}) {
+  return {
+    download: { lowest: dl.lowest ?? '30', normal: dl.normal ?? '80', highest: dl.highest ?? '100' },
+    upload: { lowest: ul.lowest ?? '6', normal: ul.normal ?? '16', highest: ul.highest ?? '20' }
+  };
+}
+
+function autoAfter(o) {
+  return {
+    download_min: String(Math.round(Number(o.download_min) * 1000)),
+    download_base: String(Math.round(Number(o.download_base) * 1000)),
+    download_max: String(Math.round(Number(o.download_max) * 1000)),
+    upload_min: String(Math.round(Number(o.upload_min) * 1000)),
+    upload_base: String(Math.round(Number(o.upload_base) * 1000)),
+    upload_max: String(Math.round(Number(o.upload_max) * 1000))
+  };
+}
+
+function autoStatus(entryOverrides = {}, extra = {}) {
+  const entry = Object.assign({
+    wan: 'wan', interface: 'eth0', instance: 'ew_wan', section: 'ew_wan',
+    state: 'off', managed: true, enabled: false, external: null,
+    rates: { download_kbps: 0, upload_kbps: 0 },
+    options: null,
+    suggested: autoSuggested(),
+    last_error: null, requirement: null
+  }, entryOverrides);
+  return Object.assign({
+    ok: true,
+    packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'sqm-scripts' ], missing: [] },
+    wans: [ entry ],
+    problem: null, recoverable: false, base: 'base1'
+  }, extra);
+}
+
+function findAll(node, pred, out = []) {
+  if (!node) return out;
+  const list = Array.isArray(node) ? node : [ node ];
+  for (const n of list) {
+    if (n && n.nodeType === 1 && pred(n)) out.push(n);
+    if (n && n.childNodes) for (const c of n.childNodes) findAll(c, pred, out);
+  }
+  return out;
+}
+
+function buttonByText(root, text) {
+  return findAll(root, (el) => el.tagName === 'BUTTON' && el.textContent.trim() === text)[0] || null;
+}
+
+function inputByLabel(root, label) {
+  return root.querySelector(`input[aria-label="${label}"]`);
+}
+
+function makeContext({ status, handlers = {}, featureOk = true } = {}) {
+  const { window, document, E } = makeDom();
+  const calls = { rpc: [], modal: null, install: [], titles: [] };
+  const state = { status };
+  const timers = new Map();
+  let nextTimer = 1;
+  window.setTimeout = (fn, ms) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; };
+  window.clearTimeout = (id) => { timers.delete(id); };
+  const set = makeSet(E);
+  const uci = {
+    sections: () => [],
+    get: () => null
+  };
+  const data = { icon: () => E('span'), splitList: () => [] };
+  const ui = {
+    showModal(title, content) { calls.titles.push(title); calls.modal = { title, content: [].concat(content) }; },
+    hideModal() { calls.modal = null; }
+  };
+  const featureinstall = {
+    reviewInstall(feature, label) { calls.install.push([ feature, label ]); return Promise.resolve({ ok: featureOk }); }
+  };
+  const rpc = {
+    declare(o) {
+      return async (...args) => {
+        calls.rpc.push([ o.object, o.method, ...args ]);
+        const key = `${o.object}.${o.method}`;
+        if (handlers[key]) return handlers[key](...args);
+        if (key === 'easywrt.autorate.status') return state.status;
+        return null;
+      };
+    }
+  };
+  const env = {
+    baseclass: { extend: (o) => o },
+    dom: { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter((x) => x != null && x !== false)) },
+    uci, set, data, ui, rpc, featureinstall,
+    E, _: (s) => s, window, document,
+    L: { url: (s) => '/' + s, resolveDefault: (p, f) => Promise.resolve(p).catch(() => f), toArray: (v) => v ?? [] },
+    cui: { icon: () => E('span') }
+  };
+  const mod = loadModule('cortex/sqm.js', env);
+  const s = { '.name': 'wan', proto: 'dhcp', device: 'eth0' };
+  const open = (readonly = false) => {
+    const form = mod.direct(s, 'wan', null, readonly);
+    return { form, auto: form.autoNode };
+  };
+  const refresh = async (n = 4) => { await tick(n); };
+  return { mod, s, open, refresh, calls, timers, window, document, state, E, ui };
+}
+
+test('Automatic speed off state explains the feature and says what to do first when Smart Queues is off', async () => {
+  const ctx = makeContext({ status: autoStatus({ requirement: 'Turn on Smart Queues for this connection with CAKE first.' }) });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const text = auto.textContent;
+  assert.match(text, /Automatic speed/);
+  assert.match(text, /Follows your line when its speed changes/);
+  assert.match(text, /Turn on Smart Queues for this connection with CAKE first\./);
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  assert.ok(toggle);
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, true);
+});
+
+test('turning Automatic speed on prefills suggested rates, explains pings and idle speed, and applies after review', async () => {
+  let applied = false;
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options),
+        steps: [ 'Save Automatic speed for wan on eth0' ], warnings: []
+      }),
+      'easywrt.autorate.apply': async (action, options) => {
+        applied = true;
+        assert.equal(action, 'enable');
+        assert.equal(options.confirm, true);
+        assert.equal(options.base, 'base1');
+        return { ok: true, status: running };
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  let toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  const text = auto.textContent;
+  assert.match(text, /about 20 small pings a second/);
+  assert.match(text, /Used when the line is idle\./);
+  assert.match(text, /Never goes below this speed\./);
+  assert.match(text, /Never goes above this speed\./);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '30');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '80');
+  assert.equal(inputByLabel(auto, 'Highest download (Mbit/s)').value, '100');
+  assert.equal(inputByLabel(auto, 'Lowest upload (Mbit/s)').value, '6');
+  assert.equal(inputByLabel(auto, 'Normal upload (Mbit/s)').value, '16');
+  assert.equal(inputByLabel(auto, 'Highest upload (Mbit/s)').value, '20');
+  const review = buttonByText(auto, 'Review and turn on');
+  assert.ok(review);
+  review.click();
+  await ctx.refresh();
+  assert.ok(ctx.calls.modal);
+  assert.match(ctx.calls.modal.content.map((n) => n.textContent).join(' '), /Download: 30 to 100 Mbit\/s, normal 80\. Upload: 6 to 20 Mbit\/s, normal 16\./);
+  const confirm = buttonByText(ctx.calls.modal.content, 'Turn on');
+  assert.ok(confirm);
+  confirm.click();
+  await ctx.refresh();
+  assert.equal(applied, true);
+  assert.match(auto.textContent, /Running/);
+  assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
+});
+
+test('missing packages show an install action and continue to the rate form after install', async () => {
+  const missing = autoStatus({}, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'sqm-scripts' ], missing: [ 'bash', 'fping' ] } });
+  const ready = autoStatus();
+  let installed = false;
+  const ctx = makeContext({
+    status: missing,
+    handlers: {
+      'easywrt.autorate.status': async () => installed ? ready : missing
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  let toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  assert.match(auto.textContent, /needs 2 small packages: bash and fping/);
+  assert.match(auto.textContent, /official OpenWrt feed/);
+  const install = buttonByText(auto, 'Install and continue');
+  assert.ok(install);
+  installed = true;
+  install.click();
+  await ctx.refresh(6);
+  assert.deepEqual(ctx.calls.install[0], [ 'autorate', 'Automatic speed' ]);
+  assert.ok(inputByLabel(auto, 'Lowest download (Mbit/s)'));
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '30');
+  assert.equal(buttonByText(auto, 'Review and turn on') !== null, true);
+});
+
+test('running state shows live speeds, polls no faster than 3 seconds only while visible and open, and can be turned off', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  let stopped = false;
+  let applied = false;
+  const ctx = makeContext({
+    status: running,
+    handlers: {
+      'easywrt.autorate.status': async () => stopped ? autoStatus() : running,
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.disable': async (options) => {
+        applied = true;
+        assert.equal(options.confirm, true);
+        assert.equal(options.base, 'base1');
+        return { ok: true, status: autoStatus() };
+      }
+    }
+  });
+  const { form, auto } = ctx.open();
+  await ctx.refresh();
+  assert.match(auto.textContent, /Running/);
+  assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
+  assert.match(auto.textContent, /Upload now: 31 Mbit\/s/);
+  assert.match(auto.textContent, /Limits: 30 to 100 Mbit\/s down · 6 to 20 Mbit\/s up/);
+  assert.equal(ctx.timers.size, 1);
+  const first = [ ...ctx.timers.values() ][0];
+  assert.ok(first.ms >= 3000);
+
+  Object.defineProperty(ctx.document, 'visibilityState', { value: 'hidden', configurable: true });
+  ctx.document.dispatchEvent(new ctx.window.Event('visibilitychange'));
+  assert.equal(ctx.timers.size, 0);
+
+  Object.defineProperty(ctx.document, 'visibilityState', { value: 'visible', configurable: true });
+  ctx.document.dispatchEvent(new ctx.window.Event('visibilitychange'));
+  assert.equal(ctx.timers.size, 1);
+
+  running.wans[0].rates = { download_kbps: 120000, upload_kbps: 35000 };
+  const [ pollId, poll ] = [ ...ctx.timers.entries() ][0];
+  ctx.timers.delete(pollId);
+  poll.fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Download now: 120 Mbit\/s/);
+  assert.match(auto.textContent, /Upload now: 35 Mbit\/s/);
+  assert.equal(ctx.timers.size, 1);
+  assert.ok([ ...ctx.timers.values() ][0].ms >= 3000);
+
+  stopped = true;
+  buttonByText(auto, 'Turn off').click();
+  await ctx.refresh();
+  const confirm = buttonByText(ctx.calls.modal.content, 'Turn off');
+  assert.ok(confirm);
+  confirm.click();
+  await ctx.refresh(6);
+  assert.equal(applied, true);
+  assert.match(auto.textContent, /Follows your line when its speed changes/);
+  form.stopAutorate();
+  assert.equal(ctx.timers.size, 0);
+});
+
+test('running Change limits edits current limits and reviews an update', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true,
+    options: autoOptions({ min: '25', base: '90', max: '110' }, { min: '5', base: '18', max: '22' }),
+    rates: { download_kbps: 90000, upload_kbps: 18000 }
+  });
+  let reviewArgs = null;
+  const ctx = makeContext({
+    status: running,
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => {
+        reviewArgs = [ action, options ];
+        return { ok: false, can_apply: false, blockers: [ 'Download speeds must be in order from lowest to highest.' ] };
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  buttonByText(auto, 'Change limits').click();
+  await ctx.refresh(1);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '25');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '90');
+  assert.equal(inputByLabel(auto, 'Highest download (Mbit/s)').value, '110');
+  buttonByText(auto, 'Review and save changes').click();
+  await ctx.refresh(2);
+  assert.deepEqual(reviewArgs[0], 'update');
+  assert.equal(reviewArgs[1].download_min, '25');
+  assert.match(auto.textContent, /Download speeds must be in order/);
+  assert.equal(ctx.calls.modal, null);
+});
+
+test('stopped state says why and offers Try again and Turn off', async () => {
+  const stopped = autoStatus({
+    state: 'stopped', enabled: true,
+    options: autoOptions(),
+    rates: { download_kbps: 324000, upload_kbps: 30800 },
+    last_error: 'ping check failed five times'
+  });
+  let reviewArgs = null;
+  let disabled = false;
+  const ctx = makeContext({
+    status: stopped,
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => {
+        reviewArgs = [ action, options ];
+        if (action === 'disable') return { ok: true, can_apply: true, action, options, base: 'base1', steps: [], warnings: [] };
+        return { ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: [] };
+      },
+      'easywrt.autorate.disable': async (options) => {
+        disabled = true;
+        assert.equal(options.confirm, true);
+        return { ok: true, status: autoStatus() };
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const text = auto.textContent;
+  assert.match(text, /Stopped/);
+  assert.match(text, /stopped after repeated failures/);
+  assert.match(text, /324 \/ 30\.8 Mbit\/s/);
+  assert.match(text, /Last error: ping check failed five times/);
+  assert.ok(buttonByText(auto, 'Try again'));
+  assert.ok(buttonByText(auto, 'Turn off'));
+  buttonByText(auto, 'Try again').click();
+  await ctx.refresh(2);
+  assert.deepEqual(reviewArgs[0], 'update');
+  assert.equal(reviewArgs[1].download_base, '80');
+  assert.ok(ctx.calls.modal);
+  ctx.ui.hideModal();
+  reviewArgs = null;
+  buttonByText(auto, 'Turn off').click();
+  await ctx.refresh(2);
+  assert.equal(reviewArgs[0], 'disable');
+  const confirm = buttonByText(ctx.calls.modal.content, 'Turn off');
+  assert.ok(confirm);
+  confirm.click();
+  await ctx.refresh(6);
+  assert.equal(disabled, true);
+  assert.match(auto.textContent, /Follows your line when its speed changes/);
+});
+
+test('refused input is shown on the page without calling review', async () => {
+  let reviewCalls = 0;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async () => { reviewCalls++; return null; }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+
+  inputByLabel(auto, 'Lowest download (Mbit/s)').value = '0';
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(1);
+  assert.match(auto.textContent, /Enter a speed from 1 to 10000 Mbit\/s\./);
+  assert.equal(reviewCalls, 0);
+
+  inputByLabel(auto, 'Lowest download (Mbit/s)').value = '90';
+  inputByLabel(auto, 'Normal download (Mbit/s)').value = '80';
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(1);
+  assert.match(auto.textContent, /Download speeds must be in order from lowest to highest\./);
+  assert.equal(reviewCalls, 0);
+
+  inputByLabel(auto, 'Lowest download (Mbit/s)').value = '30';
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  assert.equal(reviewCalls, 1);
+  assert.equal(ctx.calls.modal, null);
+});
+
+test('read-only users see Automatic speed state and cannot change it', async () => {
+  const off = makeContext({ status: autoStatus({ requirement: 'Turn on Smart Queues for this connection with CAKE first.' }) });
+  const offView = off.open(true);
+  await off.refresh();
+  const offToggle = offView.auto.querySelector('input[type="checkbox"]');
+  assert.equal(offToggle.disabled, true);
+  assert.match(offView.auto.textContent, /Turn on Smart Queues/);
+
+  const running = makeContext({
+    status: autoStatus({
+      state: 'running', enabled: true, options: autoOptions(),
+      rates: { download_kbps: 97000, upload_kbps: 31000 }
+    })
+  });
+  const runView = running.open(true);
+  await running.refresh();
+  assert.match(runView.auto.textContent, /Running/);
+  const buttons = findAll(runView.auto, (el) => el.tagName === 'BUTTON');
+  assert.ok(buttons.length >= 2);
+  assert.equal(buttons.every((b) => b.disabled), true);
+  assert.equal(running.timers.size, 0);
+});

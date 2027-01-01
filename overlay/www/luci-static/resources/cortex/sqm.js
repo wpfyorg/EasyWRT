@@ -5,6 +5,7 @@
 'require ui';
 'require cortex.set as set';
 'require cortex.ui as cui';
+'require cortex.featureinstall as featureinstall';
 // Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
@@ -21,6 +22,10 @@ const callReview = rpcDeclare({ object: 'easywrt.sqm', method: 'review', params:
 const callApply = rpcDeclare({ object: 'easywrt.sqm', method: 'apply', params: [ 'action', 'options' ] });
 const callDisable = rpcDeclare({ object: 'easywrt.sqm', method: 'disable', params: [ 'options' ] });
 const callRecover = rpcDeclare({ object: 'easywrt.sqm', method: 'recover', params: [ 'options' ] });
+const callAutoStatus = rpcDeclare({ object: 'easywrt.autorate', method: 'status' });
+const callAutoReview = rpcDeclare({ object: 'easywrt.autorate', method: 'review', params: [ 'action', 'options' ] });
+const callAutoApply = rpcDeclare({ object: 'easywrt.autorate', method: 'apply', params: [ 'action', 'options' ] });
+const callAutoDisable = rpcDeclare({ object: 'easywrt.autorate', method: 'disable', params: [ 'options' ] });
 
 const INT = /^\d+$/;
 const RATE = /^\d+(\.\d{1,3})?$/;
@@ -32,6 +37,29 @@ const isBlockedProto = (p) => !!p && (p == 'none' || p == 'relay' ||
 const vNetRate = (v) => RATE.test(v) && +v >= 0.1 && +v <= 10000 ? null : _('Enter a rate from 0.1 to 10000 Mbit/s, or leave blank for unlimited.');
 const toList = (x) => Array.isArray(x) ? x : (x ? [ x ] : []);
 const vRate = (v) => typeof v == 'string' && RATE.test(v) && +v <= MAX_MBIT ? null : _('Enter a rate in Mbit/s, up to 10000.');
+const vAutoRate = (v) => typeof v == 'string' && RATE.test(v) && +v >= 1 && +v <= MAX_MBIT ? null : _('Enter a speed from 1 to 10000 Mbit/s.');
+const autoOptionsFrom = (r) => ({
+	download_min: r?.download?.min ?? r?.download?.lowest ?? '',
+	download_base: r?.download?.base ?? r?.download?.normal ?? '',
+	download_max: r?.download?.max ?? r?.download?.highest ?? '',
+	upload_min: r?.upload?.min ?? r?.upload?.lowest ?? '',
+	upload_base: r?.upload?.base ?? r?.upload?.normal ?? '',
+	upload_max: r?.upload?.max ?? r?.upload?.highest ?? ''
+});
+const autoBoundsError = (v) => {
+	const bad = (a, b, c, label) => RATE.test(String(a)) && RATE.test(String(b)) && RATE.test(String(c)) &&
+		(+a > +b || +b > +c) ? _('%s speeds must be in order from lowest to highest.').format(label) : null;
+	return bad(v.download_min, v.download_base, v.download_max, _('Download')) ||
+		bad(v.upload_min, v.upload_base, v.upload_max, _('Upload'));
+};
+const autoLimits = (entry) => {
+	const o = entry?.options || entry?.suggested;
+	if (!o) return '';
+	const d = o.download || {}, u = o.upload || {};
+	const dl = (d.min ?? d.lowest) != null && (d.max ?? d.highest) != null ? `${d.min ?? d.lowest} to ${d.max ?? d.highest}` : null;
+	const ul = (u.min ?? u.lowest) != null && (u.max ?? u.highest) != null ? `${u.min ?? u.lowest} to ${u.max ?? u.highest}` : null;
+	return [ dl ? _('%s Mbit/s down').format(dl) : null, ul ? _('%s Mbit/s up').format(ul) : null ].filter(Boolean).join(' · ');
+};
 const kbitToMbit = (k) => {
 	if (!INT.test(String(k ?? ''))) return '';
 	const n = +k;
@@ -296,13 +324,405 @@ return baseclass.extend({
 		btn.addEventListener('click', () => this.reviewAndApply(f, x, n, ctx.connection, btn, msg, sync, ctx?.direct === true));
 	},
 
+	/* Automatic speed card in the Smart Queues drawer; reads easywrt.autorate. */
+	autorateCard(s, n, readonly, onChange) {
+		const host = E('div');
+		const desc = _('Follows your line when its speed changes, for example 4G, 5G or satellite. Fibre rarely needs it.');
+		const note = _('Filled in from your fixed speeds. Change them if you know your line better.');
+		const pingNote = _('While you use the internet, the router sends about 20 small pings a second to public DNS servers such as Cloudflare, Google and Quad9.');
+		let stopped = false, timer = null, current = null, wantedOn = false, editing = false, loading = true;
+		let live = null;
+
+		const box = (title, body) => typeof set.box == 'function' ? set.box(title, 'activity', body) : E('section', {}, [ title ? E('div', {}, [ title ]) : '', ...[].concat(body) ]);
+		const entry = () => (current?.wans || []).find((w) => w.wan === n) || null;
+		const clearTimer = () => {
+			if (timer != null) { window.clearTimeout(timer); timer = null; }
+		};
+		const visible = () => typeof document === 'undefined' || !document || document.visibilityState !== 'hidden';
+
+		const disableReadonly = (card) => {
+			if (!readonly) return;
+			card.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
+		};
+
+		const toggleForm = (checked, text) => {
+			const af = new set.Form();
+			const row = af.check('on', _('Automatic speed'), checked, text, { toggle: true });
+			const input = row.ctl.querySelector('input');
+			if (input) input.addEventListener('change', () => {
+				if (readonly) { input.checked = checked; return; }
+				wantedOn = input.checked;
+				if (!wantedOn) editing = false;
+				render();
+			});
+			return { af, row, input };
+		};
+
+		const rateValues = (e, action) => {
+			const src = action == 'update' ? (e?.options || e?.suggested) : e?.suggested;
+			return autoOptionsFrom(src);
+		};
+
+		const rateForm = (e, action) => {
+			const values = rateValues(e, action);
+			const t = toggleForm(true, desc);
+			const af = t.af;
+			const spec = [
+				[ 'download_min', _('Lowest download (Mbit/s)'), _('Never goes below this speed.') ],
+				[ 'download_base', _('Normal download (Mbit/s)'), _('Used when the line is idle.') ],
+				[ 'download_max', _('Highest download (Mbit/s)'), _('Never goes above this speed.') ],
+				[ 'upload_min', _('Lowest upload (Mbit/s)'), _('Never goes below this speed.') ],
+				[ 'upload_base', _('Normal upload (Mbit/s)'), _('Used when the line is idle.') ],
+				[ 'upload_max', _('Highest upload (Mbit/s)'), _('Never goes above this speed.') ]
+			];
+			spec.forEach(([ key, label, help ]) => {
+				af.input(key, label, values[key] || '', { validate: vAutoRate, help });
+			});
+			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const primary = E('button', { 'type': 'button', 'class': 'btn primary' }, [
+				action == 'update' ? _('Review and save changes') : _('Review and turn on')
+			]);
+			const cancel = action == 'update' ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+				if (readonly) return;
+				editing = false;
+				render();
+			} }, [ _('Cancel') ]) : '';
+			const body = [
+				af.node,
+				E('div', { 'class': 'u-muted' }, [ note ]),
+				E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ pingNote ]) ]),
+				E('div', { 'class': 'u-sqmact' }, [ primary, cancel ? ' ' : '', cancel, ' ', msg ])
+			];
+			primary.addEventListener('click', () => {
+				if (readonly) return;
+				msg.textContent = '';
+				const ok = typeof af.validate === 'function' ? af.validate() : true;
+				const v = af.values();
+				const bad = [ 'download_min', 'download_base', 'download_max', 'upload_min', 'upload_base', 'upload_max' ]
+					.map((k) => vAutoRate(v[k])).find(Boolean);
+				if (!ok || bad) {
+					msg.textContent = bad || _('Check the speeds above.');
+					return;
+				}
+				const bounds = autoBoundsError(v);
+				if (bounds) { msg.textContent = bounds; return; }
+				const options = Object.assign({ wan: n }, v);
+				doReview(action, options, msg, primary);
+			});
+			const card = box(null, body);
+			disableReadonly(card);
+			return card;
+		};
+
+		const missingCard = (missing) => {
+			const t = toggleForm(true, desc);
+			const names = missing.length > 1 ? missing.slice(0, -1).join(', ') + ' ' + _('and') + ' ' + missing[missing.length - 1] : missing[0];
+			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const btn = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Install and continue') ]);
+			btn.addEventListener('click', () => {
+				if (readonly) return;
+				btn.disabled = true;
+				msg.textContent = _('Installing…');
+				Promise.resolve(featureinstall.reviewInstall('autorate', _('Automatic speed'))).then((res) => {
+					if (stopped) return;
+					if (!res?.ok) { btn.disabled = false; msg.textContent = ''; return; }
+					wantedOn = true;
+					msg.textContent = '';
+					return load();
+				}).catch((err) => {
+					btn.disabled = false;
+					msg.textContent = err?.message || _('The router did not install the packages.');
+				});
+			});
+			const body = [
+				t.af.node,
+				E('div', { 'class': 'u-sinfo warn' }, [
+					E('span', {}, [ _('Automatic speed needs %s small packages: %s. They come from the official OpenWrt feed.').format(missing.length, names) ])
+				]),
+				E('div', { 'class': 'u-sqmact' }, [ btn, ' ', msg ]),
+				E('div', { 'class': 'u-muted' }, [ _('Nothing changes on your connection until you review and confirm.') ])
+			];
+			const card = box(null, body);
+			disableReadonly(card);
+			return card;
+		};
+
+		const offCard = (e) => {
+			const t = toggleForm(false, desc);
+			const body = [ t.af.node ];
+			if (e?.requirement) {
+				body.push(E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ e.requirement ]) ]));
+				if (t.input) t.input.disabled = true;
+			}
+			const card = box(null, body);
+			disableReadonly(card);
+			return card;
+		};
+
+		const runningCard = (e) => {
+			const dl = kbitToMbit(e?.rates?.download_kbps) || '-';
+			const ul = kbitToMbit(e?.rates?.upload_kbps) || '-';
+			const dlVal = E('span', {}, [ dl ]);
+			const ulVal = E('span', {}, [ ul ]);
+			live = { dlVal, ulVal };
+			const limits = autoLimits(e);
+			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const change = E('button', { 'type': 'button', 'class': 'u-link' }, [ _('Change limits') ]);
+			change.addEventListener('click', () => {
+				if (readonly) return;
+				editing = true;
+				render();
+			});
+			const off = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Turn off') ]);
+			off.addEventListener('click', () => {
+				if (readonly) return;
+				doReview('disable', { wan: n }, msg, off);
+			});
+			const body = [
+				E('div', { 'class': 'u-sinfo u-laser' }, [ E('strong', {}, [ _('Running') ]) ]),
+				E('div', { 'class': 'u-sinfo' }, [
+					E('div', {}, [
+						E('div', {}, [ _('Download now: '), dlVal, ' Mbit/s' ]),
+						E('div', {}, [ _('Upload now: '), ulVal, ' Mbit/s' ])
+					])
+				]),
+				limits ? E('div', {}, [ _('Limits: %s').format(limits) ]) : '',
+				E('div', { 'class': 'u-sqmact' }, [ change, ' ', off, ' ', msg ])
+			];
+			const card = box(_('Automatic speed'), body);
+			disableReadonly(card);
+			return card;
+		};
+
+		const stoppedCard = (e) => {
+			const dl = kbitToMbit(e?.rates?.download_kbps);
+			const ul = kbitToMbit(e?.rates?.upload_kbps);
+			const why = dl && ul
+				? _('Automatic speed stopped after repeated failures. Your fixed speeds, %s / %s Mbit/s, are in use, so the internet keeps working.').format(dl, ul)
+				: _('Automatic speed stopped after repeated failures. Your fixed speeds are in use, so the internet keeps working.');
+			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const retry = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Try again') ]);
+			retry.addEventListener('click', () => {
+				if (readonly) return;
+				const opts = Object.assign({ wan: n }, autoOptionsFrom(e?.options || e?.suggested));
+				doReview('update', opts, msg, retry);
+			});
+			const off = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Turn off') ]);
+			off.addEventListener('click', () => {
+				if (readonly) return;
+				doReview('disable', { wan: n }, msg, off);
+			});
+			const body = [
+				E('div', { 'class': 'u-sinfo warn' }, [
+					E('div', {}, [
+						E('div', {}, [ E('strong', {}, [ _('Stopped') ]) ]),
+						E('div', {}, [ why ]),
+						e?.last_error ? E('div', {}, [ _('Last error: %s').format(e.last_error) ]) : ''
+					])
+				]),
+				E('div', { 'class': 'u-sqmact' }, [ retry, ' ', off, ' ', msg ])
+			];
+			const card = box(_('Automatic speed'), body);
+			disableReadonly(card);
+			return card;
+		};
+
+		const unavailableCard = (text) => {
+			const card = box(_('Automatic speed'), [ E('div', { 'class': 'u-muted' }, [ text ]) ]);
+			disableReadonly(card);
+			return card;
+		};
+
+		const refreshLive = (e) => {
+			if (!live) return;
+			live.dlVal.textContent = kbitToMbit(e?.rates?.download_kbps) || '-';
+			live.ulVal.textContent = kbitToMbit(e?.rates?.upload_kbps) || '-';
+		};
+
+		const schedulePoll = () => {
+			clearTimer();
+			if (stopped || editing || readonly || !visible()) return;
+			const e = entry();
+			if (!e || e.state !== 'running') return;
+			timer = window.setTimeout(poll, 3000);
+		};
+
+		const poll = () => {
+			timer = null;
+			if (stopped || editing || !visible()) return;
+			Promise.resolve(callAutoStatus()).then((st) => {
+				if (stopped || editing) return;
+				if (st?.ok) {
+					current = st;
+					const e = entry();
+					if (e?.state === 'running') refreshLive(e);
+					else render();
+				}
+			}).catch(() => {}).finally(() => {
+				if (!stopped) schedulePoll();
+			});
+		};
+
+		const onVisibility = () => {
+			if (!visible()) clearTimer();
+			else schedulePoll();
+		};
+
+		function render() {
+			clearTimer();
+			live = null;
+			if (loading && !current) {
+				host.replaceChildren(box(_('Automatic speed'), [ E('div', { 'class': 'u-muted' }, [ _('Loading…') ]) ]));
+				return;
+			}
+			if (!current || !current.ok) {
+				host.replaceChildren(unavailableCard(_('Automatic speed is not available on this router.')));
+				return;
+			}
+			const e = entry();
+			if (!e) {
+				host.replaceChildren(unavailableCard(_('Automatic speed is not available for this connection.')));
+				return;
+			}
+			if (e.state === 'external') {
+				host.replaceChildren(unavailableCard(_('Automatic speed is managed outside EasyWRT on this connection. It is read-only here.')));
+				return;
+			}
+			const missing = current.packages?.missing || [];
+			if (!e.enabled) {
+				if (!wantedOn) host.replaceChildren(offCard(e));
+				else if (e.requirement) host.replaceChildren(offCard(e));
+				else if (missing.length) host.replaceChildren(missingCard(missing));
+				else host.replaceChildren(rateForm(e, 'enable'));
+				return;
+			}
+			if (e.state === 'running') {
+				if (editing) host.replaceChildren(rateForm(e, 'update'));
+				else {
+					host.replaceChildren(runningCard(e));
+					schedulePoll();
+				}
+				return;
+			}
+			host.replaceChildren(stoppedCard(e));
+		}
+
+		const doReview = (action, options, msg, btn) => {
+			if (readonly) return;
+			msg.textContent = '';
+			btn.disabled = true;
+			msg.textContent = _('Reviewing…');
+			Promise.resolve(callAutoReview(action, options)).then((r) => {
+				if (!r?.can_apply) {
+					msg.textContent = (Array.isArray(r?.blockers) && r.blockers.length ? r.blockers : [ r?.reason || _('The change could not be reviewed.') ]).join(' ');
+					btn.disabled = false;
+					return;
+				}
+				const lines = [];
+				if (action == 'disable')
+					lines.push(E('p', {}, [ _('Turn off Automatic speed for %s and restore the fixed Smart Queue speeds.').format(n) ]));
+				else if (r.after)
+					lines.push(E('p', {}, [ _('Download: %s to %s Mbit/s, normal %s. Upload: %s to %s Mbit/s, normal %s.').format(
+						kbitToMbit(r.after.download_min), kbitToMbit(r.after.download_max), kbitToMbit(r.after.download_base),
+						kbitToMbit(r.after.upload_min), kbitToMbit(r.after.upload_max), kbitToMbit(r.after.upload_base)) ]));
+				(r.steps || []).forEach((step) => lines.push(E('p', {}, [ step ])));
+				(r.warnings || []).forEach((w) => lines.push(E('p', { 'class': 'u-warn' }, [ w ])));
+				ui.showModal(action == 'disable' ? _('Turn off Automatic speed?') : (action == 'update' ? _('Save Automatic speed changes?') : _('Turn on Automatic speed?')), [
+					...lines,
+					E('div', { 'class': 'right' }, [
+						E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); btn.disabled = false; } }, [ _('Cancel') ]), ' ',
+						E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => {
+							ui.hideModal();
+							msg.textContent = _('Applying…');
+							const opts = Object.assign({}, options, { base: r.base, confirm: true });
+							const call = action == 'disable' ? callAutoDisable(opts) : callAutoApply(action, opts);
+							Promise.resolve(call).then((res) => {
+								if (!res?.ok) {
+									msg.textContent = (Array.isArray(res?.blockers) && res.blockers.length ? res.blockers : [ res?.reason || _('The change could not be applied.') ]).join(' ');
+									if (res?.partial && res?.status?.ok) { current = res.status; render(); }
+									else btn.disabled = false;
+									return;
+								}
+								const next = res.status?.ok ? Promise.resolve(res.status) : Promise.resolve(callAutoStatus());
+								return next.then((st) => {
+									if (stopped) return;
+									if (st?.ok) current = st;
+									wantedOn = false;
+									editing = false;
+									btn.disabled = false;
+									render();
+									Promise.resolve(onChange?.()).catch(() => {});
+								}).catch(() => {
+									if (stopped) return;
+									wantedOn = false;
+									editing = false;
+									render();
+								});
+							}).catch((err) => {
+								msg.textContent = err?.message || _('The change could not be applied.');
+								btn.disabled = false;
+							});
+						} }, [ action == 'disable' ? _('Turn off') : (action == 'update' ? _('Save changes') : _('Turn on')) ])
+					])
+				]);
+			}).catch((err) => {
+				msg.textContent = err?.message || _('The change could not be reviewed.');
+				btn.disabled = false;
+			}).finally(() => {
+				if (msg.textContent === _('Reviewing…')) msg.textContent = '';
+			});
+		};
+
+		const load = () => Promise.resolve(callAutoStatus()).then((st) => {
+			if (stopped) return;
+			loading = false;
+			if (st?.ok) current = st;
+			render();
+		}).catch(() => {
+			if (stopped) return;
+			loading = false;
+			render();
+		});
+
+		if (typeof document !== 'undefined' && document && document.addEventListener)
+			document.addEventListener('visibilitychange', onVisibility);
+		render();
+		load();
+
+		return {
+			node: host,
+			reload: load,
+			stop() {
+				stopped = true;
+				clearTimer();
+				if (typeof document !== 'undefined' && document && document.removeEventListener)
+					document.removeEventListener('visibilitychange', onVisibility);
+			}
+		};
+	},
+
+	/* reload the cached SQM status after an Automatic speed change */
+	refreshStatus() {
+		return L.resolveDefault(callStatus(), null).then((st) => {
+			this.status = st && st.ok ? st : null;
+			return this.status;
+		});
+	},
+
 	/* a small Smart Queues-only form, opened directly from the Internet page */
-	direct(s, n, speed) {
+	direct(s, n, speed, readonly, onChange) {
 		const f = new set.Form();
 		const x = this.extras(s, n);
 		x.connection = null;
-		this.fields(f, x, speed, { s, n, connection: null, direct: true });
+		this.fields(f, x, speed, { s, n, connection: null, direct: true, readonly: readonly === true });
 		f.refresh();
+		if (readonly === true) {
+			f.node.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
+		}
+		const auto = this.autorateCard(s, n, readonly === true, onChange);
+		f.autoNode = auto.node;
+		f.reloadAutorate = auto.reload;
+		f.stopAutorate = auto.stop;
 		return f;
 	},
 
@@ -370,6 +790,7 @@ return baseclass.extend({
 						return;
 					}
 					sync(res.status);
+					if (direct) f.reloadAutorate?.();
 					msg.textContent = action == 'disable' ? _('Smart Queues turned off.') : _('Smart Queue settings applied and checked.');
 				}).catch((e) => { msg.textContent = e?.message || _('The change could not be applied.'); });
 			});

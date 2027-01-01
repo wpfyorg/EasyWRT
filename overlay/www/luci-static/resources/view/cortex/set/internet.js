@@ -466,14 +466,28 @@ return view.extend({
 	},
 
 	openSqm(s) {
-		if (!this.writable || !s) return;
+		if (!s) return;
 		const n = s['.name'];
 		const title = data.netLabel(n) + ' · ' + _('Smart Queues');
-		if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
-			const f = wanform.sqm.direct(s, n, this.speedForWan(s));
-			cui.drawer(title, () => f.node, () => this.list());
+		const canSee = this.sqmAvailable && wanform.have?.sqm && wanform.sqm;
+		if (!this.writable && !canSee) return;
+		if (canSee) {
+			const speed = this.speedForWan(s);
+			const body = E('div');
+			let current = null, gone = false;
+			const mount = () => {
+				current?.stopAutorate?.();
+				const f = wanform.sqm.direct(s, n, speed, !this.writable, () => {
+					Promise.resolve(wanform.sqm.refreshStatus()).then(() => { if (!gone) mount(); }).catch(() => {});
+				});
+				current = f;
+				body.replaceChildren(f.node, f.autoNode || '');
+			};
+			mount();
+			cui.drawer(title, () => body, () => { gone = true; current?.stopAutorate?.(); this.list(); });
 			return;
 		}
+		if (!this.writable) return;
 		if (this.sqmMissing) {
 			const msg = E('div', {}, [
 				set.info(_('Smart Queues needs the sqm-scripts package. It is not installed yet.')),
