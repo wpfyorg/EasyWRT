@@ -112,6 +112,7 @@ keep_config() {
         return 0
     fi
     rm -f "$tmp" 2>/dev/null || :
+    rm -f "$AUTORATE_CONFIG" 2>/dev/null || :
     say 'Could not save Automatic speed settings for the next install.'
 }
 
@@ -135,17 +136,10 @@ if (!fs.rename(tmp, p)) fs.unlink(tmp);
 ' >/dev/null 2>&1 || :
 }
 
-discard_new_config() {
-    rm -f "$AUTORATE_CONFIG.apk-new" "$AUTORATE_CONFIG-opkg" 2>/dev/null || :
-}
-
 case "$action" in
-    install)
-        discard_new_config
-        reload_luci ;;
+    install) reload_luci ;;
     upgrade)
         wait_jobs || exit 1
-        discard_new_config
         cleanup_runtime
         if [ -x "$INIT" ]; then
             "$INIT" enabled >/dev/null 2>&1 && "$INIT" restart >/dev/null 2>&1 || :

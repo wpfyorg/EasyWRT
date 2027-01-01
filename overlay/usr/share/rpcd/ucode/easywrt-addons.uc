@@ -515,8 +515,7 @@ const ADDONS = [
 			'/usr/lib/easywrt-cake-autorate/README.easywrt.md',
 			'/usr/lib/easywrt-cake-autorate/cake-autorate.sh',
 			'/usr/lib/easywrt-cake-autorate/defaults.sh',
-			'/usr/lib/easywrt-cake-autorate/lib.sh',
-			'/etc/config/easywrt-autorate'
+			'/usr/lib/easywrt-cake-autorate/lib.sh'
 		],
 		route: 'admin/settings/internet',
 		dependencies: []

@@ -461,21 +461,21 @@ class ReloadOnlyHookTest(ModuleHookBase):
             '{"schema":1,"services":{"sqm":{"mode":"managed","wans":{}},'
             '"autorate":{"mode":"managed","wans":{"ew_wan":"' + 'a' * 64 + '"}}}}')
 
-        new_uci = root / 'etc/config/easywrt-autorate.apk-new'
-        new_uci.write_text("config autorate 'wan'\n\toption enabled '1'\n")
         result = self.run_hook('sqm', 'install', env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((log / 'init.log').exists())
-        self.assertFalse(new_uci.exists())
         self.assertEqual(
             ours_uci.read_text(),
             "config autorate 'wan'\n\toption enabled '1'\n"
             "\toption down_mbit '250'\n\toption up_mbit '25'\n")
 
-        new_uci.write_text("config autorate 'wan'\n\toption enabled '1'\n")
         result = self.run_hook('sqm', 'upgrade', env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('easywrt-cake-autorate restart', self.read_log(log, 'init.log'))
+        self.assertEqual(
+            ours_uci.read_text(),
+            "config autorate 'wan'\n\toption enabled '1'\n"
+            "\toption down_mbit '250'\n\toption up_mbit '25'\n")
 
         result = self.run_hook('sqm', 'remove', env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -485,7 +485,6 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertIn('sqm restart', init_log)
         self.assertFalse(gen.exists())
         self.assertFalse(gen_dir.exists())
-        self.assertFalse(new_uci.exists())
         self.assertEqual(
             ours_uci.read_text(),
             "config autorate 'wan'\n\toption enabled '0'\n"
@@ -519,6 +518,26 @@ class ReloadOnlyHookTest(ModuleHookBase):
         result = self.run_hook('sqm', 'remove', env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(ours_uci.read_text(), '# Automatic speed settings.\n')
+
+    def test_sqm_remove_deletes_config_when_rewrite_fails(self):
+        root, _, env, base = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        ours_uci = root / 'etc/config/easywrt-autorate'
+        ours_uci.write_text(
+            "config autorate 'wan'\n"
+            "\toption enabled '1'\n"
+            "\toption down_mbit '250'\n")
+        bindir = base / 'bin'
+        bindir.mkdir()
+        mv = bindir / 'mv'
+        mv.write_text('#!/bin/sh\nexit 1\n')
+        mv.chmod(0o755)
+        env['PATH'] = f'{bindir}:{env.get("PATH", "")}'
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(ours_uci.exists())
+        self.assertEqual(list(ours_uci.parent.glob('easywrt-autorate.easywrt.*')), [])
+        self.assertIn('Could not save Automatic speed settings', result.stderr)
 
     def test_sqm_remove_does_not_restart_sqm_when_nothing_was_active(self):
         root, log, env, _ = self.make_root(
