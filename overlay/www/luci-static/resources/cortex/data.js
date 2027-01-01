@@ -269,9 +269,9 @@ const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
 const sharedField = (name, key, fn) => shared(key + '@' + (snapshotEpochs.get(name) || 0), fn);
 
-function snapshotField(name, read, polling, fallback) {
+function snapshotField(name, read, polling, fallback, ttl = 60000) {
 	const cached = snapshotCache.get(name);
-	if (polling && cached && Date.now() - cached.time < 60000)
+	if (polling && cached && Date.now() - cached.time < ttl)
 		return Promise.resolve(cached.value);
 
 	const gen = polling ? (snapshotEpochs.get(name) || 0) : (snapshotEpochs.get(name) || 0) + 1;
@@ -829,7 +829,7 @@ function clientUplink(mac, label, transit = null, wifi = false) {
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
 return baseclass.extend({
-	localProduct, clientDisplay, cached: snapshotField,
+	localProduct, clientDisplay, cached: (name, read, polling, fallback, ttl) => snapshotField(name, read, polling, fallback, ttl),
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	apMacAddresses, onlineClients,
@@ -1176,13 +1176,13 @@ return baseclass.extend({
 		const fdbGuess = quiet(this.loadFdb(guess, fdbCache), {});
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
 		/* the client list carries the collector's nlbwmon rates */
-		const identP = clientidOk ? (slow && !bandwidth && polling ? snapshotField('ident', () => loadIdent(false), true, null) : loadIdent(polling)) : Promise.resolve(null);
+		const identP = clientidOk ? loadIdent(polling) : Promise.resolve(null);
 		const devicesP = this.netDevices();
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
-			slow ? snapshotField('info', callInfo, polling, {}) : this.info(),
-			slow ? snapshotField('ifaces', callIfaces, polling, []) : quiet(shared('ifaces', callIfaces), []),
+			slow ? snapshotField('info', callInfo, polling, {}, 15000) : this.info(),
+			slow ? snapshotField('ifaces', callIfaces, polling, [], 15000) : quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
 			this.hints(polling),
