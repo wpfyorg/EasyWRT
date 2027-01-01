@@ -901,3 +901,202 @@ test('a null review response shows a fallback error', async () => {
   await ctx.refresh(3);
   assert.match(auto.textContent, /The change could not be reviewed\./);
 });
+
+test('a background apply job shows busy controls and follows status until it settles', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  const job = { id: 'j1', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  let applied = false, callsAfterApply = 0;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => { applied = true; return { ok: true, pending: true, job }; },
+      'easywrt.autorate.status': async () => {
+        if (!applied) return autoStatus();
+        callsAfterApply++;
+        if (callsAfterApply === 1) return autoStatus({}, { busy: true, job });
+        if (callsAfterApply === 2) return autoStatus({}, { busy: false, job: { ...job, state: 'done', done: true, ok: true } });
+        return running;
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(4);
+  assert.match(auto.textContent, /Applying/);
+  assert.equal([...auto.querySelectorAll('button,input,select')].every((el) => el.disabled), true);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Running/);
+  assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
+});
+
+test('a failed background job shows its blockers and refreshes the card state', async () => {
+  const job = { id: 'j2', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  let applied = false, callsAfterApply = 0;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => { applied = true; return { ok: true, pending: true, job }; },
+      'easywrt.autorate.status': async () => {
+        if (!applied) return autoStatus();
+        callsAfterApply++;
+        if (callsAfterApply === 1) return autoStatus({}, { busy: true, job });
+        if (callsAfterApply === 2) return autoStatus({}, { busy: false, job: { ...job, state: 'failed', done: true, ok: false, blockers: ['Could not restart the service.'] } });
+        return autoStatus();
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(4);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Could not restart the service\./);
+  assert.match(auto.textContent, /Follows your line when its speed changes/);
+});
+
+test('a busy apply response follows the running job instead of treating it as final', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  const job = { id: 'j3', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  let applied = false, callsAfterApply = 0;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => {
+        applied = true;
+        return {
+          ok: false, error: 'busy', reason: 'Another Smart Queue change is still running.',
+          status: autoStatus({}, { busy: true, job })
+        };
+      },
+      'easywrt.autorate.status': async () => {
+        if (!applied) return autoStatus();
+        callsAfterApply++;
+        if (callsAfterApply === 1) return autoStatus({}, { busy: true, job });
+        if (callsAfterApply === 2) return autoStatus({}, { busy: false, job: { ...job, state: 'done', done: true, ok: true } });
+        return running;
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(4);
+  assert.match(auto.textContent, /Applying/);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Running/);
+});
+
+test('opening the drawer while a background job runs shows a disabled busy card and settles', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  const job = { id: 'j4', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  let statusCalls = 0;
+  const ctx = makeContext({
+    status: autoStatus({}, { busy: true, job }),
+    handlers: {
+      'easywrt.autorate.status': async () => {
+        statusCalls++;
+        if (statusCalls === 1) return autoStatus({}, { busy: true, job });
+        if (statusCalls === 2) return autoStatus({}, { busy: false, job: { ...job, state: 'done', done: true, ok: true } });
+        return running;
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  assert.match(auto.textContent, /Applying/);
+  assert.equal(auto.querySelectorAll('button,input,select').length, 0);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Running/);
+  assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
+});
+
+test('a background disable job shows turning off and returns to the off state', async () => {
+  const stopped = autoStatus({
+    state: 'stopped', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 324000, upload_kbps: 30800 }
+  });
+  const job = { id: 'j5', op: 'autorate', action: 'disable', state: 'running', done: false, ok: null };
+  let applied = false, callsAfterApply = 0;
+  const ctx = makeContext({
+    status: stopped,
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', steps: [], warnings: []
+      }),
+      'easywrt.autorate.disable': async () => { applied = true; return { ok: true, pending: true, job }; },
+      'easywrt.autorate.status': async () => {
+        if (!applied) return stopped;
+        callsAfterApply++;
+        if (callsAfterApply === 1) return autoStatus({}, { busy: true, job });
+        if (callsAfterApply === 2) return autoStatus({}, { busy: false, job: { ...job, state: 'done', done: true, ok: true } });
+        return autoStatus();
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  buttonByText(auto, 'Turn off').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn off').click();
+  await ctx.refresh(4);
+  assert.match(auto.textContent, /Turning off/);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Follows your line when its speed changes/);
+});

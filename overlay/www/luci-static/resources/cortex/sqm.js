@@ -68,6 +68,33 @@ const autoLimits = (entry) => {
 	return [ dl ? _('%s Mbit/s down').format(dl) : null, ul ? _('%s Mbit/s up').format(ul) : null ].filter(Boolean).join(' · ');
 };
 const tr = (s) => typeof s == 'string' ? _(s) : s;
+const pendingJob = (res) => res?.ok === true && res.pending === true && res.job && typeof res.job.id == 'string' ? res.job : null;
+const runningJob = (st) => st?.job && st.job.done !== true ? st.job : null;
+const resJob = (res) => pendingJob(res) || (res?.error == 'busy' && res?.status?.busy && runningJob(res.status) ? res.status.job : null);
+const jobBusyText = (job) => job?.action == 'disable' ? _('Turning off…') : _('Applying…');
+const jobErrorText = (job, fallback) => {
+	const blockers = Array.isArray(job?.blockers) ? job.blockers.filter(Boolean) : [];
+	const list = blockers.length ? blockers : [ job?.reason || (job?.error && job.error != 'failed' && job.error != 'busy' && job.error != 'stopped' ? job.error : '') ];
+	return list.map(tr).join(' ') || tr(fallback);
+};
+const waitForJob = (job, fetch, isStopped) => new Promise((resolve) => {
+	let tries = 90;
+	const tick = () => {
+		if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
+		Promise.resolve(fetch()).then((st) => {
+			if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
+			const j = st?.job && st.job.id === job.id ? st.job : null;
+			if (j && j.done === true) return resolve({ done: true, job: j, status: st });
+			if (--tries <= 0) return resolve({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.'), status: st?.ok ? st : null });
+			window.setTimeout(tick, 1000);
+		}).catch(() => {
+			if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
+			if (--tries <= 0) return resolve({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.') });
+			window.setTimeout(tick, 1000);
+		});
+	};
+	tick();
+});
 const requirementText = (s) => {
 	const known = {
 		'Turn on Smart Queues for this connection with CAKE first.': _('Turn on Smart Queues for this connection with CAKE first.'),
@@ -657,6 +684,10 @@ return baseclass.extend({
 		const schedulePoll = () => {
 			clearTimer();
 			if (stopped || editing || busy || !visible()) return;
+			if (current?.busy || runningJob(current)) {
+				timer = window.setTimeout(poll, 1000);
+				return;
+			}
 			const e = entry();
 			if (!e || e.state !== 'running') return;
 			timer = window.setTimeout(poll, 3000);
@@ -669,11 +700,26 @@ return baseclass.extend({
 				if (stopped || editing || busy) return;
 				if (st?.ok) {
 					const prev = current;
+					const prevJob = runningJob(prev);
+					const wasBusy = prev?.busy || prevJob;
+					const nowBusy = st.busy || runningJob(st);
 					current = st;
+					if (prevJob && !nowBusy && st.job?.done === true) {
+						if (st.job.ok === false) cardError = jobErrorText(st.job, _('The change could not be applied.'));
+						if (st.job.ok === true) {
+							return fetchStatus().then((fresh) => {
+								if (stopped || editing || busy) return;
+								if (fresh?.ok) current = fresh;
+								render();
+							});
+						}
+						render();
+						return;
+					}
 					const e = entry();
 					const missing = st.packages?.missing || [];
 					const prevMissing = prev?.packages?.missing || [];
-					if (e?.state === 'running' && !missing.length && !prevMissing.length && live && JSON.stringify(missing) === JSON.stringify(prevMissing)) refreshLive(e);
+					if (!wasBusy && !nowBusy && e?.state === 'running' && !missing.length && !prevMissing.length && live && JSON.stringify(missing) === JSON.stringify(prevMissing)) refreshLive(e);
 					else render();
 				}
 			}).catch(() => {}).finally(() => {
@@ -702,6 +748,17 @@ return baseclass.extend({
 				host.replaceChildren(unavailableCard(_('Automatic speed is not available on this router.')));
 				return;
 			}
+			if (current.busy || runningJob(current)) {
+				const job = runningJob(current) || current.job;
+				host.replaceChildren(box(_('Automatic speed'), withError([
+					E('div', { 'class': 'u-sinfo', 'role': 'status' }, [ E('span', {}, [ jobBusyText(job) ]) ])
+				])));
+				disableReadonly(host.firstChild || host);
+				schedulePoll();
+				return;
+			}
+			if (!cardError && current.job?.done === true && current.job?.ok === false)
+				cardError = jobErrorText(current.job, _('The change could not be applied.'));
 			const e = entry();
 			if (!e) {
 				host.replaceChildren(unavailableCard(_('Automatic speed is not available for this connection.')));
@@ -816,6 +873,45 @@ return baseclass.extend({
 					const call = action == 'disable' ? callAutoDisable(opts) : callAutoApply(action, opts);
 					Promise.resolve(call).then((res) => {
 						if (stopped) return;
+						const job = resJob(res);
+						if (job) {
+							const started = !!pendingJob(res);
+							setMsg(msg, jobBusyText(job), false);
+							if (host && host.querySelectorAll) host.querySelectorAll('button,input,select').forEach((el) => { el.disabled = true; });
+							return waitForJob(job, fetchStatus, () => stopped).then((out) => {
+								if (stopped || out.cancelled) return;
+								if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
+									cardError = out.failed ? out.reason : jobErrorText(out.job, _('The change could not be applied.'));
+									const next = out.status?.ok ? Promise.resolve(out.status) : fetchStatus();
+									return Promise.resolve(next).then((st) => {
+										if (stopped) return;
+										if (st?.ok) current = st;
+										busy = false;
+										render();
+									}).catch(() => {
+										if (stopped) return;
+										busy = false;
+										render();
+									});
+								}
+								cardError = '';
+								return fetchStatus().then((st) => {
+									if (stopped) return;
+									if (st?.ok) current = st;
+									else cardError = _('The change was applied, but the new state could not be read.');
+									busy = false;
+									if (started && action == 'update') editing = false;
+									else if (started) { wantedOn = false; editing = false; }
+									render();
+									Promise.resolve(onChange?.()).catch(() => {});
+								}).catch(() => {
+									if (stopped) return;
+									cardError = _('The change was applied, but the new state could not be read.');
+									busy = false;
+									render();
+								});
+							});
+						}
 						if (!res?.ok) {
 							cardError = errText(res, _('The change could not be applied.'));
 							const next = res?.status?.ok ? Promise.resolve(res.status) : fetchStatus();
@@ -1059,7 +1155,30 @@ return baseclass.extend({
 				const opts = Object.assign({}, options, { base: r.base, confirm: true });
 				msg.textContent = _('Applying…');
 				const call = action == 'disable' ? callDisable(opts) : callApply(action, opts);
+				const doneText = action == 'disable' ? _('Smart Queues turned off.') : _('Smart Queue settings applied and checked.');
+				const follow = (job, started) => {
+					msg.textContent = jobBusyText(job);
+					return waitForJob(job, callStatus, () => false).then((out) => {
+						if (out.cancelled) return;
+						if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
+							msg.textContent = out.failed ? out.reason : jobErrorText(out.job, _('The change could not be applied.'));
+							const st = out.status?.ok ? out.status : null;
+							if (st) sync(st);
+							else return Promise.resolve(callStatus()).then((fresh) => { if (fresh?.ok) sync(fresh); }).catch(() => {});
+							return;
+						}
+						return Promise.resolve(callStatus()).then((st) => {
+							if (st?.ok) sync(st);
+							if (direct) f.reloadAutorate?.();
+							if (started) msg.textContent = doneText;
+						}).catch(() => {
+							if (started) msg.textContent = _('The change was applied, but the new state could not be read.');
+						});
+					});
+				};
 				return Promise.resolve(call).then((res) => {
+					const job = resJob(res);
+					if (job) return follow(job, !!pendingJob(res));
 					if (!res?.ok) {
 						msg.textContent = (res?.blockers || [ res?.reason || _('The change could not be applied.') ]).join(' ');
 						if (res?.partial)
@@ -1068,7 +1187,7 @@ return baseclass.extend({
 					}
 					sync(res.status);
 					if (direct) f.reloadAutorate?.();
-					msg.textContent = action == 'disable' ? _('Smart Queues turned off.') : _('Smart Queue settings applied and checked.');
+					msg.textContent = doneText;
 				}).catch((e) => { msg.textContent = e?.message || _('The change could not be applied.'); });
 			});
 		}).catch((e) => { msg.textContent = e?.message || _('The change could not be reviewed.'); })
@@ -1077,6 +1196,24 @@ return baseclass.extend({
 
 	recover(msg, sync) {
 		const run = () => Promise.resolve(callRecover({ confirm: true, base: this.status.base })).then((res) => {
+			const job = resJob(res);
+			if (job) {
+				msg.textContent = jobBusyText(job);
+				return waitForJob(job, callStatus, () => false).then((out) => {
+					if (out.cancelled) return;
+					if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
+						msg.textContent = out.failed ? out.reason : jobErrorText(out.job, _('The previous settings could not be restored.'));
+						const st = out.status?.ok ? out.status : null;
+						if (st) sync(st);
+						else return Promise.resolve(callStatus()).then((fresh) => { if (fresh?.ok) sync(fresh); }).catch(() => {});
+						return;
+					}
+					return Promise.resolve(callStatus()).then((st) => {
+						if (st?.ok) sync(st);
+						msg.textContent = _('Previous Smart Queue settings restored.');
+					}).catch(() => { msg.textContent = _('Previous Smart Queue settings restored.'); });
+				});
+			}
 			if (!res?.ok) {
 				const text = (res?.blockers || [ res?.reason || _('The previous settings could not be restored.') ]).join(' ');
 				if (res?.partial) {
