@@ -84,6 +84,7 @@ start_instance() {
 		write_error "$inst" "Waiting for the Smart Queue on $ul_if."
 		return 1
 	fi
+	eval "RESTORED_$inst=0"
 	/usr/bin/setsid /usr/bin/env bash "$LIB_DIR/cake-autorate.sh" "$conf" >/dev/null 2>&1 &
 	child=$!
 	echo "$child" > "$RUN_DIR/$inst.pid"
