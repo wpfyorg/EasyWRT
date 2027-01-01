@@ -295,7 +295,7 @@ class ProtectionRpcTest(unittest.TestCase):
         defaults = json.loads(output)
         self.assertEqual(set(defaults), {
             'engine', 'toggle', 'pair', 'unpair', 'snapshot', 'services', 'configure',
-            'detect', 'review', 'apply', 'lifecycle_detect', 'lifecycle_review', 'lifecycle_apply'})
+            'detect', 'review', 'apply'})
         for method, args in defaults.items():
             with self.subTest(method=method):
                 stack = [args]
@@ -307,7 +307,7 @@ class ProtectionRpcTest(unittest.TestCase):
                         stack.extend(value)
                     else:
                         self.assertIsNotNone(value, (method, args))
-        for method in ('review', 'apply', 'lifecycle_review', 'lifecycle_apply'):
+        for method in ('review', 'apply'):
             self.assertEqual(defaults[method]['choice'], '')
             self.assertEqual(defaults[method]['action'], '')
             self.assertEqual(defaults[method]['options'], {})
@@ -317,7 +317,7 @@ class ProtectionRpcTest(unittest.TestCase):
             "export function detect() { return { service: 'adguard' }; }\n"
             "export function review(action, choice, options) { return { method: 'review', action, choice, options }; }\n"
             "export function apply(action, choice, options) { return { method: 'apply', action, choice, options }; }\n")
-        for method in ('review', 'apply', 'lifecycle_review', 'lifecycle_apply'):
+        for method in ('review', 'apply'):
             with self.subTest(method=method):
                 result = fx.call(method, action='import')
                 self.assertEqual(result['choice'], None)

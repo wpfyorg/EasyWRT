@@ -741,8 +741,5 @@ return { 'easywrt.protection': {
 	configure: { args: { user: '', password: '', action: '', value: '' }, call: req => changed(run(req.args, true)) },
 	detect: { call: () => lifecycle('detect') },
 	review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
-	apply: { args: { action: '', choice: '', options: {} }, call: req => changed(lifecycle_apply(req)) },
-	lifecycle_detect: { call: () => lifecycle('detect') },
-	lifecycle_review: { args: { action: '', choice: '', options: {} }, call: lifecycle_review },
-	lifecycle_apply: { args: { action: '', choice: '', options: {} }, call: req => changed(lifecycle_apply(req)) }
+	apply: { args: { action: '', choice: '', options: {} }, call: req => changed(lifecycle_apply(req)) }
 } };
