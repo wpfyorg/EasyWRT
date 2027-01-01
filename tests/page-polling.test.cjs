@@ -250,7 +250,7 @@ test('stale identity answers do not change device picture settings after a save'
       'cortex.clientid.list': () => {
         listCalls++;
         if (listCalls === 1) return new Promise((r) => { release = r; });
-        return { clients: {}, rates: {}, now: 0, token: 't2', device_icons: false, fp_ok: false };
+        return { clients: {}, rates: {}, now: 0, token: 't2' };
       }
     });
     const pending = viaLoad
