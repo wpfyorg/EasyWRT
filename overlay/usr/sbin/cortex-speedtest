@@ -11,6 +11,7 @@
 //       the test itself (what "start" spawns)
 //   cortex-speedtest cron      write the crontab entry from uci (init script)
 //   cortex-speedtest status    print the status file
+//   cortex-speedtest servers   print the speedtest.net server list
 //
 // Progress goes to /tmp/cortex-speedtest/status.json (rewritten every 250
 // ms while a test runs; rpcd's cortex.speedtest status only reads it).
@@ -86,9 +87,13 @@ function shq(s) {
 /* ------------------------------------------------------------------ */
 
 function cmd_start(o) {
+	const sched = config().schedule;
+
 	/* A stale crontab must not override a disabled or invalid schedule. */
-	if (o.trigger == 'schedule' && !st.cron_entry(config().schedule, st.router_seed()))
+	if (o.trigger == 'schedule' && !st.cron_entry(sched, st.router_seed()))
 		return { ok: false, error: 'schedule disabled' };
+
+	const server = o.server ?? sched.server;
 
 	const lock = `${RUN}/lock`;
 
@@ -119,8 +124,8 @@ function cmd_start(o) {
 
 	let args = `run --job ${shq(job)} --trigger ${trigger}`;
 
-	if (o.server && match(o.server, /^[0-9]+$/))
-		args += ` --server ${o.server}`;
+	if (server && index(server, '\n') < 0 && match(server, /^[0-9]+$/))
+		args += ` --server ${server}`;
 
 	system(`/usr/sbin/cortex-speedtest ${args} </dev/null >/dev/null 2>&1 &`);
 
@@ -159,7 +164,7 @@ function cmd_run(o) {
 	const S = {
 		job: o.job, state: 'running', phase: 'select', progress: 0, trigger: o.trigger ?? 'manual',
 		started: time(), mbps: null, down: null, up: null, latency: null, jitter: null,
-		downLatency: null, upLatency: null,
+		downLatency: null, upLatency: null, serverFallback: null,
 		server: null, iface: null, gateway: null, src: null, live: { down: [], up: [] }, error: null,
 		engine: null, engines: {}, nic: null
 	};
@@ -183,7 +188,7 @@ function cmd_run(o) {
 				id: S.job, time: S.started, trigger: S.trigger,
 				down: S.down, up: S.up, latency: S.latency, jitter: S.jitter,
 				downLatency: S.downLatency, upLatency: S.upLatency,
-				server: S.server, iface: S.iface, gateway: S.gateway, src: S.src,
+				server: S.server, serverFallback: S.serverFallback, iface: S.iface, gateway: S.gateway, src: S.src,
 				streams: S.streams, bytes: S.bytes, engine: S.engine, engines: S.engines, nic: S.nic, error: err
 			}, st.HISTORY_MAX);
 			if (!saved) S.error = err ?? 'could not save test history';
@@ -203,11 +208,19 @@ function cmd_run(o) {
 	/* 1. server: lowest ping of the first five candidates */
 	let list = o.host ? [ { id: 'local', host: o.host, name: o.host, sponsor: null } ] : fetch_servers();
 
-	if (o.server && !o.host)
-		list = filter(list, (s) => s.id == o.server) || list;
-
 	if (!length(list))
 		return finish('failed', 'could not get the speedtest.net server list');
+
+	if (o.server && !o.host) {
+		const chosen = filter(list, (s) => s.id == o.server);
+
+		if (length(chosen))
+			list = chosen;
+		else {
+			S.serverFallback = '' + o.server;
+			write_status(S);
+		}
+	}
 
 	let best = null;
 
@@ -366,7 +379,11 @@ else if (cmd == 'status') {
 	print(sprintf('%J\n', read_status()));
 	exit(0);
 }
+else if (cmd == 'servers') {
+	print(sprintf('%J\n', fetch_servers()));
+	exit(0);
+}
 else {
-	warn('usage: cortex-speedtest start|run|cron|status [options]\n');
+	warn('usage: cortex-speedtest start|run|cron|status|servers [options]\n');
 	exit(2);
 }

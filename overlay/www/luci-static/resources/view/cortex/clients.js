@@ -8,6 +8,7 @@
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+'require cortex.featureinstall as featureinstall';
 // Modified by EasyWRT on 2026-12-28; based on luci-cortex by dtechterminal.
 
 let apModule = null;
@@ -260,26 +261,6 @@ function wolWake(mac, iface) {
 	return Promise.resolve().then(() => callWolWake(mac, iface || undefined));
 }
 
-let callFeatureReview = null, callFeatureApply = null, callFeatureJob = null;
-function featureReview(id) {
-	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
-	callFeatureReview ??= rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ] });
-	if (typeof callFeatureReview !== 'function') return Promise.resolve(null);
-	return Promise.resolve().then(() => callFeatureReview(id));
-}
-function featureApply(id, confirm) {
-	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
-	callFeatureApply ??= rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: [ 'feature', 'confirm' ] });
-	if (typeof callFeatureApply !== 'function') return Promise.resolve(null);
-	return Promise.resolve().then(() => callFeatureApply(id, confirm));
-}
-function featureJob(id) {
-	if (typeof rpc?.declare !== 'function') return Promise.resolve(null);
-	callFeatureJob ??= rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ] });
-	if (typeof callFeatureJob !== 'function') return Promise.resolve(null);
-	return Promise.resolve().then(() => callFeatureJob(id));
-}
-
 function validUnicastMac(mac) {
 	if (typeof mac !== 'string' || !/^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/.test(mac))
 		return false;
@@ -447,11 +428,12 @@ return view.extend({
 		const ap = routeState(tree, [ 'admin', 'settings', 'accesspoints' ]);
 		if (apModule && !ap.allowed) apModule = null;
 		apWritable = !!apModule && ap.writable;
-		wifiRoute = routeState(tree, [ 'admin', 'settings', 'wifi' ]).allowed;
+		wifiRoute = routeState(tree, [ 'admin', 'wifi' ]).allowed;
 		portsRoute = routeState(tree, [ 'admin', 'ports' ]).allowed;
 		const dhcp = routeState(tree, [ 'admin', 'network', 'dhcp' ]);
 		dhcpWritable = dhcp.writable;
-		clientWritable = routeState(tree, [ 'admin', 'clients' ]).writable;
+		/* The Clients page itself needs read access only; its settings write the DHCP and firewall configuration. */
+		clientWritable = routeState(tree, [ 'admin', 'settings', 'networks' ]).writable;
 		settingsWritable = clientWritable && dhcpWritable;
 		parentalRoute = !!tree && routeState(tree, [ 'admin', 'settings', 'parental' ]).allowed;
 		nlbwModule = await optionalModule('cortex.nlbw', (m) => m && typeof m.dependencies == 'function');
@@ -897,7 +879,7 @@ return view.extend({
 
 		const w = c.wireless, r = w?.iface?.radio || {};
 		const width = /(\d+)$/.exec(r.htmode || '')?.[1];
-		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/settings/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
+		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
 		const link = w
 			? [ r.band ? _('%s radio').format(r.band) : _('WiFi'), r.channel ? [ _('Ch. %s').format(r.channel), width ? `${width} MHz` : '' ].filter(Boolean).join(', ') : '' ].filter(Boolean).join(' · ')
 			: wired(c) ? [ c.via, c.tech ].filter(Boolean).join(' · ') : c.via || '—';
@@ -1491,99 +1473,17 @@ return view.extend({
 
 		const wolMissing = clientWritable && this.wolKnown === true && this.wolAvailable !== true && offline &&
 			!c.gateway && validUnicastMac(c.mac) && wolIface(c, this.snap, hostIps) !== null;
-		let wolInstalling = false;
-		const installWol = () => {
-			if (!clientWritable || wolInstalling)
-				return;
-			wolInstalling = true;
-			const setStatus = (text, tone) => { dom.content(status, text); status.className = `u-acts-msg ${tone || ''}`; };
-			setStatus(_('Checking required packages…'));
-			const stop = (text, tone) => { wolInstalling = false; setStatus(text, tone); };
-			Promise.resolve().then(() => featureReview('wol')).then((raw) => {
-				if (!raw || typeof raw !== 'object')
-					return stop(_('Could not check the required packages. Check the router connection and try again.'), 'u-bad');
-				if (raw.ok === false || raw.can_apply !== true) {
-					const reason = raw.reason || (raw.blockers || [])[0] || _('Installing these packages is not available right now.');
-					return stop(reason, 'u-bad');
-				}
-				const list = (Array.isArray(raw.missing) ? raw.missing : []).concat(Array.isArray(raw.packages) ? raw.packages : []);
-				const packages = [ ...new Set(list.map((p) => typeof p === 'string' ? p : (p?.name || p?.package || p?.id)).filter(Boolean)) ];
-				const warnings = (Array.isArray(raw.warnings) ? raw.warnings : []).filter((w) => typeof w === 'string' && w.trim());
-				wolInstalling = false;
-				ui.showModal(_('Install required packages?'), [
-					E('p', {}, [ packages.length ? _('Only these packages will be installed: %s.').format(packages.join(', '))
-						: _('Only the missing packages for this feature will be installed.') ]),
-					E('p', {}, [ _('No settings or services will be changed.') ]),
-					...warnings.map((w) => E('p', { 'class': 'u-warn' }, [ w ])),
-					E('div', { 'class': 'button-row' }, [
-						E('button', { 'type': 'button', 'class': 'btn', 'click': () => ui.hideModal() }, [ _('Cancel') ]),
-						E('button', { 'type': 'button', 'class': 'btn cbi-button-positive',
-							'click': () => { ui.hideModal(); applyWol(); } }, [ _('Install packages') ])
-					])
-				]);
-			}, () => stop(_('Could not check the required packages. Check the router connection and try again.'), 'u-bad'));
-		};
-		const applyWol = () => {
-			if (!clientWritable || wolInstalling)
-				return;
-			wolInstalling = true;
-			const setStatus = (text, tone) => { dom.content(status, text); status.className = `u-acts-msg ${tone || ''}`; };
-			setStatus(_('Installing packages…'));
-			Promise.resolve().then(() => featureApply('wol', true)).then(async (raw) => {
-				let failure = null;
-				if (!raw || raw.ok !== true) {
-					failure = raw?.reason || (raw?.blockers || [])[0] || _('The router could not install these packages.');
-				}
-				else if (raw.accepted === true) {
-					const job = raw.job && typeof raw.job === 'object' ? raw.job : null;
-					if (!job || !job.id) {
-						failure = _('The router accepted the change but did not return a job to follow. Refresh the page to check the result.');
-					}
-					else {
-						let finished = false;
-						for (let i = 0; i < 120; i++) {
-							const reply = await featureJob(job.id).catch(() => null);
-							if (!reply) { failure = _('Could not check the progress of this change. Check the router connection.'); break; }
-							const current = reply.job && typeof reply.job === 'object' ? reply.job : reply;
-							if (current.done === true || [ 'done', 'completed', 'complete', 'failed', 'error' ].includes(current.status)) {
-								finished = true;
-								if (current.ok !== true)
-									failure = current.reason || (current.blockers || [])[0] || _('The packages were not installed.');
-								break;
-							}
-							await new Promise((resolve) => setTimeout(resolve, 1000));
-						}
-						if (!failure && !finished)
-							failure = _('The installation did not finish in time. Refresh the page to check the result.');
-					}
-				}
-				else if (raw.applied !== true) {
-					failure = _('The router did not confirm that the packages were installed.');
-				}
-				if (!failure) {
-					const st = await wolStatus();
-					wolAvailable = st.available === true;
-					this.wolAvailable = wolAvailable;
-					this.wolKnown = st.known === true;
-					if (!wolAvailable)
-						failure = _('Install finished, but Wake-on-LAN is still not available.');
-				}
-				wolInstalling = false;
-				if (failure) {
-					setStatus(failure, 'u-bad');
-					return;
-				}
-				setStatus(_('Wake-on-LAN installed.'), 'u-ok');
-				this.draw();
-				this.open(c.mac, true);
-			}).catch(() => {
-				wolInstalling = false;
-				setStatus(_('Could not reach the router. Check the connection and try again.'), 'u-bad');
-			});
-		};
+		const installWol = () => featureinstall.reviewInstall('wol', _('Wake-on-LAN')).then(async (result) => {
+			if (!result?.ok) return;
+			const st = await wolStatus();
+			this.wolAvailable = st.available === true;
+			this.wolKnown = st.known === true;
+			this.draw();
+			this.open(c.mac, true);
+		});
 		const wolNote = wolMissing ? E('div', { 'class': 'u-acts-row u-mt8' }, [
 			E('p', { 'class': 'u-muted' }, [ _('Wake-on-LAN needs the etherwake package on the router.') ]),
-			E('button', { 'type': 'button', 'class': 'btn', 'disabled': wolInstalling ? '' : null, 'click': installWol },
+			E('button', { 'type': 'button', 'class': 'btn', 'click': installWol },
 				[ _('Install Wake-on-LAN support') ])
 		]) : '';
 
@@ -1602,7 +1502,7 @@ return view.extend({
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions), wolNote ], { id: 'client.quick' }),
-			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Parental controls') ]) : '',
+			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Add to parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
 			cui.danger([

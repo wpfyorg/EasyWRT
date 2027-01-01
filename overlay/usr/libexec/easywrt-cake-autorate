@@ -1,0 +1,243 @@
+#!/bin/sh
+# EasyWRT Automatic speed supervisor. Runs one cake-autorate instance per
+# generated config, waits for the WAN and CAKE queue, and restores fixed SQM
+# speeds whenever an instance stops or crashes.
+
+CONF_DIR=/etc/easywrt-cake-autorate
+RUN_DIR=/var/run/easywrt-cake-autorate
+LIB_DIR=/usr/lib/easywrt-cake-autorate
+export CAKE_AUTORATE_SCRIPT_PREFIX="$LIB_DIR"
+SQM_INIT=/etc/init.d/sqm
+EXT_INIT=/etc/init.d/cake-autorate
+TC=/sbin/tc
+[ -x "$TC" ] || TC=/usr/sbin/tc
+
+STOP=0
+SLEEP_PID=
+TICK=0
+trap 'STOP=1' TERM INT HUP
+
+mkdir -p "$RUN_DIR" 2>/dev/null
+
+restore_fixed() {
+	[ -x "$SQM_INIT" ] && "$SQM_INIT" restart >/dev/null 2>&1
+}
+
+write_state() {
+	printf '%s\n' "$2" > "$RUN_DIR/$1.state" 2>/dev/null
+}
+
+write_error() {
+	printf '%s\n' "$2" > "$RUN_DIR/$1.error" 2>/dev/null
+}
+
+clear_error() {
+	rm -f "$RUN_DIR/$1.error" 2>/dev/null
+}
+
+read_config() {
+	ul_if=
+	dl_if=
+	while IFS= read -r line; do
+		case "$line" in
+			ul_if=\'*\')
+				ul_if=${line#ul_if=\'}
+				ul_if=${ul_if%\'}
+				;;
+			dl_if=\'*\')
+				dl_if=${line#dl_if=\'}
+				dl_if=${dl_if%\'}
+				;;
+		esac
+	done < "$1"
+}
+
+wan_ready() {
+	ip link show dev "$1" 2>/dev/null | grep -q 'UP'
+}
+
+cake_ready() {
+	[ -n "$1" ] && [ -n "$2" ] || return 1
+	"$TC" qdisc show dev "$1" 2>/dev/null | grep -q 'qdisc cake ' || return 1
+	"$TC" qdisc show dev "$2" 2>/dev/null | grep -q 'qdisc cake ' || return 1
+}
+
+external_running() {
+	[ -x "$EXT_INIT" ] && "$EXT_INIT" running >/dev/null 2>&1
+}
+
+start_instance() {
+	local inst="$1" conf="$2" child
+	read_config "$conf"
+	if external_running; then
+		write_state "$inst" error
+		write_error "$inst" "Another cake-autorate is already running. Turn it off or remove it first."
+		return 1
+	fi
+	if ! wan_ready "$ul_if"; then
+		write_state "$inst" waiting
+		write_error "$inst" "Waiting for the Internet connection on $ul_if."
+		return 1
+	fi
+	if ! cake_ready "$ul_if" "$dl_if"; then
+		write_state "$inst" waiting
+		write_error "$inst" "Waiting for the Smart Queue on $ul_if."
+		return 1
+	fi
+	/usr/bin/setsid /usr/bin/env bash "$LIB_DIR/cake-autorate.sh" "$conf" >/dev/null 2>&1 &
+	child=$!
+	echo "$child" > "$RUN_DIR/$inst.pid"
+	eval "PID_$inst=$child; START_$inst=$TICK"
+	write_state "$inst" running
+	clear_error "$inst"
+	: > "$RUN_DIR/$inst.stamp"
+	return 0
+}
+
+stop_instance() {
+	local inst="$1" pid="$2"
+	if [ -n "$pid" ]; then
+		kill -TERM -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null
+		wait "$pid" 2>/dev/null
+		kill -KILL -"$pid" 2>/dev/null
+	fi
+	rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
+	write_state "$inst" stopped
+	clear_error "$inst"
+}
+
+adopt_existing() {
+	local inst="$1" oldpid cmd
+	[ -f "$RUN_DIR/$inst.pid" ] || return 1
+	read -r oldpid < "$RUN_DIR/$inst.pid" 2>/dev/null
+	if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+		cmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
+		case "$cmd" in
+			*cake-autorate.sh*)
+				eval "PID_$inst=$oldpid; START_$inst=$TICK"
+				write_state "$inst" running
+				clear_error "$inst"
+				return 0
+				;;
+		esac
+	fi
+	rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
+	return 1
+}
+
+cleanup_all() {
+	local conf inst pid any=
+	[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null
+	for conf in "$CONF_DIR"/config.ew_*.sh; do
+		[ -f "$conf" ] || continue
+		inst=${conf##*/}
+		inst=${inst#config.}
+		inst=${inst%.sh}
+		eval "pid=\${PID_$inst:-}"
+		[ -n "$pid" ] && any=1
+		stop_instance "$inst" "$pid"
+	done
+	[ -n "$any" ] && restore_fixed
+	exit 0
+}
+
+trap 'cleanup_all' TERM INT HUP
+
+while [ "$STOP" = 0 ]; do
+	for conf in "$CONF_DIR"/config.ew_*.sh; do
+		[ -f "$conf" ] || continue
+		inst=${conf##*/}
+		inst=${inst#config.}
+		inst=${inst%.sh}
+		if [ -f "$RUN_DIR/$inst.stamp" ] && [ "$conf" -nt "$RUN_DIR/$inst.stamp" ]; then
+			eval "FAIL_$inst=0; RESTORED_$inst=0; NEXT_$inst=0; STOPPED_$inst=0; START_$inst=$TICK"
+			clear_error "$inst"
+		fi
+		eval "pid=\${PID_$inst:-}"
+		if [ -n "$pid" ]; then
+			if ! kill -0 "$pid" 2>/dev/null; then
+				wait "$pid" 2>/dev/null
+				rc=$?
+				kill -TERM -"$pid" 2>/dev/null
+				kill -KILL -"$pid" 2>/dev/null
+				eval "PID_$inst="
+				rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
+				eval "fail=\${FAIL_$inst:-0}; restored=\${RESTORED_$inst:-0}; start=\${START_$inst:-0}"
+				if [ $((TICK - start)) -ge 120 ]; then
+					fail=0
+					restored=0
+				fi
+				if [ "$restored" = 0 ]; then
+					restore_fixed
+					restored=1
+				fi
+				fail=$((fail + 1))
+				eval "FAIL_$inst=$fail; RESTORED_$inst=$restored"
+				if [ "$fail" -ge 5 ]; then
+					eval "NEXT_$inst=0; STOPPED_$inst=1"
+					write_state "$inst" error
+					write_error "$inst" "Automatic speed stopped after repeated failures. Fixed speeds are in use."
+				else
+					case "$fail" in
+						1) delay=2 ;;
+						2) delay=6 ;;
+						3) delay=12 ;;
+						*) delay=60 ;;
+					esac
+					eval "NEXT_$inst=$((TICK + delay))"
+					write_state "$inst" error
+					write_error "$inst" "cake-autorate stopped unexpectedly (exit $rc). Fixed Smart Queue speeds were restored; retrying."
+				fi
+			else
+				eval "start=\${START_$inst:-$TICK}"
+				if [ $((TICK - start)) -ge 120 ]; then
+					eval "FAIL_$inst=0; RESTORED_$inst=0"
+				fi
+			fi
+		else
+			if adopt_existing "$inst"; then
+				continue
+			fi
+			eval "stopped=\${STOPPED_$inst:-0}; next=\${NEXT_$inst:-0}"
+			if [ "$stopped" = 1 ]; then
+				continue
+			fi
+			if [ "$next" -gt "$TICK" ]; then
+				continue
+			fi
+			start_instance "$inst" "$conf"
+		fi
+	done
+	# stop instances whose generated config was removed
+	for statefile in "$RUN_DIR"/*.state; do
+		[ -f "$statefile" ] || continue
+		inst=${statefile##*/}
+		inst=${inst%.state}
+		[ -f "$CONF_DIR/config.$inst.sh" ] && continue
+		eval "pid=\${PID_$inst:-}"
+		if [ -z "$pid" ] && [ -f "$RUN_DIR/$inst.pid" ]; then
+			oldpid=
+			read -r oldpid < "$RUN_DIR/$inst.pid" 2>/dev/null
+			if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+				cmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
+				case "$cmd" in
+					*cake-autorate.sh*) pid=$oldpid ;;
+				esac
+			fi
+		fi
+		if [ -n "$pid" ]; then
+			stop_instance "$inst" "$pid"
+			eval "PID_$inst="
+			restore_fixed
+		else
+			rm -f "$RUN_DIR/$inst.state" "$RUN_DIR/$inst.error" "$RUN_DIR/$inst.pid" "$RUN_DIR/$inst.stamp" 2>/dev/null
+		fi
+	done
+	[ "$STOP" = 0 ] || break
+	TICK=$((TICK + 1))
+	sleep 5 &
+	SLEEP_PID=$!
+	wait "$SLEEP_PID" 2>/dev/null
+	SLEEP_PID=
+done
+cleanup_all

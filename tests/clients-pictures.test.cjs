@@ -74,10 +74,10 @@ function setupView(opts = {}) {
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: !!opts.readonly },
+					clients: { satisfied: true, readonly: true },
 					ports: { satisfied: true },
 					network: { children: { dhcp: { satisfied: true, readonly: !!opts.readonly } } },
-					settings: { children: { wifi: { satisfied: true }, accesspoints: { satisfied: false } } }
+					settings: { children: { wifi: { satisfied: true }, accesspoints: { satisfied: false }, networks: { satisfied: true, readonly: !!opts.readonly } } }
 				}
 			}
 		}

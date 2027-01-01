@@ -63,25 +63,6 @@ async function setupView(opts = {}) {
 					return opts.wolStatusResponse ?? { available: false };
 				};
 			}
-			if (spec.object === 'easywrt.addons' && spec.method === 'feature_review') {
-				return async (feature) => {
-					rpcCalls.push([ 'feature_review', feature ]);
-					if (opts.featureReviewError) throw opts.featureReviewError;
-					return opts.featureReviewResponse ?? { ok: true, can_apply: true, missing: [ 'etherwake' ], packages: [ 'etherwake' ], warnings: [] };
-				};
-			}
-			if (spec.object === 'easywrt.addons' && spec.method === 'feature_apply') {
-				return async (feature, confirm) => {
-					rpcCalls.push([ 'feature_apply', feature, confirm ]);
-					return opts.featureApplyResponse ?? { ok: true, accepted: true, job: { id: 'job-1' } };
-				};
-			}
-			if (spec.object === 'easywrt.addons' && spec.method === 'job_status') {
-				return async (id) => {
-					rpcCalls.push([ 'job_status', id ]);
-					return opts.jobStatusResponse ?? { ok: true, done: true, status: 'done' };
-				};
-			}
 			if (spec.object === 'easywrt' && spec.method === 'wake') {
 				return async (mac, iface) => {
 					rpcCalls.push([ 'wake', mac, iface ]);
@@ -100,10 +81,11 @@ async function setupView(opts = {}) {
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: !!opts.readonly },
+					/* the page needs read access only, so the router marks it read-only for everyone */
+					clients: { satisfied: true, readonly: true },
 					ports: { satisfied: true },
 					network: { children: { dhcp: { satisfied: true, readonly: !!opts.readonly } } },
-					settings: { children: { wifi: { satisfied: true }, accesspoints: { satisfied: !!opts.aps } } }
+					wifi: { satisfied: true }, settings: { children: { accesspoints: { satisfied: !!opts.aps }, networks: { satisfied: true, readonly: !!opts.readonly } } }
 				}
 			}
 		}
@@ -209,11 +191,12 @@ async function setupView(opts = {}) {
 	};
 
 	const view = new Function(
-		'view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', 'uci', 'ui',
+		'view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', 'uci', 'ui', 'featureinstall',
 		source
 	)(
 		{ extend: (x) => x }, data, { snapshot: async () => ({ aps: opts.aps || [] }) }, rpc, cui, dom, E, (s) => s,
-		{ addEventListener() {}, setTimeout() {} }, undefined, uci, ui
+		{ addEventListener() {}, setTimeout() {} }, undefined, uci, ui,
+		{ reviewInstall: async (...args) => { rpcCalls.push([ 'reviewInstall', ...args ]); return { ok: opts.installed !== false }; } }
 	);
 
 	const loaded = await view.load();
@@ -687,36 +670,27 @@ test('Wake device is offered for offline wired clients only, and says what Wake-
 	} finally { ctx.cleanup(); }
 });
 
-test('missing etherwake offers a reviewed install button, not an active Wake button', async () => {
-	const ctx = await setupView({
-		wolStatusResponse: { available: false },
-		wolStatusSequence: [ { available: false }, { available: true } ]
-	});
-	try {
-		const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
-		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
-		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
-		assert.ok(install);
-		assert.match(textOf({ children: flat }), /etherwake/);
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
-
-		install.attrs.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'feature_review'), [ [ 'feature_review', 'wol' ] ]);
-		assert.equal(ctx.modals.length, 1);
-		assert.equal(ctx.modals[0].title, 'Install required packages?');
-		assert.match(textOf({ children: ctx.modals[0].body }), /etherwake/);
-		assert.equal(ctx.rpcCalls.some((c) => c[0] === 'feature_apply'), false);
-
-		const installBtn = ctx.modals[0].body.at(-1).children.at(-1);
-		assert.equal(textOf(installBtn), 'Install packages');
-		installBtn.attrs.click();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'feature_apply'), [ [ 'feature_apply', 'wol', true ] ]);
-		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'job_status'), [ [ 'job_status', 'job-1' ] ]);
-		assert.ok(ctx.view.wolAvailable);
-	} finally { ctx.cleanup(); }
+test('missing etherwake offers the package install, and Wake appears only after it succeeded', async () => {
+	for (const installed of [ false, true ]) {
+		const ctx = await setupView({
+			installed,
+			wolStatusSequence: [ { available: false }, { available: true } ]
+		});
+		try {
+			const drawn = [];
+			ctx.view.draw = () => drawn.push('draw');
+			ctx.view.open = (mac) => drawn.push(mac);
+			const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+			const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+			const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+			assert.match(textOf({ children: flat }), /etherwake/);
+			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+			await install.attrs.click();
+			assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'reviewInstall'), [ [ 'reviewInstall', 'wol', 'Wake-on-LAN' ] ]);
+			assert.equal(ctx.view.wolAvailable, installed);
+			assert.deepEqual(drawn, installed ? [ 'draw', '02:AA:BB:CC:DD:EE' ] : []);
+		} finally { ctx.cleanup(); }
+	}
 });
 
 test('read-only sessions see no Wake or install action when etherwake is missing', async () => {

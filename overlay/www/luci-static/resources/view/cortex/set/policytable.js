@@ -11,7 +11,7 @@
 // Modified by EasyWRT on 2026-12-28; based on luci-cortex by dtechterminal.
 
 /*
- * Settings > Policy Engine > Policy Table (UniFi Network 11.1): every
+ * Settings > Firewall > Rules (UniFi Network 11.1): every
  * policy in one table: firewall rules (and, with View Default Policies,
  * the zone verdicts and masquerading), port forwards, NAT rules, DNS
  * records, policy-based routes, static routes and (when miniupnpd /

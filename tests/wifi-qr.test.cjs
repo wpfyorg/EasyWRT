@@ -13,7 +13,7 @@ String.prototype.format ||= format;
 
 function makeDom() {
   const dom = new JSDOM('<!doctype html><body></body>', {
-    url: 'https://router.test/cgi-bin/luci/admin/settings/wifi',
+    url: 'https://router.test/cgi-bin/luci/admin/wifi',
   });
   const { window } = dom;
   const { document } = window;
@@ -173,7 +173,7 @@ function makeHarness({ uqr = true, pendingWireless = 0, changesFail = false } = 
   const ui = {
     menu: {
       load: async () => ({
-        children: { admin: { children: { settings: { children: { wifi: { satisfied: true } } } } } },
+        children: { admin: { children: { wifi: { satisfied: true }, settings: { children: {} } } } },
       }),
     },
     changes: { init: async () => {}, apply: () => {} },

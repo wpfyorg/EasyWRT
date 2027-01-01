@@ -90,6 +90,8 @@ const configure = rpc.declare({ object: 'easywrt.analytics', method: 'configure'
 const approveDrive = rpc.declare({ object: 'easywrt.analytics', method: 'approve_drive', reject: true });
 const geoStatus = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_status', reject: true });
 const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_download', reject: true });
+const trafficStatus = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_status', reject: true });
+const trafficSwitch = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_switch', params: [ 'on' ], reject: true });
 
 function geoError(job) {
 	const size = (n) => data.fmtBytes(Number(n) || 0);
@@ -127,10 +129,30 @@ function countryDownload(done) {
 	return E('span', {}, [ btn, ' ', msg ]);
 }
 
+function trafficError(detail) {
+	const d = String(detail || '');
+	if (/Another (migration|switch) is running/.test(d)) return _('Another change to traffic history is running. Wait a moment and try again.');
+	if (/Save or discard pending nlbwmon changes/.test(d)) return _('Save or discard pending traffic settings first.');
+	if (/Nonstandard commit interval/.test(d)) return _('The traffic save interval is not standard. Set it to 6h, 12h, 24h or 1d first.');
+	if (/External database directory/.test(d)) return _('Traffic history is stored in a custom folder. This switch cannot change it.');
+	if (/nlbwmon must be enabled and running/.test(d)) return _('Turn on traffic activity first.');
+	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
+	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
+	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
+	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
+	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
+	if (/Saved history folder is missing or unsafe/.test(d)) return _('The saved history folder is missing or unsafe. Nothing was changed.');
+	if (/Persistent database did not start|RAM database did not start|Check nlbwmon/.test(d)) return _('Traffic activity did not restart correctly. The previous setting was restored; check Traffic activity before trying again.');
+	if (/Missing or unsafe|Unsafe configuration|Missing nlbwmon section|Multiple nlbwmon sections|Expected RAM database/.test(d)) return _('The traffic settings are not in the expected state. Nothing was changed.');
+	return _('Could not change saved traffic history. Check Traffic activity and try again.');
+}
+
 function collectionSettings(status, refresh) {
 	const note = E('p', { class: 'u-reg-note', role: 'status' });
 	const actionRow = E('div', {});
-	const box = E('div', {}, [ note, actionRow ]);
+	const settings = E('div', {});
+	const trafficBox = E('div', { class: 'u-traffic-persist' });
+	const box = E('div', {}, [ note, actionRow, settings, trafficBox ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
@@ -199,7 +221,7 @@ function collectionSettings(status, refresh) {
 		if (reply !== true && reply?.access !== true) return;
 		canApprove = true;
 		renderAction(status);
-		if (!status.geoip) note.after(E('p', {}, [ countryDownload(() => {
+		if (!status.geoip) settings.append(E('p', {}, [ countryDownload(() => {
 			status = { ...status, geoip: true };
 			describe(status);
 			if (typeof refresh === 'function') refresh(status);
@@ -217,7 +239,7 @@ function collectionSettings(status, refresh) {
 			inputs.forEach(input => input.disabled = true);
 			try {
 				const result = await configure(...inputs.map(input => input.checked));
-				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Log Storage first.'); }
+				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Storage & Cloud first.'); }
 				else if (result?.error === 'conflict') { revert(); note.textContent = _('That location has different history. Storage was not changed. Stop both collectors and back up the destination history before moving it aside.'); }
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
 				else if (typeof result?.events !== 'boolean') { revert(); note.textContent = _('Could not save collection settings.'); }
@@ -229,9 +251,78 @@ function collectionSettings(status, refresh) {
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; inputs.forEach(input => input.disabled = false); }
 		} }, [ _('Save settings') ]);
-		box.append(E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
+		settings.append(E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
 			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save);
 	}).catch(() => {});
+
+	function drawTraffic(t) {
+		trafficBox.replaceChildren();
+		if (!t || typeof t.enabled !== 'boolean') return;
+		const size = t.present && Number.isFinite(Number(t.size)) ? data.fmtBytes(Number(t.size)) : null;
+		const state = E('p', { class: `u-traffic-state ${t.enabled ? 'on' : 'off'}`, role: 'status' });
+		const mark = E('span', { class: 'u-traffic-mark', 'aria-hidden': 'true' }, [ data.icon(t.enabled ? 'check' : 'info') ]);
+		let line;
+		if (t.enabled) line = size ? _('On. Saved on router storage (%s).').format(size) : _('On. Saved on router storage.');
+		else if (t.present) line = size ? _('Off. Saved copy on router storage (%s) is kept.').format(size) : _('Off. Saved copy on router storage is kept.');
+		else line = _('Off. No saved traffic history on the router.');
+		state.append(mark, E('span', {}, [ line ]));
+		const tradeoff = E('p', { class: 'u-reg-note' }, [ _('Keeping history on router flash means regular writes, which wear the flash memory over time.') ]);
+		const wd = t.lastRestart ? E('p', { class: 'u-reg-note' }, [ t.watchdog
+			? _('Watchdog is running. It last restarted traffic accounting on %s.').format(t.lastRestart)
+			: _('Watchdog is not running. It last restarted traffic accounting on %s.').format(t.lastRestart) ]) : null;
+		const msg = E('p', { class: 'u-reg-note u-traffic-msg', role: 'status' });
+		const setMsg = (text, kind) => {
+			msg.className = 'u-reg-note u-traffic-msg' + (kind ? ' ' + kind : '');
+			msg.replaceChildren(...(text ? [
+				E('span', { class: 'u-traffic-mark', 'aria-hidden': 'true' }, [ data.icon(kind === 'error' ? 'triangle-alert' : 'refresh-cw') ]),
+				E('span', {}, [ text ])
+			] : []));
+		};
+		const confirm = E('div', { class: 'u-traffic-confirm', hidden: true });
+		let pending = false;
+		let toggle = null;
+		const setBusy = (busy) => {
+			pending = busy;
+			if (toggle) toggle.disabled = busy;
+			[ ...confirm.querySelectorAll('button') ].forEach(b => { b.disabled = busy; });
+		};
+		const apply = (on) => {
+			if (pending) return;
+			setBusy(true);
+			setMsg(on ? _('Saving traffic history…') : _('Turning off saved traffic history…'), 'busy');
+			trafficSwitch(on).then((result) => {
+				if (result && typeof result.traffic?.enabled === 'boolean') {
+					setMsg('');
+					drawTraffic(result.traffic);
+					if (typeof refresh === 'function') refresh(result);
+				} else {
+					setBusy(false);
+					setMsg(trafficError(result?.detail || result?.error), 'error');
+				}
+			}).catch(() => { setBusy(false); setMsg(trafficError(''), 'error'); });
+		};
+		confirm.append(
+			E('p', {}, [ _('Turning this off keeps new traffic history in memory, so it is lost when the router restarts. The saved copy on router storage stays on the router and is not deleted.') ]),
+			E('div', { class: 'button-row' }, [
+				E('button', { type: 'button', class: 'btn', click: () => apply(false) }, [ _('Turn off') ]),
+				E('button', { type: 'button', class: 'btn', click: () => { confirm.hidden = true; if (toggle) toggle.checked = true; } }, [ _('Cancel') ])
+			])
+		);
+		access('ubus', 'easywrt.analytics', 'traffic_switch').then(reply => {
+			if (reply === true || reply?.access === true) {
+				toggle = E('input', { type: 'checkbox' });
+				toggle.checked = t.enabled;
+				toggle.addEventListener('change', () => {
+					if (pending) return;
+					if (toggle.checked) { confirm.hidden = true; apply(true); }
+					else { toggle.checked = true; confirm.hidden = false; }
+				});
+				trafficBox.insertBefore(E('label', { class: 'u-traffic-switch' }, [ toggle, ' ', _('Keep traffic history after restart') ]), trafficBox.firstChild);
+			}
+		}).catch(() => {});
+		trafficBox.append(...[ state, tradeoff, wd, msg, confirm ].filter(Boolean));
+	}
+	trafficStatus().then((t) => { if (t && typeof t.enabled === 'boolean') drawTraffic(t); }).catch(() => {});
 	return box;
 }
 

@@ -17,9 +17,9 @@ const L = {
     const path = rawPath.replace(/\/+$/, '');
     const hash = rest.length ? '#' + rest.join('#') : '';
     const alias = { 'network/network': 'settings/networks', 'network/dhcp': 'settings/networks',
-      'network/routes': 'settings/networks', 'network/wireless': 'settings/wifi',
+      'network/routes': 'settings/networks', 'network/wireless': 'wifi',
       'network/diagnostics': 'settings/internet', 'system/flash': 'settings/management',
-      'status/channel_analysis': 'settings/wifi/chanai' };
+      'status/channel_analysis': 'wifi/chanai' };
     if (path === 'settings') return '?settings/overview' + hash;
     if (Object.hasOwn(pages, path)) return '?' + path + hash;
     if (alias[path]) return '?' + alias[path] + (hash || (path === 'network/diagnostics' ? '#latency' : ''));
@@ -203,7 +203,12 @@ const modules = {
     if (object === 'easywrt.storage' && method === 'download') return { counts: { domains: Object.fromEntries(activity.domains.map(d => [d.name, d.queries])) } };
     if (object === 'cortex.speedtest') {
       if (method === 'history') return speedTests.slice(0, mac);
-      if (method === 'get_schedule') return { enabled: true, interval: 'daily', time: '04:00' };
+      if (method === 'get_schedule') return { enabled: true, interval: 'daily', time: '04:00', server: '' };
+      if (method === 'servers') return { servers: [
+        { id: '15525', name: 'Bhubaneswar', sponsor: 'Jio', distance: 2 },
+        { id: '29482', name: 'Bhubaneswar', sponsor: 'Wefe Internet', distance: 0 },
+        { id: '39596', name: 'Bhubaneswar', sponsor: 'RailTel Corporation of India Ltd', distance: 0 }
+      ] };
       if (method === 'start') { cancelled = false; testStart = Date.now(); return { ok: true }; }
       if (method === 'cancel') { cancelled = true; testStart = null; return { ok: true }; }
       if (method === 'status') {
@@ -441,7 +446,7 @@ function navigation(page) {
     select.onchange = () => { location.href = '?' + select.value; };
     const groups = [
       ['Overview', id => id === 'settings/overview'],
-      ['WiFi', id => id.startsWith('settings/wifi') || id === 'settings/profiles' || id === 'settings/accesspoints'],
+      ['WiFi', id => id === 'wifi' || id.startsWith('wifi/') || id === 'settings/profiles' || id === 'settings/accesspoints'],
       ['Networks', id => id === 'settings/networks'],
       ['Internet', id => id === 'settings/internet'],
       ['Security', id => id === 'settings/protection' || id === 'settings/parental'],
@@ -452,7 +457,7 @@ function navigation(page) {
     ];
     const placed = new Set();
     for (const [label, match] of groups) {
-      const rows = Object.keys(pages).filter(id => (id === 'ports' || id.startsWith('settings/') || id.startsWith('status/')) && !placed.has(id) && match(id));
+      const rows = Object.keys(pages).filter(id => (id === 'ports' || id === 'wifi' || id.startsWith('wifi/') || id.startsWith('settings/') || id.startsWith('status/')) && !placed.has(id) && match(id));
       if (!rows.length) continue;
       rows.forEach(id => placed.add(id));
       list.append(E('li', { class: 'u-snav-cap' }, label));
