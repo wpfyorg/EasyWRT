@@ -1346,7 +1346,6 @@ export function mergeCloud(savedMap, mergers) {
 	try {
 		if (changed()) return { error: 'changed' };
 		let t = target();
-		if (t.skipped) return { ok: true, skipped: t.skipped };
 		if (t.error) return { error: t.error };
 		for (let key in KEYS) {
 			if (type(savedMap) != 'object' || !savedMap || !exists(savedMap, key) || savedMap[key] == null) continue;
@@ -1362,9 +1361,13 @@ export function mergeCloud(savedMap, mergers) {
 			}
 			if (!write(key, val)) return { error: 'write' };
 		}
-		let cp = checkpoint(true);
-		if (cp && cp.error) result = { error: cp.error };
-		else if (cp && cp.skipped) result = { ok: true, skipped: cp.skipped };
+		if (t.fd) { t.fd.close(); t.fd = null; }
+		if (t.skipped) result = { ok: true, skipped: t.skipped };
+		else {
+			let cp = checkpoint(true);
+			if (cp && cp.error) result = { error: cp.error };
+			else if (cp && cp.skipped) result = { ok: true, skipped: cp.skipped };
+		}
 	} catch (e) { result = { error: 'storage' }; }
 	return result;
 };
