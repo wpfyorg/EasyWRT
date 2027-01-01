@@ -587,37 +587,14 @@ let DIGEST = null;
 try { DIGEST = require('digest'); } catch (e) {}
 const KDF_CACHE = {};
 
-function xor_bytes(a, b) {
-	let out = '';
-	for (let i = 0; i < length(a); i++) out += chr(ord(a, i) ^ ord(b, i));
-	return out;
-}
-
 function kdf_keys(pass, salt_hex) {
 	if (!match(salt_hex, /^[0-9a-f]{32}$/)) return null;
-	let ck = (DIGEST ? DIGEST.sha256(pass) : pass) + ':' + salt_hex;
+	let ck = pass + ':' + salt_hex;
 	if (KDF_CACHE[ck]) return KDF_CACHE[ck];
-	let hex = null;
-	if (DIGEST && type(DIGEST.sha256_hmac) == 'function') {
-		let salt = hexdec(salt_hex);
-		if (type(salt) != 'string' || length(salt) != 16) return null;
-		hex = '';
-		for (let block = 1; block <= 2; block++) {
-			let ctr = chr(0) + chr(0) + chr(0) + chr(block);
-			let u = hexdec(DIGEST.sha256_hmac(pass, salt + ctr));
-			let t = u;
-			for (let i = 2; i <= 200000; i++) {
-				u = hexdec(DIGEST.sha256_hmac(pass, u));
-				t = xor_bytes(t, u);
-			}
-			hex += hexenc(t);
-		}
-	} else {
-		let r = sh(OPENSSL + ' kdf -keylen 64 -kdfopt digest:SHA256 -kdfopt pass:' + shq(pass) +
-			' -kdfopt hexsalt:' + salt_hex + ' -kdfopt iter:200000 PBKDF2 2>/dev/null');
-		if (r.rc != 0) return null;
-		hex = replace(r.out, /[^0-9a-fA-F]/g, '');
-	}
+	let r = sh(OPENSSL + ' kdf -keylen 64 -kdfopt digest:SHA256 -kdfopt pass:' + shq(pass) +
+		' -kdfopt hexsalt:' + salt_hex + ' -kdfopt iter:200000 PBKDF2 2>/dev/null');
+	if (r.rc != 0) return null;
+	let hex = replace(r.out, /[^0-9a-fA-F]/g, '');
 	if (length(hex) != 128) return null;
 	hex = lc(hex);
 	let out = { enc: substr(hex, 0, 64), mac: substr(hex, 64, 64) };
@@ -1117,7 +1094,7 @@ function execute_action(act, args, c, st, now) {
 }
 
 function add_result(st, id, ok, detail) {
-	if (st.results.length >= 20) st.results = slice(st.results, length(st.results) - 19);
+	if (length(st.results) >= 20) st.results = slice(st.results, length(st.results) - 19);
 	push(st.results, { id: id, ok: ok === true, detail: clean_detail(detail) });
 }
 
@@ -1723,7 +1700,6 @@ history_sync_run = function(c, hs, st, tmp, now) {
 			}
 			if (res.error == 'expired') {
 				delete piecesMap[key];
-				hs.save(st);
 				continue;
 			}
 			if (!res.ok) return history_fail(hs, st, res.error, now);
@@ -1732,8 +1708,6 @@ history_sync_run = function(c, hs, st, tmp, now) {
 			piecesMap[key] = { sha256: res.sha256, plain: plainHash, size: res.size, kind: kind, day: piece.day };
 			server[key] = { kind: kind, day: piece.day, size: res.size, sha256: res.sha256 };
 			changed = true;
-			st.last_size = st.server_used;
-			hs.save(st);
 		}
 	}
 	st.last_attempt = now;
@@ -1913,7 +1887,9 @@ history_restore_run = function(c, hs, st, tmp, pass) {
 	if (hasStates) saved.states = aStates;
 	if (hasRegions) saved.regions = aRegions;
 	sh('/etc/init.d/easywrt-analytics stop >/dev/null 2>&1');
-	let mr = store.mergeCloud(saved, { events: ev.merge, states: ds.merge, regions: reg.merge });
+	let mr = null;
+	try { mr = store.mergeCloud(saved, { events: ev.merge, states: ds.merge, regions: reg.merge }); }
+	catch (e) { mr = null; }
 	sh('/etc/init.d/easywrt-analytics start >/dev/null 2>&1');
 	if (!mr || mr.ok !== true) return { error: mr?.error || 'storage' };
 	st.last_restore = time();
