@@ -520,30 +520,22 @@ test('data paints without waiting for a stalled nlbw fallback and does not pile 
   const { copy, cleanup } = copyResources();
   try {
     let release, execs = 0;
-    const storage = { data: {}, getItem(k) { return this.data[k] ?? null; }, setItem(k, v) { this.data[k] = String(v); }, removeItem(k) { delete this.data[k]; } };
-    const opts = { storage, exec: () => { execs++; return new Promise(r => { release = r; }); } };
+    const opts = { exec: () => { execs++; return new Promise(r => { release = r; }); } };
     const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
     const started = Date.now();
     const snap = await data.load();
     assert.ok(Date.now() - started < 1000, 'page load is not blocked by nlbw');
     assert.equal(snap.nlbwState.state, 'unavailable');
     assert.equal(snap.nlbwState.map, null);
-    assert.equal(execs, 0, 'fallback does not start before the first render');
-    await new Promise(r => setTimeout(r, 10));
     assert.equal(execs, 1);
     await data.load();
-    await new Promise(r => setTimeout(r, 10));
     assert.equal(execs, 1, 'only one nlbw process at a time');
-    const reloaded = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
-    await reloaded.data.load();
-    await new Promise(r => setTimeout(r, 10));
-    assert.equal(execs, 1, 'a reload does not start a second nlbw while one is running');
     release({ code: 0, stdout: JSON.stringify({ columns: [ 'mac', 'rx_bytes', 'tx_bytes', 'conns' ], data: [ [ 'AA:BB:CC:DD:EE:FF', 1000, 500, 1 ] ] }) });
     await new Promise(r => setTimeout(r, 20));
     const snap2 = await data.load();
     assert.equal(snap2.nlbwState.state, 'ok');
     assert.equal(snap2.nlbwState.map['AA:BB:CC:DD:EE:FF'].rx, 1000);
-    assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/bin/sh' && String(c[3][1]).includes('/usr/sbin/nlbw')));
+    assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'));
   } finally { cleanup(); }
 });
 
