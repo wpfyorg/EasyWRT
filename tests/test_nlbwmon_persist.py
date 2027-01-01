@@ -240,6 +240,43 @@ exec /bin/mv "$@"''',
         previous = self.dest.parent / 'nlbwmon.previous'
         self.assertEqual((previous / '20261201.db').read_bytes(), saved)
 
+    def test_duplicate_source_periods_are_rejected_without_changes(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before duplicate')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / '20261201.db').write_bytes(b'plain duplicate')
+        (self.src / self.file).write_bytes(gzip.compress(b'gzip duplicate'))
+        if (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').exists():
+            (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Multiple database files for one period', result.stderr)
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertTrue((self.src / '20261201.db').exists())
+        self.assertTrue((self.src / self.file).exists())
+        self.assertTrue((self.root / 'running').exists())
+
+    def test_unsafe_ram_aside_warns_when_no_conflict_omitted_ram(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        (self.dest / self.file).write_bytes(saved)
+        aside = self.dest.parent / 'nlbwmon.ram'
+        aside.mkdir()
+        (aside / 'notes.txt').write_text('mine')
+        (self.src / self.file).unlink()
+        (self.src / '20261101.db.gz').write_bytes(gzip.compress(b'other ram month'))
+        if (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').exists():
+            (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('RAM history not merged', result.stdout)
+        self.assertIn('earlier RAM copy was not recognized', result.stderr)
+        self.assertIn(str(aside), result.stderr)
+        self.assertEqual((aside / 'notes.txt').read_text(), 'mine')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+
     def test_saved_duplicate_periods_do_not_replace_ram_aside(self):
         self.assertEqual(self.enable().returncode, 0)
         self.assertEqual(self.disable().returncode, 0)

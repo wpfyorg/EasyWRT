@@ -13,6 +13,7 @@ const maxLookup = 256;
 const stopWait = 5000;
 const trafficDir = '/etc/easywrt/nlbwmon';
 const trafficHelper = '/usr/libexec/easywrt-traffic-persist';
+const nlbwmonInit = '/etc/init.d/nlbwmon';
 const watchdogInit = '/etc/init.d/easywrt-nlbwmon-watchdog';
 const logreadBin = '/sbin/logread';
 const uciBin = 'uci';
@@ -193,6 +194,8 @@ function trafficInfo() {
 	}
 	let watchdog = false;
 	if (fs.access(watchdogInit, 'x')) watchdog = system([watchdogInit, 'running']) == 0;
+	if (fs.access(nlbwmonInit, 'x') && system([nlbwmonInit, 'enabled']) == 0 && system([nlbwmonInit, 'running']) != 0)
+		system([nlbwmonInit, 'start']);
 	return {
 		enabled: enabled,
 		present: present,
@@ -256,6 +259,11 @@ function trafficSwitch(req) {
 			let detail = trim((res?.stderr ?? '') + (res?.stdout ?? ''));
 			if (length(detail) > 400) detail = substr(detail, 0, 400);
 			result = { error: 'failed', detail: detail };
+			let reply = () => req.reply(result);
+			if (!fs.access(nlbwmonInit, 'x')) return reply();
+			return bus?.defer('file', 'exec', {
+				command: nlbwmonInit, params: [ 'start' ]
+			}, reply) ?? reply();
 		}
 		req.reply(result);
 	}) ?? failure;

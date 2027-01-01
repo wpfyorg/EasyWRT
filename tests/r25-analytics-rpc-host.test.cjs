@@ -34,7 +34,7 @@ function geoIndex(dir) {
   fs.writeFileSync(path.join(dir, 'geoip.bin'), data, { mode: 0o600 });
 }
 
-function setup({ delay = 0, stopWait = null } = {}) {
+function setup({ delay = 0, stopWait = null, barrier = false } = {}) {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ew-analytics-host-')));
   const etc = path.join(tmp, 'etc');
   const dir = path.join(etc, 'easywrt-analytics');
@@ -50,6 +50,10 @@ function setup({ delay = 0, stopWait = null } = {}) {
   const trafficDir = path.join(etc, 'easywrt/nlbwmon');
   const trafficHelper = path.join(tmp, 'easywrt-traffic-persist');
   const watchdogInit = path.join(etc, 'init.d/easywrt-nlbwmon-watchdog');
+  const nlbwmonInit = path.join(etc, 'init.d/nlbwmon');
+  const nlbwmonLog = path.join(tmp, 'nlbwmon.log');
+  const initEntered = path.join(tmp, 'init.entered');
+  const initRelease = path.join(tmp, 'init.release');
   const logread = path.join(tmp, 'logread');
   const uci = path.join(tmp, 'uci');
   const trafficLog = path.join(tmp, 'traffic.log');
@@ -71,8 +75,10 @@ function setup({ delay = 0, stopWait = null } = {}) {
     `fi\ncat '${helperOut}' 2>/dev/null\nexit "$rc"\n`);
   fs.writeFileSync(watchdogInit,
     `#!/bin/sh\necho "$1" >> '${wdLog}'\nexit $(cat '${wdRc}' 2>/dev/null || echo 0)\n`);
+  fs.writeFileSync(nlbwmonInit,
+    `#!/bin/sh\necho "$1" >> '${nlbwmonLog}'\nexit 0\n`);
   fs.writeFileSync(logread, `#!/bin/sh\ncat '${logfile}' 2>/dev/null\nexit 0\n`);
-  for (const p of [ uci, trafficHelper, watchdogInit, logread ]) fs.chmodSync(p, 0o755);
+  for (const p of [ uci, trafficHelper, watchdogInit, nlbwmonInit, logread ]) fs.chmodSync(p, 0o755);
   for (const p of [ dir, ram, activity, base, point, mod ]) fs.chmodSync(p, 0o700);
   fs.symlinkSync(fsSo, path.join(mod, 'fs.so'));
   const lockProbe = path.join(tmp, 'lockprobe.uc');
@@ -84,6 +90,7 @@ function setup({ delay = 0, stopWait = null } = {}) {
   fs.writeFileSync(init,
     `#!/bin/sh\n` +
     `echo "$1 start" >> '${log}'\n` +
+    (barrier ? `touch '${initEntered}'\nwhile [ ! -e '${initRelease}' ]; do sleep 0.02; done\n` : '') +
     `"${exe}" -L "${path.dirname(fsSo)}/*.so" "${lockProbe}" || exit 1\n` +
     (delay ? `sleep ${delay}\n` : '') +
     `echo "$1 end" >> '${log}'\nexit 0\n`);
@@ -187,6 +194,7 @@ function setup({ delay = 0, stopWait = null } = {}) {
     '/etc/easywrt/nlbwmon': trafficDir,
     '/usr/libexec/easywrt-traffic-persist': trafficHelper,
     '/etc/init.d/easywrt-nlbwmon-watchdog': watchdogInit,
+    '/etc/init.d/nlbwmon': nlbwmonInit,
     '/sbin/logread': logread,
     "const uciBin = 'uci';": `const uciBin = '${uci}';`,
     "const ucodeBin = '/usr/bin/ucode';": `const ucodeBin = '${wrapper}';`,
@@ -220,7 +228,7 @@ function setup({ delay = 0, stopWait = null } = {}) {
     return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
   }
   function cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); }
-  return { tmp, dir, init, ram, activity, mod, marker, mounts, point, log, trafficDir, trafficHelper, watchdogInit, logread, uci, trafficLog, wdLog, logfile, helperRc, helperOut, wdRc, call, callAsync, actions, cleanup };
+  return { tmp, dir, init, ram, activity, mod, marker, mounts, point, log, trafficDir, trafficHelper, watchdogInit, nlbwmonInit, nlbwmonLog, initEntered, initRelease, logread, uci, trafficLog, wdLog, logfile, helperRc, helperOut, wdRc, call, callAsync, actions, cleanup };
 }
 
 test('analytics RPC uses real geoip and regional modules', (t) => {
@@ -326,16 +334,19 @@ test('analytics RPC rejects USB enable without storage approval', (t) => {
 
 test('analytics RPC answers busy instead of waiting for concurrent configure writes', async (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
-  const fx = setup({ delay: 0.25 });
+  const fx = setup({ barrier: true });
   try {
-    const [ a, b ] = await Promise.all([
-      fx.callAsync('configure', { events: true }),
-      fx.callAsync('configure', { regions: true })
-    ]);
+    const first = fx.callAsync('configure', { events: true });
+    await waitForFile(fx.initEntered);
+    const second = await fx.callAsync('configure', { regions: true });
+    fs.writeFileSync(fx.initRelease, '1');
+    const a = await first;
+    const b = second;
     const ok = [ a, b ].filter(x => !x.error);
     const busy = [ a, b ].filter(x => x.error === 'lock');
     assert.equal(ok.length, 1, JSON.stringify([ a, b ]));
     assert.equal(busy.length, 1, JSON.stringify([ a, b ]));
+    assert.deepEqual(b, { error: 'lock' });
     const final = fx.call('status');
     assert.equal(Number(final.events) + Number(final.regions), 1);
     const lines = fx.actions();
@@ -479,6 +490,7 @@ test('analytics RPC keeps traffic details out of status and reads them on demand
     fs.writeFileSync(fx.helperOut, 'Traffic history: Existing destination; not replacing it\n');
     const failed = fx.call('traffic_switch', { on: false });
     assert.deepEqual(failed, { error: 'failed', detail: 'Traffic history: Existing destination; not replacing it' });
+    assert.match(fs.readFileSync(fx.nlbwmonLog, 'utf8'), /(?:^|\n)start\n/);
     fs.writeFileSync(fx.helperRc, '0');
     fs.writeFileSync(fx.helperOut, 'Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at /etc/easywrt/nlbwmon.ram)\nTraffic history enabled at /etc/easywrt/nlbwmon\n');
     const aside = fx.call('traffic_switch', { on: true });
@@ -521,9 +533,10 @@ test('analytics RPC answers busy immediately for approve_drive and defers approv
       if (Date.now() > deadline) throw new Error('lock holder did not start');
       await new Promise(r => setTimeout(r, 10));
     }
-    const started = Date.now();
+    let started = Date.now();
     assert.deepEqual(fx.call('configure', { events: true }), { error: 'lock' });
     assert.ok(Date.now() - started < 500, 'configure busy answer must not wait');
+    started = Date.now();
     assert.deepEqual(fx.call('approve_drive'), { error: 'busy' });
     assert.ok(Date.now() - started < 500, 'busy answer must not wait');
     assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), true);

@@ -188,6 +188,19 @@ rollback() {
 }
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
+source_periods=
+for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    name=${file##*/}
+    case "$name" in
+        ????????.db|????????.db.gz) ;;
+        *) continue ;;
+    esac
+    period=${name%.gz}
+    period=${period%.db}
+    case " $source_periods " in *" $period "*) fail 'Multiple database files for one period' ;; esac
+    source_periods="$source_periods $period"
+done
 stopped=1
 "$init" stop || fail 'Could not stop nlbwmon'
 if "$init" running; then fail 'nlbwmon is still running'; fi
@@ -280,6 +293,9 @@ if [ "$action" = enable ]; then
         else
             echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month"
         fi
+    fi
+    if [ -n "$aside" ] && [ "$aside_safe" = 0 ] && { [ -e "$aside" ] || [ -L "$aside" ]; }; then
+        echo "Traffic history: earlier RAM copy was not recognized and was left at $aside" >&2
     fi
     echo "Traffic history enabled at $dest"
 else
