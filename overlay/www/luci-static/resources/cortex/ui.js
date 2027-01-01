@@ -804,6 +804,7 @@ return baseclass.extend({
 		this.drawerTurn++;
 
 		const panel = this.formDrawer ??= new Panel({});
+		if (panel.isOpen) panel.close();
 		if (!panel.opts) panel.opts = {};
 		panel.opts.onclose = onclose || null;
 
