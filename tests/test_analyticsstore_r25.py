@@ -1,11 +1,11 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'overlay/usr/share/ucode/cortex/analyticsstore.uc'
@@ -15,10 +15,10 @@ BINS = [p / 'ucode' for p in [ROOT / '.work/ctest25']
 
 
 def rewrite(module, base, ram, flash, activity, point, uptime='5000.00 1.0'):
-    return (module.replace('/tmp/easywrt-analytics', str(ram))
+    return (module.replace('/tmp/easywrt-analytics', str(ram))  # noqa: S108
             .replace('/etc/easywrt-analytics', str(flash))
             .replace('/etc/easywrt-activity', str(activity))
-            .replace('/tmp/easywrt-log-drive/volume', str(point))
+            .replace('/tmp/easywrt-log-drive/volume', str(point))  # noqa: S108
             .replace('/sys/class/block/', str(base / 'sys/class/block') + '/')
             .replace("fs.readfile('/proc/uptime', 32)", repr(uptime))
             .replace('st.uid == 0', f'st.uid == {os.getuid()}')
@@ -451,7 +451,7 @@ class AnalyticsStoreTest(unittest.TestCase):
                 (base / 'analyticsstore.uc').write_text(module)
                 marker = flash / 'usb.enabled'
 
-                def run_script(body):
+                def run_script(body, base=base, binary=binary):
                     code = ('import * as fs from "fs"; import * as s from "analyticsstore";\n'
                             + body)
                     out = subprocess.check_output(
@@ -526,7 +526,7 @@ class AnalyticsStoreTest(unittest.TestCase):
                 usb = USB_SOURCE.read_text()
                 usb = (usb.replace('/proc/self/mountinfo', str(mounts))
                        .replace('/sys/', str(base / 'sys') + '/')
-                       .replace('/tmp/easywrt-log-drive', str(private))
+                       .replace('/tmp/easywrt-log-drive', str(private))  # noqa: S108
                        .replace('st.uid == 0', f'st.uid == {os.getuid()}')
                        .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
                 usb = (usb.replace(r'\/tmp\/easywrt-log-drive\/volume',

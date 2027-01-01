@@ -7,7 +7,6 @@ no state or marker file is written outside the temporary directory.
 import json
 import os
 import re
-from pathlib import Path
 import shlex
 import shutil
 import socket
@@ -16,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UCODE = ROOT / '.work/ctest25/ucode'
@@ -72,8 +72,8 @@ class Sandbox:
             '/usr/libexec/easywrt-storage.uc': self.root / 'usr/libexec/easywrt-storage.uc',
             '/etc/easywrt-analytics': self.etc_dir,
             '/etc/easywrt-activity': self.activity_dir,
-            '/tmp/easywrt-analytics': self.ram_dir,
-            '/tmp/easywrt-log-drive': self.root / 'tmp/easywrt-log-drive',
+            '/tmp/easywrt-analytics': self.ram_dir,  # noqa: S108
+            '/tmp/easywrt-log-drive': self.root / 'tmp/easywrt-log-drive',  # noqa: S108
             '/sbin/logread': self.logread,
             '/proc/net/': str(self.proc) + '/',
             '/proc/uptime': self.root / 'proc/uptime',
@@ -96,7 +96,7 @@ class Sandbox:
         for path in list(self.modules.glob('*.uc')) + [self.service]:
             text = path.read_text()
             for prefix in ('/etc/easywrt-analytics', '/etc/easywrt-activity',
-                           '/tmp/easywrt-analytics', '/tmp/easywrt-log-drive',
+                           '/tmp/easywrt-analytics', '/tmp/easywrt-log-drive',  # noqa: S108
                            '/sbin/logread', '/proc/net/',
                            '/usr/share/ucode/cortex/eventhistory.uc'):
                 self.assert_absent(text, prefix, path)
@@ -147,7 +147,7 @@ class Sandbox:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 out, err = proc.communicate()
-                raise AssertionError('service did not exit')
+                raise AssertionError('service did not exit') from None
         if proc.returncode != 0:
             raise AssertionError(f'service exited {proc.returncode}: {err}')
         return err
@@ -849,7 +849,7 @@ print(sprintf('%J', {{
         # Two reboots in a row, each with a fresh system log.
         for n in (1, 2):
             self.fx.log_fixture.write_text(log.format(n))
-            self.run_service(enabled, lambda: ram.exists() and len(json.loads(ram.read_text())) == n)
+            self.run_service(enabled, lambda n=n: ram.exists() and len(json.loads(ram.read_text())) == n)
             self.assertEqual(copy.stat().st_mode & 0o777, 0o600)
             self.assertEqual(len(json.loads(copy.read_text())['data']), n)
             self.assertEqual(len(json.loads(usb.read_text())), 1)
