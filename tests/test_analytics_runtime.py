@@ -556,6 +556,38 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         self.assertEqual([e['action'] for e in json.loads(flash.read_text())],
                          ['WAN up', 'WAN down'])
 
+    def test_changed_middle_event_is_captured_when_ends_stay_same(self):
+        fast_service(self.fx)
+        self.fx.etc_dir.mkdir(mode=0o700)
+        marker_path = self.fx.etc_dir / 'events.enabled'
+        marker_path.write_text('1\n')
+        marker_path.chmod(0o600)
+        first = "Mon Jan  1 10:00:00 2026 daemon.notice netifd: Interface 'wan' is up\n"
+        middle_up = "Mon Jan  1 10:00:01 2026 daemon.notice netifd: Interface 'wan' is up\n"
+        middle_down = "Mon Jan  1 10:00:01 2026 daemon.notice netifd: Interface 'wan' has lost the connection\n"
+        last = "Mon Jan  1 10:00:02 2026 daemon.notice netifd: Interface 'wan' is up\n"
+        self.fx.log_fixture.write_text(first + middle_up + last)
+        ram = self.fx.ram_dir / 'events.json'
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: ram.exists() and len(json.loads(ram.read_text())) == 3)
+            before = ram.stat()
+            time.sleep(0.35)
+            after = ram.stat()
+            self.assertEqual((before.st_ino, before.st_mtime_ns),
+                             (after.st_ino, after.st_mtime_ns))
+            self.fx.log_fixture.write_text(first + middle_down + last)
+            self.fx.wait_for(lambda: ram.exists() and any(
+                e['action'] == 'WAN down' and e['time'] == 1767261601
+                for e in json.loads(ram.read_text())))
+            self.fx.stop_service(proc, marker_path)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        actions = [(e['time'], e['action']) for e in json.loads(ram.read_text())]
+        self.assertIn((1767261601, 'WAN down'), actions)
+
 
     def test_regional_sample_and_regions_only_service(self):
         self.fx.etc_dir.mkdir(mode=0o700)
