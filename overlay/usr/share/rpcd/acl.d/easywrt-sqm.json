@@ -5,6 +5,14 @@
 			"ubus": {
 				"easywrt.sqm": [
 					"status"
+				],
+				"file": [
+					"list"
+				]
+			},
+			"file": {
+				"/etc/config": [
+					"list"
 				]
 			},
 			"uci": [

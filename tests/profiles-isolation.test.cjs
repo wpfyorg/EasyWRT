@@ -13,7 +13,9 @@ const acl = name => JSON.parse(fs.readFileSync(path.join(root, 'usr/share/rpcd/a
 
 test('profiles ACL grants only uSteer reads, lifecycle RPC and read-only UCI visibility', () => {
 	const profiles = acl('easywrt-profiles');
-	assert.deepEqual(Object.keys(profiles.read.ubus).sort(), ['easywrt.addons', 'easywrt.usteer', 'luci-rpc', 'usteer']);
+	assert.deepEqual(Object.keys(profiles.read.ubus).sort(), ['easywrt.addons', 'easywrt.usteer', 'file', 'luci-rpc', 'usteer']);
+	assert.deepEqual(profiles.read.ubus.file, ['list']);
+	assert.deepEqual(profiles.read.file, { '/etc/config': ['list'] });
 	assert.deepEqual(profiles.read.ubus['luci-rpc'], ['getHostHints']);
 	assert.deepEqual(profiles.read.ubus.usteer, ['local_info', 'remote_info', 'get_clients', 'get_config']);
 	assert.deepEqual(profiles.read.ubus['easywrt.usteer'], ['status', 'roams']);
@@ -68,6 +70,50 @@ test('steering reads uSteer through the least-privilege profiles ACL', async () 
 	assert.equal(snapshot.conflict, null);
 	assert.deepEqual((await profiles.apData()).radios, responses['usteer.remote_info']);
 	assert.ok(called.every(([object]) => object != 'easywrt.aps'));
+});
+
+test('steering skips uSteer reads while the service is off and notices when it starts', async () => {
+	let service = false;
+	const called = [];
+	const responses = {
+		'usteer.local_info': { 'local#radio0': { ssid: 'home' } },
+		'usteer.remote_info': { '192.168.1.2#radio1': { ssid: 'home' } },
+		'usteer.get_clients': { 'aa:11:22:33:44:55': { 'local#radio0': { connected: true } } },
+		'usteer.get_config': { ssid_list: [ 'home' ] },
+		'luci-rpc.getHostHints': {}
+	};
+	const rpc = { declare: ({ object, method }) => async () => {
+		called.push(`${object}.${method}`);
+		if (object === 'easywrt.usteer' && method === 'status') return { service, config: true, conflict: null };
+		if (object === 'usteer' && !service) throw new Error('Object not found');
+		return responses[`${object}.${method}`] ?? null;
+	} };
+	const L = { resolveDefault: (p, f) => Promise.resolve(p).catch(() => f) };
+	const profiles = Function('baseclass', 'ui', 'uci', 'rpc', 'L', '_', read('cortex/profiles.js'))({ extend: o => o }, {}, {}, rpc, L, s => s);
+	const realNow = Date.now;
+	let now = 1000000;
+	Date.now = () => now;
+	try {
+		const off = await profiles.steering();
+		assert.equal(off.live, null);
+		assert.equal(off.here, null);
+		assert.equal(called.some(c => c.startsWith('usteer.')), false);
+
+		called.length = 0;
+		assert.deepEqual(await profiles.apData(), { radios: null, clients: null });
+		assert.deepEqual(called, [], 'apData reuses the status read inside the minute');
+
+		now += 60001;
+		service = true;
+		const on = await profiles.apData();
+		assert.ok(called.includes('easywrt.usteer.status'));
+		assert.ok(called.includes('usteer.remote_info'));
+		assert.ok(called.includes('usteer.get_clients'));
+		assert.deepEqual(on.radios, responses['usteer.remote_info']);
+		assert.deepEqual(on.clients, responses['usteer.get_clients']);
+	} finally {
+		Date.now = realNow;
+	}
 });
 
 test('profiles roams helper normalizes null and malformed responses', async () => {

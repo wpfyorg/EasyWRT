@@ -254,6 +254,7 @@ function internetEnv({ modules = {}, wifiRoute = false, hash = '' } = {}) {
   };
   const set = {
     PROTO_LABEL: { dhcp: 'DHCP' }, EDITABLE_PROTO: ['dhcp'],
+    loadOpt: async names => { for (const n of names) await uci.load(n); return names; },
     useStyles: async () => {},
     quiet: (p, fallback) => Promise.resolve(p).catch(() => fallback),
     ifaces: async () => [{ interface: 'wan', up: true, device: 'eth0', l3_device: 'eth0', 'ipv4-address': [] }],

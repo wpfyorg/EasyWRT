@@ -122,9 +122,10 @@ test('dashboard initial load makes each shared RPC call once', async () => {
     for (const method of [
       'luci-rpc.getHostHints', 'system.info', 'easywrt.aps.list', 'cortex.chanai.status',
       'cortex.latency.status', 'cortex.clientid.list', 'luci-rpc.getNetworkDevices',
-      'luci-rpc.getDHCPLeases', 'file.read', 'file.list', 'easywrt.activity.snapshot'
+      'luci-rpc.getDHCPLeases', 'file.read', 'easywrt.activity.snapshot'
     ]) {
       assert.equal(calls.filter(c => c === method).length, 1, method);
     }
+    assert.equal(calls.filter(c => c === 'file.list').length, 2);
   } finally { dom.window.close(); }
 });

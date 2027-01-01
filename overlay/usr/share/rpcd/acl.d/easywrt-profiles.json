@@ -20,6 +20,14 @@
 				],
 				"luci-rpc": [
 					"getHostHints"
+				],
+				"file": [
+					"list"
+				]
+			},
+			"file": {
+				"/etc/config": [
+					"list"
 				]
 			},
 			"uci": [

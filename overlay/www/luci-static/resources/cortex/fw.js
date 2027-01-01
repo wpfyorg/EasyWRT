@@ -459,7 +459,7 @@ return baseclass.extend({
 	load() {
 		return Promise.all([
 			set.useStyles(),
-			uci.load([ 'firewall', 'network' ]),
+			data.loadOpt([ 'firewall', 'network' ]),
 			set.ifaces(),
 			L.resolveDefault(callCounters(), null),
 			set.pending([ 'firewall' ])

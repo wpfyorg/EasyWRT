@@ -118,13 +118,33 @@ async function consentFlow(host, action, choice, options, title, paragraphs, con
 		E('div', { class: 'button-row' }, [E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [_('Cancel')]), confirm])
 	], 'ew-guard-modal');
 }
+let usteerLive = null, usteerChecked = 0;
+const USTEER_CHECK_MS = 60000;
+async function usteerStatus() {
+	const now = Date.now();
+	if (usteerLive === null || now - usteerChecked >= USTEER_CHECK_MS) {
+		usteerChecked = now;
+		const status = await L.resolveDefault(calls().status(), null);
+		usteerLive = status?.service === true;
+	}
+	return usteerLive;
+}
 async function steering() {
 	const c = calls();
-	const [here, peers, clients, hosts, live, status] = await Promise.all([c.local, c.remotes, c.stations, c.hints, c.config, c.status].map(fn => L.resolveDefault(fn(), null)));
-	return { here, peers, clients, hosts, live, status, conflict: status?.conflict || null };
+	const status = await L.resolveDefault(c.status(), null);
+	usteerLive = status?.service === true;
+	usteerChecked = Date.now();
+	const live = usteerLive;
+	const [here, peers, clients, hosts, config] = await Promise.all([
+		live ? c.local() : null, live ? c.remotes() : null, live ? c.stations() : null,
+		c.hints(), live ? c.config() : null
+	].map((p) => L.resolveDefault(p, null)));
+	return { here, peers, clients, hosts, live: config, status, conflict: status?.conflict || null };
 }
 async function apData() {
 	const c = calls();
+	if (!(await usteerStatus()))
+		return { radios: null, clients: null };
 	const [radios, clients] = await Promise.all([c.remotes, c.stations].map(fn => L.resolveDefault(fn(), null)));
 	return { radios, clients };
 }

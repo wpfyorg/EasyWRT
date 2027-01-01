@@ -18,6 +18,14 @@
 				],
 				"easywrt.backup": [
 					"list"
+				],
+				"file": [
+					"list"
+				]
+			},
+			"file": {
+				"/etc/config": [
+					"list"
 				]
 			},
 			"uci": [

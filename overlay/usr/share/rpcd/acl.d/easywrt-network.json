@@ -24,6 +24,9 @@
 				]
 			},
 			"file": {
+				"/etc/config": [
+					"list"
+				],
 				"/usr/share/ddns/default": [
 					"list"
 				],

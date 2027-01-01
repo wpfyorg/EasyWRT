@@ -509,8 +509,50 @@ test('data keeps clientid enrichment and traffic counters when those modules are
     assert.equal(snap.identify, true);
     assert.equal(snap.clientidAvailable, true);
     assert.ok(calls.some(c => c[0] === 'cortex.clientid' && c[1] === 'list'));
-    assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'));
+    assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'), false);
+    assert.equal(snap.nlbwState.map, null);
+    assert.equal(snap.nlbwState.state, 'unavailable');
   } finally { cleanup(); }
+});
+
+test('data reports traffic rates once the collector has them without running nlbw', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const opts = { ident: { now: 2000, clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias' } }, rates: { 'aa:bb:cc:dd:ee:ff': { rx: 120, tx: 30, conns: 2 } } } };
+    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
+    const snap = await data.load();
+    assert.equal(snap.nlbwState.state, 'ok');
+    assert.deepEqual(snap.nlbwState.map['AA:BB:CC:DD:EE:FF'], { rx: 120, tx: 30, conns: 2 });
+    assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec'), false);
+  } finally { cleanup(); }
+});
+
+test('data.loadOpt loads only configs that exist and the session may read', async () => {
+  const source = fs.readFileSync(path.join(resources, 'cortex/data.js'), 'utf8');
+  const calls = [];
+  const rpc = { declare: ({ object, method }) => async (...args) => {
+    if (object === 'file' && method === 'list') {
+      calls.push('list');
+      return [ 'network', 'firewall' ];
+    }
+    if (object === 'session' && method === 'access') {
+      calls.push(`access ${args[1]}`);
+      return { access: args[1] === 'network' };
+    }
+    throw new Error(`unexpected ${object}.${method}`);
+  } };
+  const loaded = [];
+  const uci = { load: async (names) => { loaded.push(...[].concat(names)); } };
+  const env = {
+    baseclass: { extend: x => x }, models: {}, rpc, poll: {}, uci, _: s => s,
+    L: {}, window: new JSDOM('').window, document: new JSDOM('').window.document, E: () => ({}),
+  };
+  const data = Function(...Object.keys(env), source)(...Object.values(env));
+  assert.deepEqual(await data.loadOpt([ 'network', 'firewall', 'wireless', 'missing' ]), [ 'network' ]);
+  assert.deepEqual(loaded, [ 'network' ]);
+  assert.deepEqual(calls, [ 'list', 'access network', 'access firewall' ]);
+  assert.deepEqual(await data.loadOpt([ 'network' ]), [ 'network' ]);
+  assert.deepEqual(calls, [ 'list', 'access network', 'access firewall' ], 'the config list and permission checks are cached');
 });
 
 function clientsView(copy, modules, snap) {

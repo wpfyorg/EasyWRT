@@ -108,6 +108,9 @@
 				]
 			},
 			"file": {
+				"/etc/config": [
+					"list"
+				],
 				"/sys/devices/system/cpu/online": [
 					"read"
 				],

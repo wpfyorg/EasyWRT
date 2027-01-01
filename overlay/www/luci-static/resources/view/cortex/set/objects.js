@@ -29,7 +29,7 @@ return view.extend({
 	load() {
 		return Promise.all([
 			set.useStyles(),
-			uci.load([ 'firewall', 'network' ]),
+			set.loadOpt([ 'firewall', 'network' ]),
 			set.leases(),
 			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'policy', 'objects' ]) : true
 		]);

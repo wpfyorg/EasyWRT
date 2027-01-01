@@ -830,6 +830,23 @@ function clientUplink(mac, label, transit = null, wifi = false) {
    attrs: more attributes, e.g. { title } (not 'class') */
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
+let uciConfigsP = null;
+const uciAccess = new Map();
+function uciConfigs() {
+	if (!uciConfigsP)
+		uciConfigsP = Promise.resolve().then(() => callList('/etc/config')).then((list) => {
+			const names = (Array.isArray(list) ? list : list?.entries ?? []).map((e) => typeof e == 'string' ? e : e?.name);
+			return new Set(names.filter((n) => typeof n == 'string'));
+		}, () => new Set());
+	return uciConfigsP;
+}
+function uciAllowed(name) {
+	if (!uciAccess.has(name))
+		uciAccess.set(name, Promise.resolve().then(() => callAccess('uci', name, 'read'))
+			.then((res) => res === true || res?.access === true, () => false));
+	return uciAccess.get(name);
+}
+
 return baseclass.extend({
 	localProduct, clientDisplay, cached: (name, read, polling, fallback, ttl) => snapshotField(name, read, polling, fallback, ttl),
 	/* shared facts and helpers (see the block above) */
@@ -939,11 +956,12 @@ return baseclass.extend({
 	 * more request each (14 on the setup wizard). The requests still go out
 	 * at once (uci.loadPackage); one uci.load() then takes them all. */
 	loadOpt(names) {
-		return Promise.all(names.map((n) => uci.loadPackage(n).then(() => n, () => null))).then((ok) => {
-			const have = ok.filter(Boolean);
+		return uciConfigs().then((available) => Promise.all(names.map((n) => available.has(n) ? uciAllowed(n) : false)))
+			.then((ok) => {
+				const have = names.filter((n, i) => ok[i]);
 
-			return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
-		});
+				return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
+			});
 	},
 
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
