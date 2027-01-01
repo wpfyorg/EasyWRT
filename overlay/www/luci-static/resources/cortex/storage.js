@@ -796,10 +796,8 @@ function historyPanel(opts = {}) {
 			parts.push(hint('refresh-cw', _('Restoring history from EasyWRT Cloud'), _('You can use Timeline while this finishes. Nothing is removed from this router. Copied history is merged with what is here.'), 'info'));
 		} else if (state === 'failing') {
 			const when = info.last_attempt ? time(info.last_attempt) : _('just now');
-			const extra = [
-				link(L.url('admin/settings/storage') + '?cloud=1', _('Open Backup')),
-				button(_('Try again'), retrySync, 'ew-link')
-			];
+			const extra = [link(L.url('admin/settings/storage') + '?cloud=1', _('Open Backup'))];
+			if (!readonly) extra.push(button(_('Try again'), retrySync, 'ew-link'));
 			parts.push(hint('triangle-alert', _('Last copy failed: %s').format(when), historyError(info.last_error), 'error', extra));
 			if (info.last_ok) parts.push(note(_('Last good copy: %s · %s').format(time(info.last_ok), bytes(info.size))));
 		} else if (state === 'on') {

@@ -492,6 +492,11 @@ test('cloud history page shows every state and links to the fix', async () => {
   const ro = historySetup({ ...base, enabled: true, state: 'on' }, { readonly: true });
   await tick();
   assert.equal(ro.find('input[role=switch]').disabled, true);
+  const roFail = historySetup({ ...base, enabled: true, state: 'failing', last_error: 'network' }, { readonly: true });
+  await tick();
+  assert.match(roFail.text(), /Last copy failed/);
+  assert.equal(roFail.find('input[role=switch]').disabled, true);
+  assert.doesNotMatch(roFail.text(), /Try again/);
 });
 
 test('cloud history refreshes prerequisites before turning on', async () => {
