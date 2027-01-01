@@ -32,8 +32,8 @@ async function routeAllowed(path) {
 
 /*
  * Cortex topology: a top-down tree, internet -> upstream gateway -> this
- * router -> ports and radios -> clients, drawn as SVG with junction dots
- * that fold a branch, and pan/zoom. Licensed to the public under the
+ * router -> ports and radios -> clients, drawn as SVG, with pan/zoom.
+ * Licensed to the public under the
  * Apache License 2.0.
  */
 
@@ -250,7 +250,6 @@ return view.extend({
 
 	render(snap) {
 		this.snap = snap;
-		this.folded = cui.store('cortex.topo.folded') || {};
 		this.opts = Object.assign({ clients: true, idle: false, ip: true, speed: true, traffic: false, offline: false,
 			ssid: false, signal: true, channel: false, wifi: false, wired: false, extra: false, twin: true, mode: 'hand' },
 			cui.store('cortex.topo.opts') || {});
@@ -270,8 +269,8 @@ return view.extend({
 				this.mode, (v) => { this.mode = v; cui.store('cortex.topo.view', v); this.drawSide(); this.draw(); this.fit(); }),
 			E('div', {}, [
 				E('h2', {}, [ _('Network topology') ]),
-				E('p', {}, [ _('Click a device to open it. Click a blue dot to fold or expand a branch. Drag to pan; use the buttons to zoom.') ]),
-				E('p', { 'class': 'u-muted' }, [ _('Blue dot: fold or expand branch. Dashed line: logical link. Badge: unavailable. Reset view fits the whole tree on screen without changing any data.') ])
+				E('p', {}, [ _('Click a device to open it. Drag to pan; use the buttons to zoom.') ]),
+				E('p', { 'class': 'u-muted' }, [ _('Dashed line: logical link. Badge: unavailable. Reset view fits the whole tree on screen without changing any data.') ])
 			]),
 			this.sideBox,
 			apModule ? E('a', { 'class': 'u-link', 'href': L.url('admin/settings/accesspoints') }, [ _('Access Points') ]) : ''
@@ -464,8 +463,6 @@ return view.extend({
 			navRow,
 			cui.links([ [ _('Clear Filters'), () => {
 				Object.assign(this.opts, { offline: false, pending: false, traffic: false });
-				this.folded = {};
-				cui.store('cortex.topo.folded', {});
 				this.setOpt('clients', true);
 				this.drawSide();
 			} ] ])
@@ -658,7 +655,7 @@ return view.extend({
 
 	/* Tidy layout: leaves get equal slots, parents centre over children. */
 	layout(node, depth, x0) {
-		const kids = this.folded[node.id] ? [] : (node.children || []);
+		const kids = node.children || [];
 
 		node.depth = depth;
 		node.shown = kids;
@@ -770,32 +767,6 @@ return view.extend({
 
 				walk(k);
 			});
-
-			/* Junction: folds or unfolds the branch. */
-			const folded = !!this.folded[n.id];
-			const j = el('g', { 'class': 'u-junc', 'role': 'button', 'tabindex': '0', 'data-branch': n.id,
-				'aria-expanded': String(!folded), 'aria-label': (folded ? _('Expand %s') : _('Collapse %s')).format(n.label) });
-			const txt = el('text', { 'x': n.x, 'y': jy + 4 });
-
-			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 22, 'class': 'u-junc-hit' }));
-			j.appendChild(el('circle', { 'cx': n.x, 'cy': jy, 'r': 10, 'class': 'u-junc-dot' }));
-			txt.textContent = folded ? `+${all.length}` : '−';
-			j.appendChild(txt);
-			const toggle = (byKeyboard) => {
-				if (folded) delete this.folded[n.id]; else this.folded[n.id] = true;
-				cui.store('cortex.topo.folded', this.folded);
-				this.draw();
-				if (byKeyboard)
-					this.layer.querySelector(`[data-branch="${CSS.escape(n.id)}"]`)?.focus();
-			};
-			j.addEventListener('click', () => toggle(false));
-			j.addEventListener('keydown', (ev) => {
-				if (ev.key === 'Enter' || ev.key === ' ') {
-					ev.preventDefault();
-					toggle(true);
-				}
-			});
-			nodes.appendChild(j);
 		};
 
 		walk(root);
@@ -853,7 +824,7 @@ return view.extend({
 
 		this.svg.addEventListener('pointerdown', (ev) => {
 			/* Navigation Mode: the pointer selects, the hand pans */
-			if (ev.target.closest('a, .u-junc') || this.opts.mode == 'pointer')
+			if (ev.target.closest('a') || this.opts.mode == 'pointer')
 				return;
 
 			drag = { x: ev.clientX, y: ev.clientY, vx: this.view.x, vy: this.view.y };
