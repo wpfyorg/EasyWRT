@@ -34,7 +34,7 @@ function setup(opts = {}) {
 		return el;
 	}
 
-	const calls = { list: 0, create: [], download: [], delete: [] };
+	const calls = { list: 0, create: [], download: [], delete: [], inspect: [], restore: [] };
 	const handlers = opts.handlers || {};
 	const modal = document.createElement('dialog');
 	const createdBlobs = [];
@@ -90,6 +90,21 @@ function setup(opts = {}) {
 				if (handlers.delete) return handlers.delete(id);
 				return { ok: true };
 			};
+			if (method === 'inspect') return async (id) => {
+				calls.inspect.push(id);
+				if (handlers.inspect) return handlers.inspect(id);
+				return { ok: true, snapshot: {
+					id, created: 1798488000, size: 12345, note: 'Initial setup',
+					model: 'jiorouter,ax6000-jidu6811', model_name: 'JioRouter AX6000',
+					version: 'OpenWrt 24.10.0', address: '192.168.8.1',
+					files: [ 'etc/config/network', 'etc/config/system' ]
+				} };
+			};
+			if (method === 'restore') return async (id) => {
+				calls.restore.push(id);
+				if (handlers.restore) return handlers.restore(id);
+				return { ok: true, reboot: true, backup_id: '20261228-210500' };
+			};
 		}
 		if (object === 'easywrt' && method === 'dependencies') return async () => ({ missing: {} });
 		if (object === 'easywrt.addons' && method === 'inventory') return async () => ({ mode: 'core', capabilities: {}, packages: [] });
@@ -110,7 +125,7 @@ function setup(opts = {}) {
 		},
 		baseclass: { extend: (x) => x.__init__ ? Object.assign(function (...args) { x.__init__.apply(this, args); }, { prototype: x }) : x },
 		dom: { content: (el, children) => el.replaceChildren(...[children].flat()) },
-		data: { icon: () => '', store: () => null, fmtBytes: (n) => `${n} B` },
+		data: { icon: (name) => { const span = document.createElement('span'); span.className = 'cx-icon'; span.dataset.icon = name; return span; }, store: () => null, fmtBytes: (n) => `${n} B` },
 		uci: { sections: () => [], get: () => null },
 		L: {
 			env: { cgi_base: '/cgi-bin' },
@@ -275,14 +290,19 @@ test('read-only session shows snapshot metadata list without create, download, o
 	assert.equal(snap.querySelector('[data-snap-action="create"]'), null);
 	assert.equal(snap.querySelector('[data-snap-action="download"]'), null);
 	assert.equal(snap.querySelector('[data-snap-action="delete"]'), null);
+	assert.equal(snap.querySelector('[data-snap-action="restore"]'), null);
 
 	// Programmatic calls are also blocked in read-only mode
 	await h.view.createSnapshot();
 	await h.view.downloadSnapshot('20261228-200000');
 	await h.view.deleteSnapshot('20261228-200000');
+	await h.view.confirmRestoreSnapshot({ id: '20261228-200000' });
+	await h.view.restoreSnapshot('20261228-200000', '192.168.8.1');
 	assert.equal(h.calls.create.length, 0);
 	assert.equal(h.calls.download.length, 0);
 	assert.equal(h.calls.delete.length, 0);
+	assert.equal(h.calls.inspect.length, 0);
+	assert.equal(h.calls.restore.length, 0);
 });
 
 test('a busy backup never saves an empty file', async () => {
@@ -427,4 +447,160 @@ test('busy guards block double-clicks and show operation-specific labels during 
 	resolveDelete({ ok: true });
 	await flush();
 	assert.equal(sec.querySelector('[data-snap-action="create"]').disabled, false);
+});
+
+
+test('Restore inspects first, shows details and warnings, and requires confirmation', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Initial setup' } ],
+		handlers: { inspect: () => ({ ok: true, snapshot: {
+			id: '20261228-200000', created: 1798488000, size: 12345, note: 'Initial setup',
+			model: 'jiorouter,ax6000-jidu6811', model_name: 'JioRouter AX6000',
+			version: 'OpenWrt 24.10.0', address: '192.168.8.1',
+			files: [ 'etc/config/network', 'etc/config/system', 'etc/config/._hidden' ],
+			prune: { id: '20261228-180000', created: 1798480800, note: 'Old one' }
+		} }) }
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"][data-snapshot-id="20261228-200000"]').click();
+	await flush();
+	assert.deepEqual(h.calls.inspect, [ '20261228-200000' ]);
+	assert.equal(h.calls.restore.length, 0);
+	const dialog = h.document.querySelector('dialog');
+	assert.ok(dialog);
+	assert.match(dialog.textContent, /Restore snapshot\?/);
+	assert.match(dialog.textContent, /Initial setup/);
+	assert.match(dialog.textContent, /JioRouter AX6000/);
+	assert.match(dialog.textContent, /OpenWrt 24\.10\.0/);
+	assert.match(dialog.textContent, /http:\/\/192\.168\.8\.1/);
+	const details = dialog.querySelector('details.u-snap-files');
+	assert.ok(details);
+	assert.equal(details.hasAttribute('open'), false);
+	assert.match(details.querySelector('summary').textContent, /Show the 2 files that will be replaced/);
+	assert.match(details.textContent, /\/etc\/config\/network/);
+	assert.match(details.textContent, /\/etc\/config\/system/);
+	assert.doesNotMatch(details.textContent, /_hidden/);
+	assert.match(dialog.textContent, /Changes made after this snapshot will be lost/);
+	assert.match(dialog.textContent, /router restarts/);
+	assert.match(dialog.textContent, /password and router address may go back/);
+	assert.match(dialog.textContent, /saved first/);
+	assert.match(dialog.textContent, /oldest other snapshot from .* will be removed to make room/);
+	const warn = dialog.querySelector('.u-sinfo.warn');
+	assert.ok(warn);
+	assert.equal(warn.querySelector('.cx-icon').dataset.icon, 'triangle-alert');
+	assert.ok(Array.from(dialog.children).indexOf(warn) < Array.from(dialog.children).indexOf(dialog.querySelector('.u-snap-review')));
+	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+	await flush();
+	assert.equal(h.document.querySelector('dialog'), null);
+	assert.equal(h.calls.restore.length, 0);
+
+	sec.querySelector('[data-snap-action="restore"][data-snapshot-id="20261228-200000"]').click();
+	await flush();
+	const dialog2 = h.document.querySelector('dialog');
+	[...dialog2.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+	await flush();
+	assert.deepEqual(h.calls.restore, [ '20261228-200000' ]);
+	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\. Open http:\/\/192\.168\.8\.1 in a minute and sign in\./);
+});
+
+test('Restore never guesses the router address when the snapshot has none', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'No address' } ],
+		handlers: { inspect: () => ({ ok: true, snapshot: {
+			id: '20261228-200000', created: 1798488000, size: 12345, note: 'No address',
+			model: 'jiorouter,ax6000-jidu6811', model_name: 'JioRouter AX6000',
+			version: 'OpenWrt 24.10.0', address: '', files: [ 'etc/config/system' ]
+		} }) }
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	assert.ok(dialog);
+	assert.match(dialog.textContent, /router's address/);
+	assert.doesNotMatch(dialog.textContent, /127\.0\.0\.1|localhost/);
+	assert.doesNotMatch(dialog.textContent, /http:\/\//);
+	assert.equal(dialog.querySelector('.u-sinfo.warn .cx-icon').dataset.icon, 'triangle-alert');
+});
+
+test('Restore reports inspection errors without opening the dialog or restoring', async () => {
+	for (const [error, pattern] of [
+		[ 'unsafe_archive', /unsafe file paths or links/ ],
+		[ 'model_mismatch', /different router model/ ],
+		[ 'invalid_archive', /not a readable configuration snapshot/ ],
+		[ 'too_large', /too large to restore safely/ ],
+		[ 'not_found', /no longer on the router/ ]
+	]) {
+		const h = setup({
+			snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Bad' } ],
+			handlers: { inspect: () => ({ ok: false, error }) }
+		});
+		await flush();
+		const sec = h.document.querySelector('[data-sec="backups"]');
+		sec.querySelector('[data-snap-action="restore"]').click();
+		await flush();
+		assert.equal(h.document.querySelector('dialog'), null, error);
+		assert.match(sec.querySelector('[role="alert"]').textContent, pattern, error);
+		assert.equal(h.calls.restore.length, 0, error);
+	}
+});
+
+test('Restore failures explain rollback, unrecoverable state, and lost connection', async () => {
+	for (const [result, pattern] of [
+		[ { ok: false, error: 'restore_failed', rolled_back: true }, /previous settings were put back/ ],
+		[ { ok: false, error: 'restore_failed', rolled_back: false, backup_id: '20261228-210500' }, /could not be put back automatically.*20261228-210500/ ],
+		[ { ok: false, error: 'snapshot_failed' }, /Could not save a snapshot of the current settings, so nothing was restored/ ],
+		[ { ok: false, error: 'busy' }, /Another snapshot operation is already in progress/ ],
+		[ () => { throw new Error('connection lost'); }, /Lost connection to the router/ ]
+	]) {
+		const h = setup({
+			snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ],
+			handlers: { restore: () => typeof result === 'function' ? result() : result }
+		});
+		await flush();
+		const sec = h.document.querySelector('[data-sec="backups"]');
+		sec.querySelector('[data-snap-action="restore"]').click();
+		await flush();
+		const dialog = h.document.querySelector('dialog');
+		[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+		await flush();
+		assert.match(sec.querySelector('[role="alert"]').textContent, pattern);
+		assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, false);
+	}
+});
+
+test('Restore blocks double-clicks while inspecting or restoring', async () => {
+	let resolveInspect, resolveRestore;
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'One' } ],
+		handlers: {
+			inspect: () => new Promise((r) => { resolveInspect = r; }),
+			restore: () => new Promise((r) => { resolveRestore = r; })
+		}
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').textContent, 'Checking…');
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, true);
+	await h.view.confirmRestoreSnapshot({ id: '20261228-200000' });
+	assert.equal(h.calls.inspect.length, 1);
+	resolveInspect({ ok: true, snapshot: {
+		id: '20261228-200000', created: 1798488000, note: 'One', model: 'm', model_name: 'M',
+		version: 'v', address: '192.168.8.1', files: [ 'etc/config/system' ]
+	} });
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+	await flush();
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').textContent, 'Restoring…');
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, true);
+	await h.view.restoreSnapshot('20261228-200000', '192.168.8.1');
+	assert.equal(h.calls.restore.length, 1);
+	resolveRestore({ ok: true, reboot: true, backup_id: '20261228-210500' });
+	await flush();
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, false);
 });
