@@ -442,7 +442,7 @@ return view.extend({
 			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
 			: { ok: true, missing: {} };
 		activityDeps = deps || { ok: true, missing: {} };
-		const icons = typeof data.deviceIcons === 'function'
+		const icons = clientWritable && typeof data.deviceIcons === 'function'
 			? Promise.resolve().then(() => data.deviceIcons()).then((on) => on === true, () => false)
 			: Promise.resolve(false);
 		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }), icons ]).then((r) => {
@@ -467,6 +467,7 @@ return view.extend({
 		this.query = '';
 		this.filters = {};
 		this.showLL = false;
+		this.roamCache = new Map();
 
 		this.rates = {};
 		this.counters = {};
@@ -1051,6 +1052,9 @@ return view.extend({
 	/* recorded roaming changes (easywrt.timeline.changes), newest first */
 	roaming(c) {
 		const box = E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Loading…') ]) ]);
+		const macKey = String(c.mac || '').toLowerCase();
+		const cached = this.roamCache?.get(macKey);
+		const fresh = cached && Date.now() - cached.at < 30000;
 
 		const draw = (reply) => {
 			const mac = String(c.mac || '').toLowerCase();
@@ -1078,8 +1082,13 @@ return view.extend({
 			dom.content(box, [ list, period ? E('p', { 'class': 'u-muted u-mt8' }, [ period ]) : '' ]);
 		};
 
-		Promise.resolve().then(() => roamHistory(c.mac)).then(draw,
-			() => dom.content(box, [ cui.note(_('No roaming recorded for this device.')) ]));
+		const load = fresh ? Promise.resolve(cached.reply) : Promise.resolve().then(() => roamHistory(c.mac)).then((reply) => {
+			this.roamCache ??= new Map();
+			this.roamCache.set(macKey, { at: Date.now(), reply });
+			return reply;
+		});
+
+		load.then(draw, () => dom.content(box, [ cui.note(_('Could not load roaming history.')) ]));
 
 		return cui.section(_('Roaming History'), [ box ], { id: 'client.roaming' });
 	},
@@ -1473,18 +1482,26 @@ return view.extend({
 
 		const wolMissing = clientWritable && this.wolKnown === true && this.wolAvailable !== true && offline &&
 			!c.gateway && validUnicastMac(c.mac) && wolIface(c, this.snap, hostIps) !== null;
-		const installWol = () => featureinstall.reviewInstall('wol', _('Wake-on-LAN')).then(async (result) => {
-			if (!result?.ok) return;
-			const st = await wolStatus();
-			this.wolAvailable = st.available === true;
-			this.wolKnown = st.known === true;
-			this.draw();
-			this.open(c.mac, true);
-		});
+		let installing = false;
+		const installBtn = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			if (installing) return;
+			installing = true;
+			installBtn.disabled = true;
+			return Promise.resolve().then(() => featureinstall.reviewInstall('wol', _('Wake-on-LAN'))).then(async (result) => {
+				if (!result?.ok) return;
+				const st = await wolStatus();
+				this.wolAvailable = st.available === true;
+				this.wolKnown = st.known === true;
+				this.draw();
+				this.open(c.mac, true);
+			}, () => {}).finally(() => {
+				installing = false;
+				installBtn.disabled = false;
+			});
+		} }, [ _('Install Wake-on-LAN support') ]);
 		const wolNote = wolMissing ? E('div', { 'class': 'u-acts-row u-mt8' }, [
 			E('p', { 'class': 'u-muted' }, [ _('Wake-on-LAN needs the etherwake package on the router.') ]),
-			E('button', { 'type': 'button', 'class': 'btn', 'click': installWol },
-				[ _('Install Wake-on-LAN support') ])
+			installBtn
 		]) : '';
 
 		const quickActions = [

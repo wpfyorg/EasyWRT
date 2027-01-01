@@ -63,7 +63,10 @@ function setupView(opts = {}) {
 			return async (...args) => {
 				rpcCalls.push([ spec.object, spec.method, ...args ]);
 				if (spec.object === 'easywrt' && spec.method === 'wol_status') return { available: false };
-				if (spec.object === 'easywrt.timeline' && spec.method === 'changes') return opts.changes ?? { first: null, last: null, items: [] };
+				if (spec.object === 'easywrt.timeline' && spec.method === 'changes') {
+					if (opts.changesError) throw opts.changesError;
+					return opts.changes ?? { first: null, last: null, items: [] };
+				}
 				if (spec.object === 'cortex.clientid' && spec.method === 'get_settings') return { device_icons: false };
 				return null;
 			};
@@ -162,4 +165,31 @@ test('Roaming History lists recorded roams with names, band, signal, coverage an
 		assert.match(text, /No roaming recorded for this device/);
 		assert.match(text, /Recorded history:/);
 	} finally { empty.cleanup(); }
+});
+
+test('Roaming History reports a failed load instead of claiming nothing was recorded', async () => {
+	const ctx = setupView({ changesError: new Error('Access denied') });
+	try {
+		await ctx.load();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		const text = textOf({ children: ctx.sections.find((s) => s.title === 'Roaming History').children });
+		assert.match(text, /Could not load roaming history/);
+		assert.doesNotMatch(text, /No roaming recorded/);
+	} finally { ctx.cleanup(); }
+});
+
+test('Roaming History reuses a recent reply while the panel refreshes', async () => {
+	const ctx = setupView({ changes: { items: [] } });
+	try {
+		await ctx.load();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		ctx.view.insights(ctx.view.snap.clients[0]);
+		await tick();
+		await tick();
+		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'easywrt.timeline' && c[1] === 'changes').length, 1);
+	} finally { ctx.cleanup(); }
 });
