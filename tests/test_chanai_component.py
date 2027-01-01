@@ -91,9 +91,12 @@ class ChanaiComponentTest(unittest.TestCase):
             script = tmp / 'plugin.uc'
             script.write_text(source + "\nprint(sprintf('%J', obj['cortex.chanai'][ARGV[0]].call({ args: json(ARGV[1] ?? '{}') })));")
 
+            assert BIN is not None
+            b = BIN
+
             def call(method, args='{}'):
                 out = subprocess.check_output(
-                    [str(BIN), '-L', str(BIN.parent / '*.so'), '-L', str(mod / '*.uc'),
+                    [str(b), '-L', str(b.parent / '*.so'), '-L', str(mod / '*.uc'),
                      str(script), method, args], text=True)
                 return json.loads(out)
 
@@ -137,10 +140,12 @@ class ChanaiComponentTest(unittest.TestCase):
             (run / 'status.json').write_text('{bad json')
             lib = tmp / 'lib'
             lib.mkdir()
-            for so in BIN.parent.glob('*.so'):
+            assert BIN is not None
+            b = BIN
+            for so in b.parent.glob('*.so'):
                 if so.name != 'uloop.so':
                     (lib / so.name).symlink_to(so)
-            base = [str(BIN), '-L', str(lib / '*.so'), '-L', str(mod / '*.uc'),
+            base = [str(b), '-L', str(lib / '*.so'), '-L', str(mod / '*.uc'),
                     str(OVERLAY / 'usr/sbin/cortex-chanai')]
             out = subprocess.check_output(base + ['status', '--run', str(run)], text=True)
             self.assertEqual(json.loads(out), {'running': False})
