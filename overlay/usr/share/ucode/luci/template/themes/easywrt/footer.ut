@@ -18,6 +18,7 @@
 					print('<script>L.env.resource_version += "-' + updated + '";</script>');
 			}
 		%}
+		<script>L.require('cortex.pending')</script>
 		<script>L.require('menu-easywrt')</script>
 		{% endif %}
 	</body>
