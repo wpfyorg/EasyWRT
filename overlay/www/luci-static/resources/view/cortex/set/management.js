@@ -460,7 +460,10 @@ return view.extend({
 			const text = !Array.isArray(absent) ? _('Unknown') : hasMissing ? _('Needs extra packages') : _('Packages installed');
 			const row = E('div', { class: 'u-mgmt-line', 'data-feature': id }, [
 				E('span', {}, [ name ]),
-				E('span', { class: hasMissing ? 'u-warn' : 'u-muted', 'data-tip': hasMissing ? _('Packages: %s').format(absent.join(', ')) : null }, [ text ])
+				E('span', { class: hasMissing ? 'u-warn' : 'u-muted' }, [
+					text,
+					hasMissing ? E('span', { class: 'u-muted', style: 'display:block;font-size:12px' }, [ _('Packages: %s').format(absent.join(', ')) ]) : ''
+				])
 			]);
 			const extras = [];
 			if (hasMissing) {
