@@ -196,7 +196,9 @@
 				"easywrt.backup": [
 					"create",
 					"download",
-					"delete"
+					"delete",
+					"inspect",
+					"restore"
 				]
 			},
 			"uci": [

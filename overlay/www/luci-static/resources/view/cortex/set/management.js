@@ -28,6 +28,8 @@ const callBackupList = rpc.declare({ object: 'easywrt.backup', method: 'list' })
 const callBackupCreate = rpc.declare({ object: 'easywrt.backup', method: 'create', params: [ 'note' ] });
 const callBackupDownload = rpc.declare({ object: 'easywrt.backup', method: 'download', params: [ 'id' ] });
 const callBackupDelete = rpc.declare({ object: 'easywrt.backup', method: 'delete', params: [ 'id' ] });
+const callBackupInspect = rpc.declare({ object: 'easywrt.backup', method: 'inspect', params: [ 'id' ] });
+const callBackupRestore = rpc.declare({ object: 'easywrt.backup', method: 'restore', params: [ 'id' ] });
 
 const FEATURE_NAMES = {
 	live: _('Live traffic stream'), clients: _('Client identification'), activity: _('Traffic accounting'),
@@ -703,6 +705,25 @@ return view.extend({
 		return text[code] || _('Could not complete the snapshot request.');
 	},
 
+	restoreError(code) {
+		const text = {
+			invalid_id: _('That snapshot is not valid.'),
+			not_found: _('That snapshot is no longer on the router.'),
+			invalid_file: _('This snapshot file is damaged or has unsafe permissions.'),
+			too_large: _('This snapshot is too large to restore safely.'),
+			invalid_archive: _('This file is not a readable configuration snapshot.'),
+			unsafe_archive: _('This snapshot contains unsafe file paths or links, so it was not restored.'),
+			model_mismatch: _('This snapshot was made for a different router model.'),
+			model_unknown: _('This snapshot does not record which router it was made on, so it cannot be restored safely. Download it and restore it from the LuCI flash page instead.'),
+			model_unavailable: _('This router does not report its model, so snapshots cannot be restored safely.'),
+			snapshot_failed: _('Could not save a snapshot of the current settings, so nothing was restored.'),
+			sysupgrade_missing: _('Restore tool is not available on this router.'),
+			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
+			busy: _('Another snapshot operation is already in progress.')
+		};
+		return text[code] || _('Could not restore the snapshot.');
+	},
+
 	snapDate(ts, fallback) {
 		if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return fallback || '';
 		const d = new Date(ts * 1000);
@@ -787,9 +808,15 @@ return view.extend({
 		}
 
 		if (this.snap.error)
-			nodes.push(E('p', { class: 'u-warn', role: 'alert' }, [ this.snap.error ]));
+			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ this.snap.error ])
+			]));
 		else if (this.snap.status)
-			nodes.push(E('p', { class: 'u-ok', role: 'status' }, [ this.snap.status ]));
+			nodes.push(E('div', { class: 'u-sinfo ok', role: 'status' }, [
+				data.icon('check'),
+				E('span', {}, [ this.snap.status ])
+			]));
 
 		if (!list.length) {
 			nodes.push(E('p', { class: 'u-muted' }, [ _('No snapshots saved yet.') ]));
@@ -805,6 +832,11 @@ return view.extend({
 				if (note) rowNodes.push(E('div', { class: 'u-snap-note' }, [ note ]));
 				if (writable) {
 					rowNodes.push(E('div', { class: 'u-slinks u-snap-actions' }, [
+						E('button', { type: 'button', class: 'u-link', 'data-snap-action': 'restore',
+							'data-snapshot-id': s.id, disabled: busy ? '' : null,
+							click: (ev) => this.confirmRestoreSnapshot(s, ev.currentTarget) },
+							[ busyOp === 'inspect' && busyId === s.id ? _('Checking…') :
+								busyOp === 'restore' && busyId === s.id ? _('Restoring…') : _('Restore') ]),
 						E('button', { type: 'button', class: 'u-link', 'data-snap-action': 'download',
 							'data-snapshot-id': s.id, disabled: busy ? '' : null,
 							click: () => this.downloadSnapshot(s.id) },
@@ -904,6 +936,106 @@ return view.extend({
 				} }, [ _('Delete') ])
 			])
 		]);
+	},
+
+	async confirmRestoreSnapshot(s, opener) {
+		if (this.managementWritable === false || !this.snap?.available || this.snap.busy) return;
+		if (typeof callBackupInspect !== 'function' || typeof callBackupRestore !== 'function') return;
+		this.snap.busy = 'inspect';
+		this.snap.busyId = s.id;
+		this.snap.error = null;
+		this.snap.status = null;
+		this.drawSnapshots();
+		let res = null;
+		try { res = await callBackupInspect(s.id); } catch { res = null; }
+		this.snap.busy = this.snap.busyId = null;
+		if (!res || res.ok !== true || !res.snapshot || typeof res.snapshot !== 'object') {
+			this.snap.error = res && res.error ? this.restoreError(res.error) :
+				_('Could not check this snapshot. Check the router connection and try again.');
+			this.drawSnapshots();
+			return;
+		}
+		this.drawSnapshots();
+		const snap = res.snapshot;
+		const dateLabel = this.snapDate(snap.created, s.id);
+		const note = cleanText(snap.note);
+		const version = cleanText(snap.version) || _('Not recorded');
+		const modelName = cleanText(snap.model_name) || cleanText(snap.model) || _('This router');
+		const address = cleanText(snap.address);
+		const files = (Array.isArray(snap.files) ? snap.files : [])
+			.filter(f => typeof f === 'string' && !f.split('/').some(seg => seg.startsWith('._')));
+		const prune = snap.prune && typeof snap.prune === 'object' ? snap.prune : null;
+		const close = () => {
+			ui.hideModal();
+			const target = Array.from(this.snapBody.querySelectorAll('[data-snap-action="restore"]'))
+				.find(button => button.dataset.snapshotId === s.id);
+			(target || opener)?.focus?.();
+		};
+		const cancel = E('button', { type: 'button', class: 'btn', click: close }, [ _('Cancel') ]);
+		const afterRestart = address
+			? _('After the restart, open http://%s and sign in.').format(address)
+			: _('After the restart, open the router\'s address (shown on the router label) and sign in.');
+		ui.showModal(_('Restore snapshot?'), [
+			E('p', {}, [ note
+				? _('Restore the snapshot "%s" from %s?').format(note, dateLabel)
+				: _('Restore the snapshot from %s?').format(dateLabel) ]),
+			E('div', { class: 'u-sinfo warn' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ _('Changes made after this snapshot will be lost. The router restarts. The sign-in password and router address may go back to the old ones.') ])
+			]),
+			E('div', { class: 'u-snap-review' }, [
+				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Router model: ') ]), modelName ]),
+				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Software version: ') ]), version ]),
+				E('div', {}, [ E('span', { class: 'u-muted' }, [ _('Address after restart: ') ]), address ? 'http://' + address : _('The router\'s address (shown on the router label)') ])
+			]),
+			E('p', {}, [ afterRestart ]),
+			E('details', { class: 'u-snap-files' }, [
+				E('summary', {}, [ _('Show the %d files that will be replaced').format(files.length) ]),
+				files.length
+					? E('ul', {}, files.map((f) => E('li', {}, [ '/' + f ])))
+					: E('p', { class: 'u-muted' }, [ _('No files listed.') ])
+			]),
+			E('p', { class: 'u-muted' }, [ _('A snapshot of the current settings is saved first.') ]),
+			prune ? E('p', { class: 'u-muted' }, [ _('The oldest other snapshot from %s will be removed to make room.').format(this.snapDate(prune.created, prune.id)) ]) : null,
+			E('div', { class: 'button-row' }, [
+				cancel,
+				E('button', { type: 'button', class: 'btn cbi-button-negative important', click: async (ev) => {
+					ev.currentTarget.disabled = cancel.disabled = true;
+					ui.hideModal();
+					await this.restoreSnapshot(s.id, address);
+				} }, [ _('Restore and restart') ])
+			])
+		]);
+	},
+
+	async restoreSnapshot(id, address) {
+		if (this.managementWritable === false || !this.snap?.available || this.snap.busy) return;
+		if (typeof callBackupRestore !== 'function') return;
+		this.snap.busy = 'restore';
+		this.snap.busyId = id;
+		this.snap.error = null;
+		this.snap.status = null;
+		this.drawSnapshots();
+		try {
+			const res = await callBackupRestore(id);
+			if (res && res.ok === true) {
+				this.snap.status = address
+					? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
+					: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
+			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
+				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
+			} else if (res?.error === 'restore_failed') {
+				this.snap.error = _('The restore did not finish. The previous settings were put back.');
+			} else {
+				this.snap.error = this.restoreError(res?.error);
+			}
+		} catch {
+			this.snap.error = address
+				? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
+				: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
+		} finally {
+			this.finishSnapshot();
+		}
 	},
 
 	async deleteSnapshot(id) {
