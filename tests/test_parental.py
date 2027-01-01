@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -611,7 +612,7 @@ class ParentalPureTest(unittest.TestCase):
         self.assertIn('too_many_lists', [b['code'] for b in r['blockers']])
         m = copy.deepcopy(base)
         m['rules'] = [{'id': 'r_%d' % i, 'who': 'network', 'network': 'lan', 'what': 'internet',
-                       'always': True, 'enabled': True} for i in range(129)]
+                       'always': True, 'enabled': True} for i in range(193)]
         r = self.fx.run('validate', m, NETWORKS, OFF, True)
         self.assertIn('too_many_rules', [b['code'] for b in r['blockers']])
         m = copy.deepcopy(base)
@@ -1830,16 +1831,146 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertNotIn('kids', self.fx.run('status')['paused'])
 
-    def test_migration_refuses_unknown_schedule_options(self):
+    def test_migration_ignores_unknown_schedule_option_and_keeps_blocking(self):
         text = ("config policy 'main'\n\toption enabled '1'\n\toption version '1'\n\n"
                 "config profile 'kids'\n\toption name 'Kids'\n\toption network 'kids'\n\toption scope 'network'\n\n"
                 "config window 'w1'\n\toption profile 'kids'\n\tlist day 'mon'\n"
                 "\toption start '22:00'\n\toption end '07:00'\n\toption custom 'keep'\n")
+        wall = 1767652200  # Monday 22:30 UTC
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('100')
+        self.fx.write_module(fake_clock=True)
         self.write_legacy_config(text)
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
+        self.assertTrue(st['migration']['ok'], st['migration'])
+        self.assertIn('unsupported_option_ignored',
+                      [n['code'] for n in st['migration']['notes']])
         r = self.fx.run('reconcile')
-        self.assertFalse(r['ok'], r)
+        self.assertTrue(r['ok'], r)
+        self.assertIn('br-lan.20', self.fx.table_text())
+        self.assertTrue(self.fx.people_path.exists())
+        self.assertIn('config profile', self.fx.config_path.read_text())
+        model = self.fx.run('parse_config', self.fx.people_path.read_text())
+        states = self.fx.run('evaluate_model', model, wall, {}, {})
+        self.assertTrue(any('schedule' in (x.get('reasons') or []) for x in states), states)
+
+    def test_failed_migration_at_boot_still_blocks_with_legacy_table(self):
+        legacy = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids',
+                                         'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
+                                         'start': '22:00', 'end': '07:00', 'enabled': True}])
+        text = self.fx.run('render_config', legacy)
+        wall = 1767652200  # Monday 22:30 UTC
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('100')
+        self.fx.write_module(fake_clock=True)
+        self.write_legacy_config(text)
+        cfg_dir = self.fx.etc / 'config'
+        cfg_dir.chmod(0o500)
+        try:
+            r = self.fx.run('reconcile')
+        finally:
+            cfg_dir.chmod(0o700)
+        self.assertTrue(r['ok'], r)
+        self.assertIn('"br-lan.20"', self.fx.table_text())
         self.assertEqual(self.fx.config_path.read_text(), text)
         self.assertFalse(self.fx.people_path.exists())
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
+
+    def test_legacy_setups_migrate_to_same_blocking_as_old_module(self):
+        import datetime
+        old_source = (ROOT / 'tests/fixtures/parental-1.1.0-r37.uc').read_text()
+        ts = lambda *a: int(datetime.datetime(*a, tzinfo=datetime.timezone.utc).timestamp())
+        times = [ts(2026, 1, 5, 22, 30), ts(2026, 1, 6, 6, 0), ts(2026, 1, 6, 12, 0),
+                 ts(2026, 1, 6, 22, 30), ts(2026, 1, 7, 22, 30), ts(2026, 1, 10, 11, 0),
+                 ts(2026, 1, 11, 23, 0)]
+        mac = lambda i: '02:00:00:00:00:%02x' % i
+        def elements(table):
+            out = set()
+            for line in table.splitlines():
+                m = re.search(r'elements = \{ ([^}]*) \}', line)
+                if m:
+                    out.update(x.strip() for x in m.group(1).split(', '))
+            return out
+        def setup(name, profiles, windows):
+            with tempfile.TemporaryDirectory() as tmp:
+                fx = Fixture(tmp, lambda f: None)
+                legacy = {'enabled': True, 'profiles': profiles, 'windows': windows}
+                text = fx.run('render_config', legacy)
+                fx.config_path.write_text(text)
+                fx.config_path.chmod(0o600)
+                fx.state_dir.mkdir(parents=True, exist_ok=True)
+                fx.state_dir.chmod(0o700)
+                (fx.state_dir / 'state.json').write_text(json.dumps({
+                    'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
+                    'enabled': True, 'updated': int(time.time())}))
+                (fx.state_dir / 'state.json').chmod(0o600)
+                (fx.root / 'fake-init.on').touch()
+                rec = fx.run('reconcile')
+                self.assertTrue(rec.get('ok'), (name, rec))
+                v1 = fx.config_path.read_text()
+                parsed_new = fx.run('parse_config', fx.people_path.read_text())
+                module = fx.mod / 'parental.uc'
+                current = module.read_text()
+                old_blocks, new_blocks = [], []
+                try:
+                    module.write_text(old_source)
+                    old_parsed = fx.run('parse_config', v1)
+                    for t in times:
+                        old_blocks.append(elements(fx.run('render_table',
+                            fx.run('memberships', old_parsed, NETWORKS, t, {}, {}))))
+                    module.write_text(current)
+                    for t in times:
+                        new_blocks.append(elements(fx.run('render_table',
+                            fx.run('memberships', parsed_new, NETWORKS, t, {}, {}))))
+                finally:
+                    module.write_text(current)
+                if name == 'duplicate_mixed_scope':
+                    for t, old, new in zip(times, old_blocks, new_blocks, strict=True):
+                        self.assertLessEqual(old, new, (name, t, old, new))
+                    # The old profile only covered kids on Monday; merged person covers all networks.
+                    mon_old, mon_new = old_blocks[0], new_blocks[0]
+                    self.assertTrue(any('br-lan.20' in x for x in mon_old))
+                    self.assertTrue(any('"br-lan" . ' in x for x in mon_new))
+                    self.assertTrue(any('"br-lan.20" . ' in x for x in mon_new))
+                    self.assertTrue(any('"br-lan.30" . ' in x for x in mon_new))
+                else:
+                    self.assertEqual(old_blocks, new_blocks, name)
+        w = lambda i, p, days, s, e, en=True: {
+            'id': 'w%d_%s' % (i, p), 'profile': p, 'days': days, 'start': s, 'end': e, 'enabled': en}
+        setup('duplicate_same_network',
+              [{'id': 'a', 'name': 'A', 'network': 'kids', 'scope': 'devices', 'macs': [mac(0x21)], 'dns': ''},
+               {'id': 'b', 'name': 'B', 'network': 'kids', 'scope': 'devices', 'macs': [mac(0x21)], 'dns': ''}],
+              [w(1, 'a', ['mon'], '22:00', '07:00'), w(2, 'b', ['tue'], '22:00', '07:00')])
+        setup('duplicate_mixed_scope',
+              [{'id': 'a', 'name': 'A', 'network': 'kids', 'scope': 'devices', 'macs': [mac(0x21)], 'dns': ''},
+               {'id': 'b', 'name': 'B', 'scope': 'person', 'macs': [mac(0x21)], 'dns': ''}],
+              [w(1, 'a', ['mon'], '22:00', '07:00'), w(2, 'b', ['tue'], '22:00', '07:00')])
+        lim_profiles, lim_windows = [], []
+        for i in range(16):
+            lim_profiles.append({'id': 'p%d' % i, 'name': 'Person %d' % i, 'network': 'kids',
+                                 'scope': 'devices', 'macs': [mac(0x30 + i)], 'dns': ''})
+        for j in range(8):
+            lim_windows.append(w(j, 'p0', ['mon'], '22:00', '07:00'))
+        for i in range(1, 15):
+            for j in range(4):
+                lim_windows.append(w(100 + i * 10 + j, 'p%d' % i, ['mon'], '22:00', '07:00'))
+        self.assertEqual(len(lim_windows), 64)
+        setup('old_limits', lim_profiles, lim_windows)
+        setup('unusual_names',
+              [{'id': 'kids_room1', 'name': "Kids & Teens — Café 'A' 家庭", 'network': 'kids',
+                'scope': 'devices', 'macs': [mac(0x21)], 'dns': ''},
+               {'id': 'longname', 'name': 'N' * 64, 'network': 'kids',
+                'scope': 'devices', 'macs': [mac(0x22)], 'dns': ''}],
+              [w(1, 'kids_room1', ['fri'], '22:00', '07:00'), w(2, 'longname', ['sat'], '22:00', '07:00')])
+        setup('disabled_and_equal',
+              [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'devices',
+                'macs': [mac(0x21)], 'dns': ''}],
+              [w(1, 'kids', ['mon'], '22:00', '07:00'),
+               w(2, 'kids', ['tue'], '22:00', '07:00', False),
+               w(3, 'kids', ['wed'], '22:00', '22:00'),
+               w(4, 'kids', ['sun'], '22:00', '07:00')])
 
     def test_migration_keeps_active_legacy_runtime_pause_and_allow(self):
         wall = 1800000000
