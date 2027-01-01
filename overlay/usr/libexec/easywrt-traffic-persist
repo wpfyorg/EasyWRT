@@ -173,7 +173,9 @@ recover_state() {
             fi
             mv "$st_aside_old" "$aside" || fail 'Recovery could not restore earlier RAM copy'
         elif [ "$st_aside_before" = 0 ] && [ "$st_aside_stage" != - ] && [ "$st_aside_old" = - ] && [ -d "$aside" ] && [ ! -L "$aside" ]; then
-            rm -rf "$aside" || fail 'Recovery could not restore RAM history'
+            if ! dir_nonempty "$st_aside_stage"; then
+                rm -rf "$aside" || fail 'Recovery could not restore RAM history'
+            fi
         fi
     fi
     if [ -n "$st_old" ]; then
@@ -193,12 +195,24 @@ recover_state() {
     if [ "$st_backup" != - ] && [ -d "$st_backup" ] && [ ! -L "$st_backup" ]; then
         if [ -e "$st_backup/incomplete" ] || [ -L "$st_backup/incomplete" ]; then
             echo "Traffic history: incomplete copy kept at $st_backup/incomplete" >&2
+        elif [ -e "$st_backup/previous" ] || [ -L "$st_backup/previous" ] || [ -e "$st_backup/old" ] || [ -L "$st_backup/old" ] || [ -e "$st_backup/replaced-previous" ] || [ -L "$st_backup/replaced-previous" ]; then
+            echo "Traffic history: earlier saved copies kept at $st_backup" >&2
         else
             rm -rf "$st_backup" || :
         fi
     fi
     [ "$st_stage" = - ] || rm -rf "$st_stage" || :
-    [ "$st_aside_stage" = - ] || rm -rf "$st_aside_stage" || :
+    if [ "$st_aside_stage" != - ] && [ -d "$st_aside_stage" ] && [ ! -L "$st_aside_stage" ]; then
+        if dir_nonempty "$st_aside_stage"; then
+            if [ ! -e "$aside" ] && [ ! -L "$aside" ]; then
+                mv "$st_aside_stage" "$aside" || echo "Traffic history: earlier RAM copy kept at $st_aside_stage" >&2
+            else
+                echo "Traffic history: earlier RAM copy kept at $st_aside_stage" >&2
+            fi
+        else
+            rm -rf "$st_aside_stage" || :
+        fi
+    fi
     if [ "$st_aside_old" != - ] && [ -d "$st_aside_old" ] && [ ! -L "$st_aside_old" ]; then
         rm -rf "$st_aside_old" || :
     fi
