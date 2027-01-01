@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -142,6 +143,57 @@ class LatencyCacheTest(unittest.TestCase):
             self.assertTrue(out['ok'])
             self.assertEqual(run.stat().st_mode & 0o777, 0o700)
             self.assertTrue((run / 'pending/google').exists())
+
+
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class SpeedtestCacheTest(unittest.TestCase):
+    def test_status_and_cancel_ignore_attacker_owned_run_dir(self):
+        ucode = BIN
+        assert ucode is not None
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            mod = tmp / 'mod'
+            (mod / 'cortex').mkdir(parents=True)
+            for name in ('common.uc', 'speedtest.uc'):
+                shutil.copy(CORTEX / name, mod / 'cortex' / name)
+            (mod / 'ubus.uc').write_text("export function connect() { return null; };\n")
+            (mod / 'uci.uc').write_text("export function cursor() { return {}; };\n")
+            run = tmp / 'run'
+            target = tmp / 'target'
+            target.mkdir()
+            (target / 'status.json').write_text(json.dumps({
+                'state': 'running', 'job': 'attacker', 'updated': int(time.time()),
+            }))
+            run.symlink_to(target, target_is_directory=True)
+            source = (RPCD / 'cortex-speedtest.uc').read_text()
+            source = source.replace('const RUN = st.RUN_DIR;', f"const RUN = '{run}';")
+            source = patch_uid(source)
+            source = source.replace("return { 'cortex.speedtest': methods };",
+                                    "const obj = { 'cortex.speedtest': methods };\n"
+                                    "print(sprintf('%J', [obj['cortex.speedtest'][ARGV[0]].call({ args: {} })]));")
+            script = tmp / 'speedtest.uc'
+            script.write_text(source)
+
+            def call(method):
+                proc = subprocess.run([str(ucode), '-L', str(ucode.parent / '*.so'),
+                                       '-L', str(mod / '*.uc'), str(script), method],
+                                      capture_output=True, text=True, timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)[0]
+
+            self.assertEqual(call('status')['state'], 'idle')
+            self.assertFalse(call('cancel')['ok'])
+            self.assertEqual(list(target.iterdir()), [target / 'status.json'])
+
+            run.unlink()
+            run.mkdir(mode=0o777)
+            (run / 'status.json').write_text(json.dumps({
+                'state': 'running', 'job': 'ok', 'updated': int(time.time()),
+            }))
+            self.assertEqual(call('status')['state'], 'running')
+            self.assertTrue(call('cancel')['ok'])
+            self.assertEqual(run.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((run / 'cancel').exists())
 
 
 if __name__ == '__main__':
