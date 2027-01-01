@@ -494,7 +494,8 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 					passInput.removeAttribute('aria-invalid');
 					if (info.passphrase && !await approve(_('Replace the backup passphrase?'), [
 						note(_('Existing backups stay encrypted with the old passphrase. You need the old passphrase to restore them.')),
-						note(_('New backups will use the new passphrase.'))
+						note(_('New backups will use the new passphrase.')),
+						note(_('If cloud history is on, its cloud copy is replaced by the history on this router.'))
 					], _('Replace passphrase'))) return;
 					const secret = value;
 					passInput.value = '';
