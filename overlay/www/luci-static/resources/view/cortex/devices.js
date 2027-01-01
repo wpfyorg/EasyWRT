@@ -744,7 +744,7 @@ return view.extend({
 				if (this.table) this.draw();
 				if (this.panel?.isOpen && this.table?.selected === d.id) this.open(d.id, true);
 				try {
-					this.snap = await snapshot(true);
+					this.snap = await snapshot(false);
 					if (this.table) this.draw();
 					if (this.panel?.isOpen && this.table?.selected === d.id) this.open(d.id, true);
 				} catch {}
