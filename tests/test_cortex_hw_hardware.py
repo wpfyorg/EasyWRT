@@ -70,6 +70,7 @@ def make_fixture(tmp):
     mod = tmp / 'mod'
     (mod / 'cortex').mkdir(parents=True)
     (mod / 'cortex/netdev.uc').write_text(NETDEV.read_text())
+    (mod / 'cortex/common.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
     (mod / 'cortex/lldp.uc').write_text(LLDP.read_text())
 
     (tmp / 'model').write_text('EasyWRT Test Router\n')
