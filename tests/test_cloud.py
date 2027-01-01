@@ -1279,7 +1279,7 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
                      self.apk, self.opkg, self.df]:
             path.chmod(0o700)
 
-    def synth(self, openssl_path=None):
+    def synth(self, openssl_path=None, clock=None):
         module = (ROOT / 'overlay/usr/share/ucode/cortex/cloud.uc').read_text()
         subs = [
             ('/usr/bin/curl', str(self.curl)),
@@ -1325,6 +1325,8 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         ]
         for old, new in subs:
             module = module.replace(old, new)
+        if clock is not None:
+            module = re.sub(r'(?<![A-Za-z0-9_])time\(\)', str(int(clock)), module)
         (self.base / 'cortex').mkdir(exist_ok=True)
         (self.base / 'cortex' / 'common.uc').write_text(
             (ROOT / 'overlay/usr/share/ucode/cortex/common.uc').read_text())
@@ -1475,6 +1477,8 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
             'interval': 30, 'origin': '', 'url': '', 'curl': True})
 
     def test_checkin_actions_and_devices(self):
+        now = 1797220800
+        self.synth(clock=now)
         self.assertEqual(self.uc('connect', provider='easywrt', token=self.token), {'ok': True})
         self.respond({'ok': True})
         first = self.uc('checkin')
@@ -1496,7 +1500,6 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertEqual(payload['loss'], 0)
         self.assertEqual(payload['wan'], {'up': True})
 
-        now = int(time.time())
         st = self.read_state()
         st['rates'] = {'dev': 'eth0', 'at': now - 60, 'rx': 100000, 'tx': 50000}
         st['devices']['next'] = now - 1
@@ -1551,7 +1554,6 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.assertTrue(any(p['action'] == 'protection' and p['value'] == 'off' for p in prot))
         self.assertFalse((self.base / 'rebooted').exists())
 
-        now = int(time.time())
         st = self.read_state()
         st['resumes'] = [
             {'at': now - 1, 'action': 'resume', 'value': 'Pixel'},
@@ -1585,7 +1587,6 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         self.clients.unlink()
         self.lat_cfg.write_text("config settings\n\toption enabled '0'\n")
         self.nlbw.chmod(0o600)
-        now = int(time.time())
         st = self.read_state()
         st['devices']['next'] = now - 1
         st['wan'] = {'up': False, 'down_since': now - 200}
