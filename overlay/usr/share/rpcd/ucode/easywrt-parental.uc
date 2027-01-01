@@ -22,7 +22,8 @@
 //        "person:<person id>" / "rule:<rule id>"
 //        errors: confirm, minutes, not_enabled, not_found, protected_device, lock
 //   resume({ target | profile, confirm: true, minutes? })
-//     -> state response; minutes > 0 grants a temporary allow, 0 clears both
+//     -> state response; minutes > 0 is the legacy temporary allow (skips
+//        scheduled rules only and never clears a manual pause); 0 clears both
 //        errors: confirm, not_enabled, not_found, lock
 //   allow({ target | profile, minutes, confirm: true, caller_ip })
 //     -> state response; skips scheduled rules only, never clears a manual pause
@@ -56,7 +57,8 @@
 //   caller_ip (review, apply, pause) is the address the page was served to. It only
 //   guards against blocking your own device by mistake; it grants nothing.
 //   pause   -> manual timed pause for one existing profile
-//   resume  -> clear the override or allow temporary access for a profile
+//   resume  -> clear the override (minutes > 0 is legacy temporary allow)
+//   allow   -> temporary access that skips scheduled rules only
 //   disable -> quiesce owned rules and cron, keep user configuration
 //   recover -> rebuild owned rules and cron from saved configuration
 'use strict';

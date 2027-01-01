@@ -17,6 +17,7 @@ const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', p
 const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ] });
 const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
 const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'profile', 'confirm', 'minutes' ] });
+const callAllow = rpc.declare({ object: 'easywrt.parental', method: 'allow', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
 const callDisable = rpc.declare({ object: 'easywrt.parental', method: 'disable', params: [ 'confirm' ] });
 const callRecover = rpc.declare({ object: 'easywrt.parental', method: 'recover' });
 
@@ -445,7 +446,7 @@ return view.extend({
 		const allowTemporarily = async (p) => {
 			const minutes = await pauseDialog(p, 'allow', state.status);
 			if (!minutes) return;
-			await run(async () => callResume(p.id, true, await toMinutes(minutes)), _('Temporary access allowed.'));
+			await run(async () => callAllow(p.id, await toMinutes(minutes), true, callerIp()), _('Temporary access allowed.'));
 		};
 
 		const resumeProfile = async (p, allowed) => {

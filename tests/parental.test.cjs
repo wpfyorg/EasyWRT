@@ -105,6 +105,14 @@ function setup({ status = baseStatus(), review, readonly = false, leases = DEFAU
       current = { ...current, pauses: {}, active: [], paused: [], still_paused: false };
       return { ok: true, ...current, resumed_profile: profile, still_paused: false };
     },
+    allow: async (profile, minutes, confirm, callerIp) => {
+      calls.callerIps.push(callerIp);
+      calls.push(['allow', profile, minutes, confirm]);
+      const paused = current.paused || [];
+      current = { ...current, allows: { ...current.allows, [profile]: current.time + minutes * 60 },
+        active: paused.includes(profile) ? current.active : [], paused };
+      return { ok: true, ...current };
+    },
     disable: async (confirm) => {
       calls.push(['disable', confirm]);
       current = { ...current, enabled: false, table: { exists: false, owned: false, error: null }, cron: { present: false } };
@@ -486,8 +494,10 @@ test('manual pause and resume require confirmation and explain a remaining sched
   assert.deepEqual(pause, ['pause', 'kids', 60, true]);
   await tick(20);
   assert.match(c.text(), /Until 23:30/);
-  const resumeBtn = c.buttons(c.find('.u-stbl')).find((b) => b.textContent.includes('Resume'));
+  const rowButtons = c.buttons(c.find('.u-stbl'));
+  const resumeBtn = rowButtons.find((b) => b.textContent.includes('Resume'));
   assert.ok(resumeBtn);
+  assert.ok(!rowButtons.some((b) => b.textContent.includes('Allow')));
   assert.match(resumeBtn.className, /ew-parental-btn-resume/);
   assert.ok(resumeBtn.querySelector('.cx-icon'));
   await c.click('Resume', c.find('.u-stbl'));
@@ -519,7 +529,8 @@ test('a scheduled profile allows temporary access only after confirmation', asyn
   assert.equal(c.modal().querySelector('.ew-parental-modal-title').textContent, 'Allow temporary access?');
   assert.match(c.modal().querySelector('.ew-parental-modal-icon').className, /ew-parental-modal-icon-allow/);
   await c.click('Allow', c.modal());
-  assert.deepEqual(c.calls.find(([op]) => op === 'resume'), ['resume', 'kids', true, 60]);
+  assert.deepEqual(c.calls.find(([op]) => op === 'allow'), ['allow', 'kids', 60, true]);
+  assert.equal(c.calls.callerIps[c.calls.callerIps.length - 1], '192.168.1.50');
   await tick(20);
   assert.match(c.text(), /Allowed until 23:30/);
   assert.ok(c.buttons(c.find('.u-stbl')).some((b) => b.textContent === 'End temporary access'));

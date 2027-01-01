@@ -1721,6 +1721,22 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertIn('br-lan.20', self.fx.table_text())
 
+    def test_resume_with_minutes_does_not_hide_running_manual_pause(self):
+        draft = self.fx.draft(windows=[])
+        self.assertTrue(self.fx.apply_draft(draft)['ok'])
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('resume', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r.get('still_paused'))
+        self.assertIn('rule:r_kids_pause', self.fx.run('status').get('pauses', {}))
+        self.assertIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(r.get('still_paused'))
+        self.assertNotIn('br-lan.20', self.fx.table_text())
+
     def test_runtime_target_keys_survive_and_resume_clears(self):
         config = {'schema': 2, 'enabled': True,
                   'people': [{'id': 'p1', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],

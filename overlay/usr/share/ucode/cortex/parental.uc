@@ -3217,7 +3217,7 @@ function override(args, mode) {
 		config.pause_set = config.pause_set ?? {};
 		config.pause_boot = config.pause_boot ?? {};
 		config.pause_uptime = config.pause_uptime ?? {};
-		if (!isAllow) for (let k in keys) { delete config.pauses[k]; delete config.pause_set[k]; delete config.pause_boot[k]; delete config.pause_uptime[k]; }
+		if (!isAllow && !(mode == 'resume' && minutes > 0)) for (let k in keys) { delete config.pauses[k]; delete config.pause_set[k]; delete config.pause_boot[k]; delete config.pause_uptime[k]; }
 		for (let k in keys) delete config.allows[k];
 		let now = time();
 		if (minutes) {
