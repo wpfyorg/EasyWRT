@@ -504,7 +504,7 @@ function key(e) {
 let logCache = null;
 
 function boundaryKey(b) {
-	return b ? (b.v || 0) + '|' + (b.t || 0) + '|' + (b.boot || '') + '|' +
+	return b ? (b.t || 0) + '|' + (b.boot || '') + '|' +
 		(b.sameBoot === true ? '1' : '0') + '|' + (b.trusted === true ? '1' : '0') + '|' +
 		(b.count || 0) + '|' + (b.anchor || '') : '';
 }
@@ -512,7 +512,7 @@ function boundaryKey(b) {
 // Returns the first log line to hide, or -1 when the saved position cannot
 // be found in the log output.
 function logCut(b, matches, total) {
-	if (!b || !(b.v >= 2)) return 0;
+	if (!b) return 0;
 	if (!b.anchor) return 0;
 	if (!length(matches)) return -1;
 	let limit = b.count > 0 ? b.count - 1 : total - 1;
@@ -527,7 +527,7 @@ function read_log_full(boundary) {
 	const out = [], offsets = [], lines = [];
 	let truncated = false, p = null, bytes = 0, count = 0;
 	let first = null, firstStart = 0, anchor = null, anchorStart = 0, ok = true;
-	let matches = [], want = boundary && boundary.v >= 2 && boundary.anchor ? boundary.anchor : '';
+	let matches = [], want = boundary && boundary.anchor ? boundary.anchor : '';
 	try {
 		p = fs.popen(LOGREAD, 'r');
 		if (!p) { logCache = null; return { events: out, truncated, lines: lines, cut: -1 }; }
@@ -786,14 +786,12 @@ function collect(from, to, include_admins) {
 	const module = installed();
 	const persistent = module && marker();
 	const boundaryT = boundary ? int(boundary.t) || 0 : 0;
-	const legacy = boundary && !(boundary.v >= 2);
-	const bootMoved = boundary && !legacy && boundary.boot && boundary.sameBoot !== true;
-	const timeCut = boundary && !legacy && log.cut < 0 &&
+	const bootMoved = boundary && boundary.boot && boundary.sameBoot !== true;
+	const timeCut = boundary && log.cut < 0 &&
 		(boundary.sameBoot === true || !boundary.boot) && boundary.trusted === true;
 	let all = [];
 	const seen = {};
-	const add = (e, checkTime) => {
-		if (checkTime && boundary && legacy && boundaryT && e.time <= boundaryT) return;
+	const add = (e) => {
 		if (from != null && (e.time < from || e.time > to)) return;
 		if (!include_admins && e.source == 'easywrt-admins') return;
 		const k = key(e);
@@ -803,19 +801,18 @@ function collect(from, to, include_admins) {
 	};
 	for (let i, e in log.events) {
 		if (boundary) {
-			if (legacy) { if (boundaryT && e.time <= boundaryT) continue; }
-			else if (log.cut >= 0) { if (log.cut > 0 && log.lines[i] < log.cut) continue; }
+			if (log.cut >= 0) { if (log.cut > 0 && log.lines[i] < log.cut) continue; }
 			else if (bootMoved) { }
 			else if (timeCut) { if (boundaryT && e.time <= boundaryT) continue; }
 			else continue;
 		}
-		add(e, false);
+		add(e);
 	}
 	let history_truncated = false;
 	if (module) {
 		const history = read_history(from, to, include_admins);
 		history_truncated = history.truncated;
-		for (let e in history.events) add(e, true);
+		for (let e in history.events) add(e);
 	}
 	sort(all, (a, b) => b.time - a.time ||
 		(a.category < b.category ? -1 : a.category > b.category ? 1 : 0) ||
@@ -863,15 +860,12 @@ export function recent() {
 	let list = log.events;
 	if (!boundary) return list;
 	let boundaryT = int(boundary.t) || 0;
-	let legacy = !(boundary.v >= 2);
 	let bootMoved = boundary.boot && boundary.sameBoot !== true;
 	let timeCut = log.cut < 0 && (boundary.sameBoot === true || !boundary.boot) &&
 		boundary.trusted === true;
 	let out = [];
 	for (let i, e in list) {
-		if (legacy) {
-			if (boundaryT && e.time <= boundaryT) continue;
-		} else if (log.cut >= 0) {
+		if (log.cut >= 0) {
 			if (log.cut > 0 && log.lines[i] < log.cut) continue;
 		} else if (bootMoved) {
 		} else if (timeCut) {

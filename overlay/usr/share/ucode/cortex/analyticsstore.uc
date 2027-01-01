@@ -646,7 +646,7 @@ function boundaryReadInfo() {
 		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_BOUNDARY_FILE, 513));
 		if (type(v) == 'object' && v && type(v.t) == 'int' && v.t > 0) {
 			let cur = bootId();
-			let info = { t: v.t, v: type(v.v) == 'int' ? v.v : 0,
+			let info = { t: v.t,
 				boot: type(v.boot) == 'string' ? v.boot : '',
 				sameBoot: type(v.boot) == 'string' && v.boot != '' && v.boot == cur,
 				anchor: type(v.anchor) == 'string' ? v.anchor : '',
@@ -655,7 +655,7 @@ function boundaryReadInfo() {
 				trusted: v.trusted !== false };
 			// The log buffer lives in RAM. A position from an older boot
 			// cannot describe where the new log starts.
-			if (info.v >= 2 && info.boot && !info.sameBoot) {
+			if (info.boot && !info.sameBoot) {
 				info.anchor = '';
 				info.count = 0;
 			}
@@ -690,7 +690,7 @@ function boundaryWrite(t, seq, pos) {
 		try { trusted = clockOk() === true; } catch (e) { trusted = false; }
 	}
 	return atomicWrite(FLASH_DIR, CLEAR_BOUNDARY_FILE,
-		sprintf('%J', { t: int(t || 0), v: 2, seq: n, boot: boot, anchor: mark.anchor,
+		sprintf('%J', { t: int(t || 0), seq: n, boot: boot, anchor: mark.anchor,
 			count: mark.count, trusted: trusted }), 512);
 }
 
@@ -698,18 +698,16 @@ function boundaryAtLeast(t, seq, pos) {
 	let info = boundaryReadInfo();
 	let n = int(seq || 0);
 	if (n > 0) {
-		if (info && info.v >= 2 && info.seq >= n) return true;
+		if (info && info.seq >= n) return true;
 		return boundaryWrite(t, n, pos);
 	}
-	if (info && info.v >= 2) {
+	if (info) {
 		let mark = logAnchor();
 		if (info.boot == bootId() && info.anchor == mark.anchor && info.count == mark.count)
 			return true;
 		return boundaryWrite(t, info.seq > 0 ? info.seq + 1 : 0);
 	}
-	// Older boundaries only carry a time. Never trust one in the future.
-	if (info && info.t >= t && info.t <= time()) return true;
-	return boundaryWrite(t, info && info.seq > 0 ? info.seq + 1 : 0);
+	return boundaryWrite(t, 0);
 }
 
 export function clearBoundary() {
