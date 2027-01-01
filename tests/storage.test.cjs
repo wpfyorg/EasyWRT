@@ -463,6 +463,7 @@ test('cloud history page shows every state and links to the fix', async () => {
   const noPass = historySetup({ ...base, enabled: true, state: 'needs_passphrase', passphrase: false });
   await tick();
   assert.match(noPass.text(), /No backup passphrase yet/);
+  assert.match(noPass.text(), /On hold\. Nothing is uploaded/);
   assert.match(noPass.find('a').getAttribute('href'), /\?cloud=1$/);
   const noEnc = historySetup({ ...base, enabled: true, state: 'needs_encryption', backup_available: false });
   await tick();
@@ -555,6 +556,24 @@ test('cloud history delete asks first and restore calls its own method', async (
   c.click('Restore from EasyWRT Cloud');
   await tick();
   assert.ok(c.calls.some(x => x[0] === 'history_restore'));
+});
+
+test('cloud history ignores an older completed job for a new restore or delete', async () => {
+  const status = { enabled: true, days: 30, state: 'on', passphrase: true, backup_available: true,
+    paired: true, last_attempt: 1, last_ok: 1, last_error: null, keep_days: 30, size: 10, pieces: 1,
+    job: { op: 'restore', running: false, started: 90, ok: true, error: null } };
+  const c = historySetup(status, {}, { history_delete: { ok: true, started: 100 } });
+  await tick();
+  c.click('Delete cloud copy');
+  c.find('dialog button:last-child').click();
+  await tick();
+  c.timers.pop()();
+  await tick(); await tick();
+  assert.doesNotMatch(c.text(), /Cloud copy deleted/);
+  status.job = { op: 'delete', running: false, started: 100, ok: true, error: null };
+  c.timers.pop()();
+  await tick(); await tick();
+  assert.match(c.text(), /Cloud copy deleted/);
 });
 
 test('cloud history switch refuses to turn on without passphrase and points to Backup', async () => {

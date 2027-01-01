@@ -635,10 +635,12 @@ function historyPanel(opts = {}) {
 	const finishJob = (next) => {
 		const job = next?.job;
 		if (!awaiting || !job || job.running) return;
-		if (awaiting === 'restore') {
+		if (job.op !== awaiting.op) return;
+		if (awaiting.started != null && job.started !== awaiting.started) return;
+		if (awaiting.op === 'restore') {
 			if (job.ok) { notice = _('History restored from EasyWRT Cloud.'); noticeError = false; }
 			else { notice = historyError(job.error); noticeError = true; }
-		} else if (awaiting === 'delete') {
+		} else if (awaiting.op === 'delete') {
 			if (job.ok) { notice = _('Cloud copy deleted.'); noticeError = false; }
 			else { notice = historyError(job.error); noticeError = true; }
 		}
@@ -707,7 +709,7 @@ function historyPanel(opts = {}) {
 		try {
 			const res = await historyDelete();
 			if (res?.error) { notice = historyError(res.error); noticeError = true; busy = false; }
-			else { awaiting = 'delete'; notice = _('Deleting the cloud copy…'); noticeError = false; busy = false; }
+			else { awaiting = { op: 'delete', started: res?.started ?? null }; notice = _('Deleting the cloud copy…'); noticeError = false; busy = false; }
 		} catch { notice = historyError('rpc'); noticeError = true; busy = false; }
 		render();
 		schedule();
@@ -720,7 +722,7 @@ function historyPanel(opts = {}) {
 		try {
 			const res = await historyRestore();
 			if (res?.error) { notice = historyError(res.error); noticeError = true; busy = false; }
-			else { awaiting = 'restore'; notice = null; busy = false; }
+			else { awaiting = { op: 'restore', started: res?.started ?? null }; notice = null; busy = false; }
 		} catch { notice = historyError('rpc'); noticeError = true; busy = false; }
 		render();
 		schedule();
@@ -775,7 +777,8 @@ function historyPanel(opts = {}) {
 			section.prepend(head);
 		}
 		head.replaceChildren(E('span', {}, [_('Keep history in EasyWRT Cloud')]), toggle);
-		const parts = [note(enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.'))];
+		const held = enabled && (state === 'needs_passphrase' || state === 'needs_encryption' || state === 'not_paired');
+		const parts = [note(held ? _('On hold. Nothing is uploaded until this is fixed.') : enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.'))];
 
 		if (notice) parts.push(warn(notice, noticeError));
 		if (state === 'needs_passphrase') {
