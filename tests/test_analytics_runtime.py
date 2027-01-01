@@ -1430,6 +1430,49 @@ print(sprintf('%J', { after: map(t.recent(), e => e.action) }));
         self.assertNotIn('Connected', out['after'])
         self.assertIn('WAN up', out['after'])
 
+    def test_clear_after_wrong_future_clock_hides_new_log_events(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        now = int(time.time())
+        old_t = now - 100
+        def line(t, action):
+            stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(t))
+            if action == 'Connected':
+                return f'{stamp} daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm'
+            return f"{stamp} daemon.notice netifd: Interface 'wan' is up"
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n')
+        self.assertEqual(self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));"),
+            {'ok': True})
+        boundary = self.fx.etc_dir / 'cleared.json'
+        saved = json.loads(boundary.read_text())
+        self.assertEqual(saved['v'], 2)
+        # The clock was wrong at the first clear. After it is corrected, a new
+        # clear must advance the log position even though the old time is later.
+        saved['t'] = now + 3600
+        boundary.write_text(json.dumps(saved))
+        os.chmod(boundary, 0o600)
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(old_t, 'WAN up') + '\n')
+        self.assertEqual(self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));"),
+            {'ok': True})
+        after = self.fx.run_expr("import * as t from 'cortex.timeline'; print(sprintf('%J', map(t.recent(), e => e.action)));")
+        self.assertNotIn('Connected', after)
+        self.assertNotIn('WAN up', after)
+        # A legacy time-only boundary in the future must not be trusted either.
+        boundary.write_text(json.dumps({'t': now + 7200}))
+        os.chmod(boundary, 0o600)
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(old_t, 'WAN up') + '\n' +
+                                       f"{time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(old_t))} daemon.notice netifd: Interface 'wan' is down\n")
+        self.assertEqual(self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));"),
+            {'ok': True})
+        after = self.fx.run_expr("import * as t from 'cortex.timeline'; print(sprintf('%J', map(t.recent(), e => e.action)));")
+        self.assertNotIn('Connected', after)
+        self.assertNotIn('WAN up', after)
+        self.assertNotIn('WAN down', after)
+
     def test_device_state_first_boundary_and_state_cutoff(self):
         self.fx.etc_dir.mkdir(mode=0o700)
         self.fx.ram_dir.mkdir(mode=0o700)

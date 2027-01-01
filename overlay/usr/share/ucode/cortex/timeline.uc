@@ -513,7 +513,7 @@ function logCut(b, matches, total) {
 	let limit = b.count > 0 ? b.count - 1 : total - 1;
 	if (limit > total - 1) limit = total - 1;
 	let pick = null;
-	for (let i in matches) if (matches[i] <= limit) pick = matches[i];
+	for (let m in matches) if (m <= limit) pick = m;
 	if (pick == null) return 0;
 	return pick + 1;
 }

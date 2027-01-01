@@ -553,6 +553,57 @@ export function pruneHistory() { return true; };
   } finally { fx.cleanup(); }
 });
 
+test('analytics RPC changes storage and lowers days in one save', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const on = fx.call('configure', { events: true, usb: true, days: 30 });
+    assert.equal(on.error, undefined, JSON.stringify(on));
+    assert.equal(on.events, true);
+    assert.equal(on.usb, true);
+    assert.equal(on.days, 30);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fx.dir, 'history.json'), 'utf8')).days, 30);
+    const off = fx.call('configure', { events: true, usb: false, days: 7 });
+    assert.equal(off.error, undefined, JSON.stringify(off));
+    assert.equal(off.events, true);
+    assert.equal(off.usb, false);
+    assert.equal(off.days, 7);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fx.dir, 'history.json'), 'utf8')).days, 7);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC lowering days merges unsaved drive history before checkpointing', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const identity = 'drive-1:200000:ext4:11111111-2222-3333-4444-555555555555';
+    fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '1\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(fx.dir, 'events.enabled'), '1\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: now - 3600, action: 'Live' } ]), { mode: 0o600 });
+    const unsaved = path.join(fx.dir, 'unsaved-events.json');
+    fs.writeFileSync(unsaved,
+      JSON.stringify({ drive: identity, pending: false, data: [ { time: now - 3600, action: 'Kept' } ] }),
+      { mode: 0o600 });
+    fs.utimesSync(unsaved, 1, 1);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `export function merge(saved, live) {\n` +
+      ` let out = [];\n` +
+      ` if (type(live) == 'array') for (let e in live) push(out, e);\n` +
+      ` if (type(saved) == 'array') for (let e in saved) push(out, e);\n` +
+      ` return out;\n` +
+      `};\n`);
+    const result = fx.call('configure', { days: 30 });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.equal(result.days, 30);
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action).sort(), [ 'Kept', 'Live' ]);
+    assert.equal(fs.existsSync(unsaved), false);
+  } finally { fx.cleanup(); }
+});
+
 test('analytics RPC checks a switch destination before lowering days writes to it', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();

@@ -324,9 +324,22 @@ function configureLocked(args) {
 		if (storeMod && type(storeMod.hasRetention) == 'function')
 			hadRetention = storeMod.hasRetention() === true;
 	} catch (e) {}
+	let mergers = {};
+	let mergeMods = [
+		[ 'events', 'cortex.eventhistory' ],
+		[ 'regions', 'cortex.regional' ],
+		[ 'states', 'cortex.devicestate' ]
+	];
+	for (let item in mergeMods) {
+		let mod = optional(item[1]);
+		if (mod && type(mod.merge) == 'function') mergers[item[0]] = mod.merge;
+	}
 	function rollback(code, restart) {
 		// Restore the markers before allowing any sampler to start.
 		let restored = restore(old);
+		if (switching && storeMod && type(storeMod.repin) == 'function') {
+			try { storeMod.repin(); } catch (e) { restored = false; }
+		}
 		if (daysChanged) {
 			try {
 				if (hadRetention) {
@@ -356,7 +369,7 @@ function configureLocked(args) {
 			let loaded = null;
 			try {
 				loaded = storeMod && type(storeMod.loadUnsaved) == 'function' ?
-					storeMod.loadUnsaved() : { ok: true };
+					storeMod.loadUnsaved(mergers) : { ok: true };
 			} catch (e) { loaded = null; }
 			if (!loaded || loaded.ok !== true) {
 				let code = loaded && loaded.error == 'usb' ? 'usb' : 'storage';
@@ -380,6 +393,8 @@ function configureLocked(args) {
 			if (next[name] !== old[name] && !setFlag(name, next[name]))
 				return rollback('write', stopped);
 		}
+		if (switching && storeMod && type(storeMod.repin) == 'function')
+			storeMod.repin();
 		if (daysChanged) {
 			let ok = false;
 			try { ok = storeMod && type(storeMod.setRetention) == 'function' && storeMod.setRetention(next.days) === true; }
@@ -388,16 +403,6 @@ function configureLocked(args) {
 			if (lowering) {
 				// Load saved history into RAM while the sampler is stopped, so
 				// history present only on flash is pruned too.
-				let mergers = {};
-				let mergeMods = [
-					[ 'events', 'cortex.eventhistory' ],
-					[ 'regions', 'cortex.regional' ],
-					[ 'states', 'cortex.devicestate' ]
-				];
-				for (let item in mergeMods) {
-					let mod = optional(item[1]);
-					if (mod && type(mod.merge) == 'function') mergers[item[0]] = mod.merge;
-				}
 				let loaded = null;
 				try {
 					loaded = storeMod && type(storeMod.restore) == 'function' ?
