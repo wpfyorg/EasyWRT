@@ -8,6 +8,7 @@
 'require rpc';
 'require fs';
 'require cortex.chart as chart';
+'require cortex.featureinstall as featureinstall';
 // Modified by EasyWRT on 2026-12-28; based on luci-cortex by dtechterminal.
 
 let apModule = null;
@@ -22,6 +23,10 @@ let activityDeps = { ok: true, missing: {} };
 let nlbwModule = null;
 let clientidAvailable = true;
 let wolAvailable = false;
+let wolKnown = false;
+let deviceIconsOn = false;
+let deviceIconsReady = false;
+let deviceIconsWritable = false;
 
 function missingActivity(deps) {
 	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
@@ -210,17 +215,52 @@ function clientHistory(mac, range) {
 	return callHistory(mac, range);
 }
 
+let callRoamHistory = null;
+function roamHistory(mac, version) {
+	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac', 'version', 'kind' ], reject: true });
+	return callRoamHistory(0, 0, mac, version || '', 'roamed');
+}
+
+function roamTime(ts) {
+	const d = new Date(Number(ts) * 1000);
+	try {
+		return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+	} catch (e) {
+		return d.toLocaleString();
+	}
+}
+
+function roamBand(band) {
+	return { '2.4': '2.4 GHz', '5': '5 GHz', '6': '6 GHz', wired: _('Wired') }[band] || '';
+}
+
+/* Recorded uplinks carry a name and an internal id; never show the id. */
+function roamName(uplink) {
+	const name = typeof uplink === 'string' ? uplink : uplink?.name;
+	return typeof name === 'string' ? name.trim() : '';
+}
+
 let callWolStatus = null;
 function wolStatus() {
 	if (typeof rpc?.declare !== 'function')
-		return Promise.resolve({ available: false });
-	callWolStatus ??= rpc.declare({ object: 'easywrt', method: 'wol_status' });
+		return Promise.resolve({ available: false, known: false });
+	callWolStatus ??= rpc.declare({ object: 'easywrt', method: 'wol_status', reject: true });
 	if (typeof callWolStatus !== 'function')
-		return Promise.resolve({ available: false });
+		return Promise.resolve({ available: false, known: false });
 	return Promise.resolve().then(() => callWolStatus()).then(
-		(r) => ({ available: r?.available === true }),
-		() => ({ available: false })
+		(r) => ({ available: r?.available === true, known: true }),
+		() => ({ available: false, known: false })
 	);
+}
+
+async function wolStatusAfterInstall() {
+	let st = { available: false, known: false };
+	for (const delay of [ 0, 250, 500 ]) {
+		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+		st = await wolStatus();
+		if (st.known) return st;
+	}
+	return st;
 }
 
 let callWolWake = null;
@@ -253,6 +293,9 @@ function isApClient(c) {
 }
 
 function wolIface(c, snap, fallbackIp) {
+	const lastUplink = c?.online === false && typeof data.clientUplink === 'function' ? data.clientUplink(c.mac) : null;
+	if (lastUplink?.wifi === true)
+		return null;
 	const baseIfaces = Array.isArray(snap?.ifaces) ? snap.ifaces : [];
 	const ifaces = snap?.lan && !baseIfaces.includes(snap.lan) ? [ ...baseIfaces, snap.lan ] : baseIfaces;
 	const wans = new Set((snap?.wans || []).map((w) => w?.interface).filter(Boolean));
@@ -330,7 +373,7 @@ function wolIface(c, snap, fallbackIp) {
 	const byFallbackIp = matchSubnet(fallbackIps);
 	if (byFallbackIp !== undefined)
 		return byFallbackIp;
-	if (isApClient(c))
+	if (isApClient(c) || c?.wireless)
 		return null;
 	return pick(snap?.lan) || pick(ifaces.find((i) => i?.interface === 'lan')) || undefined;
 }
@@ -378,7 +421,7 @@ async function snapshot(refresh) {
 				via: [ name, sta.ssid ].filter(Boolean).join(' · '),
 				signal: sta.signal, wireless: { sta, iface: { ssid: sta.ssid, radio: { band, bandId: sta.band, channel: sta.channel } } }
 			};
-			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '), local?.port || null);
+			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '), local?.port || null, true);
 			c.experience = data.experience(c);
 			rows.set(mac, c);
 			hidden.delete(mac);
@@ -414,10 +457,22 @@ return view.extend({
 			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
 			: { ok: true, missing: {} };
 		activityDeps = deps || { ok: true, missing: {} };
-		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false }) ]).then((r) => {
+		const iconsWritable = typeof data.canSetDeviceIcons === 'function'
+			? Promise.resolve().then(() => data.canSetDeviceIcons()).then((ok) => ok === true, () => false)
+			: Promise.resolve(clientWritable);
+		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }), iconsWritable ]).then(async (r) => {
 			const snap = r[1];
 			clientidAvailable = snap.clientidAvailable === true || (snap.clientidAvailable === undefined && snap.identify === true);
 			wolAvailable = r[2]?.available === true;
+			wolKnown = r[2]?.known === true;
+			deviceIconsWritable = r[3] === true;
+			const info = typeof data.deviceIconsInfo === 'function'
+				? await Promise.resolve().then(() => data.deviceIconsInfo()).catch(() => ({ on: false, ready: false }))
+				: typeof data.deviceIcons === 'function'
+					? { on: await Promise.resolve().then(() => data.deviceIcons()).catch(() => false), ready: true }
+					: { on: false, ready: false };
+			deviceIconsOn = info?.on === true;
+			deviceIconsReady = info?.ready === true;
 			return snap;
 		});
 	},
@@ -426,12 +481,19 @@ return view.extend({
 		this.snap = snap;
 		this.clientidAvailable = clientidAvailable;
 		this.wolAvailable = wolAvailable;
+		this.wolKnown = wolKnown;
+		this.deviceIcons = deviceIconsOn;
+		this.deviceIconsReady = deviceIconsReady;
+		this.deviceIconsWritable = deviceIconsWritable;
+		this.deviceIconsError = '';
+		this.wolNotice = null;
 		this.trafficAvailable = !!nlbwModule;
 		this.nlbwMissing = missingActivity(activityDeps);
 		this.activityDeps = activityDeps;
 		this.query = '';
 		this.filters = {};
 		this.showLL = false;
+		this.roamCache = new Map();
 
 		this.rates = {};
 		this.counters = {};
@@ -535,6 +597,17 @@ return view.extend({
 			this.snap = s;
 			this.sample();
 			this.draw();
+			if (typeof data.deviceIconsInfo === 'function') {
+				Promise.resolve(data.deviceIconsInfo()).then((info) => {
+					if (!info) return;
+					const on = info.on === true, ready = info.ready === true;
+					if (on !== this.deviceIcons || ready !== this.deviceIconsReady) {
+						this.deviceIcons = on;
+						this.deviceIconsReady = ready;
+						this.draw();
+					}
+				}).catch(() => {});
+			}
 
 			/* The Settings tab holds inputs; do not redraw under the user. */
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
@@ -641,6 +714,24 @@ return view.extend({
 		]);
 	},
 
+	toggleDeviceIcons(on) {
+		if (!this.deviceIconsWritable || !clientidAvailable || typeof data.setDeviceIcons !== 'function')
+			return;
+		const seq = this.deviceIconsSeq = (this.deviceIconsSeq || 0) + 1;
+		this.deviceIconsError = '';
+		Promise.resolve().then(() => data.setDeviceIcons(!!on)).then((value) => {
+			if (seq !== this.deviceIconsSeq) return;
+			this.deviceIcons = value === true;
+			this.draw();
+			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
+				this.open(this.table.selected, true);
+		}, (e) => {
+			if (seq !== this.deviceIconsSeq) return;
+			this.deviceIconsError = e?.message || _('Could not save this setting. Try again.');
+			this.draw();
+		});
+	},
+
 	draw() {
 		const all = this.all();
 		const q = this.query;
@@ -704,8 +795,16 @@ return view.extend({
 		const G = (id) => group(GROUPS.filter((g) => g[0] == id)[0]);
 
 		if (this.view == 'visibility') {
+			const pictures = clientidAvailable && this.deviceIconsReady ? E('div', {}, [
+				cui.toggle(_('Device pictures from Ubiquiti'), this.deviceIcons === true,
+					this.deviceIconsWritable ? (on) => this.toggleDeviceIcons(on) : null,
+					_('Read-only session. Changing this setting requires write access.')),
+				this.deviceIconsError ? E('p', { 'class': 'u-bad', 'role': 'alert' }, [ this.deviceIconsError ]) : '',
+				E('p', { 'class': 'u-muted' }, [ _('When on, the browser loads device pictures from Ubiquiti\'s website, which can see your public IP address and which pictures are requested. The setting is saved on this router and applies to every browser.') ])
+			]) : '';
 			dom.content(this.viewBox, [
 				cui.toggle(_('IPv6 link-local only devices'), this.showLL, (on) => { this.showLL = on; this.draw(); }),
+				pictures,
 				G('status'), G('conn'), G('ap'), G('ssid'),
 				...GROUPS.filter(([ id ]) => this.filters[id] && ![ 'status', 'conn', 'ap', 'ssid' ].includes(id)).map(group)
 			]);
@@ -995,6 +1094,75 @@ return view.extend({
 		});
 	},
 
+	/* recorded roaming changes (easywrt.timeline.changes), newest first */
+	roamState(reply, mac) {
+		const key = String(mac || '').toLowerCase();
+		const moves = (Array.isArray(reply?.items) ? reply.items : [])
+			.filter((x) => x && x.kind === 'roamed' && String(x.mac || '').toLowerCase() === key)
+			.map((x) => ({
+				time: Number(x.time), from: roamName(x.from), to: roamName(x.to),
+				band: roamBand(x.band),
+				signal: x.signal == null || x.signal === '' || !Number.isFinite(Number(x.signal)) ? null : Number(x.signal)
+			}))
+			.filter((x) => Number.isFinite(x.time) && x.time > 0 && x.from && x.to)
+			.sort((a, b) => b.time - a.time)
+			.slice(0, 5);
+		return {
+			moves,
+			first: Number(reply?.first), last: Number(reply?.last),
+			recording: reply?.recording !== false,
+			version: typeof reply?.version === 'string' ? reply.version : ''
+		};
+	},
+
+	roaming(c) {
+		const box = E('div');
+		const macKey = String(c.mac || '').toLowerCase();
+		this.roamCache ??= new Map();
+		this.roamPending ??= new Map();
+		const cached = this.roamCache.get(macKey);
+		const draw = (state, failed) => {
+			if (!state) {
+				dom.content(box, [ cui.note(failed ? _('Could not load roaming history.') : _('Loading…')) ]);
+				return;
+			}
+			const first = Number(state.first), last = Number(state.last);
+			const period = Number.isFinite(first) && first > 0 && Number.isFinite(last) && last > 0
+				? _('Recorded history: %s to %s').format(roamTime(first), roamTime(last)) : '';
+			const list = state.moves.length
+				? E('ul', { 'class': 'u-plog' }, state.moves.map((m) => E('li', {}, [
+					E('span', {}, [ roamTime(m.time), ' · ', m.from, ' → ', m.to ]),
+					m.band || m.signal != null
+						? E('div', { 'class': 'u-muted' }, [ [ m.band, m.signal != null ? `${m.signal} dBm` : '' ].filter(Boolean).join(' · ') ])
+						: ''
+				])))
+				: cui.note(state.recording ? _('No roaming recorded for this device.')
+					: _('History recording is off. Turn on Keep timeline events to record roaming.'));
+			dom.content(box, [ list, period ? E('p', { 'class': 'u-muted u-mt8' }, [ period ]) : '' ]);
+		};
+		draw(cached, false);
+		const fresh = cached && Date.now() - cached.at < 30000;
+		if (!fresh) {
+			let pending = this.roamPending.get(macKey);
+			if (!pending) {
+				pending = Promise.resolve().then(() => roamHistory(c.mac, cached?.version || '')).then((reply) => {
+					if (reply?.same === true && cached) {
+						cached.at = Date.now();
+						return cached;
+					}
+					const state = { ...this.roamState(reply, c.mac), at: Date.now() };
+					this.roamCache.set(macKey, state);
+					return state;
+				}).finally(() => {
+					if (this.roamPending.get(macKey) === pending) this.roamPending.delete(macKey);
+				});
+				this.roamPending.set(macKey, pending);
+			}
+			pending.then((state) => draw(state, false), () => { if (!cached) draw(null, true); });
+		}
+		return cui.section(_('Roaming History'), [ box ], { id: 'client.roaming' });
+	},
+
 	/* per-client traffic history (cortex.clientid, 1 h / 24 h in RAM), kept per client */
 	history(c) {
 		this.charts ??= {};
@@ -1054,6 +1222,7 @@ return view.extend({
 				])
 			]),
 			this.clientidAvailable ? cui.section(null, [ this.history(c) ]) : '',
+			this.roaming(c),
 			c.rx_bytes == null ? '' : cui.section(_('Period Totals'), [
 				E('div', { 'class': 'u-pair' }, [
 					E('div', {}, [ E('span', { 'class': 'u-muted' }, [ _('Download') ]), E('strong', { 'class': 'u-down' }, [ data.fmtBytes(c.rx_bytes) ]) ]),
@@ -1323,7 +1492,8 @@ return view.extend({
 			return Promise.all(tasks).then(() => host ? stage(_('Reservation removal staged.')) : this.panel.draw(), (e) => bad(e.message));
 		};
 
-		const wolEligible = this.wolAvailable === true && clientWritable && !c.gateway && validUnicastMac(c.mac);
+		const offline = c.online !== true;
+		const wolEligible = this.wolAvailable === true && clientWritable && offline && !c.gateway && validUnicastMac(c.mac);
 		const targetIface = wolEligible ? wolIface(c, this.snap, hostIps) : null;
 		const canWake = wolEligible && targetIface !== null;
 		let waking = false;
@@ -1366,18 +1536,47 @@ return view.extend({
 					ui.hideModal();
 					restoreFocus();
 				});
-			} }, [ _('Wake') ]);
+			} }, [ _('Send packet') ]);
 
 			ui.showModal(_('Wake %s?').format(c.display || c.mac), [
 				E('p', {}, [ targetIface
 					? _('Send a Wake-on-LAN magic packet to %s on %s.').format(c.mac, targetIface)
 					: _('Send a Wake-on-LAN magic packet to %s.').format(c.mac) ]),
+				E('p', { 'class': 'u-muted' }, [ _('The device must have Wake-on-LAN turned on. WiFi devices usually cannot be woken. A sent packet does not confirm that the device is awake.') ]),
 				E('div', { 'class': 'right' }, [ cancelBtn, ' ', confirmBtn ])
 			]);
 		};
 
 		if (canWake)
-			wakeTile = cui.quick('power', _('Wake'), wake);
+			wakeTile = cui.quick('power', _('Wake device'), wake);
+
+		const wolMissing = clientWritable && this.wolKnown === true && this.wolAvailable !== true && offline &&
+			!c.gateway && validUnicastMac(c.mac) && wolIface(c, this.snap, hostIps) !== null;
+		let installing = false;
+		const installBtn = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+			if (installing) return;
+			installing = true;
+			installBtn.disabled = true;
+			return Promise.resolve().then(() => featureinstall.reviewInstall('wol', _('Wake-on-LAN'))).then(async (result) => {
+				if (!result?.ok) return;
+				const st = await wolStatusAfterInstall();
+				this.wolAvailable = st.available === true;
+				this.wolKnown = st.known === true;
+				this.wolNotice = st.known ? null : { mac: c.mac, text: _('Wake-on-LAN was installed, but the router is not ready yet. Reload the page in a moment.') };
+				this.draw();
+				if (this.panel?.isOpen && this.table?.selected && String(this.table.selected).toUpperCase() === String(c.mac).toUpperCase())
+					this.open(c.mac, true);
+			}, () => {}).finally(() => {
+				installing = false;
+				installBtn.disabled = false;
+			});
+		} }, [ _('Install Wake-on-LAN support') ]);
+		const wolNote = wolMissing ? E('div', { 'class': 'u-acts-row u-mt8' }, [
+			E('p', { 'class': 'u-muted' }, [ _('Wake-on-LAN needs the etherwake package on the router.') ]),
+			installBtn
+		]) : '';
+		const wolNotice = this.wolNotice && this.wolNotice.mac === c.mac
+			? E('p', { 'class': 'u-muted', 'role': 'status' }, [ this.wolNotice.text ]) : '';
 
 		const quickActions = [
 			cui.quick('unplug', _('Disconnect'), kick, kickDisabled, kickWhy),
@@ -1393,7 +1592,7 @@ return view.extend({
 				save,
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
-			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions) ], { id: 'client.quick' }),
+			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions), wolNote, wolNotice ], { id: 'client.quick' }),
 			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Add to parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',

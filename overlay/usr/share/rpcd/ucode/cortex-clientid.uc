@@ -94,7 +94,8 @@ function file_stamp(path) {
 }
 
 function change_token() {
-	return file_stamp(DATA) + '|' + file_stamp(CONFIG);
+	return file_stamp(DATA) + '|' + file_stamp(CONFIG) + '|' + file_stamp(RUNDIR + '/' + fp.INDEX) +
+		'|' + file_stamp(RUNDIR + '/' + fp.DEVICE_LIST);
 }
 
 function override_section(mac) {
@@ -180,6 +181,12 @@ function device_icons(c) {
 	return icons_on(c.get('cortex', 'ui', 'device_icons'));
 }
 
+function fp_ready() {
+	/* The index is built only after pictures are turned on, so the list
+	   itself has to be enough to offer the switch. */
+	return !!stat(RUNDIR + '/' + fp.INDEX) || !!stat(RUNDIR + '/' + fp.DEVICE_LIST);
+}
+
 function daemon_call(method, args) {
 	let c = null;
 
@@ -240,7 +247,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token() };
+			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
 		}
 	},
 
@@ -440,7 +447,7 @@ const methods = {
 
 	get_settings: {
 		call: function() {
-			return { device_icons: device_icons(cursor()) };
+			return { device_icons: device_icons(cursor()), fp_ok: fp_ready() };
 		}
 	},
 
