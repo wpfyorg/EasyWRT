@@ -674,7 +674,7 @@ return view.extend({
 			}
 		};
 
-		this.snap = { loaded: false, available: false, list: [], max: 5, free_kb: null, busy: null, busyId: null, note: '', error: null, status: null };
+		this.snap = { loaded: false, available: false, list: [], max: 5, free_kb: null, busy: null, busyId: null, note: '', error: null, status: null, recovery: null };
 		this.snapBody = E('div', { class: 'u-snap', hidden: '' });
 
 		const writable = this.managementWritable !== false;
@@ -700,6 +700,7 @@ return view.extend({
 			empty_archive: _('The snapshot archive was empty.'),
 			too_large: _('This snapshot is too large to download here. Use Download backup for a copy of the current settings.'),
 			not_found: _('That snapshot is no longer on the router.'),
+			recovery_needed: _('This snapshot is needed to recover an unfinished restore, so it cannot be deleted.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
 		return text[code] || _('Could not complete the snapshot request.');
@@ -712,13 +713,20 @@ return view.extend({
 			invalid_file: _('This snapshot file is damaged or has unsafe permissions.'),
 			too_large: _('This snapshot is too large to restore safely.'),
 			invalid_archive: _('This file is not a readable configuration snapshot.'),
-			unsafe_archive: _('This snapshot contains unsafe file paths or links, so it was not restored.'),
+			unsafe_archive: _('This snapshot contains unsafe file paths, device files, or links that point outside the settings folders, so it was not restored.'),
 			model_mismatch: _('This snapshot was made for a different router model.'),
 			model_unknown: _('This snapshot does not record which router it was made on, so it cannot be restored safely. Download it and restore it from the LuCI flash page instead.'),
 			model_unavailable: _('This router does not report its model, so snapshots cannot be restored safely.'),
 			snapshot_failed: _('Could not save a snapshot of the current settings, so nothing was restored.'),
+			storage: _('The router could not prepare the restore, so nothing was restored.'),
+			inspect_failed: _('Could not check the snapshot on the router.'),
 			sysupgrade_missing: _('Restore tool is not available on this router.'),
 			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
+			recovery_unavailable: _('The router could not prepare recovery, so nothing was changed.'),
+			recovery_needed: this.snap?.recovery?.failed
+				? _('Automatic repair stopped after two attempts. Settings may be incomplete. Restore a snapshot below to replace the recovery marker.')
+				: _('Restart the router to finish the repair.'),
+			low_space: _('Not enough free space on router flash to restore this snapshot safely, so nothing was restored.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
 		return text[code] || _('Could not restore the snapshot.');
@@ -753,7 +761,11 @@ return view.extend({
 		this.snap.list = res.snapshots;
 		this.snap.max = typeof res.max_snapshots === 'number' && res.max_snapshots > 0 ? res.max_snapshots : 5;
 		this.snap.free_kb = typeof res.free_kb === 'number' ? res.free_kb : null;
+		this.snap.recovery = res.recovery && res.recovery.failed === true && typeof res.recovery.backup_id === 'string'
+			? res.recovery : null;
 		this.drawSnapshots();
+		if (res.restore && typeof res.restore === 'object' && this.snap.busy !== 'restore')
+			this.resumeRestoreJob(res.restore);
 		return true;
 	},
 
@@ -807,6 +819,11 @@ return view.extend({
 			]));
 		}
 
+		if (this.snap.recovery)
+			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ _('The router stopped trying to put back the safety snapshot %s after two attempts. Settings may be incomplete. Restore a snapshot below to replace the recovery marker.').format(cleanText(this.snap.recovery.backup_id)) ])
+			]));
 		if (this.snap.error)
 			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
 				data.icon('triangle-alert'),
@@ -1008,6 +1025,118 @@ return view.extend({
 		]);
 	},
 
+	async pollRestoreJob(token) {
+		const deadline = Date.now() + 10 * 60 * 1000;
+		let failures = 0;
+		let hadFailure = false;
+		let seen = false;
+		let lastPhase = null;
+		for (;;) {
+			let listed;
+			try {
+				listed = await callBackupList();
+				failures = 0;
+			}
+			catch {
+				hadFailure = true;
+				if (failures < 60) {
+					failures++;
+					await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
+					continue;
+				}
+				return { lost: true };
+			}
+			const job = listed?.restore;
+			if (job && job.token === token) {
+				seen = true;
+				if (typeof job.phase === 'string') lastPhase = job.phase;
+				if (job.done === true) return job;
+			} else if (job && job.token !== token) {
+				return { ok: false, error: 'busy' };
+			} else if (hadFailure || seen) {
+				if (lastPhase === 'rebooting') return { ok: true, rebooted: true };
+				return { lost: true };
+			}
+			if (Date.now() >= deadline) return { ok: false, error: 'timeout' };
+			await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
+		}
+	},
+
+	async resumeRestoreJob(job) {
+		if (!job || typeof job !== 'object') return;
+		if (job.done === true) {
+			if (!this.snap.error && !this.snap.status) {
+				this.showRestoreResult(job, null);
+				this.drawSnapshots();
+			}
+			return;
+		}
+		if (!job.token || this.snap.busy) return;
+		this.snap.busy = 'restore';
+		this.snap.busyId = job.id || null;
+		this.snap.error = null;
+		this.snap.status = null;
+		this.drawSnapshots();
+		try {
+			const res = await this.pollRestoreJob(job.token);
+			if (res?.lost) {
+				this.snap.error = _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
+			} else {
+				this.showRestoreResult(res, null);
+			}
+		} catch {
+			this.snap.error = _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
+		} finally {
+			await this.loadSnapshots(true);
+			this.finishSnapshot();
+		}
+	},
+
+	showRestoreResult(res, address) {
+		if (res && res.ok === true) {
+			if (res.rebooted === true) {
+				this.snap.status = address
+					? _('Settings restored. The router has restarted. Open http://%s and sign in.').format(address)
+					: _('Settings restored. The router has restarted. Open the router\'s address and sign in.');
+				return;
+			}
+			this.snap.status = address
+				? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
+				: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
+			return;
+		}
+		const backup = cleanText(res?.backup_id) || _('made just before');
+		if (res?.error === 'marker_failed' && res.restored === true) {
+			this.snap.error = _('The new settings were written, but the recovery marker could not be cleared. Restarting may put back snapshot %s.').format(backup);
+			return;
+		}
+		if ((res?.error === 'reboot_failed' || res?.error === 'recovery_unavailable') && res.restored === true) {
+			this.snap.error = _('Settings restored, but the router could not restart automatically. Restart it manually.');
+			return;
+		}
+		if (res?.error === 'restore_failed' || res?.error === 'job_stopped') {
+			if (res.changed === false) {
+				this.snap.error = _('The restore stopped before changing any settings. Nothing was changed.');
+				return;
+			}
+			if (res.rolled_back === true) {
+				this.snap.error = _('The restore did not finish. The previous settings were put back.');
+				return;
+			}
+			if (res.error === 'restore_failed' && res.rolled_back === false) {
+				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(backup);
+				return;
+			}
+			this.snap.error = _('The restore stopped before it finished. The previous settings may not have been put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(backup);
+			return;
+		}
+		if (res?.error === 'timeout') {
+			this.snap.error = _('The restore is still running. Reload this page to check the result.');
+			return;
+		}
+		this.snap.error = this.restoreError(res?.error);
+	},
+
 	async restoreSnapshot(id, address) {
 		if (this.managementWritable === false || !this.snap?.available || this.snap.busy) return;
 		if (typeof callBackupRestore !== 'function') return;
@@ -1016,24 +1145,25 @@ return view.extend({
 		this.snap.error = null;
 		this.snap.status = null;
 		this.drawSnapshots();
+		let refresh = false;
 		try {
-			const res = await callBackupRestore(id);
-			if (res && res.ok === true) {
-				this.snap.status = address
-					? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
-					: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
-			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
-				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
-			} else if (res?.error === 'restore_failed') {
-				this.snap.error = _('The restore did not finish. The previous settings were put back.');
+			let res = await callBackupRestore(id);
+			if (res && res.ok === true && res.started === true && res.job?.token)
+				res = await this.pollRestoreJob(res.job.token);
+			if (res?.lost) {
+				this.snap.error = address
+					? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
+					: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 			} else {
-				this.snap.error = this.restoreError(res?.error);
+				refresh = res?.ok !== true;
+				this.showRestoreResult(res, address);
 			}
 		} catch {
 			this.snap.error = address
 				? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
 				: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 		} finally {
+			if (refresh) await this.loadSnapshots(true);
 			this.finishSnapshot();
 		}
 	},
@@ -1486,7 +1616,7 @@ return view.extend({
 				raw = await callJobStatus(id);
 				pollFailures = 0;
 			}
-			catch (e) {
+			catch {
 				if (pollFailures < 2) {
 					pollFailures++;
 					await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
