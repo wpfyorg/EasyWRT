@@ -54,7 +54,6 @@ const KEYWORDS = {
 	'settings/protection': [ 'dns filter', 'adult', 'kids', 'block', 'adguard', 'ads', 'tracking' ],
 	'settings/internet': [ 'sqm', 'smart queue', 'smart queues', 'qos', 'cake', 'autorate', 'auto rate', 'bufferbloat', 'lag', 'wan' ],
 	'settings/storage': [ 'cloud', 'usb', 'drive', 'backup to cloud', 'easywrt cloud', 'log storage', 'logs' ],
-	'settings/management': [ 'backup', 'restore', 'password', 'setup wizard', 'router name', 'hostname', 'management' ],
 	'settings/policy': [ 'firewall', 'port forward', 'port forwarding', 'rules', 'zones', 'security', 'policy engine', 'policy table', 'routing table' ],
 	'settings/profiles': [ 'roaming', 'usteer', 'band steering', 'wifi optimization', 'wi-fi optimization' ],
 	'admin/wifi': [ 'guest wifi', 'guest wi-fi', 'guest network', 'wireless', 'ssid', 'channels', 'channel analysis', 'channel ai' ],

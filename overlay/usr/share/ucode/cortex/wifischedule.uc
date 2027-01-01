@@ -37,7 +37,7 @@ export function clock_valid(ts) {
 
 /* Strict 24-hour HH:MM -> [ hour, minute ], else null */
 export function parse_time(t) {
-	if (type(t) != 'string')
+	if (type(t) != 'string' || common.has_linebreak(t))
 		return null;
 
 	const m = match(t, /^([01][0-9]|2[0-3]):([0-5][0-9])$/);

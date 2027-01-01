@@ -30,7 +30,7 @@ function state(req) {
 
 function changes(req) {
 	let mod = optional('cortex.devicestate');
-	let empty = { first: null, last: null, items: [] };
+	let empty = { first: null, last: null, items: [], recording: false };
 	if (!mod || type(mod.changes) != 'function') return empty;
 	try { return mod.changes(req?.args ?? {}); }
 	catch (e) { return empty; }
@@ -68,7 +68,7 @@ const methods = {
 		call: state
 	},
 	changes: {
-		args: { from: 0, to: 0, mac: '', ticks: 0, known: '', version: '' },
+		args: { from: 0, to: 0, mac: '', ticks: 0, known: '', version: '', kind: '' },
 		call: changes
 	}
 };

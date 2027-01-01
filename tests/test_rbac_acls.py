@@ -189,7 +189,7 @@ class RbacAclTest(unittest.TestCase):
         )
         self.assertEqual(set(acl['write']['ubus']['cortex.isp']), {'set_settings'})
         self.assertEqual(set(acl['read']['ubus']['easywrt.backup']), {'list'})
-        self.assertEqual(set(acl['write']['ubus']['easywrt.backup']), {'create', 'download', 'delete'})
+        self.assertEqual(set(acl['write']['ubus']['easywrt.backup']), {'create', 'download', 'delete', 'inspect', 'restore'})
         self.assertEqual(
             set(acl['write']['ubus']['uci']),
             {'add', 'set', 'delete', 'order', 'rename', 'revert', 'apply', 'confirm'},

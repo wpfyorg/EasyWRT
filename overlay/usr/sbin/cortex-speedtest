@@ -23,6 +23,7 @@
 
 import * as fs from 'fs';
 import * as st from 'cortex.speedtest';
+import { has_linebreak } from 'cortex.common';
 
 const CONF = 'cortex-speedtest';
 const SERVERS_URL = 'https://www.speedtest.net/api/js/servers?engine=js&limit=10&https_functional=true';
@@ -124,8 +125,8 @@ function cmd_start(o) {
 
 	let args = `run --job ${shq(job)} --trigger ${trigger}`;
 
-	if (server && index(server, '\n') < 0 && match(server, /^[0-9]+$/))
-		args += ` --server ${server}`;
+	if (server && !has_linebreak(server) && match(server, /^[0-9]+$/))
+		args += ` --server ${shq(server)}`;
 
 	system(`/usr/sbin/cortex-speedtest ${args} </dev/null >/dev/null 2>&1 &`);
 

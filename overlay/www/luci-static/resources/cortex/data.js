@@ -36,15 +36,17 @@ const shared = (key, fn) => {
 
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
-let identCache = null, identEpoch = 0;
+let identCache = null, identEpoch = 0, identChecked = false;
 
 function invalidateIdent() {
 	identEpoch++;
 	identCache = null;
+	identChecked = false;
 }
 
 function fetchIdent() {
 	const epoch = identEpoch;
+	identChecked = true;
 
 	return quiet(shared('ident:' + epoch, callIdent), null).then((r) => {
 		if (r && r.clients && epoch == identEpoch)
@@ -111,8 +113,7 @@ const callIdentLite = rpc.declare({ object: 'cortex.clientid', method: 'list', p
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
-const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
-const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
+const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} }, reject: true });
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
@@ -138,7 +139,7 @@ function hasModule(name) {
 	}
 	return moduleChecks[name];
 }
-let clientidAccess = null, clientidAccessP = null;
+let clientidAccess = null, clientidAccessP = null, clientidSetAccess = null, clientidSetAccessP = null;
 function hasClientid() {
 	if (clientidAccess != null) return Promise.resolve(clientidAccess);
 	if (clientidAccessP) return clientidAccessP;
@@ -157,13 +158,13 @@ function hasClientid() {
  * matches each client to a device of Ubiquiti's public device list
  * (dev_id) or at least to a vendor (dev_vendor_id), and the browser loads
  * the PNG straight from Ubiquiti's server. Sizes the server has: 25, 51,
- * 101, 129 and 257 px square. Settings > System > Appearance turns this
- * off ("Device icons from ui.com"); the theme's glyphs are the fallback.
+ * 101, 129 and 257 px square. The "Device pictures from Ubiquiti" switch
+ * under Client Devices > Visibility turns this on; it is off by default and
+ * saved on the router for every browser. The theme's glyphs are the fallback.
  */
 const FP_BASE = 'https://static.ui.com/fingerprint/0/';
 const FP_SIZES = [ 25, 51, 101, 129, 257 ];
-let devIcons = null;
-let devIconsP = null;
+let devIcons = false, devIconsReady = false, devIconsSeq = 0;
 
 /* Device class (or icon key) -> device glyph in the theme sprite. */
 const CLASS_GLYPH = {
@@ -826,16 +827,17 @@ function store(key, val) {
 
 /* Remember labels only, never presence. Avoid storage I/O on unchanged polls. */
 const uplinks = new Map();
-function clientUplink(mac, label, transit = null) {
+function clientUplink(mac, label, transit = null, wifi = false) {
 	const key = `cortex.uplink.${upper(mac)}`;
 	if (!uplinks.has(key)) {
 		const saved = store(key);
-		uplinks.set(key, typeof saved?.label === 'string' ? saved :
-			{ label: typeof saved === 'string' && saved || '—', transit: null });
+		uplinks.set(key, saved && typeof saved === 'object' && typeof saved.label === 'string'
+			? { label: saved.label, transit: saved.transit ?? null, wifi: saved.wifi === true }
+			: { label: typeof saved === 'string' && saved || '—', transit: null, wifi: false });
 	}
 	const last = uplinks.get(key);
-	if (label && (last.label !== label || last.transit !== transit)) {
-		uplinks.set(key, { label, transit });
+	if (label && (last.label !== label || last.transit !== transit || last.wifi !== !!wifi)) {
+		uplinks.set(key, { label, transit, wifi: !!wifi });
 		store(key, uplinks.get(key));
 	}
 	return uplinks.get(key);
@@ -1214,9 +1216,12 @@ return baseclass.extend({
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
-			identP,
-			clientidOk ? this.deviceIcons() : Promise.resolve(false)
+			identP
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
+			if (ident && typeof ident === 'object' && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
+				devIcons = ident.device_icons === true;
+				devIconsReady = ident.fp_ok === true;
+			}
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 
 			const same = bridges.slice().sort().join() == guess.slice().sort().join();
@@ -1504,7 +1509,9 @@ return baseclass.extend({
 			c.stalePort = !!c.port && (!fdbActive || transit);
 			c.via = c.wireless ? `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`
 				: c.port && (!c.stalePort || last.label === '—') ? this.portLabel(c.port) : last.label;
-			if (!transit && c.via !== '—') clientUplink(mac, c.via);
+			if (!transit && c.via !== '—') clientUplink(mac, c.via, null,
+				/* only an active port proves a cable; a phone that just left WiFi still counts as online */
+				c.wireless ? true : c.port && !c.stalePort ? false : last.wifi === true);
 
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
@@ -1664,30 +1671,49 @@ return baseclass.extend({
 			.then((r) => { invalidateIdent(); return r; })
 		: { ok: false }),
 
-	/* "Device icons from ui.com": opt-in; asked once per
-	   session (cortex-clientid missing: off) */
-	deviceIcons() {
-		if (devIcons == null)
-			devIcons = memo('devIcons');
-
-		if (devIcons != null)
-			return Promise.resolve(devIcons);
-
-		/* the promise is kept, so callers during the first request share it */
-		return devIconsP ??= hasClientid().then((ok) => ok ? quiet(callIdentGetSet(), {}) : {}).then((r) => {
-			devIcons = r?.device_icons ?? false;
-			memo('devIcons', devIcons);
-			devIconsP = null;
-
-			return devIcons;
+	/* "Device pictures from Ubiquiti": opt-in, read fresh with the client list
+	   on every page load (cortex-clientid missing: off). */
+	deviceIconsInfo() {
+		return hasClientid().then((ok) => {
+			if (!ok) return null;
+			if (identCache?.data && Object.prototype.hasOwnProperty.call(identCache.data, 'device_icons'))
+				return identCache.data;
+			if (identChecked) return null;
+			return fetchIdent();
+		}).then((r) => {
+			if (r && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
+				devIcons = r.device_icons === true;
+				devIconsReady = r.fp_ok === true;
+			}
+			return { on: devIcons, ready: devIconsReady };
 		});
 	},
 
-	setDeviceIcons(on) {
-		return hasClientid().then((ok) => ok ? callIdentSetSet(!!on) : { device_icons: false }).then((r) => {
-			devIcons = !!r?.device_icons;
-			memo('devIcons', devIcons);
+	deviceIcons() {
+		return this.deviceIconsInfo().then((info) => info.on);
+	},
 
+	canSetDeviceIcons() {
+		if (clientidSetAccess != null)
+			return Promise.resolve(clientidSetAccess);
+		if (clientidSetAccessP)
+			return clientidSetAccessP;
+		return clientidSetAccessP = hasClientid().then((ok) => {
+			if (!ok) return false;
+			return callAccess('ubus', 'cortex.clientid', 'set_settings').then((res) => {
+				const allowed = res === true || res?.access === true;
+				clientidSetAccess = allowed;
+				return allowed;
+			}, () => false);
+		}).finally(() => { clientidSetAccessP = null; });
+	},
+
+	setDeviceIcons(on) {
+		const seq = ++devIconsSeq;
+		return hasClientid().then((ok) => ok ? callIdentSetSet(!!on) : { device_icons: false }).then((r) => {
+			if (seq !== devIconsSeq) return devIcons;
+			devIcons = r?.device_icons === true;
+			invalidateIdent();
 			return devIcons;
 		});
 	},
