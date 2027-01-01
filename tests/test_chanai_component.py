@@ -1,5 +1,6 @@
 """Channel AI optional component: files, service guards and malformed status."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,7 +78,9 @@ class ChanaiComponentTest(unittest.TestCase):
             mod = tmp / 'mod'
             (mod / 'cortex/chanai').mkdir(parents=True)
             shutil.copy(SHARE / 'ucode/cortex/chanai.uc', mod / 'cortex/chanai.uc')
-            shutil.copy(SHARE / 'ucode/cortex/common.uc', mod / 'cortex/common.uc')
+            common = (SHARE / 'ucode/cortex/common.uc').read_text()
+            common = common.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
+            (mod / 'cortex/common.uc').write_text(common)
             (mod / 'uci.uc').write_text(FAKE_UCI)
             (mod / 'ubus.uc').write_text(FAKE_UBUS)
             run = tmp / 'run'
@@ -85,13 +88,17 @@ class ChanaiComponentTest(unittest.TestCase):
             source = (SHARE / 'rpcd/ucode/cortex-chanai.uc').read_text()
             source = source.replace("const RUN = global.CHANAI_RUN ?? ai.RUN;", f"const RUN = {str(run)!r};")
             source = source.replace("const PERSIST = global.CHANAI_PERSIST ?? ai.PERSIST;", f"const PERSIST = {str(run / 'history.jsonl')!r};")
+            source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
             source = source.replace("return { 'cortex.chanai': methods };", "const obj = { 'cortex.chanai': methods };")
             script = tmp / 'plugin.uc'
             script.write_text(source + "\nprint(sprintf('%J', obj['cortex.chanai'][ARGV[0]].call({ args: json(ARGV[1] ?? '{}') })));")
 
+            assert BIN is not None
+            b = BIN
+
             def call(method, args='{}'):
                 out = subprocess.check_output(
-                    [str(BIN), '-L', str(BIN.parent / '*.so'), '-L', str(mod / '*.uc'),
+                    [str(b), '-L', str(b.parent / '*.so'), '-L', str(mod / '*.uc'),
                      str(script), method, args], text=True)
                 return json.loads(out)
 
@@ -128,17 +135,22 @@ class ChanaiComponentTest(unittest.TestCase):
             mod = tmp / 'mod'
             (mod / 'cortex/chanai').mkdir(parents=True)
             for rel in ('chanai.uc', 'common.uc', 'chanai/sys.uc', 'chanai/engine.uc'):
-                shutil.copy(SHARE / 'ucode/cortex' / rel, mod / 'cortex' / rel)
+                text = (SHARE / 'ucode/cortex' / rel).read_text()
+                if rel == 'common.uc':
+                    text = text.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
+                (mod / 'cortex' / rel).write_text(text)
             (mod / 'uci.uc').write_text(FAKE_UCI)
             run = tmp / 'run'
             run.mkdir()
             (run / 'status.json').write_text('{bad json')
             lib = tmp / 'lib'
             lib.mkdir()
-            for so in BIN.parent.glob('*.so'):
+            assert BIN is not None
+            b = BIN
+            for so in b.parent.glob('*.so'):
                 if so.name != 'uloop.so':
                     (lib / so.name).symlink_to(so)
-            base = [str(BIN), '-L', str(lib / '*.so'), '-L', str(mod / '*.uc'),
+            base = [str(b), '-L', str(lib / '*.so'), '-L', str(mod / '*.uc'),
                     str(OVERLAY / 'usr/sbin/cortex-chanai')]
             out = subprocess.check_output(base + ['status', '--run', str(run)], text=True)
             self.assertEqual(json.loads(out), {'running': False})

@@ -131,10 +131,13 @@ return baseclass.extend({
 	deployPreview: call('easywrt.aps', 'deploy_preview', ['defs', 'groups', 'aps']),
 	deployApply: call('easywrt.aps', 'deploy_apply', ['defs', 'groups', 'aps', 'confirm']),
 	deployConfirm: call('easywrt.aps', 'deploy_confirm', ['mac', 'deployment'], { nobatch: true }),
-	async snapshot(polling = false) {
-		const optional = fn => L.resolveDefault(fn(), null);
-		const [saved, hosts] = await Promise.all([optional(inventory), data.hints(polling)]);
-		const steering = await L.resolveDefault(steeringData(), {});
+	async snapshot(polling = false, slow = false) {
+		const read = (name, fn, fallback) => slow ? data.cached(name, fn, polling, fallback, 15000) : L.resolveDefault(fn(), fallback);
+		const [saved, hosts, steering] = await Promise.all([
+			read('aps-inventory', inventory, null),
+			data.hints(polling),
+			read('aps-steering', steeringData, {})
+		]);
 		return merge(saved, steering.radios, steering.clients, hosts);
 	}
 });

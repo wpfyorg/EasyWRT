@@ -274,9 +274,9 @@ const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
 const sharedField = (name, key, fn) => shared(key + '@' + (snapshotEpochs.get(name) || 0), fn);
 
-function snapshotField(name, read, polling, fallback) {
+function snapshotField(name, read, polling, fallback, ttl = 60000) {
 	const cached = snapshotCache.get(name);
-	if (polling && cached && Date.now() - cached.time < 60000)
+	if (polling && cached && Date.now() - cached.time < ttl)
 		return Promise.resolve(cached.value);
 
 	const gen = polling ? (snapshotEpochs.get(name) || 0) : (snapshotEpochs.get(name) || 0) + 1;
@@ -834,7 +834,7 @@ function clientUplink(mac, label, transit = null, wifi = false) {
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
 return baseclass.extend({
-	localProduct, clientDisplay,
+	localProduct, clientDisplay, cached: (name, read, polling, fallback, ttl) => snapshotField(name, read, polling, fallback, ttl),
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	apMacAddresses, onlineClients,
@@ -1185,7 +1185,7 @@ return baseclass.extend({
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
-	async load(polling = false, { bandwidth = true } = {}) {
+	async load(polling = false, { bandwidth = true, slow = false } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
@@ -1198,8 +1198,8 @@ return baseclass.extend({
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
-			this.info(),
-			quiet(shared('ifaces', callIfaces), []),
+			slow ? snapshotField('info', callInfo, polling, {}, 15000) : this.info(),
+			slow ? snapshotField('ifaces', callIfaces, polling, [], 15000) : quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
 			this.hints(polling),

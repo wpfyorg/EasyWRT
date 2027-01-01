@@ -396,7 +396,7 @@ return view.extend({
 		let what;
 
 		if (state == 'off')
-			what = [ _('Channel AI is off. Turn on Channel AI under Scan settings, then save and apply.'),
+			what = [ _('Channel AI is off. Turn on Channel AI under Scan settings, then save and apply.'), ' ',
 				E('button', { type: 'button', class: 'u-link', click: () => this.openSettings() }, [ _('Open Scan settings') ]) ];
 		else if (state == 'stopped')
 			what = _('Channel AI is not running, so nothing below is live. Check that it is enabled and that the router supports it, then apply the change.');
@@ -446,7 +446,7 @@ return view.extend({
 			watching ? _('Channel AI is monitoring') : chanai.STATE[state] || state]),
 			E('small', {}, [[band, channel && _('Ch %d').format(channel), current?.width && width(current.width),
 				scanned && _('Scanned %s').format(scanned)].filter(Boolean).join(' · ')]),
-			what ? E('p', {}, [what]) : '', block ? E('div', { id: 'chanai-scan-help' }, [set.info(block)]) : ''];
+			what ? E('p', {}, [].concat(what)) : '', block ? E('div', { id: 'chanai-scan-help' }, [set.info(block)]) : ''];
 	},
 
 	openSettings() {

@@ -56,7 +56,6 @@ return view.extend({
 		dom.content(this.root, [
 			this.writable ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
 			set.box(null, null, [
-				set.info(_('An object names a group of devices, addresses or networks once, so a firewall policy can match the group as its source or destination. Pick it under Zones or Rules › Create New Policy.')),
 				set.table([
 					[ _('Name'), (s) => E('strong', {}, [ s.name || s['.name'] ]) ],
 					[ _('Type'), (s) => KNAME[kindOf(s)] ],
@@ -68,10 +67,10 @@ return view.extend({
 					} ],
 					[ _('Used By'), (s) => { const u = this.users(s.name); return u.length ? u.map((r) => r.name || r['.name']).join(', ') : '-'; } ],
 					[ _('Status'), (s) => set.status(s.enabled != '0') ]
-				], sets, this.writable ? (s) => this.edit(s) : null, _('No objects yet.')),
+				], sets, this.writable ? (s) => this.edit(s) : null,
+					_('No objects yet. Create an object to group devices, addresses or networks for a firewall policy to match.')),
 				set.links([ this.writable ? [ _('Create New Object'), () => this.edit(null) ] : null, [ _('Rules'), L.url('admin/settings/policy/table') ] ])
-			]),
-			set.info(_('Create a policy in the Rules to use an object as a source or destination.'))
+			])
 		]);
 	},
 

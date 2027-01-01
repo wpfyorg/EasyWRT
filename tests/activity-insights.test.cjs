@@ -10,6 +10,13 @@ const root = path.join(__dirname, '../overlay/www/luci-static/resources');
 const source = name => fs.readFileSync(path.join(root, name), 'utf8');
 const tick = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const waitFor = async (fn, ms = 4000) => {
+	const end = Date.now() + ms;
+	while (!fn()) {
+		if (Date.now() > end) throw new Error('timeout waiting for condition');
+		await wait(10);
+	}
+};
 
 function makeDom() {
 	const { window } = new JSDOM('<!doctype html><body></body>', { url: 'https://router.test/' });
@@ -273,8 +280,7 @@ test('Insights missing packages explain the state, install through review/apply/
 	assert.equal(rpcCalls(ctx, 'feature_apply').length, 0);
 
 	button(ctx.modal, 'Install').click();
-	await wait(5);
-	await tick();
+	await waitFor(() => rpcCalls(ctx, 'job_status').length >= 2);
 	assert.equal(rpcCalls(ctx, 'feature_apply').length, 1);
 	assert.deepEqual(rpcCalls(ctx, 'feature_apply')[0].args, ['activity', true]);
 	assert.equal(rpcCalls(ctx, 'job_status').length, 2);
@@ -282,8 +288,8 @@ test('Insights missing packages explain the state, install through review/apply/
 
 	installed = true;
 	release({ ok: true, job: { id: 'job-1', done: true, ok: true } });
-	await wait(5);
-	await tick(20);
+	await waitFor(() => rpcCalls(ctx, 'dependencies').length >= 2 &&
+		execCalls(ctx, 'periods').length >= 2 && execCalls(ctx, 'download').length >= 2);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 2);
 	assert.equal(execCalls(ctx, 'periods').length, 2);
 	assert.equal(execCalls(ctx, 'download').length, 2);
@@ -683,8 +689,7 @@ test('Dashboard Data Usage offers install via review/apply/job and refreshes dat
 	assert.equal(rpcCalls(ctx, 'feature_apply').length, 0);
 
 	button(ctx.modal, 'Install').click();
-	await wait(5);
-	await tick();
+	await waitFor(() => rpcCalls(ctx, 'job_status').length >= 2);
 	assert.equal(rpcCalls(ctx, 'feature_apply').length, 1);
 	assert.deepEqual(rpcCalls(ctx, 'feature_apply')[0].args, ['activity', true]);
 	assert.equal(rpcCalls(ctx, 'job_status').length, 2);
@@ -692,8 +697,8 @@ test('Dashboard Data Usage offers install via review/apply/job and refreshes dat
 
 	installed = true;
 	release({ ok: true, job: { id: 'job-1', done: true, ok: true } });
-	await wait(5);
-	await tick(25);
+	await waitFor(() => rpcCalls(ctx, 'dependencies').length >= 2 &&
+		execCalls(ctx, 'periods').length >= 2 && execCalls(ctx, 'download').length >= 2);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 2);
 	assert.equal(execCalls(ctx, 'periods').length, 2);
 	assert.equal(execCalls(ctx, 'download').length, 2);

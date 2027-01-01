@@ -2,7 +2,7 @@
 // rpcd ucode plugin: object "easywrt.backup", on-router configuration snapshots.
 'use strict';
 
-import { list, clean_note, download, remove, inspect, restore } from 'cortex.backup';
+import { list, clean_note, download, remove, restore_status, start_restore } from 'cortex.backup';
 
 let bus;
 function create(req) {
@@ -19,11 +19,11 @@ function create(req) {
 	}) ?? failure;
 }
 
-function restore_snapshot(req) {
+function inspect_snapshot(req) {
 	bus ??= require('ubus').connect();
-	const failure = { ok: false, error: 'restore_failed', rolled_back: false };
+	const failure = { ok: false, error: 'inspect_failed' };
 	return bus?.defer('file', 'exec', {
-		command: '/usr/libexec/easywrt-backup', params: [ 'restore', req.args?.id ?? '' ]
+		command: '/usr/libexec/easywrt-backup', params: [ 'inspect', req.args?.id ?? '' ]
 	}, (rc, res) => {
 		let result;
 		if (!rc && res?.code === 0) {
@@ -35,7 +35,14 @@ function restore_snapshot(req) {
 
 return { 'easywrt.backup': {
 	list: {
-		call: () => list()
+		call: () => {
+			let res = list();
+			if (res?.ok === true) {
+				let job = restore_status();
+				if (job) res.restore = job;
+			}
+			return res;
+		}
 	},
 	create: {
 		args: { note: '' },
@@ -51,10 +58,10 @@ return { 'easywrt.backup': {
 	},
 	inspect: {
 		args: { id: '' },
-		call: (req) => inspect(req.args ?? {})
+		call: inspect_snapshot
 	},
 	restore: {
 		args: { id: '' },
-		call: restore_snapshot
+		call: (req) => start_restore(req.args ?? {})
 	}
 } };

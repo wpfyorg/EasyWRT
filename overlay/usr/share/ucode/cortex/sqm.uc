@@ -10,7 +10,9 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import { autorate_state, ifb_name, autorate_for_iface } from 'cortex.autorate_scan';
-import { review as review_autorate, apply as apply_autorate } from 'cortex.sqm_autorate';
+import { has_linebreak } from 'cortex.common';
+import { review as review_autorate, apply_unlocked as apply_autorate_unlocked } from 'cortex.sqm_autorate';
+import { job_status } from 'cortex.sqm_job';
 import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
 	restore_snapshot, begin_tx, update_tx, finish_tx, read_tx, TX_DIR
@@ -24,6 +26,7 @@ const SQM_CONFIG = '/etc/config/sqm';
 const NETWORK_CONFIG = '/etc/config/network';
 const FIREWALL_CONFIG = '/etc/config/firewall';
 const SQM_INIT = '/etc/init.d/sqm';
+const INIT = '/etc/init.d/easywrt-cake-autorate';
 const RC_DIR = '/etc/rc.d';
 const TC_PATHS = [ '/sbin/tc', '/usr/sbin/tc', '/usr/bin/tc', '/bin/tc' ];
 const WAN_RE = /^[A-Za-z0-9_]{1,32}$/;
@@ -97,7 +100,8 @@ function ownership_entry() {
 	let queues = {};
 	if (type(e.queues) == 'object') {
 		for (let k, v in e.queues)
-			if (match(k, ID_RE) && type(v) == 'string' && match(v, SHA_RE))
+			if (!has_linebreak(k) && match(k, ID_RE) && type(v) == 'string' &&
+			    !has_linebreak(v) && match(v, SHA_RE))
 				queues[k] = v;
 	}
 	return {
@@ -154,7 +158,7 @@ function queue_views(owned_map) {
 }
 
 function network_wan(name) {
-	if (type(name) != 'string' || !match(name, WAN_RE)) return { error: 'wan' };
+	if (type(name) != 'string' || has_linebreak(name) || !match(name, WAN_RE)) return { error: 'wan' };
 	let internet = false;
 	for (let zone in load_sections('firewall', 'zone')) {
 		if (zone.name != 'wan') continue;
@@ -177,12 +181,12 @@ function network_wan(name) {
 		if (type(dev) == 'array') dev = dev[0] ?? '';
 		iface = '' + dev;
 	}
-	if (!iface || length(iface) > 15 || !match(iface, /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)) return { error: 'device' };
+	if (!iface || has_linebreak(iface) || length(iface) > 15 || !match(iface, /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)) return { error: 'device' };
 	return { name: name, proto: proto, device: scalar(sec.device ?? sec.ifname), iface: iface };
 }
 
 function parse_rate_mbit(v) {
-	if (type(v) != 'string' || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
+	if (type(v) != 'string' || has_linebreak(v) || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
 	let parts = split(v, '.');
 	let whole = int(parts[0], 10);
 	if (whole > 10000) return null;
@@ -194,7 +198,7 @@ function parse_rate_mbit(v) {
 }
 
 function valid_iface(v) {
-	return type(v) == 'string' && !!match(v, IFACE_RE);
+	return type(v) == 'string' && !has_linebreak(v) && !!match(v, IFACE_RE);
 }
 
 function ingress_ifb(iface, tc) {
@@ -294,7 +298,7 @@ function parse_tc_qdisc(out) {
 
 function observe_queue(q, tc) {
 	let base = { id: q.id, interface: q.interface, root: false, ingress: false, ifb: null, ifb_live: false, live: false, traffic: false };
-	if (!q.enabled || !tc || !match(q.interface, IFACE_RE)) return base;
+	if (!q.enabled || !tc || !valid_iface(q.interface)) return base;
 	let root = parse_tc_qdisc(sh(shq(tc) + ' -s qdisc show dev ' + shq(q.interface) + ' 2>/dev/null').out);
 	base.root = root.root_kind == 'cake';
 	base.ingress = root.ingress;
@@ -363,6 +367,7 @@ export const status = function() {
 	if (recoverable && (tx_autorate_match(ar, tx, tc, by_id) || autorate_restart_conflict(ar, queues, tc, by_id)))
 		recoverable = false;
 	let mode = entry.mode == 'managed' || length(owned) ? 'managed' : (length(queues) ? 'external' : 'unknown');
+	let j = job_status();
 	let out_queues = [];
 	for (let q in queues) {
 		let o = by_id[q.id] ?? { id: q.id, interface: q.interface, root: false, ingress: false, ifb: null, ifb_live: false, live: false, traffic: false };
@@ -390,7 +395,9 @@ export const status = function() {
 		observed: { tc: !!tc, offload: offload, queues: observed },
 		problem: problem,
 		recoverable: recoverable,
-		base: current_base(entry), restore_wan: recoverable ? tx.wan : null
+		base: current_base(entry), restore_wan: recoverable ? tx.wan : null,
+		busy: j.busy,
+		job: j.job
 	};
 };
 
@@ -614,18 +621,18 @@ function snapshot_before(label) {
 }
 
 function restart_managed_autorate() {
-	if (!fs.access('/etc/init.d/easywrt-cake-autorate', 'x')) return;
+	if (!fs.access(INIT, 'x')) return true;
 	let enabled = false;
 	for (let n in (fs.lsdir(RC_DIR) ?? []))
 		if (match(n, /^S[0-9]+easywrt-cake-autorate$/)) enabled = true;
-	if (!enabled) return;
-	sh("'/etc/init.d/easywrt-cake-autorate' restart >/dev/null 2>&1");
+	if (!enabled) return true;
+	return sh(shq(INIT) + ' restart >/dev/null 2>&1').rc == 0;
 }
 
 function reload_service() {
 	let r = init_call('restart');
-	if (r.ok) restart_managed_autorate();
-	return r.ok;
+	if (!r.ok) return false;
+	return restart_managed_autorate();
 }
 
 function verify_after(action, sid, iface, download) {
@@ -679,7 +686,7 @@ function section_for(list, sid) {
 }
 
 function with_lock(fn) {
-	let lock = fs.open(CONFIG_DIR, 'r');
+	let lock = fs.open(CONFIG_DIR, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock', reason: 'Could not lock Smart Queue settings.' };
@@ -784,28 +791,60 @@ function apply_locked(action, options) {
 	};
 };
 
+function kbit_to_mbit(v) {
+	let n = int(v ?? '0', 10);
+	let whole = int(n / 1000);
+	let rem = n % 1000;
+	if (!rem) return sprintf('%d', whole);
+	return sprintf('%d.%s', whole, replace(sprintf('%03d', rem), /0+$/, ''));
+}
+
+function restore_autorate(wan, before) {
+	let rates = {
+		wan: wan,
+		download_min: kbit_to_mbit(before.download_min), download_base: kbit_to_mbit(before.download_base), download_max: kbit_to_mbit(before.download_max),
+		upload_min: kbit_to_mbit(before.upload_min), upload_base: kbit_to_mbit(before.upload_base), upload_max: kbit_to_mbit(before.upload_max)
+	};
+	let rv = review_autorate('enable', rates);
+	if (!rv?.can_apply) return false;
+	let r = apply_autorate_unlocked('enable', { wan: wan, download_min: rates.download_min, download_base: rates.download_base, download_max: rates.download_max, upload_min: rates.upload_min, upload_base: rates.upload_base, upload_max: rates.upload_max, base: rv.base, confirm: true });
+	return r?.ok === true;
+}
+
+function disable_locked(options) {
+	options = (type(options) == 'object' && options) ? options : {};
+	if (options.confirm !== true)
+		return fail_result('disable', options, [ 'Confirm the reviewed Smart Queue changes.' ], [], [], { error: 'confirmation_required' });
+	let rv = review('disable', options);
+	if (!rv.can_apply)
+		return fail_result('disable', options, rv.blockers, rv.warnings, rv.steps, { error: 'blocked', base: rv.base });
+	if (!rv.base || options.base !== rv.base)
+		return fail_result('disable', options, [ 'The Smart Queue state changed. Review the changes again.' ], rv.warnings, rv.steps, { error: 'stale' });
+	let arv = null;
+	if (type(options.wan) == 'string') {
+		arv = review_autorate('disable', { wan: options.wan });
+		if (arv?.can_apply) {
+			let off = apply_autorate_unlocked('disable', { wan: options.wan, base: arv.base, confirm: true });
+			if (!off?.ok)
+				return fail_result('disable', options, [ off?.blockers?.[0] ?? 'Automatic speed could not be turned off. Try again.' ], rv.warnings, rv.steps, { error: off?.error ?? 'autorate' });
+		} else arv = null;
+	}
+	let result = apply_locked('disable', options);
+	if (result?.ok || !arv) return result;
+	if (restore_autorate(options.wan, arv.before)) return result;
+	let blockers = type(result?.blockers) == 'array' ? result.blockers : [];
+	push(blockers, 'Automatic speed could not be turned back on after Smart Queues failed. Check Automatic speed before retrying.');
+	return fail_result('disable', options, blockers, rv.warnings, rv.steps, { error: 'autorate', partial: true });
+}
+
 export const apply = function(action, options) {
+	if (action == 'disable')
+		return with_lock(() => disable_locked(options));
 	return with_lock(() => apply_locked(action, options));
 };
 
-function disable_managed_autorate(options) {
-	if (type(options) != 'object' || !options || type(options.wan) != 'string') return { ok: true };
-	let rv = review_autorate('disable', { wan: options.wan });
-	if (!rv?.can_apply) return { ok: true };
-	let r = apply_autorate('disable', { wan: options.wan, base: rv.base, confirm: true });
-	if (r?.ok) return { ok: true };
-	return {
-		ok: false,
-		error: r?.error ?? 'autorate',
-		reason: r?.blockers?.[0] ?? 'Automatic speed could not be turned off. Try again.'
-	};
-}
-
 export const disable = function(options) {
-	let off = disable_managed_autorate(options);
-	if (!off.ok)
-		return fail_result('disable', options, [ off.reason ], [], [], { error: off.error });
-	return apply('disable', options);
+	return with_lock(() => disable_locked(options));
 };
 
 function recover_locked(options) {

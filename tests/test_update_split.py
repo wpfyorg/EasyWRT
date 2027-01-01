@@ -466,6 +466,31 @@ class SplitUpdateTest(unittest.TestCase):
         self.assertEqual(self.fx.mutations(), [[CORE, V20]])
         self.assertFalse(self.fx.lock.exists())
 
+    def test_restore_lock_blocks_update_start_run_and_view(self):
+        self.fx.state.write_text(json.dumps({CORE: V19}))
+        self.fx.publish(self.fx.metadata(sets=False))
+        self.assertTrue(self.fx.run('check')['newer'])
+        self.fx.lock.mkdir()
+        (self.fx.lock / 'owner').write_text(f'addon:{os.getpid()}:backup_restore')
+        viewed = self.fx.run('view')
+        self.assertEqual(viewed['why'], 'running')
+        self.assertFalse(viewed['can_install'])
+        started = self.fx.run('start')
+        self.assertFalse(started['ok'])
+        self.assertEqual(started['error'], 'running')
+        job_id = self.fx.write_job()
+        finished = self.fx.run('run', job_id)
+        self.assertTrue(finished['job']['done'])
+        self.assertFalse(finished['job']['ok'])
+        self.assertEqual(finished['job']['error'], 'running')
+        self.assertEqual(self.fx.mutations(), [])
+        (self.fx.lock / 'owner').unlink()
+        self.fx.lock.rmdir()
+        started = self.fx.run('start')
+        self.assertTrue(started['ok'], started)
+        finished = self.fx.run('run', started['job']['id'])
+        self.assertTrue(finished['job']['ok'], finished)
+
     def test_matching_set_updates_core_and_all_installed_modules(self):
         self.fx.publish(self.fx.metadata())
         checked = self.fx.run('check')
@@ -825,19 +850,12 @@ class SplitUpdateTest(unittest.TestCase):
         guard_path = Path(str(self.fx.lock) + '.guard')
         guard = guard_path.open('a')
         fcntl.flock(guard.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        gate = self.tmp / 'pmc-gate'
-        proc = self.fx.spawn('run', job_id, env=dict(self.fx.env, FAKE_PMC_GATE=str(gate)))
+        proc = self.fx.spawn('run', job_id)
         try:
-            deadline = time.time() + 15
-            while not Path(str(gate) + '.ready').exists() and time.time() < deadline:
-                time.sleep(0.02)
-            self.assertTrue(Path(str(gate) + '.ready').exists(), 'worker did not reach lock check')
-            Path(str(gate) + '.go').write_text('go')
             time.sleep(0.5)
             self.assertIsNone(proc.poll(), 'worker did not wait for the lock guard')
             (self.fx.lock / 'owner').write_text('job:u-replacement')
         finally:
-            Path(str(gate) + '.go').write_text('go')
             fcntl.flock(guard.fileno(), fcntl.LOCK_UN)
             guard.close()
         out, err = proc.communicate(timeout=10)

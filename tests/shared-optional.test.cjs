@@ -378,7 +378,9 @@ test('Management shows optional dependency rows when their modules are present a
   const ctx = await management({ modules, packages: [ { id: 'clientid', installed: true } ] });
   for (const id of ['live', 'clients', 'activity', 'history', 'measurements', 'channels', 'protection', 'protection_pairing'])
     assert.ok(ctx.root.querySelector(`[data-feature="${id}"]`), id);
-  assert.match(ctx.root.querySelector('[data-feature="activity"]').textContent, /Missing: nlbwmon/);
+  assert.match(ctx.root.querySelector('[data-feature="activity"]').textContent, /Needs extra packages/);
+  assert.match(ctx.root.querySelector('[data-feature="activity"]').textContent, /Packages: nlbwmon/);
+  assert.equal(ctx.root.querySelector('[data-feature="activity"] [data-tip]'), null);
 
   const restrictedTree = { children: { admin: { children: {
     wifi: { satisfied: true, children: { chanai: { satisfied: false } } },
