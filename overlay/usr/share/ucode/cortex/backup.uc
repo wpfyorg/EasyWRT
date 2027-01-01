@@ -405,6 +405,22 @@ function build_sysupgrade_argv(opts, tmp_archive) {
 	return [ cmd, '-b', tmp_archive ];
 }
 
+function marker_path(dir) {
+	return dir + '/.restore-pending';
+};
+
+function read_marker(dir, uid) {
+	let path = marker_path(dir);
+	let st = fs.lstat(path);
+	if (!st || st.type != 'file' || st.uid != uid || st.nlink != 1 || (st.mode & 0o077) != 0) return null;
+	if (st.size <= 0 || st.size > 4096) return null;
+	let body = fs.readfile(path, 4096);
+	if (type(body) != 'string' || length(body) != st.size) return null;
+	let obj = null;
+	try { obj = json(body); } catch (e) { obj = null; }
+	return type(obj) == 'object' ? obj : null;
+};
+
 export function list(opts) {
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
@@ -452,22 +468,6 @@ function remove_snapshot_files(dir, uid, id) {
 	let mp = dir + '/' + id + '.meta';
 	let mst = fs.lstat(mp);
 	if (mst && mst.type == 'file' && mst.uid == uid) fs.unlink(mp);
-};
-
-function marker_path(dir) {
-	return dir + '/.restore-pending';
-};
-
-function read_marker(dir, uid) {
-	let path = marker_path(dir);
-	let st = fs.lstat(path);
-	if (!st || st.type != 'file' || st.uid != uid || st.nlink != 1 || (st.mode & 0o077) != 0) return null;
-	if (st.size <= 0 || st.size > 4096) return null;
-	let body = fs.readfile(path, 4096);
-	if (type(body) != 'string' || length(body) != st.size) return null;
-	let obj = null;
-	try { obj = json(body); } catch (e) { obj = null; }
-	return type(obj) == 'object' ? obj : null;
 };
 
 function create_locked(args, opts) {
