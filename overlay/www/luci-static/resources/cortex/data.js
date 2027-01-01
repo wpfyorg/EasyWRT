@@ -901,8 +901,14 @@ const uciAccess = new Map();
 function uciAllowed(name) {
 	if (!uciAccess.has(name))
 		uciAccess.set(name, Promise.resolve().then(() => callUciGet(name))
-			.then((res) => res !== null && typeof res == 'object',
-				() => { uciAccess.delete(name); return false; }));
+			.then((res) => {
+				if (res !== null && typeof res == 'object') return true;
+				/* 4 = not found, 6 = permission denied: stable for this session */
+				if (res === 4 || res === 6) return false;
+				/* any other status is transient: allow a later retry */
+				uciAccess.delete(name);
+				return false;
+			}, () => { uciAccess.delete(name); return false; }));
 	return uciAccess.get(name);
 }
 

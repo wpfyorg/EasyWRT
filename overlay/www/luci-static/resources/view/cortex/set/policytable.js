@@ -147,10 +147,10 @@ return view.extend({
 			routeAllowed([ 'admin', 'services', 'upnp' ]),
 			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'policy', 'table' ]) : true,
 			data.loadOpt([ 'upnpd' ]).then((have) => have.indexOf('upnpd') >= 0, () => true)
-		]).then(([ m, , tree, upnpRoute, writable, haveUpnp ]) => {
+		]).then(([ m, , tree, upnpRoute, writable ]) => {
 			const route = tree?.children?.admin?.children?.settings?.children?.parental;
 			this.parental = !!route && route.satisfied !== false;
-			return Promise.resolve(haveUpnp && callUpnpStatus ? L.resolveDefault(callUpnpStatus(), null) : null)
+			return Promise.resolve(callUpnpStatus ? L.resolveDefault(callUpnpStatus(), null) : null)
 				.then((upnpStatus) => [ m, upnpStatus, upnpRoute, writable ]);
 		});
 	},

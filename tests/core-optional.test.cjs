@@ -222,7 +222,7 @@ function dataModule(copy, modules, access, hints, opts = {}) {
         if (method === 'get_settings') return { device_icons: false };
         return { ok: true };
       }
-      if (object === 'file' && method === 'exec') return { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
+      if (object === 'file' && method === 'exec') return opts.exec ? opts.exec(...args) : { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
       if (object === 'file' && method === 'list') return [];
       if (object === 'file' && method === 'read') return '';
       if (object === 'system' && method === 'board') return { hostname: 'Gateway' };
@@ -575,6 +575,12 @@ test('data.loadOpt loads only configs that exist and may be read', async () => {
   assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ]);
   assert.deepEqual(await data.loadOpt([ 'network' ]), [ 'network' ]);
   assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ], 'config checks are cached');
+
+  assert.deepEqual(await data.loadOpt([ 'flaky' ]), [], 'transient error hides config on first check');
+  assert.deepEqual(await data.loadOpt([ 'flaky' ]), [ 'flaky' ], 'transient error is retried on a later check');
+  assert.deepEqual(calls.slice(-2), [ 'get flaky', 'get flaky' ]);
+  assert.deepEqual(await data.loadOpt([ 'missing' ]), [], 'not-found config stays cached');
+  assert.deepEqual(calls.slice(-2), [ 'get flaky', 'get flaky' ], 'cached statuses make no new calls');
 });
 
 function clientsView(copy, modules, snap) {
