@@ -352,37 +352,24 @@ function request(tmp, c, method, path, body, mime, maxsize, allow404, timeout, b
 	if (body != null && !write_private(tmp + '/body', body)) return { error: 'storage' };
 	let has_body = body != null || bodyfile != null;
 	let origin = c.provider == 'turso' ? c.url : c.provider == 'easywrt' ? EASY_ORIGIN : c.origin;
-	if (type(headers) != 'string') {
-		let cmd = CURL + " -q --silent --proto '=https' --max-redirs 0 --connect-timeout 4 --max-time " +
-			(timeout ?? (has_body ? 20 : 4)) +
-			" --noproxy '*' --max-filesize " + (maxsize || 600000) + (auth ? ' --config ' + tmp + '/auth' : '') +
-			(has_body ? " -X " + method + " -H 'Content-Type: " + (mime || 'application/json') + "' --data-binary @" + (bodyfile || tmp + '/body') : '') +
-			" -o " + tmp + "/reply -w '%{http_code}' '" + origin + path + "' 2>/dev/null";
-		let p = fs.popen(cmd, 'r');
-		if (!p) return { error: 'transport' };
-		let status = p.read(4);
-		if (p.close() != 0) return { error: 'transport' };
-		if (status == '401' || status == '403') return { error: 'unauthorized' };
-		if (status == '404' && allow404) return { error: 'http', status: 404 };
-		if (status == '400' || status == '413') return { error: 'rejected' };
-		if (!match(status, /^2[0-9]{2}$/)) return { error: 'http' };
-		return { ok: true };
-	}
+	// History calls pass their own headers and read the plain status themselves.
+	let raw = type(headers) == 'string';
 	let cmd = CURL + " -q --silent --proto '=https' --max-redirs 0 --connect-timeout 4 --max-time " +
 		(timeout ?? (has_body ? 20 : 4)) +
-		" --noproxy '*' --max-filesize " + (maxsize || 600000) + (auth ? ' --config ' + tmp + '/auth' : '') + headers +
-		(has_body ? " -X " + method + " -H 'Content-Type: " + (mime || 'application/json') + "' --data-binary @" + (bodyfile || tmp + '/body') : ' -X ' + method) +
+		" --noproxy '*' --max-filesize " + (maxsize || 600000) + (auth ? ' --config ' + tmp + '/auth' : '') +
+		(raw ? headers : '') + (has_body || raw ? ' -X ' + method : '') +
+		(has_body ? " -H 'Content-Type: " + (mime || 'application/json') + "' --data-binary @" + (bodyfile || tmp + '/body') : '') +
 		" -o " + tmp + "/reply -w '%{http_code}' '" + origin + path + "' 2>/dev/null";
 	let p = fs.popen(cmd, 'r');
 	if (!p) return { error: 'transport' };
-	let status = trim(p.read(4) || '');
-	if (p.close() != 0 || !match(status, /^[0-9]{3}$/)) return { error: 'transport' };
-	let code = int(status), r = { ok: code >= 200 && code < 300, status: code, path: tmp + '/reply' };
-	if (code == 401 || code == 403) r.error = 'unauthorized';
-	else if (code == 404 && allow404) r.error = 'http';
-	else if (code == 400 || code == 413) r.error = 'rejected';
-	else if (!r.ok) r.error = 'http';
-	return r;
+	let status = p.read(4);
+	if (p.close() != 0) return { error: 'transport' };
+	if (raw) return { ok: !!match(status, /^2[0-9]{2}$/), status: int(status), path: tmp + '/reply' };
+	if (status == '401' || status == '403') return { error: 'unauthorized' };
+	if (status == '404' && allow404) return { error: 'http', status: 404 };
+	if (status == '400' || status == '413') return { error: 'rejected' };
+	if (!match(status, /^2[0-9]{2}$/)) return { error: 'http' };
+	return { ok: true };
 }
 
 function is_num(v) {
