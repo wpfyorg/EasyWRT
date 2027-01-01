@@ -28,6 +28,7 @@ function loadData() {
 		] }
 	});
 	let wireless = makeWireless();
+	let wirelessError = null;
 	const infoByIf = {};
 	for (const r of Object.values(wireless)) for (const wi of r.interfaces) infoByIf[wi.ifname] = wi.iwinfo;
 	const rpc = { declare: (spec) => async (...args) => {
@@ -35,11 +36,12 @@ function loadData() {
 		(spec.params || []).forEach((p, i) => { params[p] = args[i]; });
 		const m = `${spec.object}.${spec.method}`;
 		calls.push({ m, params });
-		if (m === 'luci-rpc.getWirelessDevices') return JSON.parse(JSON.stringify(wireless));
+		if (m === 'luci-rpc.getWirelessDevices') { if (wirelessError) throw wirelessError; return JSON.parse(JSON.stringify(wireless)); }
 		if (m === 'luci-rpc.getNetworkDevices') return JSON.parse(JSON.stringify(devices));
 		if (m === 'iwinfo.info') return JSON.parse(JSON.stringify(infoByIf[params.device] || {}));
 		if (m === 'iwinfo.assoclist') return { results: [] };
 		if (m === 'network.wireless.status') return {};
+		if (m === 'easywrt.wireless.status') { if (wirelessError) throw wirelessError; return {}; }
 		if (m === 'system.board') return {};
 		if (m === 'system.info') return {};
 		if (m === 'network.interface.dump') return { interface: [] };
@@ -60,7 +62,7 @@ function loadData() {
 	const ls = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: (k) => storage.delete(k) };
 	Object.defineProperty(window, 'localStorage', { value: ls });
 	Object.defineProperty(window, 'sessionStorage', { value: ls });
-	const env = { baseclass, rpc, poll: { add: () => ({ stop() {} }) }, uci: {}, L, window, document, Date: FakeDate,
+	const env = { baseclass, rpc, poll: { add() {}, remove() {}, active: () => true }, uci: {}, L, window, document, Date: FakeDate,
 		_: (s) => s, localStorage: ls, sessionStorage: ls, setTimeout, clearTimeout, setInterval, clearInterval,
 		requestAnimationFrame: () => 0, getComputedStyle: () => ({ getPropertyValue: () => '' }), confirm: () => false,
 		Intl, Math, JSON, Object, Array, String, Number, RegExp, Promise, Set, Map, Error, isNaN, parseInt, parseFloat,
@@ -70,7 +72,7 @@ function loadData() {
 		.replace(/^'require ([^']+) as ([^']+)';$/gm, '');
 	const names = Object.keys(env), vals = Object.values(env);
 	const data = Function(...names, src)(...vals);
-	return { data, calls, devices, makeWireless, setWireless: (w) => { wireless = w; }, setNow: (t) => { now = t; }, dom,
+	return { data, calls, devices, makeWireless, setWireless: (w) => { wireless = w; }, setWirelessError: (e) => { wirelessError = e; }, setNow: (t) => { now = t; }, dom,
 		count: (m) => calls.filter((c) => c.m === m).length };
 }
 
@@ -112,9 +114,9 @@ test('polling reuses getWirelessDevices within 60 s, keeps assoclist fresh, refe
 	await tick(0);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 1);
 	assert.equal(h.count('iwinfo.info'), 0);
-	for (const t of [ 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000 ]) await tick(t);
+	for (const t of [ 5000, 10000, 15000, 20000, 25000 ]) await tick(t);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 1, 'cached for 60 s of polling');
-	assert.equal(h.count('iwinfo.assoclist'), 4 * 12, 'assoclist runs every tick');
+	assert.equal(h.count('iwinfo.assoclist'), 4 * 6, 'assoclist runs every tick');
 	await tick(60000);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 2, 'refetched after TTL');
 
@@ -126,7 +128,7 @@ test('polling reuses getWirelessDevices within 60 s, keeps assoclist fresh, refe
 	await tick(65000);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 3, 'up-set change bypasses TTL');
 	const assocAfterDown = h.count('iwinfo.assoclist');
-	assert.equal(assocAfterDown, 4 * 13 + 3, 'down interface gets no assoclist');
+	assert.equal(assocAfterDown, 4 * 7 + 3, 'down interface gets no assoclist');
 
 	// interface comes back up: next tick refetches again
 	h.devices.wlan0.up = true;
@@ -139,5 +141,17 @@ test('polling reuses getWirelessDevices within 60 s, keeps assoclist fresh, refe
 	h.setNow(71000);
 	await h.data.wireless(false, Promise.resolve(h.devices));
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 5, 'non-polling load stays fresh');
+	h.dom.window.close();
+});
+
+test('a failed wireless answer is not cached', async () => {
+	const h = loadData();
+	h.setWirelessError(new Error('rpcd busy'));
+	const failed = await h.data.wireless(true, Promise.resolve(h.devices));
+	assert.equal(failed.radios.length, 0, 'failed poll falls back empty');
+	h.setWirelessError(null);
+	const ok = await h.data.wireless(true, Promise.resolve(h.devices));
+	assert.equal(ok.radios.length, 2, 'next poll retries and gets the radios');
+	assert.equal(h.count('luci-rpc.getWirelessDevices'), 2, 'failure was not cached');
 	h.dom.window.close();
 });

@@ -16,8 +16,11 @@ export const MAX_SNAPSHOTS = 5;
 export const MIN_FREE_KB = 512;
 // Conservative raw cap so base64 (~4/3x) plus JSON/ubus framing fits under ubus's 1 MiB message limit.
 export const MAX_DOWNLOAD_BYTES = 700 * 1024;
+export const MAX_RESTORE_BYTES = 4 * 1024 * 1024;
 export const MAX_NOTE_LEN = 80;
 export const MAX_META_BYTES = 4096;
+const MAX_LIST_BYTES = 512 * 1024;
+const TAR = '/bin/tar';
 
 const ID_RE = /^[0-9]{8}-[0-9]{6}(-[0-9a-f]{4})?$/;
 const ARCHIVE_RE = /^([0-9]{8}-[0-9]{6}(-[0-9a-f]{4})?)\.tar\.gz$/;
@@ -242,11 +245,60 @@ function ensure_dir(dir, uid, create_if_missing) {
 	return { ok: true, missing: false };
 }
 
+function clean_label(s) {
+	if (type(s) != 'string') return '';
+	let out = trim(replace(s, /[[:cntrl:]]/g, ' '));
+	if (length(out) <= 128) return out;
+	let cut = 128;
+	while (cut > 0 && (ord(out, cut) & 0xc0) == 0x80) cut--;
+	return trim(substr(out, 0, cut));
+};
+
+function router_model(opts) {
+	opts ??= {};
+	if (type(opts.model) == 'string' && length(clean_label(opts.model))) {
+		let id = clean_label(opts.model);
+		let name = clean_label(opts.model_name);
+		return { id, name: length(name) ? name : id };
+	}
+	let board = null;
+	try { board = json(fs.readfile(opts.board_json ?? '/etc/board.json', 65536)); } catch (e) {}
+	if (type(board) == 'object' && type(board.model) == 'object') {
+		let id = clean_label(board.model.id);
+		let name = clean_label(board.model.name);
+		if (!length(id)) id = name;
+		if (length(id)) return { id, name: length(name) ? name : id };
+	}
+	let raw = null;
+	try { raw = fs.readfile(opts.board_name ?? '/tmp/sysinfo/board_name', 256); } catch (e) {}
+	let fallback = clean_label(raw);
+	return { id: fallback, name: fallback };
+};
+
+function router_version(opts) {
+	opts ??= {};
+	if (type(opts.version) == 'string' && length(clean_label(opts.version))) return clean_label(opts.version);
+	let text = '';
+	try { text = fs.readfile(opts.release_file ?? '/etc/openwrt_release', 8192) ?? ''; } catch (e) {}
+	let vars = {};
+	for (let line in split(text, '\n')) {
+		let m = match(trim(line), /^([A-Z_]+)='(.*)'$/);
+		if (m) vars[m[1]] = m[2];
+	}
+	let desc = clean_label(vars.DISTRIB_DESCRIPTION);
+	if (!length(desc) && length(vars.DISTRIB_RELEASE)) {
+		desc = 'OpenWrt ' + vars.DISTRIB_RELEASE;
+		if (length(vars.DISTRIB_REVISION)) desc += ' ' + vars.DISTRIB_REVISION;
+	}
+	return clean_label(desc);
+};
+
 function read_meta(dir, id, uid, fallback_mtime) {
 	let path = dir + '/' + id + '.meta';
 	let st = fs.lstat(path);
 	let created = fallback_mtime ?? 0;
 	let note = '';
+	let model = '', model_name = '', version = '';
 	if (st && st.type == 'file' && st.nlink == 1 && st.uid == uid &&
 	    (st.mode & 0o077) == 0 && st.size <= MAX_META_BYTES) {
 		try {
@@ -254,10 +306,13 @@ function read_meta(dir, id, uid, fallback_mtime) {
 			if (type(data) == 'object') {
 				if (type(data.created) == 'int' && data.created >= 0) created = data.created;
 				if (type(data.note) == 'string') note = clean_note(data.note);
+				if (type(data.model) == 'string') model = clean_label(data.model);
+				if (type(data.model_name) == 'string') model_name = clean_label(data.model_name);
+				if (type(data.version) == 'string') version = clean_label(data.version);
 			}
 		} catch (e) {}
 	}
-	return { created, note };
+	return { created, note, model, model_name, version };
 }
 
 function scan_snapshots(dir, uid) {
@@ -333,6 +388,11 @@ function resolve_now(opts) {
 	return time();
 }
 
+function cmd_timeout(opts, fallback) {
+	let t = opts?.cmd_timeout;
+	return type(t) == 'int' && t >= 0 ? t : fallback;
+};
+
 function build_sysupgrade_argv(opts, tmp_archive) {
 	let cmd = opts?.sysupgrade ?? DEFAULT_SYSUPGRADE;
 	if (type(cmd) == 'array') {
@@ -359,7 +419,7 @@ export function list(opts) {
 	return { ok: true, snapshots: snaps, max_snapshots, free_kb };
 };
 
-export function create(args, opts) {
+function create_locked(args, opts) {
 	args ??= {};
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
@@ -367,6 +427,7 @@ export function create(args, opts) {
 	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
 	let min_free_kb = type(opts.min_free_kb) == 'int' && opts.min_free_kb >= 0 ? opts.min_free_kb : MIN_FREE_KB;
 	let note = clean_note(args.note);
+	let keep_id = valid_id(args.keep_id) ? args.keep_id : '';
 
 	if (would_recurse(dir, opts)) {
 		return { ok: false, error: 'recursive_config' };
@@ -375,13 +436,7 @@ export function create(args, opts) {
 	let d = ensure_dir(dir, uid, true);
 	if (!d.ok) return { ok: false, error: d.error };
 
-	let lock = fs.open(dir, 're');
-	if (!lock || !lock.lock('xn')) {
-		if (lock) lock.close();
-		return { ok: false, error: 'busy' };
-	}
-
-	let unlock = () => { lock.close(); };
+	let unlock = () => {};
 
 	// The exclusive lock rules out another snapshot writer. Only remove our own temporary files.
 	for (let name in fs.lsdir(dir) ?? []) {
@@ -431,7 +486,7 @@ export function create(args, opts) {
 	pre.close();
 
 	// The helper's stdout must contain only the JSON reply.
-	let rc = system([ '/bin/sh', '-c', 'exec "$@" >/dev/null', 'backup', ...argv ], 15000);
+	let rc = system([ '/bin/sh', '-c', 'exec "$@" >/dev/null', 'backup', ...argv ], cmd_timeout(opts, 15000));
 	if (rc !== 0) {
 		fs.unlink(tmp_archive);
 		unlock();
@@ -470,13 +525,14 @@ export function create(args, opts) {
 		return { ok: false, error: 'low_space', free_kb: remaining_kb, min_free_kb };
 	}
 
-	if (system([ 'gunzip', '-t', tmp_archive ], 5000) !== 0) {
+	if (system([ 'gunzip', '-t', tmp_archive ], cmd_timeout(opts, 5000)) !== 0) {
 		fs.unlink(tmp_archive);
 		unlock();
 		return { ok: false, error: 'sysupgrade_failed' };
 	}
 
-	let meta_body = sprintf('%J', { created: now, note });
+	let current = router_model(opts);
+	let meta_body = sprintf('%J', { created: now, note, model: current.id, model_name: current.name, version: router_version(opts) });
 	let mf = fs.open(tmp_meta, 'wxe', 0o600);
 	if (!mf) {
 		fs.unlink(tmp_archive);
@@ -512,10 +568,14 @@ export function create(args, opts) {
 	}
 
 	// Prune oldest snapshots only after the new snapshot is validated and in place.
-	// Keep the newly created snapshot even if the router clock jumped backwards.
-	let others = filter(scan_snapshots(dir, uid), (s) => s.id != id);
+	// Keep the newly created snapshot and any snapshot being restored.
+	let all = scan_snapshots(dir, uid);
+	let keep = keep_id && keep_id != id && length(filter(all, (s) => s.id == keep_id)) ? 1 : 0;
+	let others = filter(all, (s) => s.id != id && s.id != keep_id);
 	sort(others, (a, b) => a.id == b.id ? 0 : (a.id < b.id ? -1 : 1));
-	while (length(others) >= max_snapshots) {
+	let allowed = max_snapshots - 1 - keep;
+	if (allowed < 0) allowed = 0;
+	while (length(others) > allowed) {
 		let old = shift(others);
 		let ap = dir + '/' + old.id + '.tar.gz';
 		let ast = fs.lstat(ap);
@@ -535,6 +595,26 @@ export function create(args, opts) {
 			note
 		}
 	};
+};
+
+export function create(args, opts) {
+	args ??= {};
+	opts ??= {};
+	let dir = opts.dir ?? DEFAULT_DIR;
+	let uid = expected_uid(opts);
+	if (would_recurse(dir, opts)) {
+		return { ok: false, error: 'recursive_config' };
+	}
+	let d = ensure_dir(dir, uid, true);
+	if (!d.ok) return { ok: false, error: d.error };
+	let lock = fs.open(dir, 're');
+	if (!lock || !lock.lock('xn')) {
+		if (lock) lock.close();
+		return { ok: false, error: 'busy' };
+	}
+	let res = create_locked(args, opts);
+	lock.close();
+	return res;
 };
 
 export function download(args, opts) {
@@ -620,4 +700,249 @@ export function remove(args, opts) {
 	}
 	lock.close();
 	return { ok: true };
+};
+
+function shell_quote(s) {
+	return "'" + replace(s ?? '', /'/g, "'\\''") + "'";
+};
+
+function run_capture(argv, max_bytes) {
+	let p = null;
+	try { p = fs.popen(argv, 'r'); } catch (e) { p = null; }
+	if (!p) {
+		let cmd = '';
+		for (let a in argv) cmd += (length(cmd) ? ' ' : '') + shell_quote(a);
+		p = fs.popen(cmd, 'r');
+	}
+	if (!p) return null;
+	let out = '';
+	let too_big = false;
+	while (true) {
+		let chunk = p.read(4096);
+		if (type(chunk) != 'string' || !length(chunk)) break;
+		if (length(out) + length(chunk) > max_bytes) { too_big = true; break; }
+		out += chunk;
+	}
+	let rc = p.close();
+	return { out, rc, too_big };
+};
+
+function tar_path(opts) {
+	return type(opts?.tar) == 'string' && length(opts.tar) ? opts.tar : (fs.access(TAR, 'x') ? TAR : 'tar');
+};
+
+/* Snapshots are written by this router's own sysupgrade into a folder only
+   root can read, so a listing that reads to the end is enough here. */
+function validate_archive(path, opts) {
+	let head = null;
+	try { head = fs.readfile(path, 2); } catch (e) {}
+	if (type(head) != 'string' || ord(head, 0) != 0x1f || ord(head, 1) != 0x8b) return { ok: false, error: 'invalid_archive' };
+	let r = run_capture([ tar_path(opts), '-tzf', path ], MAX_LIST_BYTES);
+	if (!r || r.rc !== 0 || r.too_big) return { ok: false, error: 'invalid_archive' };
+	let files = [], has_etc = false;
+	for (let name in split(r.out, '\n')) {
+		if (substr(name, 0, 2) == './') name = substr(name, 2);
+		if (!length(name)) continue;
+		if (substr(name, 0, 1) == '/' || index(split(name, '/'), '..') >= 0)
+			return { ok: false, error: 'unsafe_archive' };
+		if (substr(name, 0, 4) == 'etc/') has_etc = true;
+		if (substr(name, -1) != '/') push(files, name);
+	}
+	if (!length(files) || !has_etc) return { ok: false, error: 'invalid_archive' };
+	return { ok: true, files };
+};
+
+function valid_ipv4(s) {
+	let m = match(s, /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/);
+	if (!m) return false;
+	for (let i = 1; i <= 4; i++) {
+		let n = int(m[i]);
+		if (n < 0 || n > 255) return false;
+	}
+	return true;
+};
+
+function archive_lan_address(path, opts) {
+	let r = run_capture([ tar_path(opts), '-xzOf', path, 'etc/config/network' ], 65536);
+	if (!r || r.rc !== 0 || r.too_big) return '';
+	let proto = '', ipaddr = '';
+	let in_lan = false;
+	for (let line in split(r.out, '\n')) {
+		let s = trim(line);
+		if (substr(s, 0, 7) == 'config ') {
+			let m = match(s, /^config[ \t]+([^ \t]+)([ \t]+'?([^' \t]+)'?)?/);
+			let ctype = m ? m[1] : '';
+			let cname = m && m[3] ? m[3] : '';
+			in_lan = (ctype == 'interface' && cname == 'lan');
+			continue;
+		}
+		if (!in_lan) continue;
+		let m = match(s, /^(option|list)[ \t]+(proto|ipaddr)[ \t]+'?([^' \t]+)'?/);
+		if (!m) continue;
+		if (m[2] == 'proto' && m[1] == 'option') proto = m[3];
+		if (m[2] == 'ipaddr' && !length(ipaddr)) {
+			let addr = m[3];
+			let slash = index(addr, '/');
+			if (slash >= 0) {
+				let prefix = substr(addr, slash + 1);
+				if (!match(prefix, /^[0-9]{1,2}$/) || int(prefix) > 32) continue;
+				addr = substr(addr, 0, slash);
+			}
+			if (valid_ipv4(addr)) ipaddr = addr;
+		}
+	}
+	if (length(ipaddr) && (proto == '' || proto == 'static')) return ipaddr;
+	return '';
+};
+
+function read_snapshot(dir, id, uid, max_bytes) {
+	let d = ensure_dir(dir, uid, false);
+	if (!d.ok) return { ok: false, error: d.error };
+	if (d.missing) return { ok: false, error: 'not_found' };
+	let path = dir + '/' + id + '.tar.gz';
+	let st = fs.lstat(path);
+	if (!st) return { ok: false, error: 'not_found' };
+	if (st.type != 'file' || st.nlink != 1 || st.uid != uid || (st.mode & 0o077) != 0)
+		return { ok: false, error: 'invalid_file' };
+	if (st.size <= 0) return { ok: false, error: 'invalid_file' };
+	if (st.size > max_bytes) return { ok: false, error: 'too_large', max_bytes };
+	let meta = read_meta(dir, id, uid, st.mtime);
+	return { ok: true, path, st, meta };
+};
+
+function build_restore_argv(opts, path) {
+	let cmd = opts?.sysupgrade ?? DEFAULT_SYSUPGRADE;
+	if (type(cmd) == 'array') {
+		if (!length(cmd)) return null;
+		return [ ...cmd, '-r', path ];
+	}
+	if (type(cmd) != 'string' || !length(cmd)) return null;
+	return [ cmd, '-r', path ];
+};
+
+function restore_target(opts) {
+	return opts?.reboot ?? '/sbin/reboot';
+};
+
+function schedule_reboot(opts) {
+	let delay = type(opts?.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
+	let cmd = '(sleep ' + delay + '; ' + shell_quote(restore_target(opts)) + ') >/dev/null 2>&1 &';
+	return system([ '/bin/sh', '-c', cmd ], cmd_timeout(opts, 5000)) === 0;
+};
+
+export function inspect(args, opts) {
+	args ??= {};
+	opts ??= {};
+	let id = args.id;
+	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
+	let dir = opts.dir ?? DEFAULT_DIR;
+	let uid = expected_uid(opts);
+	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
+		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
+	let snap = read_snapshot(dir, id, uid, max_bytes);
+	if (!snap.ok) return snap;
+	let check = validate_archive(snap.path, opts);
+	if (!check.ok) return check;
+	let model = router_model(opts);
+	if (!length(model.id)) return { ok: false, error: 'model_unavailable' };
+	if (!length(snap.meta.model)) return { ok: false, error: 'model_unknown' };
+	if (snap.meta.model != model.id)
+		return { ok: false, error: 'model_mismatch', model: snap.meta.model, current: model.id };
+	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
+	let others = filter(scan_snapshots(dir, uid), (s) => s.id != id);
+	sort(others, (a, b) => a.id == b.id ? 0 : (a.id < b.id ? -1 : 1));
+	let prune = length(others) > max_snapshots - 2 ? others[0] : null;
+	return {
+		ok: true,
+		snapshot: {
+			id,
+			created: snap.meta.created,
+			size: snap.st.size,
+			note: snap.meta.note,
+			model: snap.meta.model,
+			model_name: length(snap.meta.model_name) ? snap.meta.model_name : snap.meta.model,
+			version: snap.meta.version,
+			address: archive_lan_address(snap.path, opts),
+			files: check.files,
+			prune: prune ? { id: prune.id, created: prune.created, note: prune.note } : null
+		}
+	};
+};
+
+export function restore(args, opts) {
+	args ??= {};
+	opts ??= {};
+	let id = args.id;
+	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
+	let dir = opts.dir ?? DEFAULT_DIR;
+	let uid = expected_uid(opts);
+	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
+		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
+	let snap = read_snapshot(dir, id, uid, max_bytes);
+	if (!snap.ok) return snap;
+
+	let raw = null;
+	try { raw = fs.readfile(snap.path, max_bytes + 1); } catch (e) {}
+	let st2 = fs.lstat(snap.path);
+	if (type(raw) != 'string' || length(raw) != snap.st.size || length(raw) > max_bytes ||
+	    !st2 || st2.inode != snap.st.inode || st2.type != 'file' || st2.nlink != 1 ||
+	    st2.uid != uid || (st2.mode & 0o077) != 0 || st2.size != length(raw))
+		return { ok: false, error: 'invalid_file' };
+
+	let tmp_dir = opts.tmp_dir ?? '/tmp';
+	let tmp = tmp_dir + '/easywrt-restore-' + random_hex(8) + '.tar.gz';
+	let cleanup = () => { fs.unlink(tmp); };
+	let tf = fs.open(tmp, 'wxe', 0o600);
+	if (!tf) return { ok: false, error: 'storage' };
+	let wrote = tf.write(raw);
+	let closed = tf.close();
+	let tst = fs.lstat(tmp);
+	if (!closed || wrote != length(raw) || !tst || tst.type != 'file' || tst.nlink != 1 ||
+	    tst.uid != uid || (tst.mode & 0o777) != 0o600 || tst.size != length(raw)) {
+		cleanup();
+		return { ok: false, error: 'storage' };
+	}
+
+	let check = validate_archive(tmp, opts);
+	if (!check.ok) { cleanup(); return check; }
+	let model = router_model(opts);
+	if (!length(model.id)) { cleanup(); return { ok: false, error: 'model_unavailable' }; }
+	if (!length(snap.meta.model)) { cleanup(); return { ok: false, error: 'model_unknown' }; }
+	if (snap.meta.model != model.id) {
+		cleanup();
+		return { ok: false, error: 'model_mismatch', model: snap.meta.model, current: model.id };
+	}
+
+	let argv = build_restore_argv(opts, tmp);
+	if (!argv || !fs.access(argv[0], 'x')) { cleanup(); return { ok: false, error: 'sysupgrade_missing' }; }
+	let reboot = restore_target(opts);
+	if (!fs.access(reboot, 'x')) { cleanup(); return { ok: false, error: 'reboot_missing' }; }
+
+	let lock = fs.open(dir, 're');
+	if (!lock || !lock.lock('xn')) {
+		if (lock) lock.close();
+		cleanup();
+		return { ok: false, error: 'busy' };
+	}
+	let fresh = create_locked({ note: 'Before restore', keep_id: id }, opts);
+	if (!fresh || fresh.ok !== true || !fresh.snapshot?.id) {
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
+	}
+	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
+	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
+		? opts.restore_timeout : cmd_timeout(opts, 60000);
+	let rc = system(argv, timeout);
+	if (rc !== 0) {
+		cleanup();
+		let rollback = build_restore_argv(opts, fresh_path);
+		let rolled_back = !!(rollback && system(rollback, timeout) === 0);
+		lock.close();
+		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
+	}
+	cleanup();
+	lock.close();
+	schedule_reboot(opts);
+	return { ok: true, reboot: true, backup_id: fresh.snapshot.id };
 };

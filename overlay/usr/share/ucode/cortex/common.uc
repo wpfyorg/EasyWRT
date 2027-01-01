@@ -44,6 +44,7 @@ export function spread(seed, n) {
 
 /* 'H:MM' or 'HH:MM', 00:00-23:59 -> [ h, m ], else null */
 export function parse_time(t) {
+	if (has_linebreak(t)) return null;
 	const m = match(t ?? '', /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
 
 	return m ? [ +m[1], +m[2] ] : null;

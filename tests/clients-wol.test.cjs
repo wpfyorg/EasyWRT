@@ -59,6 +59,11 @@ async function setupView(opts = {}) {
 				return async () => {
 					rpcCalls.push([ 'wol_status' ]);
 					if (opts.wolStatusError) throw opts.wolStatusError;
+					if (opts.wolStatusSequence) {
+						const next = opts.wolStatusSequence.shift();
+						if (next instanceof Error) throw next;
+						return next;
+					}
 					return opts.wolStatusResponse ?? { available: false };
 				};
 			}
@@ -186,15 +191,17 @@ async function setupView(opts = {}) {
 		signalBars: () => null,
 		signalLevel: () => ({ word: 'Good', tone: 'ok' }),
 		netLabel: (n) => ({ iot: 'IoT' }[String(n).toLowerCase()] || String(n).toUpperCase()),
+		clientUplink: opts.clientUplink || (() => ({ label: '—', transit: null, wifi: false })),
 		load: async () => snap
 	};
 
 	const view = new Function(
-		'view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', 'uci', 'ui',
+		'view', 'data', 'accesspoints', 'rpc', 'cui', 'dom', 'E', '_', 'window', 'nlbw', 'uci', 'ui', 'featureinstall',
 		source
 	)(
 		{ extend: (x) => x }, data, { snapshot: async () => ({ aps: opts.aps || [] }) }, rpc, cui, dom, E, (s) => s,
-		{ addEventListener() {}, setTimeout() {} }, undefined, uci, ui
+		{ addEventListener() {}, setTimeout() {} }, undefined, uci, ui,
+		{ reviewInstall: async (...args) => { rpcCalls.push([ 'reviewInstall', ...args ]); return { ok: opts.installed !== false }; } }
 	);
 
 	const loaded = await view.load();
@@ -219,7 +226,7 @@ test('Wake button is omitted when etherwake is absent', async () => {
 	try {
 		assert.deepEqual(ctx.rpcCalls, [ [ 'wol_status' ] ]);
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Workstation' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		assert.equal(ctx.quickTiles.some((t) => t.label === 'Disconnect'), true);
 	} finally { ctx.cleanup(); }
 });
@@ -229,14 +236,14 @@ test('Wake button is omitted cleanly when wol_status RPC fails or is denied', as
 	try {
 		assert.equal(ctxDenied.view.wolAvailable, false);
 		ctxDenied.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Workstation' });
-		assert.equal(ctxDenied.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctxDenied.quickTiles.some((t) => t.label === 'Wake device'), false);
 	} finally { ctxDenied.cleanup(); }
 
 	const ctxMissing = await setupView({ wolStatusMissing: true });
 	try {
 		assert.equal(ctxMissing.view.wolAvailable, false);
 		ctxMissing.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Workstation' });
-		assert.equal(ctxMissing.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctxMissing.quickTiles.some((t) => t.label === 'Wake device'), false);
 	} finally { ctxMissing.cleanup(); }
 });
 
@@ -247,7 +254,7 @@ test('Wake button, Settings tab, and wol_status RPC are omitted for read-only se
 		ctx.view.open('02:AA:BB:CC:DD:EE');
 		assert.equal(ctx.getOpenedTabs().some((t) => t.id === 'settings'), false);
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Workstation' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 	} finally { ctx.cleanup(); }
 });
 
@@ -266,7 +273,7 @@ test('Wake button is hidden for invalid, multicast, broadcast, zero, missing MAC
 		for (const c of clients) {
 			ctx.quickTiles.length = 0;
 			ctx.view.actions(c);
-			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false, `Unexpected Wake for ${c.display}`);
+			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false, `Unexpected Wake for ${c.display}`);
 		}
 	} finally { ctx.cleanup(); }
 });
@@ -278,7 +285,7 @@ test('Wake opens accessible confirmation modal, sends easywrt.wake on VLAN bridg
 		const nodes = ctx.view.actions(client);
 		const status = nodes.at(-1);
 		assert.equal(status.attrs.role, 'status');
-		const wakeTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const wakeTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(wakeTile);
 		assert.equal(wakeTile.icon, 'power');
 
@@ -318,7 +325,7 @@ test('Wake disables controls and ignores double-clicks while RPC is in flight', 
 	try {
 		const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Workstation', network: 'LAN' });
 		const status = nodes.at(-1);
-		const wakeTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const wakeTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		wakeTile.fn();
 
 		const [ cancelBtn, , confirmBtn ] = ctx.modals[0].body.at(-1).children;
@@ -364,7 +371,7 @@ test('Wake resolves VLAN for offline local client via static DHCP reservation IP
 	try {
 		// Offline local client with no c.network or live IP, only a DHCP static reservation on VLAN 20
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:10', display: 'Offline IoT', online: false });
-		ctx.quickTiles.find((t) => t.label === 'Wake').fn();
+		ctx.quickTiles.find((t) => t.label === 'Wake device').fn();
 		await ctx.modals[0].body.at(-1).children.at(-1).attrs.click();
 		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'wake'), [
 			[ 'wake', '02:AA:BB:CC:DD:10', 'br-lan.20' ]
@@ -379,7 +386,7 @@ test('Wake resolves VLAN for offline local client via static DHCP reservation IP
 			ap: 'Office AP',
 			wireless: { iface: { ifname: 'ap0-lan', ssid: 'Corp' } }
 		});
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		assert.equal(ctx.modals.length, 0);
 		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'wake').length, 1);
 
@@ -389,7 +396,7 @@ test('Wake resolves VLAN for offline local client via static DHCP reservation IP
 		assert.equal(apOnlyRow.ap, 'Office AP');
 		ctx.quickTiles.length = 0;
 		ctx.view.actions(apOnlyRow);
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'wake').length, 1);
 	} finally { ctx.cleanup(); }
 });
@@ -411,7 +418,7 @@ test('Wake is offered for AP clients when IP, network, or DHCP reservation match
 			ipaddrs: [ '192.168.20.42' ],
 			wireless: { iface: { ifname: 'ap0-lan', ssid: 'IoT' } }
 		});
-		const vlanTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const vlanTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(vlanTile);
 		vlanTile.fn();
 		assert.match(textOf({ children: ctx.modals[0].body }), /br-lan\.20/);
@@ -430,7 +437,7 @@ test('Wake is offered for AP clients when IP, network, or DHCP reservation match
 			ip: '192.168.1.50',
 			wireless: { iface: { ifname: 'ap0-lan', ssid: 'Corp' } }
 		});
-		const lanTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const lanTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(lanTile);
 		lanTile.fn();
 		assert.match(textOf({ children: ctx.modals[0].body }), /br-lan/);
@@ -448,7 +455,7 @@ test('Wake is offered for AP clients when IP, network, or DHCP reservation match
 			ap: 'Office AP',
 			wireless: { iface: { ifname: 'ap0-lan', ssid: 'IoT' } }
 		});
-		const resTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const resTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(resTile);
 		resTile.fn();
 		assert.match(textOf({ children: ctx.modals[0].body }), /br-lan\.20/);
@@ -467,7 +474,7 @@ test('Wake is offered for AP clients when IP, network, or DHCP reservation match
 			network: 'IoT',
 			wireless: { iface: { ifname: 'ap0-lan', ssid: 'IoT' } }
 		});
-		const netTile = ctx.quickTiles.find((t) => t.label === 'Wake');
+		const netTile = ctx.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(netTile);
 		netTile.fn();
 		assert.match(textOf({ children: ctx.modals[0].body }), /br-lan\.20/);
@@ -484,7 +491,7 @@ test('Wake is offered for AP clients when IP, network, or DHCP reservation match
 		]) {
 			ctx.quickTiles.length = 0;
 			ctx.view.actions(client);
-			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false, `Unexpected Wake for ${client.display}`);
+			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false, `Unexpected Wake for ${client.display}`);
 		}
 		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'wake').length, 4);
 	} finally { ctx.cleanup(); }
@@ -512,17 +519,17 @@ test('Wake omits iface (undefined) for local clients when no local LAN device is
 	try {
 		// AP client with only non-LAN network must NOT offer Wake
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:30', display: 'Remote AP Host', ap: 'Hall AP', network: 'WAN_BRIDGE' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'wake').length, 0);
 
 		// Explicit non-LAN networks must not fall through to the backend LAN default.
 		ctx.quickTiles.length = 0;
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:31', display: 'Local Host', network: 'WAN_BRIDGE' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:31', display: 'Local Host' });
-		ctx.quickTiles.find((t) => t.label === 'Wake').fn();
+		ctx.quickTiles.find((t) => t.label === 'Wake device').fn();
 		const bodyText = textOf({ children: ctx.modals[0].body });
-		assert.equal(bodyText, 'Send a Wake-on-LAN magic packet to 02:AA:BB:CC:DD:31. Cancel   Wake');
+		assert.equal(bodyText, 'Send a Wake-on-LAN magic packet to 02:AA:BB:CC:DD:31. The device must have Wake-on-LAN turned on. WiFi devices usually cannot be woken. A sent packet does not confirm that the device is awake. Cancel   Send packet');
 		await ctx.modals[0].body.at(-1).children.at(-1).attrs.click();
 		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'wake'), [
 			[ 'wake', '02:AA:BB:CC:DD:31', undefined ]
@@ -540,7 +547,7 @@ test('a Wi-Fi-only network without a configured device cannot wake via its radio
 			'ipv4-address': [ { address: '192.168.98.1', mask: 24 } ] });
 		for (const client of [ { network: 'Guest' }, { ip: '192.168.98.4' } ]) {
 			ctx.view.actions({ mac: '02:AA:BB:CC:DD:31', display: 'Guest', ...client });
-			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		}
 	} finally { ctx.cleanup(); }
 });
@@ -549,7 +556,7 @@ test('Wake is hidden for static clients in a masquerading zone', async () => {
 	const ctx = await setupView({ wolStatusResponse: { available: true }, zones: [ { name: 'outside', network: [ 'iot' ], masq: '1' } ] });
 	try {
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:31', display: 'PC', network: 'IoT' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 	} finally { ctx.cleanup(); }
 });
 
@@ -558,10 +565,10 @@ test('Wake uses a DHCP VLAN in the LAN zone and rejects known WAN clients', asyn
 	try {
 		const client = { mac: '02:AA:BB:CC:DD:31', display: 'PC' };
 		ctx.view.actions({ ...client, network: 'WAN' });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake'), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
 		ctx.view.snap.ifaces.find((i) => i.interface === 'iot').proto = 'dhcp';
 		ctx.view.actions({ ...client, network: 'IoT', ap: 'Office' });
-		ctx.quickTiles.find((t) => t.label === 'Wake').fn();
+		ctx.quickTiles.find((t) => t.label === 'Wake device').fn();
 		await ctx.modals[0].body.at(-1).children.at(-1).attrs.click();
 		assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'wake'), [ [ 'wake', client.mac, 'br-lan.20' ] ]);
 	} finally { ctx.cleanup(); }
@@ -575,7 +582,7 @@ test('Wake falls back to br-lan and surfaces backend or RPC errors inline', asyn
 	try {
 		const nodes = ctxErr.view.actions({ mac: '02:AA:BB:CC:DD:EF', display: 'NAS' });
 		const status = nodes.at(-1);
-		const wakeTile = ctxErr.quickTiles.find((t) => t.label === 'Wake');
+		const wakeTile = ctxErr.quickTiles.find((t) => t.label === 'Wake device');
 		assert.ok(wakeTile);
 		wakeTile.fn();
 		assert.match(textOf({ children: ctxErr.modals[0].body }), /br-lan/);
@@ -594,7 +601,7 @@ test('Wake falls back to br-lan and surfaces backend or RPC errors inline', asyn
 	try {
 		const nodes = ctxReject.view.actions({ mac: '02:AA:BB:CC:DD:EF', display: 'NAS' });
 		const status = nodes.at(-1);
-		ctxReject.quickTiles.find((t) => t.label === 'Wake').fn();
+		ctxReject.quickTiles.find((t) => t.label === 'Wake device').fn();
 		await ctxReject.modals[0].body.at(-1).children.at(-1).attrs.click();
 		assert.equal(textOf(status), 'RPC timeout');
 		assert.equal(status.className, 'u-acts-msg u-bad');
@@ -646,4 +653,139 @@ test('a VPN client rule is not offered as a block to remove', async () => {
 	};
 	assert.equal(await shows(rule), true);
 	assert.equal(await shows({ ...rule, cortex_vpn: 'ewvpn_1' }), false);
+});
+
+
+function allNodes(root) {
+	if (root == null || typeof root !== 'object') return [];
+	return [ root, ...[].concat(root.children || []).flat(Infinity).flatMap(allNodes) ];
+}
+
+test('Wake device is offered for offline wired clients only, and says what Wake-on-LAN needs', async () => {
+	const ctx = await setupView({ wolStatusResponse: { available: true } });
+	try {
+		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1' });
+		assert.ok(ctx.quickTiles.some((t) => t.label === 'Wake device'));
+		ctx.quickTiles.length = 0;
+		ctx.quickTiles.length = 0;
+		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: false });
+		assert.ok(ctx.quickTiles.some((t) => t.label === 'Wake device'));
+		const wifiLast = await setupView({ wolStatusResponse: { available: true }, clientUplink: () => ({ label: 'Home · 5', transit: null, wifi: true }) });
+		try {
+			wifiLast.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: false });
+			assert.equal(wifiLast.quickTiles.some((t) => t.label === 'Wake device'), false);
+		} finally { wifiLast.cleanup(); }
+		ctx.quickTiles.length = 0;
+		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: true, port: 'lan1' });
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+	} finally { ctx.cleanup(); }
+});
+
+test('missing etherwake offers the package install, and Wake appears only after it succeeded', async () => {
+	for (const installed of [ false, true ]) {
+		const ctx = await setupView({
+			installed,
+			wolStatusSequence: [ { available: false }, { available: true } ]
+		});
+		try {
+			const drawn = [];
+			ctx.view.panel = { isOpen: true, active: 'settings' };
+			ctx.view.table = { selected: '02:AA:BB:CC:DD:EE' };
+			ctx.view.draw = () => drawn.push('draw');
+			ctx.view.open = (mac) => drawn.push(mac);
+			const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+			const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+			const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+			assert.match(textOf({ children: flat }), /etherwake/);
+			assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+			await install.attrs.click();
+			assert.deepEqual(ctx.rpcCalls.filter((c) => c[0] === 'reviewInstall'), [ [ 'reviewInstall', 'wol', 'Wake-on-LAN' ] ]);
+			assert.equal(ctx.view.wolAvailable, installed);
+			assert.deepEqual(drawn, installed ? [ 'draw', '02:AA:BB:CC:DD:EE' ] : []);
+		} finally { ctx.cleanup(); }
+	}
+});
+
+test('read-only sessions see no Wake or install action when etherwake is missing', async () => {
+	const ctx = await setupView({ wolStatusResponse: { available: false }, readonly: true });
+	try {
+		const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		assert.equal(flat.some((n) => n.tag === 'button' && /Install Wake/.test(textOf(n))), false);
+		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+	} finally { ctx.cleanup(); }
+});
+
+
+test('install keeps the panel closed and does not pull back to another selected client', async () => {
+	for (const state of [ { isOpen: false, selected: null }, { isOpen: true, selected: '02:00:00:00:00:99' } ]) {
+		const ctx = await setupView({ installed: true, wolStatusSequence: [ { available: false }, { available: true } ] });
+		try {
+			const drawn = [];
+			ctx.view.panel = { isOpen: state.isOpen, active: 'settings' };
+			ctx.view.table = { selected: state.selected };
+			ctx.view.draw = () => drawn.push('draw');
+			ctx.view.open = (mac) => drawn.push(mac);
+			const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+			const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+			const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+			await install.attrs.click();
+			assert.deepEqual(drawn, [ 'draw' ]);
+		} finally { ctx.cleanup(); }
+	}
+});
+
+test('install retries wol_status briefly and shows a message when it stays unknown', async () => {
+	const retry = await setupView({
+		installed: true,
+		wolStatusSequence: [ { available: false }, new Error('rpcd reloading'), { available: true } ]
+	});
+	try {
+		retry.view.panel = { isOpen: true, active: 'settings', open() {} };
+		retry.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		retry.view.draw = () => {};
+		const nodes = retry.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		await install.attrs.click();
+		assert.equal(retry.view.wolAvailable, true);
+		assert.equal(retry.view.wolKnown, true);
+		assert.equal(retry.view.wolNotice, null);
+		assert.equal(retry.rpcCalls.filter((c) => c[0] === 'wol_status').length, 3);
+	} finally { retry.cleanup(); }
+
+	const unknown = await setupView({
+		installed: true,
+		wolStatusSequence: [ { available: false }, new Error('rpcd reloading'), new Error('rpcd reloading'), new Error('rpcd reloading') ]
+	});
+	try {
+		unknown.view.panel = { isOpen: true, active: 'settings', open() {} };
+		unknown.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		unknown.view.draw = () => {};
+		const nodes = unknown.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		await install.attrs.click();
+		assert.equal(unknown.view.wolAvailable, false);
+		assert.equal(unknown.view.wolKnown, false);
+		assert.match(unknown.view.wolNotice?.text || '', /not ready yet|Reload the page/);
+		const out = unknown.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		assert.match(textOf({ children: [].concat(out).flat(Infinity) }), /not ready yet|Reload the page/);
+	} finally { unknown.cleanup(); }
+});
+
+test('a repeated install click calls reviewInstall only once while in flight', async () => {
+	const ctx = await setupView({ installed: true, wolStatusSequence: [ { available: false }, { available: true } ] });
+	try {
+		ctx.view.panel = { isOpen: true, active: 'settings', open() {} };
+		ctx.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		ctx.view.draw = () => {};
+		const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		const first = install.attrs.click();
+		const second = install.attrs.click();
+		await Promise.all([ first, second ]);
+		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'reviewInstall').length, 1);
+	} finally { ctx.cleanup(); }
 });
