@@ -1279,7 +1279,8 @@ function install_execute(job) {
 function backup_install_start() {
 	if (backup_available()) return { ok: true, available: true, job: null };
 	let ucfg = update.config();
-	if (update.native_lock_busy(ucfg.opkg_lock) || update.native_lock_busy(ucfg.apk_lock) || update.native_lock_busy(ucfg.lock))
+	if (update.native_lock_busy(ucfg.opkg_lock) || update.native_lock_busy(ucfg.apk_lock) ||
+	    (update.native_lock_busy(ucfg.lock) && !update.lock_is_stale(ucfg)))
 		return { error: 'busy' };
 	let id = random_uuid();
 	if (!id) return { error: 'storage' };

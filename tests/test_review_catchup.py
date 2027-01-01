@@ -94,7 +94,7 @@ class CloudInstallLock(unittest.TestCase):
                         let ok = f.lock('xn');
                         f.close();
                         return ok;
-                    }
+                    };
                     export function lock_release(cfg, token) { note('release:' + token); return true; }
                 ''')
                 cloud = (CORTEX / 'cloud.uc').read_text()
@@ -169,7 +169,7 @@ class BackupHourCron(unittest.TestCase):
                         f.write((line ?? 'none') + '\\n');
                         f.close();
                         return { ok: true };
-                    }
+                    };
                 ''')
                 cloud = (CORTEX / 'cloud.uc').read_text()
                 cloud = cloud.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{tmp / 'cloud'}';")

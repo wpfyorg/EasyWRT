@@ -623,7 +623,7 @@ function lock_pid_alive(pid) {
 	return pid > 0 && !!fs.stat('/proc/' + pid + '/stat');
 }
 
-function lock_is_stale(cfg) {
+export function lock_is_stale(cfg) {
 	let st = fs.stat(cfg.lock);
 	if (!st) return false;
 	let now = time();
@@ -654,7 +654,7 @@ function lock_is_stale(cfg) {
 		return now - t > LOCK_GRACE;
 	}
 	return false;
-}
+};
 
 function lock_acquire_raw(cfg, token) {
 	if (!fs.mkdir(cfg.lock, 0o700)) return false;
