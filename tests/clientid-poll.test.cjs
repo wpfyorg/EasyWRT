@@ -224,6 +224,92 @@ test('history live rates use the 2 s period for the stale cutoff', (t) => {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('history picks the sampling period from the last light poll and uses it for the stale cutoff', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-history-period-'));
+  try {
+    const runner = path.join(tmp, 'run.uc');
+    fs.writeFileSync(runner, `
+      import * as h from 'cortex.clientid.history';
+      let st = {};
+      let first = h.rates(st, 100, [['AA:BB:CC:DD:EE:FF', 0, 0]], undefined, h.SAMPLE_S);
+      let second = h.rates(st, 130, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.SAMPLE_S);
+      let kept = h.rates(st, 194, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.SAMPLE_S);
+      let stale = h.rates(st, 196, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.SAMPLE_S);
+      print(sprintf('%J', {
+        periods: [h.live_period(null, 100), h.live_period(80, 100), h.live_period(79, 100), h.live_period(101, 100)],
+        first: first['AA:BB:CC:DD:EE:FF'], second: second['AA:BB:CC:DD:EE:FF'],
+        kept: kept['AA:BB:CC:DD:EE:FF'], stale: stale['AA:BB:CC:DD:EE:FF']
+      }));
+    `);
+    const res = spawnSync(builds[0].exe, [
+      '-L', path.join(builds[0].dir, '*.so'),
+      '-L', path.join(root, 'overlay/usr/share/ucode/*.uc'),
+      runner
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    assert.deepEqual(out.periods, [ 30, 2, 30, 30 ]);
+    assert.equal(out.first.down, null);
+    assert.equal(out.second.down, 266, 'the rate uses the 30 s gap between slow samples');
+    assert.equal(out.kept.down, 266, 'a slow sample stays valid for 2 * 30 s + 5 s');
+    assert.equal(out.stale.down, 0, 'a slow sample goes stale after 2 * 30 s + 5 s');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('clientid list keeps rates fresh for the period in use and light polls touch rates.wanted at most every 5 s', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-clientid-wanted-'));
+  try {
+    const run = path.join(tmp, 'run');
+    fs.mkdirSync(run);
+    fs.mkdirSync(path.join(tmp, 'stub'));
+    fs.writeFileSync(path.join(tmp, 'stub/ubus.uc'), 'export function connect() { return null; };\n');
+    fs.writeFileSync(path.join(tmp, 'stub/uci.uc'), 'export function cursor() { return { load: function() {}, foreach: function() {}, get: function() { return null; }, commit: function() { return true; } }; };\n');
+    const lib = path.join(tmp, 'lib/cortex/clientid');
+    fs.cpSync(path.join(overlay, 'usr/share/ucode/cortex/clientid'), lib, { recursive: true });
+    const stateFile = path.join(lib, 'state.uc');
+    fs.writeFileSync(stateFile, fs.readFileSync(stateFile, 'utf8')
+      .replace("export const RUNDIR = '/tmp/cortex-clientid';", `export const RUNDIR = '${run}';`));
+    fs.writeFileSync(path.join(tmp, 'cortex'), 'config client\n');
+    const now = Math.floor(Date.now() / 1000);
+    const rates = { [MAC]: { conns: 2, rx: 100, tx: 200, down: 300, up: 400 } };
+    const history = { [MAC]: [ [ 300, 400 ] ] };
+    const wanted = path.join(run, 'rates.wanted');
+
+    fs.writeFileSync(path.join(run, 'rates.json'), JSON.stringify({ updated: now - 10, period: 2, rates, history }));
+    const fastStale = runList(builds[0], tmp, `
+      print(sprintf('%J\\n', { lite: methods.list.call({ args: { lite: 1 } }), full: methods.list.call({}) }));
+    `);
+    assert.equal(fastStale.lite.rates, null, 'a fast sample older than 3 * 2 s is stale');
+    assert.equal(fastStale.full.rate_history, null);
+
+    fs.writeFileSync(path.join(run, 'rates.json'), JSON.stringify({ updated: now - 60, period: 30, rates, history }));
+    const slowFresh = runList(builds[0], tmp, `
+      print(sprintf('%J\\n', { lite: methods.list.call({ args: { lite: 1 } }), full: methods.list.call({}) }));
+    `);
+    assert.deepEqual(slowFresh.lite.rates, rates, 'a slow sample stays fresh for 3 * 30 s');
+    assert.deepEqual(slowFresh.full.rate_history, history);
+    assert.equal(fs.existsSync(wanted), true, 'a lite poll touches rates.wanted');
+
+    fs.writeFileSync(wanted, 'keep');
+    fs.utimesSync(wanted, now - 2, now - 2);
+    runList(builds[0], tmp, "methods.list.call({ args: { lite: 1 } }); print(sprintf('%J\\n', {}));");
+    assert.equal(fs.readFileSync(wanted, 'utf8'), 'keep', 'a second lite poll within 5 s does not rewrite rates.wanted');
+
+    fs.utimesSync(wanted, now - 10, now - 10);
+    runList(builds[0], tmp, "methods.list.call({ args: { lite: 1 } }); print(sprintf('%J\\n', {}));");
+    assert.notEqual(fs.readFileSync(wanted, 'utf8'), 'keep', 'a lite poll after 5 s refreshes rates.wanted');
+    assert.ok(Math.abs(Number(fs.readFileSync(wanted, 'utf8')) - now) <= 2);
+
+    fs.rmSync(wanted, { force: true });
+    runList(builds[0], tmp, "methods.list.call({}); print(sprintf('%J\\n', {}));");
+    assert.equal(fs.existsSync(wanted), false, 'a full list call does not ask for the fast period');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('data poll asks for lite rates and reuses the cached list while the token matches', async () => {
   let full = 0;
   const { data, calls } = dataEnv((spec, args) => {

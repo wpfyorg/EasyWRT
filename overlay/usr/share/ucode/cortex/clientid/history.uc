@@ -27,6 +27,19 @@ export const LIVE_S = 2;
 // live rate samples kept in RAM per client for the table sparklines
 export const LIVE_HISTORY = 40;
 
+// a browser reading the rates keeps the fast period alive for this long
+export const LIVE_WANT_S = 20;
+
+// the sampling period for the age of the latest light-list request
+export function live_period(wanted, now) {
+	if (wanted == null)
+		return SAMPLE_S;
+
+	const age = now - wanted;
+
+	return age >= 0 && age <= LIVE_WANT_S ? LIVE_S : SAMPLE_S;
+}
+
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
 	'1d': { step: 300, n: 288, key: 'c' }

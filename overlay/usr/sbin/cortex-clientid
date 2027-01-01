@@ -36,7 +36,7 @@ import { identify } from 'cortex.clientid.classify';
 import * as hist from 'cortex.clientid.history';
 import * as fp from 'cortex.clientid.fingerprint';
 import { normmac, ip4num, num2ip4, u16, ip4 } from 'cortex.clientid.wire';
-import { RUNDIR, CLIENTS as OUT, RATES, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
+import { RUNDIR, CLIENTS as OUT, RATES, WANTED, PERSIST_DIR, PERSIST, icons_on } from 'cortex.clientid.state';
 
 // The init script's reload sends SIGHUP, also to an instance procd has
 // only just started; by default that would kill it. Ignore it until the
@@ -1177,8 +1177,9 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
+let traffic_period = null, traffic_last = 0;
 
-function sample_traffic() {
+function sample_traffic(period) {
 	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
 
 	if (!p)
@@ -1208,13 +1209,30 @@ function sample_traffic() {
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself
-	const r = hist.rates(rate_state, now, rows, undefined, hist.LIVE_S);
+	const r = hist.rates(rate_state, now, rows, undefined, period);
 	hist.remember(traffic, now, r);
 
-	const o = { updated: now, rates: r, history: hist.live_history(traffic) };
+	const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);
+}
+
+function traffic_tick() {
+	const now = time();
+	const st = fs.stat(WANTED);
+	const period = hist.live_period(st?.mtime, now);
+
+	if (period != traffic_period) {
+		traffic_period = period;
+		traffic_last = 0;
+	}
+
+	if (traffic_last && now - traffic_last < period)
+		return;
+
+	traffic_last = now;
+	sample_traffic(period);
 }
 
 function publish() {
@@ -1436,7 +1454,7 @@ out_timer = uloop.timer(2000, () => {
 uloop.interval(30000, timed('tick', tick));
 
 if (fs.access(NLBW, 'x')) {
-	uloop.interval(hist.LIVE_S * 1000, timed('traffic', sample_traffic));   // live rates
+	uloop.interval(hist.LIVE_S * 1000, timed('traffic', traffic_tick));   // live rates, every 30 s while no page reads them
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));
