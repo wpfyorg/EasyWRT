@@ -256,5 +256,72 @@ class ChanaiQueueTest(unittest.TestCase):
             self.assertEqual(len(list((run / 'req').iterdir())), 1)
 
 
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class EasywrtApsCacheTest(unittest.TestCase):
+    def fixture(self, tmp, expected_uid):
+        ucode = BIN
+        assert ucode is not None
+        base = tmp / 'base'
+        base.mkdir()
+        (base / 'poll-disabled').write_text('')
+        ap = base / 'aabbccddeeff'
+        ap.mkdir()
+        (ap / 'name').write_text('Office\n')
+        (ap / 'address').write_text('192.168.1.5\n')
+        (ap / 'port').write_text('22\n')
+        (ap / 'enabled').write_text('')
+        cache = tmp / 'cache'
+        source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+        source = source.replace('st.uid == 0', f'st.uid == {expected_uid}').replace('st.uid != 0', f'st.uid != {expected_uid}')
+        source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
+        source = source.replace('/usr/libexec/easywrt-ap-poll', str(tmp / 'no-poll'))
+        source = source.replace("return { 'easywrt.aps':", "const obj = { 'easywrt.aps':")
+        script = tmp / 'aps.uc'
+        script.write_text(source + "\nprint(sprintf('%J', obj['easywrt.aps'].list.call({ args: { light: false } })));")
+        return ucode, cache, script
+
+    def run_list(self, ucode, script):
+        proc = subprocess.run([str(ucode), '-L', str(ucode.parent / '*.so'), str(script)],
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_list_refuses_symlinked_and_foreign_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            sentinel = 65534 if os.getuid() != 65534 else 65533
+            ucode, cache, script = self.fixture(tmp, sentinel)
+            target = tmp / 'target'
+            target.mkdir()
+            now = int(time.time())
+            (target / 'aabbccddeeff.json').write_text(json.dumps(
+                {'ts': now, 'online': True, 'clients': [], 'error': ''}))
+            cache.symlink_to(target, target_is_directory=True)
+            out = self.run_list(ucode, script)
+            self.assertFalse(out['aps'][0]['online'])
+            self.assertFalse((target / 'active').exists())
+
+            cache.unlink()
+            cache.mkdir(mode=0o755)
+            (cache / 'aabbccddeeff.json').write_text(json.dumps(
+                {'ts': now, 'online': True, 'clients': [], 'error': ''}))
+            out = self.run_list(ucode, script)
+            self.assertFalse(out['aps'][0]['online'])
+            self.assertFalse((cache / 'active').exists())
+
+    def test_list_loose_root_cache_is_tightened(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            ucode, cache, script = self.fixture(tmp, os.getuid())
+            cache.mkdir(mode=0o777)
+            cache.chmod(0o777)
+            out = self.run_list(ucode, script)
+            self.assertFalse(out['aps'][0]['online'])
+            self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+            active = cache / 'active'
+            self.assertTrue(active.exists())
+            self.assertEqual(active.stat().st_mode & 0o777, 0o600)
+
+
 if __name__ == '__main__':
     unittest.main()

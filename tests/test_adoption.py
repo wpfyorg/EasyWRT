@@ -1,5 +1,6 @@
 """Native controller pairing with temporary keys and no network or real AP."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -103,6 +104,7 @@ class AdoptionTest(unittest.TestCase):
                 cache = tmp / 'cache'
                 cache.mkdir()
                 source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+                source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
                 source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
                 source = source.replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
                 source = source.replace('/tmp/lookout/state.json', str(tmp / 'state.json'))  # noqa: S108 - replace router path with fixture

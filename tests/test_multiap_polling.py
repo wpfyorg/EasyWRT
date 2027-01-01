@@ -266,6 +266,7 @@ class MultiAPPollingRpcTest(unittest.TestCase):
             'esac\n')
         self.poll.chmod(0o700)
         source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+        source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
         source = source.replace('/etc/easywrt-aps', str(self.base))
         source = source.replace('/tmp/easywrt-aps', str(self.cache))
         source = source.replace('/usr/libexec/easywrt-ap-poll', str(self.poll))

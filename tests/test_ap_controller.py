@@ -223,6 +223,7 @@ esac
 ''')
         poll.chmod(0o700)
         source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+        source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
         source = source.replace('/etc/easywrt-aps', str(self.base)).replace('/tmp/easywrt-aps', str(self.cache))
         source = source.replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
         source = source.replace('/usr/libexec/easywrt-ap-poll', str(poll))
@@ -410,6 +411,7 @@ class ReadyCacheTest(unittest.TestCase):
             template = tmp / 'ssh.template'
             template.write_text(ssh.read_text())
             source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+            source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
             source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))  # noqa: S108 - replace router path with fixture
             source = source.replace('/usr/bin/ssh-keygen', str(keygen)).replace('/usr/bin/ssh', str(ssh))
             source = source.replace('/bin/ping', 'false')

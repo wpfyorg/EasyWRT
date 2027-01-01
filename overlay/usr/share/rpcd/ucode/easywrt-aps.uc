@@ -51,9 +51,20 @@ function ensureBase() {
 	if (!fs.access(base) && !fs.mkdir(base, 0700)) return false;
 	return fs.lstat(base)?.type == 'directory' && !!fs.chmod(base, 0700);
 }
+function cache_ok() {
+	let st = fs.lstat(cache);
+	return !!st && st.type == 'directory' && st.uid == 0;
+}
 function ensureCache() {
-	if (!fs.access(cache) && !fs.mkdir(cache, 0700)) return false;
-	return fs.lstat(cache)?.type == 'directory' && !!fs.chmod(cache, 0700);
+	let st = fs.lstat(cache);
+	if (!st) {
+		if (!fs.mkdir(cache, 0o700)) return false;
+		st = fs.lstat(cache);
+	}
+	if (!st || st.type != 'directory' || st.uid != 0) return false;
+	if ((st.mode & 0o077) != 0 && !fs.chmod(cache, 0o700)) return false;
+	st = fs.lstat(cache);
+	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
 }
 function readJson(path, fallback) {
 	try {
@@ -231,10 +242,10 @@ function pollRead(args, limit) {
 	return raw;
 }
 function touchActive() {
-	try { fs.writefile(cache + '/active', '' + time() + '\n'); } catch (e) {}
+	if (ensureCache()) writePrivate(cache + '/active', '' + time() + '\n');
 }
 function staleAps(now) {
-	if (fs.lstat(base + '/poll-disabled')) return false;
+	if (!cache_ok() || fs.lstat(base + '/poll-disabled')) return false;
 	for (let id in (fs.lsdir(base) || [])) {
 		if (!match(id, /^[a-f0-9]{12}$/)) continue;
 		let dir = base + '/' + id;
@@ -252,6 +263,7 @@ function list(req) {
 	// In the background: a hung AP must not hold rpcd for its 8 s timeout.
 	if (staleAps(now)) system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
 	let aps = [];
+	const cacheOk = cache_ok();
 	for (let id in (fs.lsdir(base) || [])) {
 		let dir = base + '/' + id;
 		if (!match(id, /^[a-f0-9]{12}$/) || fs.lstat(dir)?.type != 'directory') continue;
@@ -261,7 +273,7 @@ function list(req) {
 		if (!ap.pending) {
 			ap.error = 'waiting';
 			try {
-				let raw = fs.readfile(cache + '/' + id + '.json', 262144);
+				let raw = cacheOk ? fs.readfile(cache + '/' + id + '.json', 262144) : null;
 				let r = raw ? json(raw) : null;
 				if (r && type(r.ts) == 'int' && r.ts <= time() + 5 && time() - r.ts < 180 && type(r.clients) == 'array') {
 					ap.updated = r.ts;

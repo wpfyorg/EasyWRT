@@ -5,7 +5,13 @@ umask 077
 root=/etc/easywrt-aps
 cache=/tmp/easywrt-aps
 report=/usr/libexec/easywrt-ap-report.uc
-[ ! -L "$cache" ] && mkdir -p "$cache" && chmod 700 "$cache" || exit 1
+if [ -e "$cache" ] || [ -L "$cache" ]; then
+    [ -d "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ] || exit 1
+else
+    mkdir -m 700 "$cache" 2>/dev/null || exit 1
+    [ -d "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ] || exit 1
+fi
+chmod 700 "$cache" || exit 1
 
 valid_id() {
     [ "${#1}" = 12 ] || return 1
