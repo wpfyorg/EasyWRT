@@ -95,6 +95,10 @@ export function save(st) {
 		st.pending_clear = true;
 		st.pieces = {};
 	}
+	if (disk.pending_settings && !st.pending_settings && disk.days != st.days) {
+		st.days = disk.days;
+		st.pending_settings = true;
+	}
 	let data = sprintf('%J', clean(st));
 	let tmp = FILE + '.new';
 	fs.unlink(tmp);

@@ -934,6 +934,14 @@ esac
         self.assertEqual(sorted(by_day[dayC]['data']['key']['clients']),
                          ['aa:bb:cc:dd:ee:0a', 'aa:bb:cc:dd:ee:0b'])
 
+        # save() keeps a pending server settings change written by another process.
+        out = ucode('import * as h from "cortex.historystore"; '
+                    'let a = h.load(); a.days = 30; a.pending_settings = false; h.save(a); '
+                    'let b = h.load(); b.days = 7; b.pending_settings = true; h.save(b); '
+                    'let c = h.load(); c.days = 30; c.pending_settings = false; h.save(c); '
+                    'let r = h.load(); print(sprintf("%J", {days: r.days, pending: r.pending_settings}));')
+        self.assertEqual(out, {'days': 7, 'pending': True})
+
         # 7. Secrets never appear in process arguments or logs.
         args_log = (base / 'curlargs').read_text() if (base / 'curlargs').exists() else ''
         for text in [args_log] + outputs:
