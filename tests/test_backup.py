@@ -1083,6 +1083,68 @@ return backup.create(DATA.args, o);
                     self.assertTrue(res['ok'], res)
                     self.assertEqual(res['snapshot']['address'], expected, name)
 
+    def test_restore_refuses_when_pending_marker_exists(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-pending-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                marker = bdir / '.restore-pending'
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'],
+                                              'started': int(time.time()),
+                                              'version': 'OpenWrt 24.10.5', 'attempts': 0}))
+                marker.chmod(0o600)
+                before = sorted(p.name for p in bdir.glob('*.tar.gz'))
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res, {'ok': False, 'error': 'recovery_needed'})
+                self.assertTrue(marker.exists())
+                self.assertEqual(sorted(p.name for p in bdir.glob('*.tar.gz')), before)
+                self.assertFalse(restore_log.exists())
+                self.assertFalse(reboot_log.exists())
+
+    def test_restore_preparation_failure_keeps_saved_snapshots(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-keep-snaps-{exe.parent.name}'
+                bad = self.good_archive(extra=[('etc/fifo', 'FIFO')])
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools(backup_payload=bad)
+                opts = self.restore_opts(sysup, reboot, bdir, max_snapshots=5)
+                snaps = [self.create_for_restore(exe, self.good_archive(), opts, now=1798480000 + i)
+                         for i in range(5)]
+                before = sorted(p.name for p in bdir.glob('*.tar.gz'))
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snaps[0]['id']}, 'opts': opts})
+                self.assertEqual(res, {'ok': False, 'error': 'unsafe_archive'})
+                self.assertEqual(sorted(p.name for p in bdir.glob('*.tar.gz')), before)
+                self.assertFalse((bdir / '.restore-pending').exists())
+                self.assertFalse(restore_log.exists())
+
+    def test_restore_refuses_when_unpacked_data_exceeds_free_space(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-low-space-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                before = sorted(p.name for p in bdir.glob('*.tar.gz'))
+                out = self.run_uc(exe, """
+let readings = [4096, 4096, 512];
+let calls = 0;
+let o = { ...DATA.opts, free_kb: () => readings[calls++] };
+let res = backup.restore(DATA.args, o);
+return { res, calls };
+""", {'args': {'id': snap['id']}, 'opts': opts})
+                res = out['res']
+                self.assertFalse(res['ok'], res)
+                self.assertEqual(res['error'], 'low_space')
+                self.assertEqual(res['free_kb'], 512)
+                self.assertEqual(res['min_free_kb'], 512)
+                self.assertEqual(sorted(p.name for p in bdir.glob('*.tar.gz')), before)
+                self.assertFalse((bdir / '.restore-pending').exists())
+                self.assertFalse(restore_log.exists())
+
     def test_restore_keeps_target_and_prunes_oldest_other(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):

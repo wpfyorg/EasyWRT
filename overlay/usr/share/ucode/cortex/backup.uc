@@ -445,6 +445,15 @@ function prune_locked(dir, uid, keep_ids, max_snapshots) {
 	}
 };
 
+function remove_snapshot_files(dir, uid, id) {
+	let ap = dir + '/' + id + '.tar.gz';
+	let ast = fs.lstat(ap);
+	if (ast && ast.type == 'file' && ast.uid == uid) fs.unlink(ap);
+	let mp = dir + '/' + id + '.meta';
+	let mst = fs.lstat(mp);
+	if (mst && mst.type == 'file' && mst.uid == uid) fs.unlink(mp);
+};
+
 function marker_path(dir) {
 	return dir + '/.restore-pending';
 };
@@ -904,7 +913,7 @@ function validate_archive(path, opts) {
 		if (kind != 'd' && substr(name, -1) != '/') push(files, name);
 	}
 	if (!length(files) || !has_etc) return { ok: false, error: 'invalid_archive' };
-	return { ok: true, files };
+	return { ok: true, files, unpacked };
 };
 
 function valid_ipv4(s) {
@@ -1030,6 +1039,7 @@ export function inspect(args, opts) {
 	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 	let dir = opts.dir ?? DEFAULT_DIR;
 	let uid = expected_uid(opts);
+	if (read_marker(dir, uid)) return { ok: false, error: 'recovery_needed' };
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, id, uid, max_bytes);
@@ -1415,6 +1425,7 @@ export function restore(args, opts) {
 	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 	let dir = opts.dir ?? DEFAULT_DIR;
 	let uid = expected_uid(opts);
+	if (read_marker(dir, uid)) return { ok: false, error: 'recovery_needed' };
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, id, uid, max_bytes);
@@ -1474,6 +1485,11 @@ export function restore(args, opts) {
 		cleanup();
 		return { ok: false, error: 'busy' };
 	}
+	if (read_marker(dir, uid)) {
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'recovery_needed' };
+	}
 	let copt = {};
 	for (let k in opts) copt[k] = opts[k];
 	copt.defer_prune = true;
@@ -1485,10 +1501,11 @@ export function restore(args, opts) {
 	}
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
 	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
-	let drop_fresh = () => { prune_locked(dir, uid, [ id, fresh.snapshot.id ], max_snapshots); };
+	let drop_fresh = () => { remove_snapshot_files(dir, uid, fresh.snapshot.id); };
 	let fresh_st = fs.lstat(fresh_path);
 	if (!fresh_st || fresh_st.type != 'file' || fresh_st.uid != uid || fresh_st.size <= 0 || fresh_st.size > max_bytes) {
 		drop_fresh();
+		disable_recovery(opts);
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
@@ -1496,12 +1513,24 @@ export function restore(args, opts) {
 	let fresh_check = validate_archive(fresh_path, opts);
 	if (!fresh_check.ok) {
 		drop_fresh();
+		disable_recovery(opts);
 		lock.close();
 		cleanup();
 		return fresh_check;
 	}
+	let min_free_kb = type(opts.min_free_kb) == 'int' && opts.min_free_kb >= 0 ? opts.min_free_kb : MIN_FREE_KB;
+	let unpacked_kb = int((check.unpacked + 1023) / 1024);
+	let free_kb = free_space_kb(dir, opts);
+	if (free_kb == null || free_kb < min_free_kb + unpacked_kb) {
+		drop_fresh();
+		disable_recovery(opts);
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'low_space', free_kb, min_free_kb, needed_kb: min_free_kb + unpacked_kb };
+	}
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		drop_fresh();
+		disable_recovery(opts);
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };

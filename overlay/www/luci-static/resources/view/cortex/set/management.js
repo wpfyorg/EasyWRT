@@ -723,6 +723,8 @@ return view.extend({
 			sysupgrade_missing: _('Restore tool is not available on this router.'),
 			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
 			recovery_unavailable: _('The router could not prepare recovery, so nothing was changed.'),
+			recovery_needed: _('An interrupted restore still needs to be recovered. Restart the router to finish it before restoring another snapshot.'),
+			low_space: _('Not enough free space on router flash to restore this snapshot safely, so nothing was restored.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
 		return text[code] || _('Could not restore the snapshot.');
