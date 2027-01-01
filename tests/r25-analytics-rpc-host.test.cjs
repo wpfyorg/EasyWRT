@@ -168,7 +168,7 @@ function setup({ delay = 0, stopWait = null } = {}) {
   fs.writeFileSync(path.join(mod, 'ubus.uc'),
     `import * as fs from 'fs';\n` +
     `function q(s) { return "'" + s + "'"; }\n` +
-    `function connect() { return { call: () => null, disconnect: () => {}, defer: (obj, method, params, cb) => {\n` +
+    `function connect(a, b) { if (b != null) fs.writefile('${tmp}/connect-timeout', sprintf('%s', b)); return { call: () => null, disconnect: () => {}, defer: (obj, method, params, cb) => {\n` +
     `  if (obj != 'file' || method != 'exec' || !params || !params.command) return null;\n` +
     `  let cmd = q(params.command);\n` +
     `  for (let a in params.params || []) cmd += ' ' + q(a);\n` +
@@ -324,7 +324,7 @@ test('analytics RPC rejects USB enable without storage approval', (t) => {
   } finally { fx.cleanup(); }
 });
 
-test('analytics RPC serializes concurrent configure writes including service changes', async (t) => {
+test('analytics RPC answers busy instead of waiting for concurrent configure writes', async (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup({ delay: 0.25 });
   try {
@@ -332,14 +332,14 @@ test('analytics RPC serializes concurrent configure writes including service cha
       fx.callAsync('configure', { events: true }),
       fx.callAsync('configure', { regions: true })
     ]);
-    assert.equal(a.events, true);
-    assert.equal(b.regions, true);
-    // Either process can acquire the lock first. The second must see both changes.
-    assert.ok(a.regions || b.events);
+    const ok = [ a, b ].filter(x => !x.error);
+    const busy = [ a, b ].filter(x => x.error === 'lock');
+    assert.equal(ok.length, 1, JSON.stringify([ a, b ]));
+    assert.equal(busy.length, 1, JSON.stringify([ a, b ]));
     const final = fx.call('status');
-    assert.ok(final.events && final.regions);
+    assert.equal(Number(final.events) + Number(final.regions), 1);
     const lines = fx.actions();
-    assert.equal(lines.length, 8);
+    assert.equal(lines.length, 4);
     for (let i = 0; i < lines.length; i += 2) {
       const [ action, phase ] = lines[i].split(' ');
       assert.equal(phase, 'start');
@@ -484,6 +484,7 @@ test('analytics RPC keeps traffic details out of status and reads them on demand
     const aside = fx.call('traffic_switch', { on: true });
     assert.equal(aside.traffic.enabled, true);
     assert.equal(aside.notice, 'ram_not_merged');
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
   } finally { fx.cleanup(); }
 });
 
@@ -521,9 +522,11 @@ test('analytics RPC answers busy immediately for approve_drive and defers approv
       await new Promise(r => setTimeout(r, 10));
     }
     const started = Date.now();
+    assert.deepEqual(fx.call('configure', { events: true }), { error: 'lock' });
+    assert.ok(Date.now() - started < 500, 'configure busy answer must not wait');
     assert.deepEqual(fx.call('approve_drive'), { error: 'busy' });
     assert.ok(Date.now() - started < 500, 'busy answer must not wait');
-    assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), false);
+    assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), true);
     holder.kill('SIGKILL');
     await new Promise(resolve => holder.on('close', resolve));
 
@@ -532,6 +535,7 @@ test('analytics RPC answers busy immediately for approve_drive and defers approv
     assert.equal(approved.usb, true, JSON.stringify(approved));
     assert.equal(approved.usbReady, true);
     assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), true);
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
     // The deferred child is independent and leaves the lock free.
     assert.equal(fx.call('approve_drive').usb, true);
   } finally { fx.cleanup(); }

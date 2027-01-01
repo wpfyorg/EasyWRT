@@ -240,6 +240,28 @@ exec /bin/mv "$@"''',
         previous = self.dest.parent / 'nlbwmon.previous'
         self.assertEqual((previous / '20261201.db').read_bytes(), saved)
 
+    def test_saved_duplicate_periods_do_not_replace_ram_aside(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved_plain = b'saved plain duplicate'
+        saved_gz = gzip.compress(b'saved compressed duplicate')
+        earlier = gzip.compress(b'earlier ram set')
+        (self.dest / '20261201.db').write_bytes(saved_plain)
+        (self.dest / self.file).write_bytes(saved_gz)
+        aside = self.dest.parent / 'nlbwmon.ram'
+        aside.mkdir()
+        (aside / self.file).write_bytes(earlier)
+        (self.src / self.file).unlink()
+        (self.src / '20261101.db.gz').write_bytes(gzip.compress(b'other ram month'))
+        (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('RAM history not merged', result.stdout)
+        self.assertEqual((aside / self.file).read_bytes(), earlier)
+        self.assertEqual([p.name for p in aside.iterdir()], [self.file])
+        self.assertEqual((self.dest / '20261201.db').read_bytes(), saved_plain)
+        self.assertFalse((self.dest / self.file).exists())
+
     def test_failed_ram_aside_replacement_keeps_earlier_set(self):
         self.assertEqual(self.enable().returncode, 0)
         self.assertEqual(self.disable().returncode, 0)

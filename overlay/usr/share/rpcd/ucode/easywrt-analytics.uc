@@ -239,7 +239,7 @@ function trafficSwitch(req) {
 	let on = req?.args?.on;
 	if (type(on) != 'bool') return { error: 'invalid' };
 	if (!fs.access(trafficHelper, 'x')) return { error: 'unavailable' };
-	bus ??= require('ubus').connect();
+	bus ??= require('ubus').connect(null, 130);
 	const failure = { error: 'failed', detail: '' };
 	return bus?.defer('file', 'exec', {
 		command: trafficHelper, params: [ on ? 'enable' : 'disable' ]
@@ -325,7 +325,7 @@ function configure(req) {
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
 	if (!locked) { lock.close(); return { error: 'lock' }; }
 	let result;
 	try { result = configureLocked(args); } catch (e) { result = { error: 'write' }; }
@@ -334,32 +334,39 @@ function configure(req) {
 }
 
 function approveDriveLocked() {
-	let state = snapshot();
-	if (!state.usb) return { error: 'usb' };
-	let mod = optional('cortex.storage');
-	if (!mod || type(mod.storage) != 'function') return { error: 'unavailable' };
-	let result;
-	try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
-	if (!result || result.ok !== true) return result || { error: 'storage' };
-	if (active(state) || serviceRunning()) {
-		// Recording must come back whatever happens after the stop.
-		let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
-		if (sampler) sampler.close();
-		if (!runService(state) || !sampler) return { error: 'service' };
-	}
-	return status();
-}
-
-function approveDrive(req) {
 	if (!ensureDir()) return { error: 'write' };
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
 	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
 	if (!locked) { lock.close(); return { error: 'busy' }; }
-	let closed = false;
-	const closeLock = () => { if (!closed) { closed = true; lock.close(); } };
-	bus ??= require('ubus').connect();
+	let result;
+	try {
+		let state = snapshot();
+		if (!state.usb) { result = { error: 'usb' }; }
+		else {
+			let mod = optional('cortex.storage');
+			if (!mod || type(mod.storage) != 'function') result = { error: 'unavailable' };
+			else {
+				try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
+				if (!result || result.ok !== true) result = result || { error: 'storage' };
+				else if (active(state) || serviceRunning()) {
+					// Recording must come back whatever happens after the stop.
+					let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
+					if (sampler) sampler.close();
+					if (!runService(state) || !sampler) result = { error: 'service' };
+					else result = status();
+				} else result = status();
+			}
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	lock.close();
+	return result;
+}
+
+function approveDrive(req) {
+	if (!ensureDir()) return { error: 'write' };
+	bus ??= require('ubus').connect(null, 130);
 	const failure = { error: 'storage' };
 	let result = bus?.defer('file', 'exec', {
 		command: ucodeBin, params: [ analyticsScript, '__approve_drive' ]
@@ -368,10 +375,9 @@ function approveDrive(req) {
 		if (!rc && res?.code === 0) {
 			try { out = json(res.stdout); } catch (e) {}
 		}
-		closeLock();
 		req.reply(out && type(out) == 'object' ? out : failure);
 	});
-	if (!result) { closeLock(); return failure; }
+	if (!result) return failure;
 	return result;
 }
 

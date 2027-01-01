@@ -87,6 +87,7 @@ aside_new=0
 dest_new=0
 continued=0
 notice=0
+saved_periods=
 if [ -f "$marker" ] && [ ! -L "$marker" ]; then continued=1; fi
 check_entry() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || fail 'Unsafe database entry'
@@ -209,6 +210,8 @@ if [ -n "$saved" ]; then
         name=${file##*/}
         period=${name%.gz}
         period=${period%.db}
+        case " $saved_periods " in *" $period "*) continue ;; esac
+        saved_periods="$saved_periods $period"
         existing=
         for candidate in "$stage/$period.db" "$stage/$period.db.gz"; do
             if [ -e "$candidate" ] || [ -L "$candidate" ]; then existing=$candidate; break; fi
@@ -264,13 +267,13 @@ if [ "$action" = enable ]; then
         rm -rf "$backup" || :
         backup=
     fi
+    stopped=0
+    trap - EXIT HUP INT TERM
     if [ -n "$aside_old" ]; then
         rm -rf "$aside_old" || :
         aside_old=
     fi
     rm -f "$marker" 2>/dev/null || :
-    stopped=0
-    trap - EXIT HUP INT TERM
     if [ "$notice" = 1 ]; then
         if [ "$aside_safe" = 1 ]; then
             echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at $aside)"
