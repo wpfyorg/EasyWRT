@@ -1,5 +1,7 @@
 """Host tests for the Automatic speed supervisor process lifecycle."""
+import contextlib
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -47,6 +49,7 @@ class SupervisorTest(unittest.TestCase):
             ('/usr/bin/setsid /usr/bin/env bash "$LIB_DIR/cake-autorate.sh" "$conf"',
              '/bin/sh "$LIB_DIR/cake-autorate.sh" "$conf"'),
             ('sleep 5 &', 'sleep 0.05 &'),
+            ('\t\t\tsleep 1\n', '\t\t\tsleep 0.05\n'),
             ('1) delay=2 ;;', '1) delay=0 ;;'),
             ('2) delay=6 ;;', '2) delay=0 ;;'),
             ('3) delay=12 ;;', '3) delay=0 ;;'),
@@ -62,6 +65,7 @@ class SupervisorTest(unittest.TestCase):
         env['PATH'] = f'{bin_dir}:{env["PATH"]}'
         proc = subprocess.Popen(['/bin/sh', str(sup)], env=env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.base = base
         self.addCleanup(self.stop_proc, proc)
         return proc, base, conf, run, init_log, child_log
 
@@ -73,6 +77,9 @@ class SupervisorTest(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+        for pidfile in (self.base / 'run').glob('*.pid'):
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(int(pidfile.read_text().strip()), signal.SIGKILL)
 
     def wait_for(self, predicate, timeout=5):
         end = time.time() + timeout
@@ -84,6 +91,16 @@ class SupervisorTest(unittest.TestCase):
 
     def lines(self, path):
         return path.read_text().splitlines() if path.exists() else []
+
+    def test_stop_does_not_wait_forever_for_stuck_child(self):
+        proc, base, conf, run, init_log, child_log = self.make_supervisor(
+            "trap '' TERM\nwhile :; do sleep 1; done")
+        self.assertTrue(self.wait_for(
+            lambda: (run / 'ew_wan.state').exists()), 'child did not start')
+        (conf / 'config.ew_wan.sh').unlink()
+        self.assertTrue(self.wait_for(
+            lambda: not (run / 'ew_wan.state').exists(), timeout=4),
+            'supervisor stuck stopping a child that ignores TERM')
 
     def test_failed_retry_restores_fixed_speeds_again(self):
         proc, base, conf, run, init_log, child_log = self.make_supervisor('exit 1')

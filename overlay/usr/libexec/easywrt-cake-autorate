@@ -96,11 +96,15 @@ start_instance() {
 }
 
 stop_instance() {
-	local inst="$1" pid="$2"
+	local inst="$1" pid="$2" i=0
 	if [ -n "$pid" ]; then
 		kill -TERM -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null
+		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+		kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
 		wait "$pid" 2>/dev/null
-		kill -KILL -"$pid" 2>/dev/null
 	fi
 	rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
 	write_state "$inst" stopped
