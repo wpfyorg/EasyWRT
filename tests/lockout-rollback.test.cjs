@@ -377,6 +377,35 @@ test('address-change warning says closing the page or a restart still rolls back
 	assert.match(textOf(h.calls.modals[0].children), /90 seconds/);
 });
 
+test('the panel does not override LuCI and uses the saved rollback copy', () => {
+	assert.ok(!fs.existsSync(path.join(__dirname, '../overlay/usr/share/ucode/luci/controller/admin/uci.uc')));
+	const wan = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/rpcd/ucode/cortex-wan.uc'), 'utf8');
+	assert.match(wan, /rollback_arm:/);
+	assert.match(wan, /const RB_DIR = '\/etc\/cortex-rollback';/);
+	assert.match(wan, /const RB_ARCHIVE = RB_DIR \+ '\/config\.tar\.gz';/);
+	assert.match(wan, /mkdir\(RB_DIR, 0o700\)/);
+	assert.match(wan, /chmod\(tmp, 0o600\)/);
+	assert.match(wan, /system\('sync'\)/);
+	assert.match(wan, /rename\(tmp, RB_ARCHIVE\)/);
+	assert.match(wan, /RB_BOOT_ID = '\/proc\/sys\/kernel\/random\/boot_id'/);
+	assert.match(wan, /p\.boot != boot/);
+	assert.match(wan, /rollback_confirm:/);
+	assert.match(wan, /rollback_status:/);
+	assert.match(wan, /rollback_undo:/);
+	assert.match(wan, /require\('ubus'\)\.connect\(\)\.defer\('uci', 'rollback'/);
+	assert.match(wan, /require\('ubus'\)\.connect\(\)\.defer\('uci', 'confirm'/);
+	assert.match(wan, /RB_CONFIRMED/);
+	assert.match(wan, /p\.sid/);
+	assert.match(wan, /'\/usr\/bin\/setsid \/bin\/sh '/);
+	assert.doesNotMatch(wan, /rollback_remember/);
+	assert.doesNotMatch(wan, /rb_call\(|root_rollback\(/);
+	assert.match(wan, /unlink\(RB_ARCHIVE\); unlink\(RB_PENDING\)/);
+	assert.match(wan, /token \+ '\\n' \+ boot \+ '\\n'/);
+	assert.match(wan, /const RB_START = '\/usr\/share\/easywrt\/cortex-rollback\.sh'/);
+	assert.match(wan, /'-czf', RB_ARCHIVE \+ '\.tmp', '-C', '\/'/);
+	assert.doesNotMatch(wan, /crontab_update|cron/);
+});
+
 test('boot hook and packaging are wired for the saved rollback copy', () => {
 	const initPath = path.join(__dirname, '../overlay/etc/init.d/easywrt-lockout-rollback');
 	const init = fs.readFileSync(initPath, 'utf8');
