@@ -1402,7 +1402,7 @@ history_clear_tmp = function(tmp) {
 
 history_call = function(tmp, c, method, path, body, bodyfile, maxsize, timeout, headers) {
 	if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) return { error: 'not_configured' };
-	history_clear_tmp(tmp);
+	for (let n in [ 'auth', 'body', 'reply' ]) gentle_unlink(tmp + '/' + n);
 	let cfg = 'header = "Authorization: Bearer ' + c.token + '"\n';
 	if (!write_private(tmp + '/auth', cfg)) return { error: 'storage' };
 	if (body != null && !write_private(tmp + '/body', body)) return { error: 'storage' };
