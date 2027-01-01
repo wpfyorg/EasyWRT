@@ -1371,14 +1371,14 @@ export function cleanup_all(opts) {
 		let rules_deleted = 0;
 		let rules_preserved = 0;
 		const fstatus = api('filtering/status');
-		if (type(fstatus) == 'object' && type(fstatus.user_rules) == 'array') {
-			const existing_rules = fstatus.user_rules;
-			const foreign = filter(existing_rules, (r) => !is_managed_rule(r));
-			rules_preserved = length(foreign);
-			rules_deleted = length(existing_rules) - length(foreign);
-			if (rules_deleted > 0 && !api('filtering/set_rules', { rules: foreign }))
-				die('rejected');
-		}
+		if (type(fstatus) != 'object' || type(fstatus.user_rules) != 'array')
+			die('unsupported');
+		const existing_rules = fstatus.user_rules;
+		const foreign = filter(existing_rules, (r) => !is_managed_rule(r));
+		rules_preserved = length(foreign);
+		rules_deleted = length(existing_rules) - length(foreign);
+		if (rules_deleted > 0 && !api('filtering/set_rules', { rules: foreign }))
+			die('rejected');
 
 		return {
 			installed: true,
