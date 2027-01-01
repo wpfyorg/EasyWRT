@@ -376,9 +376,9 @@ function configureLocked(args) {
 				return rollback(code, stopped);
 			}
 		}
-		// Check the storage target before changing markers or writing to it.
-		// Lowering the limit also saves to the target, so it needs the same check.
-		if (switching || lowering) {
+		// A storage switch must refuse a destination with different history.
+		// Lowering the limit only merges and prunes the current target.
+		if (switching) {
 			let chk = null;
 			try {
 				chk = storeMod && type(storeMod.switchCheck) == 'function' ?
@@ -464,7 +464,7 @@ function configureSync(args) {
 
 function replyLater(req, method, args, run) {
 	let bus = null;
-	try { bus = require('ubus').connect(); } catch (e) { bus = null; }
+	try { bus = require('ubus').connect(null, 130); } catch (e) { bus = null; }
 	if (type(req?.reply) != 'function' || !bus || type(bus.defer) != 'function' ||
 	    !fs.access(jobHelper, 'x')) {
 		if (bus) try { bus.disconnect(); } catch (e) {}

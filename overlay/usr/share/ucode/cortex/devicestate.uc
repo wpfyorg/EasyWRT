@@ -662,7 +662,7 @@ export function state(args) {
 	let q = t != null ? t : doc.last;
 	let cutoff = retentionCutoff(now);
 	let floor = max(doc.first, cutoff);
-	let s = q < floor ? { clients: {}, aps: {} } : stateAt(doc, q);
+	let s = t == null ? lastState(doc) : (q < floor ? { clients: {}, aps: {} } : stateAt(doc, q));
 	let clients = [];
 	for (let mac, c in s.clients) {
 		push(clients, {

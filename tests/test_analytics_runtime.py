@@ -553,6 +553,7 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         proc = self.fx.start_service()
         try:
             self.fx.wait_for(lambda: any(e['action'] == 'WAN up' for e in stored()))
+            self.fx.wait_for(lambda: (self.fx.ram_dir / 'states.json').exists())
             cleared = self.fx.run_expr(
                 "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
             self.assertEqual(cleared, {'ok': True})
@@ -599,6 +600,7 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         proc = self.fx.start_service()
         try:
             self.fx.wait_for(lambda: any(e['action'] == 'WAN up' for e in stored()))
+            self.fx.wait_for(lambda: (self.fx.ram_dir / 'states.json').exists())
             lowered = self.fx.run_expr("""
 import * as s from 'cortex.analyticsstore';
 import * as h from 'cortex.eventhistory';
@@ -1435,6 +1437,31 @@ print(sprintf('%J', { after: map(t.recent(), e => e.action) }));
         self.assertNotIn('Connected', out['after'])
         self.assertIn('WAN up', out['after'])
 
+    def test_clear_anchor_missing_falls_back_to_clear_time_same_boot(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        now = int(time.time())
+        old_t = now - 100
+
+        def line(t, action):
+            stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(t))
+            if action == 'Connected':
+                return f'{stamp} daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm'
+            return f"{stamp} daemon.notice netifd: Interface 'wan' is up"
+
+        # The saved anchor is a log line that is not a timeline event.
+        self.fx.log_fixture.write_text('Thu Jan  1 00:00:00 2026 daemon.info kernel: anchor\n')
+        self.assertEqual(self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));"),
+            {'ok': True})
+        # The log rotated or was cut, so the saved anchor is gone from this boot.
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(now + 1, 'WAN up') + '\n')
+        after = self.fx.run_expr(
+            "import * as t from 'cortex.timeline'; print(sprintf('%J', map(t.recent(), e => e.action)));")
+        self.assertNotIn('Connected', after)
+        self.assertIn('WAN up', after)
+
     def test_interrupted_clear_recovers_saved_position_without_hiding_new_events(self):
         self.fx.etc_dir.mkdir(mode=0o700)
         self.fx.ram_dir.mkdir(mode=0o700)
@@ -1592,6 +1619,30 @@ print(sprintf('%J', {{ cap: cap, first: s.first, clients: length(s.clients) }}))
         self.assertGreaterEqual(out['first'], now - 7 * 86400)
         self.assertEqual(out['clients'], 0)
 
+
+
+    def test_device_state_without_time_returns_latest_after_lowering(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        hist = self.fx.etc_dir / 'history.json'
+        hist.write_text('{"days": 7}')
+        hist.chmod(0o600)
+        now = int(time.time())
+        old_t = now - 40 * 86400
+        mac = 'aa:bb:cc:dd:ee:ff'
+        client = {'name': 'Phone', 'online': True, 'ip': '192.168.1.2', 'since': old_t}
+        states = {'v': 1, 'first': old_t, 'last': old_t,
+                  'key': {'clients': {mac: client}, 'aps': {}}, 'd': []}
+        seed_events(self.fx.ram_dir / 'states.json', states)
+        out = self.fx.run_expr(f"""
+import * as d from 'cortex.devicestate';
+let latest = d.state({{}});
+let older = d.state({{time: {old_t}}});
+print(sprintf('%J', {{ latest: map(latest.clients, c => c.mac), older: length(older.clients) }}));
+""")
+        self.assertEqual(out['latest'], [mac])
+        self.assertEqual(out['older'], 0)
 
 
 if __name__ == '__main__':

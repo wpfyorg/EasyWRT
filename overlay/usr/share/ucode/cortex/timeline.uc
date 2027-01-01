@@ -504,17 +504,22 @@ function key(e) {
 let logCache = null;
 
 function boundaryKey(b) {
-	return b ? (b.v || 0) + '|' + (b.count || 0) + '|' + (b.anchor || '') : '';
+	return b ? (b.v || 0) + '|' + (b.t || 0) + '|' + (b.boot || '') + '|' +
+		(b.sameBoot === true ? '1' : '0') + '|' + (b.trusted === true ? '1' : '0') + '|' +
+		(b.count || 0) + '|' + (b.anchor || '') : '';
 }
 
+// Returns the first log line to hide, or -1 when the saved position cannot
+// be found in the log output.
 function logCut(b, matches, total) {
-	if (!b || !(b.v >= 2) || !b.anchor) return 0;
-	if (!length(matches)) return 0;
+	if (!b || !(b.v >= 2)) return 0;
+	if (!b.anchor) return 0;
+	if (!length(matches)) return -1;
 	let limit = b.count > 0 ? b.count - 1 : total - 1;
 	if (limit > total - 1) limit = total - 1;
 	let pick = null;
 	for (let m in matches) if (m <= limit) pick = m;
-	if (pick == null) return 0;
+	if (pick == null) return -1;
 	return pick + 1;
 }
 
@@ -525,7 +530,7 @@ function read_log_full(boundary) {
 	let matches = [], want = boundary && boundary.v >= 2 && boundary.anchor ? boundary.anchor : '';
 	try {
 		p = fs.popen(LOGREAD, 'r');
-		if (!p) { logCache = null; return { events: out, truncated, lines: lines, cut: 0 }; }
+		if (!p) { logCache = null; return { events: out, truncated, lines: lines, cut: -1 }; }
 		let line;
 		while ((line = p.read('line')) != null) {
 			const start = bytes;
@@ -558,7 +563,7 @@ function read_log_full(boundary) {
 		shift(offsets);
 		shift(lines);
 	}
-	const cut = logCut(boundary, matches, count);
+	const cut = ok ? logCut(boundary, matches, count) : -1;
 	const res = { events: out, truncated: truncated || cutoff > 0, lines: lines, cut: cut };
 	if (ok) logCache = { count, first, firstStart, anchor, anchorStart,
 		events: slice(out, 0), offsets: slice(offsets, 0), lines: slice(lines, 0),
@@ -782,6 +787,9 @@ function collect(from, to, include_admins) {
 	const persistent = module && marker();
 	const boundaryT = boundary ? int(boundary.t) || 0 : 0;
 	const legacy = boundary && !(boundary.v >= 2);
+	const bootMoved = boundary && !legacy && boundary.boot && boundary.sameBoot !== true;
+	const timeCut = boundary && !legacy && log.cut < 0 &&
+		(boundary.sameBoot === true || !boundary.boot) && boundary.trusted === true;
 	let all = [];
 	const seen = {};
 	const add = (e, checkTime) => {
@@ -796,7 +804,10 @@ function collect(from, to, include_admins) {
 	for (let i, e in log.events) {
 		if (boundary) {
 			if (legacy) { if (boundaryT && e.time <= boundaryT) continue; }
-			else if (log.cut > 0 && log.lines[i] < log.cut) continue;
+			else if (log.cut >= 0) { if (log.cut > 0 && log.lines[i] < log.cut) continue; }
+			else if (bootMoved) { }
+			else if (timeCut) { if (boundaryT && e.time <= boundaryT) continue; }
+			else continue;
 		}
 		add(e, false);
 	}
@@ -853,11 +864,19 @@ export function recent() {
 	if (!boundary) return list;
 	let boundaryT = int(boundary.t) || 0;
 	let legacy = !(boundary.v >= 2);
+	let bootMoved = boundary.boot && boundary.sameBoot !== true;
+	let timeCut = log.cut < 0 && (boundary.sameBoot === true || !boundary.boot) &&
+		boundary.trusted === true;
 	let out = [];
 	for (let i, e in list) {
 		if (legacy) {
 			if (boundaryT && e.time <= boundaryT) continue;
-		} else if (log.cut > 0 && log.lines[i] < log.cut) continue;
+		} else if (log.cut >= 0) {
+			if (log.cut > 0 && log.lines[i] < log.cut) continue;
+		} else if (bootMoved) {
+		} else if (timeCut) {
+			if (boundaryT && e.time <= boundaryT) continue;
+		} else continue;
 		push(out, e);
 	}
 	return out;

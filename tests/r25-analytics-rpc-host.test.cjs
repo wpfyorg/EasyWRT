@@ -604,6 +604,37 @@ test('analytics RPC lowering days merges unsaved drive history before checkpoint
   } finally { fx.cleanup(); }
 });
 
+test('analytics RPC lowering days accepts an older stored copy of the same history', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const older = now - 2 * 3600, fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: older, action: 'Old' }, { time: fresh, action: 'Fresh' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.ram, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.dir, 'events.json'),
+      JSON.stringify([ { time: older, action: 'Old' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.dir, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `export function merge(saved, live) { return type(live) == 'array' ? live : saved; };\n` +
+      `export function prune() { return true; };\n`);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/devicestate.uc'),
+      `export function merge(saved, live) { return type(live) == 'object' ? live : saved; };\n` +
+      `export function pruneHistory() { return true; };\n`);
+    const result = fx.call('configure', { events: true, days: 30 });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.equal(result.days, 30);
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.dir, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action), [ 'Old', 'Fresh' ]);
+    fs.unlinkSync(path.join(fx.tmp, 'connect-timeout'));
+    const cleared = fx.call('clear');
+    assert.equal(typeof cleared.events, 'boolean');
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
+  } finally { fx.cleanup(); }
+});
+
 test('analytics RPC checks a switch destination before lowering days writes to it', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();

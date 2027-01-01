@@ -638,15 +638,17 @@ function boundaryReadInfo() {
 	try {
 		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_BOUNDARY_FILE, 513));
 		if (type(v) == 'object' && v && type(v.t) == 'int' && v.t > 0) {
+			let cur = bootId();
 			let info = { t: v.t, v: type(v.v) == 'int' ? v.v : 0,
 				boot: type(v.boot) == 'string' ? v.boot : '',
+				sameBoot: type(v.boot) == 'string' && v.boot != '' && v.boot == cur,
 				anchor: type(v.anchor) == 'string' ? v.anchor : '',
 				count: type(v.count) == 'int' ? v.count : 0,
 				seq: type(v.seq) == 'int' && v.seq > 0 ? v.seq : 0,
 				trusted: v.trusted !== false };
 			// The log buffer lives in RAM. A position from an older boot
 			// cannot describe where the new log starts.
-			if (info.v >= 2 && info.boot && info.boot != bootId()) {
+			if (info.v >= 2 && info.boot && !info.sameBoot) {
 				info.anchor = '';
 				info.count = 0;
 			}
