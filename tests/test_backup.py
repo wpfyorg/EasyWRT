@@ -916,6 +916,8 @@ return backup.create(DATA.args, o);
             ('bad_octet', "config interface 'lan'\n\toption proto 'static'\n\toption ipaddr '192.168.8.300'\n", ''),
             ('dhcp', "config interface 'lan'\n\toption proto 'dhcp'\n\toption ipaddr '192.168.8.1'\n", ''),
             ('other_iface', "config interface 'wan'\n\toption proto 'static'\n\toption ipaddr '10.0.0.1'\n", ''),
+            ('double_quotes', 'config interface "lan"\n\toption proto "static"\n\toption ipaddr "192.168.8.4"\n', '192.168.8.4'),
+            ('double_quotes_prefix', 'config interface "lan"\n\toption proto "static"\n\toption ipaddr "192.168.8.5/24"\n', '192.168.8.5'),
         ]
         for exe in BUILDS:
             for idx, (name, network, expected) in enumerate(cases):

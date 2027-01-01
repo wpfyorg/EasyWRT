@@ -787,6 +787,44 @@ function valid_ipv4(s) {
 	return true;
 };
 
+function uci_words(line) {
+	let words = [], word = '', i = 0, n = length(line);
+	while (i < n) {
+		while (i < n && (substr(line, i, 1) == ' ' || substr(line, i, 1) == '\t' || substr(line, i, 1) == '\r')) i++;
+		if (i >= n) break;
+		word = '';
+		while (i < n) {
+			let c = substr(line, i, 1);
+			if (c == ' ' || c == '\t' || c == '\r') break;
+			if (c == "'") {
+				i++;
+				let end = index(substr(line, i), "'");
+				if (end < 0) { word += substr(line, i); i = n; }
+				else { word += substr(line, i, end); i += end + 1; }
+			} else if (c == '"') {
+				i++;
+				while (i < n) {
+					let d = substr(line, i, 1);
+					if (d == '"') { i++; break; }
+					if (d == '\\' && i + 1 < n) {
+						let e = substr(line, i + 1, 1);
+						i += 2;
+						if (e == 'n') word += '\n';
+						else if (e == 't') word += '\t';
+						else if (e == 'r') word += '\r';
+						else word += e;
+					} else { word += d; i++; }
+				}
+			} else if (c == '\\' && i + 1 < n) {
+				word += substr(line, i + 1, 1);
+				i += 2;
+			} else { word += c; i++; }
+		}
+		push(words, word);
+	}
+	return words;
+};
+
 function archive_lan_address(path, opts) {
 	let r = run_capture([ tar_path(opts), '-xzOf', path, 'etc/config/network' ], 65536);
 	if (!r || r.rc !== 0 || r.too_big) return '';
@@ -794,19 +832,16 @@ function archive_lan_address(path, opts) {
 	let in_lan = false;
 	for (let line in split(r.out, '\n')) {
 		let s = trim(line);
-		if (substr(s, 0, 7) == 'config ') {
-			let m = match(s, /^config[ \t]+([^ \t]+)([ \t]+'?([^' \t]+)'?)?/);
-			let ctype = m ? m[1] : '';
-			let cname = m && m[3] ? m[3] : '';
-			in_lan = (ctype == 'interface' && cname == 'lan');
+		let w = uci_words(s);
+		if (!length(w)) continue;
+		if (w[0] == 'config') {
+			in_lan = (w[1] == 'interface' && w[2] == 'lan');
 			continue;
 		}
 		if (!in_lan) continue;
-		let m = match(s, /^(option|list)[ \t]+(proto|ipaddr)[ \t]+'?([^' \t]+)'?/);
-		if (!m) continue;
-		if (m[2] == 'proto' && m[1] == 'option') proto = m[3];
-		if (m[2] == 'ipaddr' && !length(ipaddr)) {
-			let addr = m[3];
+		if (w[0] == 'option' && w[1] == 'proto' && length(w) > 2) proto = w[2];
+		if ((w[0] == 'option' || w[0] == 'list') && w[1] == 'ipaddr' && !length(ipaddr) && length(w) > 2) {
+			let addr = w[2];
 			let slash = index(addr, '/');
 			if (slash >= 0) {
 				let prefix = substr(addr, slash + 1);
