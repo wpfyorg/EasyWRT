@@ -671,6 +671,36 @@ test('broken integrations show plain recovery guidance and an existing Repair ac
 	assert.equal(calls.at(-1)[2], 'repair');
 });
 
+test('repair wording matches the available action and says each sentence once', async () => {
+	const brokenReason = 'Integration files are missing. Choose Repair to restore the add-on.';
+	const admin = await mount({}, fixture([
+		{ id: 'sqm', name: 'Smart Queue', summary: 'Limit delays.', installed: true, available: true, state: 'broken',
+			version: '1.0', action: 'unavailable', reason: brokenReason, remove_blocker: brokenReason }
+	]));
+	const adminRow = admin.root.querySelector('[data-addon="sqm"]');
+	assert.equal((adminRow.textContent.match(/Choose Repair to restore the add-on\./g) || []).length, 1);
+	assert.ok(button(adminRow, 'Repair'));
+
+	const readOnly = await mount({}, fixture([
+		{ id: 'sqm', name: 'Smart Queue', summary: 'Limit delays.', installed: true, available: true, state: 'broken',
+			version: '1.0', action: 'unavailable', reason: brokenReason, remove_blocker: brokenReason }
+	]), { readOnly: true });
+	const roRow = readOnly.root.querySelector('[data-addon="sqm"]');
+	assert.match(roRow.textContent, /Ask an admin to repair it\./);
+	assert.doesNotMatch(roRow.textContent, /Choose Repair/);
+	assert.equal(button(roRow, 'Repair'), undefined);
+
+	const legacy = await mount({}, fixture([
+		{ id: 'wifi', name: 'Wi-Fi', summary: 'WiFi tools.', installed: true, available: true, state: 'installed',
+			version: '1.0', action: 'unavailable', reason: 'Files are missing. Update EasyWRT to restore them.',
+			remove_blocker: 'Files are missing. Update EasyWRT to restore them.' }
+	]));
+	const legacyRow = legacy.root.querySelector('[data-addon="wifi"]');
+	assert.equal((legacyRow.textContent.match(/Files are missing\. Update EasyWRT to restore them\./g) || []).length, 1);
+	assert.doesNotMatch(legacyRow.textContent, /Choose Repair/);
+	assert.equal(button(legacyRow, 'Repair'), undefined);
+});
+
 test('update actions stay hidden and unsupported updates never fake a successful install', async () => {
 	const { root, document, calls } = await mount({
 		review: async () => { throw new Error('review must not be called'); },
@@ -1178,7 +1208,8 @@ test('installed add-on with a missing OpenWrt package says what it needs and ope
 	]));
 	const row = root.querySelector('[data-addon="sqm"]');
 	assert.match(row.textContent, /Needs extra packages to work\./);
-	assert.equal(row.querySelector('[data-tip]').getAttribute('data-tip'), 'Packages: sqm-scripts');
+	assert.match(row.textContent, /Packages: sqm-scripts/);
+	assert.equal(row.querySelector('[data-tip]'), null);
 	const btn = button(row, 'Install sqm-scripts');
 	assert.ok(btn);
 	btn.click();

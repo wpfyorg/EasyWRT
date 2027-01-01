@@ -1656,7 +1656,9 @@ function build_inventory(cat) {
 			} else if (!integration_all) {
 				action = 'unavailable';
 				route = null;
-				reason = cons.reason ?? 'Integration files are missing.';
+				reason = index(LEGACY_IDS, def.id) >= 0
+					? 'Files are missing. Update EasyWRT to restore them.'
+					: (cons.reason ?? 'Integration files are missing.');
 				if (index(OPTIONAL_IDS, def.id) >= 0) state = 'broken';
 			} else if (update_available) {
 				action = 'update';
@@ -1689,7 +1691,9 @@ function build_inventory(cat) {
 		if (installed) {
 			let special = special_removal_blocker(def);
 			if (special) remove_blocker = special;
-			else if (broken || !integration_all) remove_blocker = cons.reason ?? 'Integration files are missing.';
+			else if (broken || !integration_all) remove_blocker = index(LEGACY_IDS, def.id) >= 0 && !integration_all
+				? 'Files are missing. Update EasyWRT to restore them.'
+				: (cons.reason ?? 'Integration files are missing.');
 			else if (index(OPTIONAL_IDS, def.id) < 0) remove_blocker = REMOVE_LIMIT_REASON;
 			else if (!cat_ok) remove_blocker = cat.reason;
 			else if (entry == null) remove_blocker = NOT_IN_CATALOG_REASON;
