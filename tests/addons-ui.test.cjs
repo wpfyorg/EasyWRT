@@ -645,21 +645,60 @@ test('AdGuard removal guidance stays visible in the row and blocked removal revi
 	assert.equal(reviewMount.calls.some(([m]) => m === 'apply'), false);
 });
 
-test('broken integrations show recovery guidance without fake Open, Remove or repair actions', async () => {
-	const reason = 'Integration files are incomplete. Repair or reinstall the add-on before changing it.';
+test('broken integrations show plain recovery guidance and an existing Repair action', async () => {
+	const reason = 'Integration files are incomplete. Choose Repair to restore the add-on.';
 	const { root, calls } = await mount({}, fixture([
 		{ id: 'speed', name: 'Speed Test', summary: 'Measure speed.', installed: true, available: true, state: 'broken',
-			version: '1.2.0', action: 'unavailable', route: 'admin/settings/internet#speedtest', can_remove: true, reason }
+			version: '1.2.0', action: 'unavailable', route: 'admin/settings/internet#speedtest', can_remove: true, reason,
+			package: 'easywrt-addon-speedtest' }
 	]));
 	const row = root.querySelector('[data-addon="speed"]');
 	assert.ok(row);
 	assert.match(row.textContent, /Needs repair/);
-	assert.match(row.textContent, /Integration files are incomplete\. Repair or reinstall the add-on before changing it\./);
+	assert.match(row.textContent, /Choose Repair to restore the add-on\./);
+	assert.equal(row.textContent.includes('easywrt-addon-speedtest'), false);
+	assert.match(row.querySelector('[data-tip]').getAttribute('data-tip'), /easywrt-addon-speedtest/);
 	assert.equal(row.querySelector('a[href]'), null);
 	assert.equal(button(row, 'Remove'), undefined);
 	assert.equal(button(row, 'Open'), undefined);
-	assert.equal(button(row, 'Repair'), undefined);
+	const repair = button(row, 'Repair');
+	assert.ok(repair);
 	assert.equal(calls.some(([m]) => m === 'review' || m === 'apply'), false);
+	repair.click();
+	await tick();
+	assert.equal(calls.at(-1)[0], 'review');
+	assert.deepEqual([...calls.at(-1)[1]], ['speed']);
+	assert.equal(calls.at(-1)[2], 'repair');
+});
+
+test('repair wording matches the available action and says each sentence once', async () => {
+	const brokenReason = 'Integration files are missing. Choose Repair to restore the add-on.';
+	const admin = await mount({}, fixture([
+		{ id: 'sqm', name: 'Smart Queue', summary: 'Limit delays.', installed: true, available: true, state: 'broken',
+			version: '1.0', action: 'unavailable', reason: brokenReason, remove_blocker: brokenReason }
+	]));
+	const adminRow = admin.root.querySelector('[data-addon="sqm"]');
+	assert.equal((adminRow.textContent.match(/Choose Repair to restore the add-on\./g) || []).length, 1);
+	assert.ok(button(adminRow, 'Repair'));
+
+	const readOnly = await mount({}, fixture([
+		{ id: 'sqm', name: 'Smart Queue', summary: 'Limit delays.', installed: true, available: true, state: 'broken',
+			version: '1.0', action: 'unavailable', reason: brokenReason, remove_blocker: brokenReason }
+	]), { readOnly: true });
+	const roRow = readOnly.root.querySelector('[data-addon="sqm"]');
+	assert.match(roRow.textContent, /Ask an admin to repair it\./);
+	assert.doesNotMatch(roRow.textContent, /Choose Repair/);
+	assert.equal(button(roRow, 'Repair'), undefined);
+
+	const legacy = await mount({}, fixture([
+		{ id: 'wifi', name: 'Wi-Fi', summary: 'WiFi tools.', installed: true, available: true, state: 'installed',
+			version: '1.0', action: 'unavailable', reason: 'Files are missing. Update EasyWRT to restore them.',
+			remove_blocker: 'Files are missing. Update EasyWRT to restore them.' }
+	]));
+	const legacyRow = legacy.root.querySelector('[data-addon="wifi"]');
+	assert.equal((legacyRow.textContent.match(/Files are missing\. Update EasyWRT to restore them\./g) || []).length, 1);
+	assert.doesNotMatch(legacyRow.textContent, /Choose Repair/);
+	assert.equal(button(legacyRow, 'Repair'), undefined);
 });
 
 test('update actions stay hidden and unsupported updates never fake a successful install', async () => {
@@ -1168,7 +1207,9 @@ test('installed add-on with a missing OpenWrt package says what it needs and ope
 			available: true, state: 'installed', version: '1.0', action: 'open', route: 'admin/settings/internet', missing: ['sqm-scripts'] }
 	]));
 	const row = root.querySelector('[data-addon="sqm"]');
-	assert.match(row.textContent, /Needs sqm-scripts to work\./);
+	assert.match(row.textContent, /Needs extra packages to work\./);
+	assert.match(row.textContent, /Packages: sqm-scripts/);
+	assert.equal(row.querySelector('[data-tip]'), null);
 	const btn = button(row, 'Install sqm-scripts');
 	assert.ok(btn);
 	btn.click();

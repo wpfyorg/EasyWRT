@@ -593,7 +593,9 @@ function transfer(opts = {}) {
 		finally { saveFile.disabled = false; }
 	});
 	saveFile.prepend(data.icon('download'));
+	saveFile.setAttribute('data-tip', _('Saves your DNS history as a file you can open again later.'));
 	const openFile = button(_('Open JSON file'), () => file.click());
+	openFile.setAttribute('data-tip', _('Opens a DNS history file saved earlier from this page.'));
 	openFile.prepend(data.icon('file'));
 	const file = E('input', { type: 'file', accept: '.json', hidden: '', change: async () => {
 		const f = file.files[0];

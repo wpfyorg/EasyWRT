@@ -457,9 +457,13 @@ return view.extend({
 				continue;
 			const absent = missing[id];
 			const hasMissing = Array.isArray(absent) && absent.length > 0;
-			const text = !Array.isArray(absent) ? _('Unknown') : hasMissing ? _('Missing: %s').format(absent.join(', ')) : _('Packages installed');
+			const text = !Array.isArray(absent) ? _('Unknown') : hasMissing ? _('Needs extra packages') : _('Packages installed');
 			const row = E('div', { class: 'u-mgmt-line', 'data-feature': id }, [
-				E('span', {}, [ name ]), E('span', { class: hasMissing ? 'u-warn' : 'u-muted' }, [ text ])
+				E('span', {}, [ name ]),
+				E('span', { class: hasMissing ? 'u-warn' : 'u-muted' }, [
+					text,
+					hasMissing ? E('span', { class: 'u-muted', style: 'display:block;font-size:12px' }, [ _('Packages: %s').format(absent.join(', ')) ]) : ''
+				])
 			]);
 			const extras = [];
 			if (hasMissing) {
