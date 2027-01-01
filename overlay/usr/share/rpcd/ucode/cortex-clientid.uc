@@ -180,6 +180,10 @@ function device_icons(c) {
 	return icons_on(c.get('cortex', 'ui', 'device_icons'));
 }
 
+function fp_ready() {
+	return !!stat(RUNDIR + '/' + fp.DEVICE_LIST);
+}
+
 function daemon_call(method, args) {
 	let c = null;
 
@@ -240,7 +244,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token() };
+			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
 		}
 	},
 
@@ -440,7 +444,7 @@ const methods = {
 
 	get_settings: {
 		call: function() {
-			return { device_icons: device_icons(cursor()) };
+			return { device_icons: device_icons(cursor()), fp_ok: fp_ready() };
 		}
 	},
 

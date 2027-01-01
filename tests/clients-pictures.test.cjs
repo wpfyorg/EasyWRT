@@ -17,14 +17,16 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function dataModule(opts = {}) {
 	const calls = [];
-	const store = new Map();
+	const store = opts.store || new Map();
 	const rpc = {
 		declare(spec) {
 			return async (...args) => {
 				calls.push([ spec.object, spec.method, ...args ]);
 				if (spec.object === 'session' && spec.method === 'access') return { access: true };
 				if (spec.object === 'cortex.clientid' && spec.method === 'get_settings')
-					return { device_icons: !!opts.iconsOn };
+					return { device_icons: !!opts.iconsOn, fp_ok: opts.fpOk !== false };
+				if (spec.object === 'cortex.clientid' && spec.method === 'list')
+					return { clients: {}, device_icons: !!opts.iconsOn, fp_ok: opts.fpOk !== false };
 				if (spec.object === 'cortex.clientid' && spec.method === 'set_settings') {
 					opts.iconsOn = !!args[0];
 					return { device_icons: opts.iconsOn };
@@ -106,7 +108,9 @@ function setupView(opts = {}) {
 		experience: () => 'Good', fmtBytes: (n) => `${n} B`, signalBars: () => null,
 		signalLevel: () => ({ word: 'Good', tone: 'ok' }), netLabel: (n) => String(n),
 		deviceIcons: async () => !!opts.iconsOn,
-		setDeviceIcons: async (on) => { opts.iconsOn = !!on; return opts.iconsOn; }
+		deviceIconsInfo: async () => ({ on: !!opts.iconsOn, ready: opts.fpOk !== false }),
+		canSetDeviceIcons: async () => opts.canSet ?? !opts.readonly,
+		setDeviceIcons: opts.setDeviceIcons || (async (on) => { opts.iconsOn = !!on; return opts.iconsOn; })
 	};
 	const snap = opts.snap || { clients: [ { mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: true } ], llonly: [], identify: true };
 	data.load = async () => opts.snap || snap;
@@ -173,3 +177,78 @@ test('device pictures switch is disabled for read-only sessions', async () => {
 	} finally { ctx.cleanup(); }
 });
 
+
+
+test('failed picture save restores the real checkbox state and shows an alert', async () => {
+	const ctx = setupView({ iconsOn: false, setDeviceIcons: async () => { throw new Error('Could not save setting'); } });
+	try {
+		await ctx.load();
+		ctx.view.view = 'visibility';
+		ctx.view.draw();
+		const toggle = ctx.toggles.find((t) => t.label === 'Device pictures from Ubiquiti');
+		toggle.fn(true);
+		await tick();
+		await tick();
+		assert.equal(ctx.view.deviceIcons, false);
+		assert.equal(ctx.toggles.filter((t) => t.label === 'Device pictures from Ubiquiti').at(-1).checked, false);
+		assert.match(textOf({ children: ctx.view.viewBox }), /Could not save setting/);
+		const walk = (n) => n && typeof n === 'object' ? [ n, ...[].concat(n.children || []).flat(Infinity).flatMap(walk) ] : [];
+		const flat = walk(ctx.view.viewBox);
+		assert.ok(flat.some((n) => n && n.attrs && n.attrs.role === 'alert'));
+	} finally { ctx.cleanup(); }
+});
+
+test('quick repeated picture clicks ignore stale replies', async () => {
+	const pending = [];
+	const ctx = setupView({ iconsOn: false, setDeviceIcons: (on) => new Promise((resolve, reject) => pending.push({ on, resolve, reject })) });
+	try {
+		await ctx.load();
+		ctx.view.view = 'visibility';
+		ctx.view.draw();
+		const toggle = ctx.toggles.find((t) => t.label === 'Device pictures from Ubiquiti');
+		toggle.fn(true);
+		toggle.fn(false);
+		await tick();
+		pending[1].resolve(false);
+		await tick();
+		pending[0].resolve(true);
+		await tick();
+		await tick();
+		assert.equal(ctx.view.deviceIcons, false);
+		assert.equal(ctx.toggles.filter((t) => t.label === 'Device pictures from Ubiquiti').at(-1).checked, false);
+	} finally { ctx.cleanup(); }
+});
+
+test('read-only picture switch shows the real on state and disables only changing it', async () => {
+	const ctx = setupView({ iconsOn: true, canSet: false, readonly: true });
+	try {
+		await ctx.load();
+		ctx.view.view = 'visibility';
+		ctx.view.draw();
+		const toggle = ctx.toggles.find((t) => t.label === 'Device pictures from Ubiquiti');
+		assert.ok(toggle);
+		assert.equal(toggle.checked, true);
+		assert.equal(toggle.fn, null);
+		assert.match(toggle.tip, /Read-only/);
+	} finally { ctx.cleanup(); }
+});
+
+test('picture switch is hidden when the router does not have the device list', async () => {
+	const ctx = setupView({ iconsOn: true, fpOk: false });
+	try {
+		await ctx.load();
+		ctx.view.view = 'visibility';
+		ctx.view.draw();
+		assert.equal(ctx.toggles.some((t) => t.label === 'Device pictures from Ubiquiti'), false);
+	} finally { ctx.cleanup(); }
+});
+
+test('a fresh page load does not reuse a cached picture setting', async () => {
+	const store = new Map();
+	const first = dataModule({ iconsOn: true, store });
+	assert.equal(await first.data.deviceIcons(), true);
+	const second = dataModule({ iconsOn: false, store });
+	assert.equal(await second.data.deviceIcons(), false);
+	assert.equal(second.data.devImage({ id: 1234 }, 48), null);
+	assert.equal(store.has('devIcons'), false);
+});

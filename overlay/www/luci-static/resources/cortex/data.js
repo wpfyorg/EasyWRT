@@ -102,7 +102,6 @@ const callIdentLite = rpc.declare({ object: 'cortex.clientid', method: 'list', p
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
-const callIdentGetSet = rpc.declare({ object: 'cortex.clientid', method: 'get_settings', expect: { '': {} } });
 const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
@@ -129,7 +128,7 @@ function hasModule(name) {
 	}
 	return moduleChecks[name];
 }
-let clientidAccess = null, clientidAccessP = null;
+let clientidAccess = null, clientidAccessP = null, clientidSetAccess = null;
 function hasClientid() {
 	if (clientidAccess != null) return Promise.resolve(clientidAccess);
 	if (clientidAccessP) return clientidAccessP;
@@ -154,8 +153,7 @@ function hasClientid() {
  */
 const FP_BASE = 'https://static.ui.com/fingerprint/0/';
 const FP_SIZES = [ 25, 51, 101, 129, 257 ];
-let devIcons = null;
-let devIconsP = null;
+let devIcons = false, devIconsReady = false;
 
 /* Device class (or icon key) -> device glyph in the theme sprite. */
 const CLASS_GLYPH = {
@@ -1161,9 +1159,12 @@ return baseclass.extend({
 			snapshotField('ports', () => shared('ports', callPorts), polling, []),
 			snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
-			identP,
-			clientidOk ? this.deviceIcons() : Promise.resolve(false)
+			identP
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
+			if (ident && typeof ident === 'object' && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
+				devIcons = ident.device_icons === true;
+				devIconsReady = ident.fp_ok === true;
+			}
 			const bridges = Object.keys(devices).filter((d) => devices[d].bridge || devices[d].devtype == 'bridge');
 
 			const same = bridges.slice().sort().join() == guess.slice().sort().join();
@@ -1607,30 +1608,42 @@ return baseclass.extend({
 			.then((r) => { invalidateIdent(); return r; })
 		: { ok: false }),
 
-	/* "Device icons from ui.com": opt-in; asked once per
-	   session (cortex-clientid missing: off) */
-	deviceIcons() {
-		if (devIcons == null)
-			devIcons = memo('devIcons');
-
-		if (devIcons != null)
-			return Promise.resolve(devIcons);
-
-		/* the promise is kept, so callers during the first request share it */
-		return devIconsP ??= hasClientid().then((ok) => ok ? quiet(callIdentGetSet(), {}) : {}).then((r) => {
-			devIcons = r?.device_icons ?? false;
-			memo('devIcons', devIcons);
-			devIconsP = null;
-
-			return devIcons;
+	/* "Device pictures from Ubiquiti": opt-in, read fresh with the client list
+	   on every page load (cortex-clientid missing: off). */
+	deviceIconsInfo() {
+		return hasClientid().then((ok) => {
+			if (!ok) return null;
+			if (identCache?.data && Object.prototype.hasOwnProperty.call(identCache.data, 'device_icons'))
+				return identCache.data;
+			return fetchIdent();
+		}).then((r) => {
+			if (r && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
+				devIcons = r.device_icons === true;
+				devIconsReady = r.fp_ok === true;
+			}
+			return { on: devIcons, ready: devIconsReady };
 		});
+	},
+
+	deviceIcons() {
+		return this.deviceIconsInfo().then((info) => info.on);
+	},
+
+	canSetDeviceIcons() {
+		if (clientidSetAccess != null)
+			return Promise.resolve(clientidSetAccess);
+		return Promise.resolve().then(() => callAccess('ubus', 'cortex.clientid', 'set_settings')).then(
+			(res) => {
+				const ok = res === true || res?.access === true;
+				clientidSetAccess = ok;
+				return ok;
+			}, () => false);
 	},
 
 	setDeviceIcons(on) {
 		return hasClientid().then((ok) => ok ? callIdentSetSet(!!on) : { device_icons: false }).then((r) => {
-			devIcons = !!r?.device_icons;
-			memo('devIcons', devIcons);
-
+			devIcons = r?.device_icons === true;
+			invalidateIdent();
 			return devIcons;
 		});
 	},

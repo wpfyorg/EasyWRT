@@ -25,6 +25,8 @@ let clientidAvailable = true;
 let wolAvailable = false;
 let wolKnown = false;
 let deviceIconsOn = false;
+let deviceIconsReady = false;
+let deviceIconsWritable = false;
 
 function missingActivity(deps) {
 	if (!deps || deps.ok === false || !deps.missing || !Array.isArray(deps.missing.activity))
@@ -442,15 +444,22 @@ return view.extend({
 			? await nlbwModule.dependencies().catch(() => ({ ok: false, denied: false, missing: {} }))
 			: { ok: true, missing: {} };
 		activityDeps = deps || { ok: true, missing: {} };
-		const icons = clientWritable && typeof data.deviceIcons === 'function'
-			? Promise.resolve().then(() => data.deviceIcons()).then((on) => on === true, () => false)
-			: Promise.resolve(false);
-		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }), icons ]).then((r) => {
+		const iconsWritable = typeof data.canSetDeviceIcons === 'function'
+			? Promise.resolve().then(() => data.canSetDeviceIcons()).then((ok) => ok === true, () => false)
+			: Promise.resolve(clientWritable);
+		return Promise.all([ data.useStyles(), snapshot(), clientWritable ? wolStatus() : Promise.resolve({ available: false, known: false }), iconsWritable ]).then(async (r) => {
 			const snap = r[1];
 			clientidAvailable = snap.clientidAvailable === true || (snap.clientidAvailable === undefined && snap.identify === true);
 			wolAvailable = r[2]?.available === true;
 			wolKnown = r[2]?.known === true;
-			deviceIconsOn = r[3] === true;
+			deviceIconsWritable = r[3] === true;
+			const info = typeof data.deviceIconsInfo === 'function'
+				? await Promise.resolve().then(() => data.deviceIconsInfo()).catch(() => ({ on: false, ready: false }))
+				: typeof data.deviceIcons === 'function'
+					? { on: await Promise.resolve().then(() => data.deviceIcons()).catch(() => false), ready: true }
+					: { on: false, ready: false };
+			deviceIconsOn = info?.on === true;
+			deviceIconsReady = info?.ready === true;
 			return snap;
 		});
 	},
@@ -461,6 +470,9 @@ return view.extend({
 		this.wolAvailable = wolAvailable;
 		this.wolKnown = wolKnown;
 		this.deviceIcons = deviceIconsOn;
+		this.deviceIconsReady = deviceIconsReady;
+		this.deviceIconsWritable = deviceIconsWritable;
+		this.deviceIconsError = '';
 		this.trafficAvailable = !!nlbwModule;
 		this.nlbwMissing = missingActivity(activityDeps);
 		this.activityDeps = activityDeps;
@@ -678,14 +690,21 @@ return view.extend({
 	},
 
 	toggleDeviceIcons(on) {
-		if (!clientWritable || !clientidAvailable || typeof data.setDeviceIcons !== 'function')
+		if (!this.deviceIconsWritable || !clientidAvailable || typeof data.setDeviceIcons !== 'function')
 			return;
+		const seq = this.deviceIconsSeq = (this.deviceIconsSeq || 0) + 1;
+		this.deviceIconsError = '';
 		Promise.resolve().then(() => data.setDeviceIcons(!!on)).then((value) => {
+			if (seq !== this.deviceIconsSeq) return;
 			this.deviceIcons = value === true;
 			this.draw();
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')
 				this.open(this.table.selected, true);
-		}, () => {});
+		}, (e) => {
+			if (seq !== this.deviceIconsSeq) return;
+			this.deviceIconsError = e?.message || _('Could not save this setting. Try again.');
+			this.draw();
+		});
 	},
 
 	draw() {
@@ -751,10 +770,11 @@ return view.extend({
 		const G = (id) => group(GROUPS.filter((g) => g[0] == id)[0]);
 
 		if (this.view == 'visibility') {
-			const pictures = clientidAvailable ? E('div', {}, [
+			const pictures = clientidAvailable && this.deviceIconsReady ? E('div', {}, [
 				cui.toggle(_('Device pictures from Ubiquiti'), this.deviceIcons === true,
-					clientWritable ? (on) => this.toggleDeviceIcons(on) : null,
+					this.deviceIconsWritable ? (on) => this.toggleDeviceIcons(on) : null,
 					_('Read-only session. Changing this setting requires write access.')),
+				this.deviceIconsError ? E('p', { 'class': 'u-bad', 'role': 'alert' }, [ this.deviceIconsError ]) : '',
 				E('p', { 'class': 'u-muted' }, [ _('When on, the browser loads device pictures from Ubiquiti\'s website, which can see your public IP address and which pictures are requested. The setting is saved on this router and applies to every browser.') ])
 			]) : '';
 			dom.content(this.viewBox, [
