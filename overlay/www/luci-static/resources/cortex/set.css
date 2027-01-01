@@ -971,7 +971,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.ew-parental .u-stbl, .ew-parental .u-stbl tbody, .ew-parental .u-stbl tr, .ew-parental .u-stbl td { display: block; width: 100%; box-sizing: border-box; }
 	.ew-parental .u-stbl tr { padding: 12px 0; border-bottom: 1px solid var(--u-div); }
 	.ew-parental .u-stbl tr:last-child { border-bottom: 0; }
-	.ew-parental .u-stbl td { padding: 3px 0; border: 0; white-space: normal !important; }
+	.ew-parental .u-stbl td { height: auto; padding: 3px 0; border: 0; white-space: normal !important; }
 	.ew-parental .u-stbl td.ew-parental-col-name { padding-top: 0; font-size: 15px; }
 	.ew-parental .u-stbl td.ew-parental-col-actions { padding-top: 8px; }
 	.ew-parental-actions .btn, .ew-parental-iconbtn { min-height: 40px; }

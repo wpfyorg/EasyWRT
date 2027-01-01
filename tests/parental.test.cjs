@@ -529,6 +529,11 @@ test('rule sentences leave out the name and show the schedule below', async () =
     assert.equal(cell.querySelector('button').textContent.trim(), "Ram can't use the internet.");
     assert.equal(cell.querySelector('small').textContent.trim(), c.when);
     assert.doesNotMatch(cell.textContent, /Kid schedule/);
+    if (c.when === 'Every day, all day') {
+      const chip = h.find('.ew-parental-col-status .u-chip');
+      assert.equal(chip.textContent.trim(), 'Blocking now');
+      assert.doesNotMatch(chip.textContent, /23:59/);
+    }
   }
 });
 

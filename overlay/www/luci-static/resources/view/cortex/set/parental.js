@@ -156,9 +156,13 @@ function dayList(days) {
 	return d.map((x) => DAY_SHORT[x] || x).join(', ');
 }
 
+function allDay(r) {
+	return r.start === '00:00' && r.end === '23:59';
+}
+
 function scheduleText(r) {
 	if (r.always) return _('All the time');
-	if (r.start === '00:00' && r.end === '23:59') return _('%s, all day').format(dayList(r.days));
+	if (allDay(r)) return _('%s, all day').format(dayList(r.days));
 	return _('%s, %s to %s').format(dayList(r.days), r.start, r.end);
 }
 
@@ -288,6 +292,7 @@ return view.extend({
 			if (r.always) return true;
 			const c = state.status && state.status.clock;
 			if (!c || c.wday == null) return false;
+			if (allDay(r)) return (r.days || []).indexOf(DAYS[c.wday]) >= 0;
 			const t = c.hour * 60 + c.min;
 			const st = toMin(r.start), en = toMin(r.end);
 			if (st == null || en == null || st === en) return false;
@@ -299,7 +304,7 @@ return view.extend({
 		}
 
 		function ruleRemaining(r) {
-			if (!r || r.always) return null;
+			if (!r || r.always || allDay(r)) return null;
 			const c = state.status && state.status.clock;
 			if (!c || c.wday == null) return null;
 			const t = c.hour * 60 + c.min;
