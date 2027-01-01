@@ -1731,6 +1731,8 @@ class ParentalRuntimeTest(unittest.TestCase):
         rec = self.fx.run('reconcile')
         self.assertTrue(rec.get('ok'), rec)
         v1 = self.fx.config_path.read_text()
+        state = json.loads((self.fx.state_dir / 'state.json').read_text())
+        self.assertEqual(state['generation'], hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest())
         parsed_new = self.fx.run('parse_config', self.fx.people_path.read_text())
         self.assertNotIn("option schema '2'", v1)
         self.assertEqual(parsed_new.get('schema'), 2)

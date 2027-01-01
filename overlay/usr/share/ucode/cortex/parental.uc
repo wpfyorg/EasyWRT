@@ -1608,7 +1608,8 @@ function load_context() {
 					let d = json(rawState);
 					if (type(d) == 'object' && d.schema == SCHEMA) state = d;
 				} catch (e) {}
-				if (state && state.generation === sha256_text(peopleRaw)) {
+				let pSha = sha256_text(peopleRaw);
+				if (state && (state.generation === pSha || state.model_generation === pSha)) {
 					// Both files were committed; the v1 file was then changed by an older version.
 					ctx.mode = 'mixed'; ctx.importable = true;
 					ctx.parsed = attach_legacy_fields(preserve_v2(mp.model, peopleParsed), v1Raw);
@@ -2002,8 +2003,11 @@ function write_state(generation, enabled) {
 		if (!fs.mkdir(STATE_DIR, 0o700) || !fs.chmod(STATE_DIR, 0o700)) return false;
 	}
 	if (!private_dir(STATE_DIR)) return false;
+	let pst = fs.lstat(PEOPLE_PATH);
+	let legacyGen = pst ? sha256_file(CONFIG_PATH) : generation;
+	if (!legacyGen) legacyGen = generation;
 	return atomic_write(STATE_PATH, sprintf('%J', {
-		schema: SCHEMA, generation: generation, enabled: !!enabled, updated: time()
+		schema: SCHEMA, generation: legacyGen, model_generation: generation, enabled: !!enabled, updated: time()
 	}), 0o600);
 };
 
@@ -2033,6 +2037,12 @@ function config_owned() {
 		    private_file_stat(CONFIG_PATH, MAX_CONFIG) == null) return false;
 	} else if (private_file_stat(CONFIG_PATH, MAX_CONFIG) == null) return false;
 	if (state?.generation === gen) return true;
+	if (pst && state?.model_generation === gen && cst && state?.generation === sha256_file(CONFIG_PATH)) return true;
+	if (pst && state?.schema == SCHEMA && state?.model_generation == null && cst &&
+	    state?.generation === sha256_file(CONFIG_PATH)) {
+		let pr = read_people_text(), pp = pr == null ? null : parse_config_text(pr);
+		if (pp?.schema == 2 && pp.v1_sha256 === state.generation) return true;
+	}
 	if (pst && state?.schema == SCHEMA && type(state.generation) == 'string') {
 		let pr = read_people_text(), vr = read_config_text();
 		let pp = pr == null ? null : parse_config_text(pr);
@@ -3008,7 +3018,8 @@ export function allow(args) { return override(args, 'allow'); };
 export function recover() {
 	return locked(function() {
 		let tx = read_tx('parental'), gen = current_generation();
-		if (tx && gen === tx.after && gen !== read_state()?.generation) {
+		let st = read_state();
+		if (tx && gen === tx.after && gen !== st?.generation && gen !== st?.model_generation) {
 			let rb = rollback_files(tx);
 			if (!rb.ok) return rb;
 		}
