@@ -234,6 +234,8 @@ class CloudHistoryTest(unittest.TestCase):
         self.assertIn(old_uuid, cloud)
         cloud = cloud.replace(old_uuid, new_uuid)
         (base / 'cloud.uc').write_text(cloud)
+        def set_openssl(path):
+            (base / 'cloud.uc').write_text(cloud.replace(f"const OPENSSL = '{OPENSSL}';", f"const OPENSSL = '{path}';"))
         hs = (ROOT / 'overlay/usr/share/ucode/cortex/historystore.uc').read_text()
         hs = hs.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{etc}';")
         hs = hs.replace('st.uid != 0', f'st.uid != {os.getuid()}').replace('st.uid == 0', f'st.uid == {os.getuid()}')
@@ -249,15 +251,17 @@ export function clockOk() {{
 export function read(kind) {{
   try {{ let d = json(fs.readfile(F)); return d ? d[kind] : null; }} catch (e) {{ return null; }}
 }}
+export function limit(kind) {{ return 1048576; }}
 export function mergeCloud(saved, merges) {{
   let d = {{}};
   try {{ d = json(fs.readfile(F)) || {{}}; }} catch (e) {{}}
-  if (saved.events) d.events = merges.events(d.events || [], saved.events);
-  if (saved.states) d.states = merges.states(d.states || {{}}, saved.states);
-  if (saved.regions) d.regions = merges.regions(d.regions || {{}}, saved.regions);
+  if (saved.events) d.events = d.events == null ? saved.events : merges.events(d.events, saved.events);
+  if (saved.states) d.states = d.states == null ? saved.states : merges.states(d.states, saved.states);
+  if (saved.regions) d.regions = d.regions == null ? saved.regions : merges.regions(d.regions, saved.regions);
   try {{ fs.writefile(F, sprintf('%J', d)); return {{ ok: true }}; }} catch (e) {{ return {{ error: 'storage' }}; }}
 }}
 ''')
+        (cortex / 'devicestate.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/devicestate.uc').read_text())
         (cortex / 'eventhistory.uc').write_text('''
 export function merge(a, b) {
   let out = [], seen = {};
@@ -267,14 +271,6 @@ export function merge(a, b) {
       if (!seen[k]) { seen[k] = 1; push(out, x); }
     }
   }
-  return out;
-}
-''')
-        (cortex / 'devicestate.uc').write_text('''
-export function merge(a, b) {
-  let out = { v: 1, kind: 'states', day: b.day, first: b.first, last: b.last, key: b.key, d: [] };
-  if (a && type(a.d) == 'array') out.d = a.d;
-  for (let x in (b.d || [])) push(out.d, x);
   return out;
 }
 ''')
@@ -357,6 +353,20 @@ export function merge(a, b) {
         self.assertFalse(status['passphrase'])
         passfile.write_text(passphrase)
         passfile.chmod(0o600)
+        # Missing or old OpenSSL cannot be turned on and never uploads.
+        old = base / 'old-openssl'
+        old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1 11 Sep 2018"; exit 0; fi\nexit 1\n')
+        old.chmod(0o700)
+        set_openssl(old)
+        self.assertEqual(action('history_settings', {'enabled': True, 'days': 30}).get('error'), 'needs_encryption')
+        self.assertEqual(action('history_status')['backup_reason'], 'old')
+        (etc / 'history.json').write_text(json.dumps({'enabled': True, 'days': 90}))
+        (etc / 'history.json').chmod(0o600)
+        store.requests.clear()
+        self.assertEqual(sync().get('skipped'), 'unavailable')
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        (etc / 'history.json').unlink()
+        set_openssl(OPENSSL)
 
         # Enable and upload the three kinds of history.
         write_data({
@@ -497,6 +507,34 @@ export function merge(a, b) {
         r_up = sync()
         self.assertTrue(r_up.get('ok'), (r_up, state(), store.requests))
         self.assertTrue(store.pieces, (r_up, state(), store.requests))
+
+        # States are split by day and merged back through the real devicestate.merge.
+        day1 = time.gmtime(now - 86400)
+        day2 = time.gmtime(now)
+        d1 = time.strftime('%Y%m%d', day1)
+        d2 = time.strftime('%Y%m%d', day2)
+        t1 = (now // 86400 - 1) * 86400 + 12 * 3600
+        t2 = (now // 86400) * 86400 + 12 * 3600
+        write_data({'events': [], 'regions': None, 'states': {
+            'first': t1 - 100, 'last': t2 + 100,
+            'key': {'clients': {}, 'aps': {}},
+            'd': [{'t': t1, 'c': {'aa:bb:cc:dd:ee:01': {'name': 'one', 'online': True, 'since': t1}}, 'a': {}},
+                  {'t': t2, 'c': {'aa:bb:cc:dd:ee:02': {'name': 'two', 'online': True, 'since': t2}}, 'a': {}}]}})
+        reset_attempt()
+        store.requests.clear()
+        r_states = sync()
+        self.assertTrue(r_states.get('ok'), (r_states, state(), store.requests))
+        state_paths = sorted(r['path'] for r in store.requests if r['method'] == 'PUT' and '/states/' in r['path'])
+        self.assertEqual(state_paths, [f'/v1/history-store/states/{d1}', f'/v1/history-store/states/{d2}'])
+        self.assertEqual(len([r for r in store.requests if r['method'] == 'PUT']), 2)
+        write_data({'events': [], 'states': None, 'regions': None})
+        r_restore_states = restore()
+        self.assertTrue(r_restore_states.get('ok'), (r_restore_states, state()))
+        merged_states = json.loads(datafile.read_text())['states']
+        seen_macs = set()
+        for delta in merged_states['d']:
+            seen_macs.update(delta.get('c', {}))
+        self.assertEqual(sorted(seen_macs), ['aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02'])
 
         # 4. Restore after local history is lost (and re-pair), merges through existing merge.
         write_data({'events': [{'time': now - 10, 'id': 'local', 'kind': 'l'}],
