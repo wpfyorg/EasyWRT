@@ -6,6 +6,7 @@
 import { readfile, popen, access, stat, mkdir, writefile, rename, unlink, chmod } from 'fs';
 import { cursor } from 'uci';
 import { valid_netdev } from 'cortex.netdev';
+import { connect } from 'ubus';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
 
@@ -21,6 +22,58 @@ const RB_ARCHIVE = RB_DIR + '/config.tar.gz';
 const RB_PENDING = RB_DIR + '/pending';
 const RB_BOOT_ID = '/proc/sys/kernel/random/boot_id';
 const RB_START = '/usr/share/easywrt/cortex-rollback.sh';
+const RB_ROOT = '00000000000000000000000000000000';
+
+let rb_bus = null;
+
+function rb_call(obj, method, args) {
+	try { rb_bus ??= connect(); } catch (e) { return { ok: false, result: null }; }
+	rb_bus.error();
+	const result = rb_bus.call(obj, method, args);
+	const err = rb_bus.error(true);
+	return { ok: !err, result: result };
+}
+
+function clean_host(h) {
+	h = trim(h ?? '');
+	if (!match(h, /^[A-Za-z0-9.-]+(:\d+)?$/)) return '';
+	return h;
+}
+
+function read_pending() {
+	const raw = readfile(RB_PENDING);
+	if (raw == null) return null;
+	const lines = split(raw, '\n');
+	const token = trim(lines[0] ?? '');
+	const boot = trim(lines[1] ?? '');
+	const end = int(trim(lines[2] ?? ''));
+	const from = clean_host(lines[3] ?? '');
+	if (!match(token, /^[0-9a-f-]+$/) || !match(boot, /^[0-9a-f-]+$/) || !end) return null;
+	return { token: token, boot: boot, end: end, from: from };
+}
+
+function pending_active() {
+	const p = read_pending();
+	if (!p || !access(RB_ARCHIVE)) return null;
+	const boot = trim(readfile(RB_BOOT_ID) ?? '');
+	if (!boot || p.boot != boot || p.end <= time()) return null;
+	return p;
+}
+
+function root_rollback() {
+	const r = rb_call('session', 'get', { ubus_rpc_session: RB_ROOT, keys: [ 'rollback' ] });
+	const d = r.ok ? r.result?.values?.rollback : null;
+	if (type(d?.token) != 'string' || type(d?.session) != 'string' || type(d?.timeout) != 'int' || d.timeout <= time())
+		return null;
+	return d;
+}
+
+function new_token() {
+	let token = '';
+	try { token = trim(readfile('/proc/sys/kernel/random/uuid') ?? ''); } catch (e) {}
+	if (!match(token, /^[0-9a-f-]+$/)) token = sprintf('%x', time());
+	return token;
+}
 
 function sh(cmd) {
 	const p = popen(`${cmd} 2>&1`, 'r');
@@ -80,17 +133,15 @@ const methods = {
 	},
 
 	rollback_arm: {
-		args: { timeout: 90 },
+		args: { timeout: 90, from: '' },
 		call: function(req) {
 			const boot = trim(readfile(RB_BOOT_ID) ?? '');
 			if (!match(boot, /^[0-9a-f-]+$/))
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
 			const now = time();
-			if (access(RB_ARCHIVE) && access(RB_PENDING)) {
-				const prev = split(readfile(RB_PENDING) ?? '', '\n');
-				if (match(prev[0] ?? '', /^[0-9a-f-]+$/) && prev[1] == boot && int(prev[2] ?? 0) > now)
-					return { ok: false, error: 'An earlier change is still waiting for confirmation. Restart the router before making another.' };
-			}
+			const prev = pending_active();
+			if (prev)
+				return { ok: false, error: 'An earlier change is still waiting for confirmation. Restart the router before making another.' };
 			/* Remove any stale copy left by an earlier change. */
 			unlink(RB_ARCHIVE); unlink(RB_PENDING);
 			unlink(RB_ARCHIVE + '.tmp'); unlink(RB_PENDING + '.tmp');
@@ -111,11 +162,10 @@ const methods = {
 			let timeout = int(req.args?.timeout ?? 90);
 			if (timeout < 1) timeout = 90;
 			if (timeout > 600) timeout = 600;
-			let token = '';
-			try { token = trim(readfile('/proc/sys/kernel/random/uuid') ?? ''); } catch (e) {}
-			if (!match(token, /^[0-9a-f-]+$/)) token = sprintf('%x', now);
+			const token = new_token();
+			const from = clean_host(req.args?.from);
 			const ptmp = RB_PENDING + '.tmp';
-			if (writefile(ptmp, token + '\n' + boot + '\n' + (now + timeout) + '\n') == null || !chmod(ptmp, 0o600) ||
+			if (writefile(ptmp, token + '\n' + boot + '\n' + (now + timeout) + '\n' + from + '\n') == null || !chmod(ptmp, 0o600) ||
 			    system('sync') != 0 || !rename(ptmp, RB_PENDING)) {
 				unlink(ptmp); unlink(RB_ARCHIVE); unlink(RB_PENDING);
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
@@ -127,6 +177,64 @@ const methods = {
 				return { ok: false, error: 'Could not start the safety timer. Nothing was changed.' };
 			}
 			return { ok: true };
+		}
+	},
+
+	rollback_apply: {
+		args: { sid: '', timeout: 180 },
+		call: function(req) {
+			const sid = req.args?.sid ?? '';
+			if (!match(sid, /^[0-9a-fA-F]{16,64}$/))
+				return { ok: false, error: 'The session is not valid. Nothing was changed.' };
+			const p = pending_active();
+			if (!p || !p.from)
+				return { ok: false, error: 'The safety copy is missing. Nothing was changed.' };
+			let timeout = int(req.args?.timeout ?? 180);
+			if (timeout < 90) timeout = 90;
+			if (timeout > 600) timeout = 600;
+			const r = rb_call('uci', 'apply', { ubus_rpc_session: sid, timeout: timeout, rollback: true });
+			if (!r.ok) {
+				unlink(RB_PENDING); unlink(RB_ARCHIVE);
+				return { ok: false, error: 'The router did not accept the changes.' };
+			}
+			const token = new_token();
+			const saved = rb_call('session', 'set', {
+				ubus_rpc_session: RB_ROOT,
+				values: { rollback: { token: token, session: sid, timeout: time() + timeout } }
+			});
+			if (!saved.ok)
+				return { ok: false, error: 'Could not prepare confirmation. The old settings will return by themselves.' };
+			return { ok: true };
+		}
+	},
+
+	rollback_status: {
+		args: {},
+		call: function(req) {
+			const p = pending_active();
+			const rb = root_rollback();
+			if (!p || !p.from || !rb)
+				return { ok: true, active: false };
+			const end = p.end < rb.timeout ? p.end : rb.timeout;
+			const remaining = end - time();
+			if (remaining <= 0)
+				return { ok: true, active: false };
+			return { ok: true, active: true, from: p.from, remaining: remaining, token: rb.token };
+		}
+	},
+
+	rollback_undo: {
+		args: {},
+		call: function(req) {
+			const p = pending_active();
+			const rb = root_rollback();
+			if (!p || !p.from || !rb)
+				return { ok: false, error: 'There is nothing to undo.' };
+			const r = rb_call('uci', 'rollback', { ubus_rpc_session: rb.session });
+			if (!r.ok)
+				return { ok: false, error: 'Could not put the old settings back. They will return when the time runs out.' };
+			rb_call('session', 'set', { ubus_rpc_session: RB_ROOT, values: { rollback: {} } });
+			return { ok: true, from: p.from };
 		}
 	},
 

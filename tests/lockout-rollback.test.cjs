@@ -61,7 +61,7 @@ function loadModule(file, env) {
 
 function loadSet(opts = {}) {
 	const { window, document, E } = makeDom();
-	const calls = { request: [], modals: [], apply: 0, arm: [], changes: 0 };
+	const calls = { request: [], modals: [], apply: 0, arm: [], applyCalls: [], changes: 0 };
 	const ui = Object.assign({
 		showModal(title, children) { calls.modals.push({ title, children }); return children; },
 		hideModal() {},
@@ -81,9 +81,19 @@ function loadSet(opts = {}) {
 		dom: { content(el, v) { el.textContent = ''; if (v != null && v !== '') el.append(v.nodeType ? v : document.createTextNode(String(v))); } },
 		uci: { save: async () => {}, get() {}, sections: () => [], unload() {}, load: async () => {} },
 		ui,
-		rpc: { declare: (def) => def.method === 'rollback_arm'
-			? async (timeout) => { calls.arm.push(timeout); return opts.arm ? opts.arm(timeout) : { ok: true }; }
-			: async () => ({}) },
+		rpc: { declare: (def) => {
+			if (def.method === 'rollback_arm')
+				return async (timeout, from) => {
+					calls.arm.push(from ? { timeout, from } : timeout);
+					return opts.arm ? opts.arm(timeout, from) : { ok: true };
+				};
+			if (def.method === 'rollback_apply')
+				return async (sid, timeout) => {
+					calls.applyCalls.push({ sid, timeout });
+					return opts.applyRollback ? opts.applyRollback(sid, timeout) : { ok: true };
+				};
+			return async () => ({});
+		} },
 		data: { IP4: /^[\d.]+$/, ip2n: () => 0, n2ip: () => '0.0.0.0', v6expand: (x) => x, icon: () => E('i') },
 		L: {
 			env: Object.assign({ sessionid: 'sid', token: 'tok', apply_rollback: 2 }, opts.env || {}),
@@ -134,49 +144,69 @@ test('applyRollback arms before calling apply_rollback, not after', async () => 
 	assert.deepEqual(events.slice(0, 2), [ 'arm', 'apply' ]);
 });
 
-test('applyRollback follows the new address, confirms there, and opens it', async () => {
-	const requests = [];
-	const fetches = [];
+function fastClock(h) {
+	const realNow = Date.now;
+	let now = realNow();
+	Date.now = () => now;
+	h.window.setTimeout = (fn, ms) => { now += Math.max(ms || 0, 1); return setTimeout(fn, 0); };
+	return () => { Date.now = realNow; };
+}
+
+test('applyRollback address change opens the new address and lets the user confirm there', async () => {
+	const pings = [];
 	const h = loadSet({
 		location: { hash: '#networks' },
-		request: async (url, options) => {
-			requests.push({ url, options });
-			assert.match(url, /admin\/uci\/apply_rollback$/);
-			return { status: 200, json: () => ({ token: 'rb-token' }) };
-		},
-		fetch: async (url, options) => { fetches.push({ url, options }); return { status: 200 }; }
+		applyRollback: async () => ({ ok: true }),
+		ui: { pingDevice: async (proto, host) => { pings.push(host); } }
 	});
-	const ok = await h.set.applyRollback('192.168.2.1');
-	assert.equal(ok, true);
-	assert.equal(fetches.length, 1);
-	assert.equal(fetches[0].url, 'http://192.168.2.1/cgi-bin/luci/admin/uci/confirm?token=rb-token');
-	assert.equal(fetches[0].options.method, 'POST');
-	assert.equal(fetches[0].options.mode, 'cors');
-	assert.equal(fetches[0].options.credentials, 'omit');
+	const restore = fastClock(h);
+	try {
+		const ok = await h.set.applyRollback('192.168.2.1');
+		assert.equal(ok, true);
+	} finally { restore(); }
+	assert.deepEqual(h.calls.arm[0], { timeout: 185, from: '192.168.1.1' });
+	assert.deepEqual(h.calls.applyCalls, [ { sid: 'sid', timeout: 180 } ]);
+	assert.equal(h.calls.request.length, 0, 'never confirms from the old address');
+	assert.deepEqual(pings, [ '192.168.2.1' ]);
 	assert.equal(h.location.href, 'http://192.168.2.1/cgi-bin/luci/admin/network/network#networks');
-	assert.match(textOf(h.calls.modals[0].children), /192\.168\.2\.1/);
+	assert.equal(h.calls.modals[0].title, 'Moving to the new address');
+	assert.match(textOf(h.calls.modals[0].children), /192\.168\.2\.1\/cgi-bin\/luci\/admin\/network\/network/);
+	assert.match(textOf(h.calls.modals[0].children), /180 seconds/);
 });
 
-test('applyRollback puts the old settings back by itself when the new address never confirms', async () => {
+test('applyRollback address change keeps trying the new address before opening it', async () => {
 	let pings = 0;
-	const requests = [];
 	const h = loadSet({
-		env: { apply_rollback: 1 },
-		request: async (url) => {
-			requests.push(url);
-			return { status: 200, json: () => ({ token: 'rb' }) };
-		},
-		fetch: async () => { throw new Error('unreachable'); },
-		ui: { pingDevice: async () => { pings++; if (pings < 2) throw new Error('down'); } }
+		applyRollback: async () => ({ ok: true }),
+		ui: { pingDevice: async () => { pings++; if (pings < 3) throw new Error('down'); } }
 	});
-	const ok = await h.set.applyRollback('192.168.2.1');
-	assert.equal(ok, false);
+	const restore = fastClock(h);
+	try {
+		const ok = await h.set.applyRollback('192.168.2.1');
+		assert.equal(ok, true);
+	} finally { restore(); }
+	assert.equal(pings, 3);
+	assert.equal(h.location.href, 'http://192.168.2.1/cgi-bin/luci/admin/network/network');
+});
+
+test('applyRollback address change puts the old settings back by itself when the new address never opens', async () => {
+	const pings = [];
+	const h = loadSet({
+		applyRollback: async () => ({ ok: true }),
+		ui: { pingDevice: async (proto, host) => { pings.push(host); if (host === '192.168.2.1') throw new Error('unreachable'); } }
+	});
+	const restore = fastClock(h);
+	try {
+		const ok = await h.set.applyRollback('192.168.2.1');
+		assert.equal(ok, false);
+	} finally { restore(); }
 	assert.deepEqual(h.calls.modals.map((m) => m.title), [ 'Moving to the new address', 'Putting the old settings back', 'Old settings restored' ]);
 	const last = h.calls.modals[2].children;
-	assert.match(textOf(last), /did not answer at http:\/\/192\.168\.2\.1\/ within 1 seconds/);
+	assert.match(textOf(last), /did not answer at http:\/\/192\.168\.2\.1\/ within 180 seconds/);
 	assert.match(textOf(last), /old settings are back/);
-	assert.equal(requests.filter((u) => u.endsWith('admin/uci/confirm')).length, 0, 'never confirms after the deadline');
-	assert.equal(h.calls.arm[0], 1);
+	assert.equal(h.calls.request.length, 0, 'never confirms after the deadline');
+	assert.deepEqual(h.calls.arm[0], { timeout: 185, from: '192.168.1.1' });
+	assert.deepEqual(h.calls.applyCalls, [ { sid: 'sid', timeout: 180 } ]);
 	assert.ok(h.calls.changes > 0, 'refreshes the Unsaved Changes header');
 	const button = findButton(last, 'Open http://192.168.1.1/');
 	assert.ok(button);
@@ -185,39 +215,42 @@ test('applyRollback puts the old settings back by itself when the new address ne
 });
 
 test('applyRollback keeps the current port when following a new LAN address', async () => {
-	const fetches = [];
+	const pings = [];
 	const h = loadSet({
 		location: { host: '192.168.1.1:8080', hostname: '192.168.1.1', port: '8080' },
-		request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
-		fetch: async (url, options) => { fetches.push({ url, options }); return { status: 200 }; }
+		applyRollback: async () => ({ ok: true }),
+		ui: { pingDevice: async (proto, host) => { pings.push(host); } }
 	});
-	const ok = await h.set.applyRollback('192.168.2.1');
-	assert.equal(ok, true);
-	assert.equal(fetches[0].url, 'http://192.168.2.1:8080/cgi-bin/luci/admin/uci/confirm?token=rb');
+	const restore = fastClock(h);
+	try {
+		const ok = await h.set.applyRollback('192.168.2.1');
+		assert.equal(ok, true);
+	} finally { restore(); }
+	assert.deepEqual(pings, [ '192.168.2.1:8080' ]);
 	assert.equal(h.location.href, 'http://192.168.2.1:8080/cgi-bin/luci/admin/network/network');
 });
 
-test('applyRollback does not count a refused or unreadable cross-origin answer as confirmed', async () => {
-	for (const answer of [ { status: 403 }, { status: 204 }, { type: 'opaque' }, null ]) {
-		const h = loadSet({
-			env: { apply_rollback: 1 },
-			request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
-			fetch: async () => {
-				if (answer === null) throw new Error('network');
-				return answer;
-			},
-			ui: { pingDevice: async () => {} }
-		});
-		const ok = await h.set.applyRollback('192.168.2.1');
-		assert.equal(ok, false, JSON.stringify(answer));
-		assert.deepEqual(h.calls.modals.map((m) => m.title), [ 'Moving to the new address', 'Putting the old settings back', 'Old settings restored' ]);
-	}
+test('applyRollback same-address change puts the old settings back when it is never confirmed', async () => {
+	const h = loadSet({
+		env: { apply_rollback: 1 },
+		request: async (url) => ({ status: url.endsWith('admin/uci/apply_rollback') ? 200 : 403, json: () => ({ token: 'rb' }) }),
+		ui: { pingDevice: async () => {} }
+	});
+	const restore = fastClock(h);
+	try {
+		const ok = await h.set.applyRollback();
+		assert.equal(ok, false);
+	} finally { restore(); }
+	assert.deepEqual(h.calls.modals.map((m) => m.title), [ 'Applying changes', 'Putting the old settings back', 'Old settings restored' ]);
+	assert.equal(h.calls.arm[0], 1);
 });
 
-test('applyRollback reports a refused apply and does not pretend to wait', async () => {
-	const h = loadSet({ request: async () => ({ status: 403 }) });
-	await assert.rejects(() => h.set.applyRollback('192.168.2.1'), /did not accept the changes \(403\)/);
+test('applyRollback reports a refused address change and does not pretend to wait', async () => {
+	const h = loadSet({ applyRollback: async () => ({ ok: false, error: 'The router did not accept the changes.' }) });
+	await assert.rejects(() => h.set.applyRollback('192.168.2.1'), /did not accept the changes/);
 	assert.equal(h.calls.modals.length, 0);
+	assert.deepEqual(h.calls.applyCalls, [ { sid: 'sid', timeout: 180 } ]);
+	assert.equal(h.calls.request.length, 0);
 });
 
 test('set.editor uses the page apply hook instead of LuCI apply when given', async () => {
@@ -329,16 +362,18 @@ test('networks LAN address change is wired to applyRollback with the new IPv4 ad
 	assert.match(src, /If its address changes, this page follows the new address and confirms it there/);
 });
 
-test('applyRollback warning says closing the page or a restart still rolls back', async () => {
+test('address-change warning says closing the page or a restart still rolls back', async () => {
 	const h = loadSet({
-		env: { apply_rollback: 1 },
-		request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
-		fetch: async () => { throw new Error('unreachable'); },
+		applyRollback: async () => ({ ok: true }),
 		ui: { pingDevice: async () => {} }
 	});
-	await h.set.applyRollback('192.168.2.1');
+	const restore = fastClock(h);
+	try {
+		await h.set.applyRollback('192.168.2.1');
+	} finally { restore(); }
 	assert.match(textOf(h.calls.modals[0].children), /router restarts/);
 	assert.match(textOf(h.calls.modals[0].children), /close this page/);
+	assert.match(textOf(h.calls.modals[0].children), /180 seconds/);
 });
 
 test('the panel does not override LuCI and uses the saved rollback copy', () => {
@@ -352,7 +387,12 @@ test('the panel does not override LuCI and uses the saved rollback copy', () => 
 	assert.match(wan, /system\('sync'\)/);
 	assert.match(wan, /rename\(tmp, RB_ARCHIVE\)/);
 	assert.match(wan, /RB_BOOT_ID = '\/proc\/sys\/kernel\/random\/boot_id'/);
-	assert.match(wan, /prev\[1\] == boot/);
+	assert.match(wan, /p\.boot != boot/);
+	assert.match(wan, /rollback_apply:/);
+	assert.match(wan, /rollback_status:/);
+	assert.match(wan, /rollback_undo:/);
+	assert.match(wan, /rb_call\('uci', 'rollback'/);
+	assert.match(wan, /keys: \[ 'rollback' \]/);
 	assert.match(wan, /unlink\(RB_ARCHIVE\); unlink\(RB_PENDING\)/);
 	assert.match(wan, /token \+ '\\n' \+ boot/);
 	assert.match(wan, /const RB_START = '\/usr\/share\/easywrt\/cortex-rollback\.sh'/);
@@ -391,4 +431,171 @@ test('boot hook and packaging are wired for the saved rollback copy', () => {
 	const helper = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/easywrt/cortex-restore-config.sh'), 'utf8');
 	assert.match(helper, /return 2/);
 	assert.match(helper, /old="\$\{target\}\.old"/);
+});
+
+function loadPending(opts = {}) {
+	const url = opts.url || 'http://192.168.2.1/cgi-bin/luci/admin/network/network';
+	const dom = new JSDOM('<!doctype html><body><main id="u-main"><div id="maincontent"></div></main></body>', { url });
+	const { window } = dom;
+	const { document } = window;
+	window.String.prototype.format = format;
+	Object.defineProperty(document, 'readyState', { value: 'complete', configurable: true });
+	function E(tag, attrs, children = []) {
+		const el = document.createElement(tag);
+		for (const [key, val] of Object.entries(attrs || {})) {
+			if (typeof val === 'function') el.addEventListener(key, val);
+			else if (val != null && val !== false) el.setAttribute(key, val);
+		}
+		for (const c of [children].flat(Infinity)) {
+			if (c == null || c === false) continue;
+			el.append(c.nodeType ? c : document.createTextNode(String(c)));
+		}
+		return el;
+	}
+	const calls = { status: 0, undo: 0, request: [] };
+	const location = Object.assign({
+		host: window.location.host, hostname: window.location.hostname, port: window.location.port,
+		protocol: window.location.protocol, pathname: window.location.pathname,
+		search: window.location.search, hash: window.location.hash,
+		assign(u) { this.href = u; }
+	}, opts.location || {});
+	const env = {
+		window, document, location, E, _,
+		baseclass: { extend: (o) => o },
+		dom: { content(el, v) { el.textContent = ''; if (v != null && v !== '') el.append(v.nodeType ? v : document.createTextNode(String(v))); } },
+		ui: Object.assign({ pingDevice: async () => {}, showModal() {}, hideModal() {} }, opts.ui || {}),
+		L: {
+			env: { sessionid: 'sid', token: 't' },
+			url: (p) => `/cgi-bin/luci/${p}`,
+			Request: { request: opts.request || (async (url) => { calls.request.push({ url }); return { status: 200 }; }) }
+		},
+		rpc: { declare: (def) => {
+			if (def.method === 'rollback_status')
+				return async () => {
+					calls.status++;
+					if (opts.statusError) throw new Error(opts.statusError);
+					return typeof opts.status == 'function' ? opts.status() : (opts.status || { ok: true, active: false });
+				};
+			if (def.method === 'rollback_undo')
+				return async () => {
+					calls.undo++;
+					return typeof opts.undo == 'function' ? opts.undo() : (opts.undo || { ok: true, from: '192.168.1.1' });
+				};
+			return async () => ({});
+		} }
+	};
+	const pending = loadModule('cortex/pending.js', env);
+	return { window, document, E, calls, location, env, pending };
+}
+
+test('every themed page loads the pending-change bar', () => {
+	const footer = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/ucode/luci/template/themes/easywrt/footer.ut'), 'utf8');
+	assert.match(footer, /L\.require\('cortex\.pending'\)/);
+});
+
+test('pending bar appears on the new address with countdown and both choices', async () => {
+	const h = loadPending({ status: { ok: true, active: true, from: '192.168.1.1', remaining: 180, token: 'tok' } });
+	await delay(20);
+	const text = textOf(h.document.body);
+	assert.match(text, /Keep the new address\?/);
+	assert.match(text, /192\.168\.2\.1\//);
+	assert.match(text, /192\.168\.1\.1\//);
+	assert.match(text, /180 seconds left/);
+	assert.ok(findButton(h.document.body, 'Keep this address'));
+	assert.ok(findButton(h.document.body, 'Undo'));
+	h.pending.clearTimer();
+});
+
+test('pending bar stays hidden on the old address, on inactivity and without permission', async () => {
+	for (const opts of [
+		{ status: { ok: true, active: true, from: '192.168.2.1', remaining: 180, token: 'tok' } },
+		{ status: { ok: true, active: false } },
+		{ statusError: 'Permission denied' }
+	]) {
+		const h = loadPending(opts);
+		await delay(20);
+		assert.equal(h.document.querySelector('.u-keepbar'), null);
+		h.pending.clearTimer();
+	}
+});
+
+test('Keep confirms the new address with the admin token and confirms success', async () => {
+	const requests = [];
+	const h = loadPending({
+		status: { ok: true, active: true, from: '192.168.1.1', remaining: 180, token: 'tok' },
+		request: async (url, options) => { requests.push({ url, options }); return { status: 200 }; }
+	});
+	await delay(20);
+	findButton(h.document.body, 'Keep this address').dispatchEvent(new h.window.Event('click'));
+	await delay(20);
+	assert.equal(requests.length, 1);
+	assert.match(requests[0].url, /admin\/uci\/confirm$/);
+	assert.equal(requests[0].options.method, 'post');
+	assert.equal(requests[0].options.query.token, 'tok');
+	assert.match(textOf(h.document.body), /New address kept\./);
+	const actions = h.document.querySelector('.u-keepbar-actions');
+	assert.equal(actions.hidden, true);
+	h.pending.clearTimer();
+});
+
+test('Keep failure explains that the user can try again or undo', async () => {
+	const h = loadPending({
+		status: { ok: true, active: true, from: '192.168.1.1', remaining: 180, token: 'tok' },
+		request: async () => ({ status: 403 })
+	});
+	await delay(20);
+	findButton(h.document.body, 'Keep this address').dispatchEvent(new h.window.Event('click'));
+	await delay(20);
+	assert.match(textOf(h.document.body), /Could not keep the change/);
+	assert.equal(findButton(h.document.body, 'Keep this address').disabled, false);
+	assert.equal(findButton(h.document.body, 'Undo').disabled, false);
+	h.pending.clearTimer();
+});
+
+test('Undo puts the old settings back and opens the old address', async () => {
+	const h = loadPending({
+		url: 'http://192.168.2.1/cgi-bin/luci/admin/network/network?x=1#top',
+		status: { ok: true, active: true, from: '192.168.1.1', remaining: 180, token: 'tok' },
+		undo: { ok: true, from: '192.168.1.1' },
+		ui: { pingDevice: async () => {} }
+	});
+	await delay(20);
+	findButton(h.document.body, 'Undo').dispatchEvent(new h.window.Event('click'));
+	await delay(20);
+	assert.equal(h.calls.undo, 1);
+	assert.equal(h.location.href, 'http://192.168.1.1/cgi-bin/luci/admin/network/network?x=1#top');
+	h.pending.clearTimer();
+});
+
+test('Undo reports when the old settings could not be restored', async () => {
+	const h = loadPending({
+		status: { ok: true, active: true, from: '192.168.1.1', remaining: 180, token: 'tok' },
+		undo: { ok: false, error: 'Could not put the old settings back. They will return when the time runs out.' },
+		ui: { pingDevice: async () => { throw new Error('down'); } }
+	});
+	const restore = fastClock(h);
+	try {
+		await delay(20);
+		findButton(h.document.body, 'Undo').dispatchEvent(new h.window.Event('click'));
+		await delay(50);
+		assert.match(textOf(h.document.body), /Could not put the old settings back/);
+	} finally { restore(); }
+	h.pending.clearTimer();
+});
+
+test('pending bar disappears when the confirmation window runs out', async () => {
+	let calls = 0;
+	const h = loadPending({
+		status: () => {
+			calls++;
+			return calls === 1
+				? { ok: true, active: true, from: '192.168.1.1', remaining: 1, token: 'tok' }
+				: { ok: true, active: false };
+		}
+	});
+	await delay(20);
+	assert.ok(h.document.querySelector('.u-keepbar'));
+	await delay(2400);
+	assert.equal(h.document.querySelector('.u-keepbar'), null);
+	h.pending.clearTimer();
 });

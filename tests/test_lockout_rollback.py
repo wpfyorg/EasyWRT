@@ -241,5 +241,47 @@ class WatcherTest(unittest.TestCase):
         self.assertTrue((self.dir / 'pending').read_text().startswith('tok\n'))
 
 
+class ServerRollbackTest(unittest.TestCase):
+    plugin = (ROOT / 'overlay/usr/share/rpcd/ucode/cortex-wan.uc').read_text()
+
+    def block(self, name, end):
+        start = self.plugin.index(name + ': {')
+        return self.plugin[start:self.plugin.index(end, start)]
+
+    def test_apply_uses_stock_uci_rollback_and_saves_confirm_session(self):
+        apply = self.block('rollback_apply', 'rollback_status')
+        self.assertIn("rb_call('uci', 'apply', { ubus_rpc_session: sid, timeout: timeout, rollback: true })", apply)
+        self.assertIn('values: { rollback: { token: token, session: sid, timeout: time() + timeout } }', apply)
+        self.assertIn('ubus_rpc_session: RB_ROOT', apply)
+
+    def test_status_needs_both_live_copies_and_returns_stock_confirm_token(self):
+        status = self.block('rollback_status', 'rollback_undo')
+        self.assertIn('const p = pending_active();', status)
+        self.assertIn('const rb = root_rollback();', status)
+        self.assertIn('if (!p || !p.from || !rb)', status)
+        self.assertIn('const end = p.end < rb.timeout ? p.end : rb.timeout;', status)
+        self.assertIn('from: p.from, remaining: remaining, token: rb.token', status)
+
+    def test_undo_uses_stock_rollback_and_clears_root_session(self):
+        undo = self.block('rollback_undo', 'certs')
+        self.assertIn("rb_call('uci', 'rollback', { ubus_rpc_session: rb.session })", undo)
+        self.assertIn("rb_call('session', 'set', { ubus_rpc_session: RB_ROOT, values: { rollback: {} } })", undo)
+        self.assertNotIn('tar', undo)
+        self.assertNotIn('restore_config_archive', undo)
+
+    def test_panel_does_not_override_stock_controller(self):
+        self.assertFalse((ROOT / 'overlay/usr/share/ucode/luci/controller/admin/uci.uc').exists())
+        self.assertIn("L.url('admin/uci/confirm')", (ROOT / 'overlay/www/luci-static/resources/cortex/pending.js').read_text())
+
+    def test_only_administrators_can_use_the_bar_calls(self):
+        import json
+        for name in ('easywrt-network.json', 'luci-app-cortex.json'):
+            acl = json.loads((ROOT / 'overlay/usr/share/rpcd/acl.d' / name).read_text())
+            group = next(iter(acl.values()))
+            self.assertTrue({'rollback_arm', 'rollback_apply', 'rollback_status', 'rollback_undo'}
+                            <= set(group['write']['ubus']['cortex.wan']), name)
+            self.assertEqual(group['read']['ubus']['cortex.wan'], ['certs'], name)
+
+
 if __name__ == '__main__':
     unittest.main()

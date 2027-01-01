@@ -26,7 +26,8 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
-const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout' ], expect: { ok: false } });
+const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from' ], expect: { ok: false } });
+const callRollbackApply = rpc.declare({ object: 'cortex.wan', method: 'rollback_apply', params: [ 'sid', 'timeout' ], expect: { ok: false } });
 
 /* the address helpers are data.js's */
 const IP4 = data.IP4;
@@ -371,6 +372,38 @@ const Form = baseclass.extend({
 		return ok;
 	}
 });
+
+async function restoreWait(here, oldRoot, newRoot, secs, go, wait, open) {
+	const back = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(oldRoot) ]);
+	const button = E('button', { 'class': 'btn cbi-button-positive important', 'type': 'button', 'click': () => go(here) }, [ _('Open %s').format(oldRoot) ]);
+	const actions = E('div', { 'class': 'right', 'hidden': '' }, [ button ]);
+	open(_('Putting the old settings back'), E('div', {}, [
+		E('p', {}, [ _('The router did not answer at %s within %d seconds, so it is bringing the old settings back by itself.').format(newRoot, secs) ]),
+		back, actions
+	]));
+
+	/* Give the router a moment to restore the network, then wait until the
+	   address this page was opened on answers again. */
+	await wait(2000);
+	const proto = String(location.protocol || 'http:').replace(/:$/, '');
+	let up = false;
+	for (let i = 0; i < 30 && !up; i++) {
+		up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
+		if (!up)
+			await wait(2000);
+	}
+	/* The old settings are back; refresh the header's change count. */
+	if (ui.changes && typeof ui.changes.init == 'function') {
+		try { await ui.changes.init(); } catch { await wait(1000); try { await ui.changes.init(); } catch {} }
+	}
+	open(_('Old settings restored'), E('div', {}, [
+		E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(newRoot, secs) ]),
+		E('p', {}, [ _('This page is at %s again.').format(oldRoot) ]),
+		actions
+	]));
+	actions.removeAttribute('hidden');
+	return false;
+}
 
 return baseclass.extend({
 	Form: Form,
@@ -919,111 +952,113 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Apply the saved changes with LuCI's rollback and confirm them at `to`
-	 * (host or host:port where the router will answer; default this page).
-	 * The page tells the new address, tries to reach it and confirms there.
-	 * Without confirmation the router brings the old settings back by
-	 * itself, even when this page is closed. Then the page waits for the
-	 * old address again. -> Promise<boolean>: true once confirmed and the
-	 * page moves to `to`, false when the old settings came back. Rejects
-	 * with a plain message when the router refuses the apply.
+	 * Apply the saved changes with LuCI's rollback and confirm them.
+	 * Same address: confirm from this page, as before.
+	 * Another address: tell the user the new address, open it, and keep or
+	 * undo the change on that page. Without a confirmation the router brings
+	 * the old settings back by itself, even when this page is closed or the
+	 * router restarts. -> Promise<boolean>: true once the change was kept,
+	 * false when the old settings came back.
 	 */
 	async applyRollback(to) {
 		const env = (typeof L != 'undefined' && L.env) || {};
-		const secs = +env.apply_rollback || 90;
 		const here = location.host;
 		const port = location.port ? `:${location.port}` : '';
 		const target = to ? (/:\d+$/.test(to) ? to : `${to}${port}`) : here;
 		const proto = String(location.protocol || 'http:').replace(/:$/, '');
 		const origin = (h) => `${proto}://${h}`;
-		const stay = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
-		const go = (host) => {
-			if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(host))
+		const urlAt = (h) => new URL(`${location.pathname || '/'}${location.search || ''}${location.hash || ''}`, origin(h)).href;
+		const go = (h) => {
+			if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(h))
 				return;
-			location.assign(new URL(stay, origin(host)).href);
+			location.assign(urlAt(h));
 		};
 		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
 		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
-		const armed = await callArmRollback(secs).catch((e) => ({ ok: false, error: e?.message }));
+		const move = target != here;
+		/* An address change needs time to sign in again and decide there. */
+		const secs = move ? 180 : (+env.apply_rollback || 90);
+		/* Let rpcd's own timer end before our copy falls back, so it never
+		   restores twice. */
+		const armSecs = move ? secs + 5 : secs;
+		const armed = await callArmRollback(armSecs, move ? here : '').catch((err) => ({ ok: false, error: err?.message }));
 		if (!armed || armed.ok !== true)
 			throw new Error(armed?.error || _('Could not save the current settings. Nothing was changed.'));
-		const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token, persist: 1 } }).catch((e) => e);
-		if (r?.status == 204)
-			throw new Error(_('There are no changes to apply.'));
-		let token = null;
-		try { token = r?.json?.().token || null; } catch {}
-		if (r?.status != 200 || !token)
-			throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
 
-		/* same origin: the confirm answer tells us if the router took it.
-		   another address: stock admin/uci/confirm accepts the token from
-		   another origin; only its 200 or 204 answer counts as confirmed. */
-		const confirm = () => {
-			if (target == here)
-				return L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } })
+		if (!move) {
+			const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token, persist: 1 } }).catch((err) => err);
+			if (r?.status == 204)
+				throw new Error(_('There are no changes to apply.'));
+			let token = null;
+			try { token = r?.json?.().token || null; } catch {}
+			if (r?.status != 200 || !token)
+				throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
+
+			const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('The router is applying the new settings. This page is confirming them.') ]);
+			const left = E('p', { 'class': 'u-muted' });
+			open(_('Applying changes'), E('div', {}, [
+				status,
+				left,
+				E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
+			]));
+
+			const end = Date.now() + secs * 1000;
+			let ok = false;
+			while (Date.now() < end) {
+				dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+				ok = await L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } })
 					.then((x) => !!x && x.status == 200, () => false);
-			if (typeof fetch != 'function')
-				return Promise.resolve(false);
-			const url = `${origin(target)}${L.url('admin/uci/confirm')}?token=${encodeURIComponent(token)}`;
-			return fetch(url, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store' })
-				.then((x) => !!x && x.status == 200, () => false);
-		};
-
-		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(`${origin(target)}/`) ]);
-		const left = E('p', { 'class': 'u-muted' });
-		open(target != here ? _('Moving to the new address') : _('Applying changes'), E('div', {}, [
-			E('p', {}, [ target != here
-				? _('The router is changing its address to %s. This page is trying to reach it there and confirm the change.').format(`${origin(target)}/`)
-				: _('The router is applying the new settings. This page is confirming them.') ]),
-			status,
-			left,
-			E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
-		]));
-
-		const started = Date.now(), end = started + secs * 1000;
-		let ok = false;
-		while (Date.now() < end) {
-			dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
-			if (await confirm()) {
-				ok = true;
-				break;
+				if (ok)
+					break;
+				await wait(1000);
 			}
-			await wait(1000);
+			if (ok) {
+				dom.content(status, _('Confirmed. Opening %s …').format(`${origin(target)}/`));
+				dom.content(left, '');
+				await wait(1200);
+				go(target);
+				return true;
+			}
+			return await restoreWait(here, `${origin(here)}/`, `${origin(target)}/`, secs, go, wait, open);
 		}
 
-		if (ok) {
-			status.className = 'u-muted';
-			dom.content(status, _('Confirmed. Opening %s …').format(`${origin(target)}/`));
+		const applied = await callRollbackApply(env.sessionid, secs).catch((err) => ({ ok: false, error: err?.message }));
+		if (!applied || applied.ok !== true)
+			throw new Error(applied?.error || _('The router did not accept the changes.'));
+
+		const newUrl = urlAt(target);
+		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Trying to open %s …').format(newUrl) ]);
+		const left = E('p', { 'class': 'u-muted' });
+		const link = E('a', { href: newUrl }, [ newUrl ]);
+		open(_('Moving to the new address'), E('div', {}, [
+			E('p', {}, [ _('The router is changing its address to the link below. This page is trying to open it there.') ]),
+			E('p', {}, [ link ]),
+			status,
+			left,
+			E('p', { 'class': 'u-muted' }, [ _('If you do not keep the change within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
+		]));
+
+		const end = Date.now() + secs * 1000;
+		let reached = false;
+		if (typeof ui.pingDevice != 'function') {
+			reached = true;
+		} else {
+			while (Date.now() < end) {
+				dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+				reached = await ui.pingDevice(proto, target).then(() => true, () => false);
+				if (reached)
+					break;
+				await wait(1000);
+			}
+		}
+		if (reached) {
+			dom.content(status, _('Opening %s …').format(newUrl));
 			dom.content(left, '');
 			await wait(1200);
 			go(target);
 			return true;
 		}
-
-		const back = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(`${origin(here)}/`) ]);
-		const button = E('button', { 'class': 'btn cbi-button-positive important', 'type': 'button', 'click': () => go(here) }, [ _('Open %s').format(`${origin(here)}/`) ]);
-		const actions = E('div', { 'class': 'right', 'hidden': '' }, [ button ]);
-		open(_('Putting the old settings back'), E('div', {}, [
-			E('p', {}, [ _('The router did not answer at %s within %d seconds, so it is bringing the old settings back by itself.').format(`${origin(target)}/`, secs) ]),
-			back, actions
-		]));
-
-		/* give the router a moment to restore the network, then wait until
-		   the address this page was opened on answers again */
-		await wait(2000);
-		let up = false;
-		for (let i = 0; i < 30 && !up; i++) {
-			up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
-			if (!up) await wait(2000);
-		}
-		/* the old settings are back; refresh the header's change count */
-		try { await ui.changes.init(); } catch { await wait(1000); try { await ui.changes.init(); } catch {} }
-		open(_('Old settings restored'), E('div', {}, [
-			E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(`${origin(target)}/`, secs) ]),
-			E('p', {}, [ _('This page is at %s again.').format(`${origin(here)}/`) ]), actions
-		]));
-		actions.removeAttribute('hidden');
-		return false;
+		return await restoreWait(here, `${origin(here)}/`, `${origin(target)}/`, secs, go, wait, open);
 	},
 
 	/* Pending UCI changes for these configs, as a count. */
