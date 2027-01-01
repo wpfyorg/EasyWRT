@@ -8,11 +8,7 @@
 				"luci-rpc": [ "getWirelessDevices" ],
 				"uci": [ "get", "changes" ],
 				"easywrt.wifi": [ "schedules" ],
-				"easywrt.wireless": [ "status" ],
-				"file": [ "list" ]
-			},
-			"file": {
-				"/etc/config": [ "list" ]
+				"easywrt.wireless": [ "status" ]
 			},
 			"uci": [ "wireless", "network", "firewall" ]
 		},

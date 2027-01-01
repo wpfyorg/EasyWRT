@@ -1185,9 +1185,9 @@ function sample_traffic(period) {
 
 	traffic_busy = true;
 	const tmp = RATES + '.sample';
-	const cmd = `timeout -k 1 5 ${NLBW} -c json -g mac > ${tmp} 2>/dev/null`;
+	const cmd = `${NLBW} -c json -g mac > ${tmp} 2>/dev/null & p=$!; (sleep 5; kill $p 2>/dev/null) & k=$!; wait $p; rc=$?; kill $k 2>/dev/null; exit $rc`;
 
-	uloop.process('/bin/sh', [ '-c', cmd ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
+	const proc = uloop.process('/bin/sh', [ '-c', cmd ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
 		traffic_busy = false;
 		const txt = code == 0 ? fs.readfile(tmp) : null;
 
@@ -1222,6 +1222,11 @@ function sample_traffic(period) {
 		if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 			fs.rename(RATES + '.new', RATES);
 	});
+
+	if (!proc) {
+		traffic_busy = false;
+		return false;
+	}
 
 	return true;
 }

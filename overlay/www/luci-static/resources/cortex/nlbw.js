@@ -39,13 +39,8 @@ function isAbsent(error) {
 	return /no such file|does not exist|enoent|not found/i.test(text);
 }
 
-const READ_TIMEOUT = 1000;
+const READ_TIMEOUT = 8000;
 const READ_TIMEOUT_ERROR = 'Timed out reading traffic accounting data';
-
-function execAction(args, timeoutMs) {
-	const secs = String(Math.max(1, Math.ceil((timeoutMs > 0 ? timeoutMs : READ_TIMEOUT) / 1000)));
-	return fs.exec_direct('/usr/bin/timeout', [ '-k', '1', secs, ACTION, ...args ], 'json');
-}
 
 function withTimeout(promise, ms, message) {
 	return new Promise((resolve, reject) => {
@@ -175,7 +170,7 @@ return baseclass.extend({
 	   permission check times out on a busy rpcd, so a refusal is retried
 	   twice before it is reported as denied. */
 	runState(args, timeoutMs = READ_TIMEOUT, retries = 2) {
-		return Promise.resolve().then(() => withTimeout(execAction(args, timeoutMs), timeoutMs, READ_TIMEOUT_ERROR)).then(
+		return Promise.resolve().then(() => withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR)).then(
 			(data) => data == null ? { ok: false, data: null, denied: false, absent: false, timeout: false, error: 'empty' } :
 				{ ok: true, data, denied: false, absent: false, timeout: false, error: '' },
 			(error) => {

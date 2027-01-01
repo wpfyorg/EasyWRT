@@ -146,13 +146,13 @@ test('stalled nlbw reads time out as unavailable instead of hanging', async () =
 	assert.ok(Date.now() - started < 1000, 'bounded reads must not wait for the default timeout');
 });
 
-test('nlbw runs its helper under a one-second timeout and kills it', async () => {
+test('nlbw runs its helper directly with the granted action', async () => {
 	const loaded = loadNlbw({ exec: async () => ({ columns: [], data: [] }) });
 	await loaded.mod.runState(['download'], 1000);
 	const call = loaded.calls.find(c => c.method === 'exec');
 	assert.ok(call, 'helper was started');
-	assert.deepEqual(call.timeout, [ '-k', '1', '1' ]);
 	assert.equal(call.action, '/usr/libexec/nlbwmon-action');
+	assert.deepEqual(call.args, [ 'download' ]);
 });
 
 test('nlbw RPC declarations reject non-zero ubus statuses', () => {
