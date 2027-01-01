@@ -139,12 +139,31 @@ function unsavedDrive() {
 	return null;
 }
 
+// Compare in pieces so a large saved history does not have to fit in memory.
+function sameFile(a, b, size) {
+	let fa = fs.open(a, 'r'), fb = fs.open(b, 'r');
+	if (!fa || !fb) { if (fa) fa.close(); if (fb) fb.close(); return false; }
+	let same = true, left = size;
+	while (left > 0) {
+		let n = left > 65536 ? 65536 : left;
+		let x = fa.read(n), y = fb.read(n);
+		if (type(x) != 'string' || type(y) != 'string' || length(x) != n || length(y) != n || x !== y) { same = false; break; }
+		left -= n;
+	}
+	fa.close();
+	fb.close();
+	return same;
+}
+
 // Saved history that differs from memory would be replaced by the next save.
 function otherHistory(point) {
 	for (let key in [ 'regions', 'events', 'states' ]) {
-		let saved = fs.lstat(point + '/' + key + '.json'), live = fs.lstat('/tmp/easywrt-analytics/' + key + '.json');
+		let savedPath = point + '/' + key + '.json', livePath = '/tmp/easywrt-analytics/' + key + '.json';
+		let saved = fs.lstat(savedPath), live = fs.lstat(livePath);
 		if (!saved || !live) continue;
-		if (saved.size != live.size || fs.readfile(point + '/' + key + '.json') !== fs.readfile('/tmp/easywrt-analytics/' + key + '.json')) return true;
+		if (saved.type != 'file' || live.type != 'file') return true;
+		if (saved.size != live.size || saved.size > 16 * 1024 * 1024) return true;
+		if (!sameFile(savedPath, livePath, saved.size)) return true;
 	}
 	return false;
 }

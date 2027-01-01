@@ -386,6 +386,20 @@ print(sprintf('%J', {{ a, b, st1, st2, p0, p1, p2 }}));
         self.assertIs(self.tick(), True)
         self.assertFalse(marker.exists())
 
+    def test_ap_alert_marker_never_follows_a_link(self):
+        marker = self.root / 'tmp/easywrt-ap-alerts'
+        target = self.base / 'outside'
+        target.write_text('keep')
+        marker.symlink_to(target)
+        self.enable()
+        self.assertIs(self.tick(), True)
+        self.assertEqual(target.read_text(), 'keep')
+        self.assertTrue(marker.is_symlink())
+        marker.unlink()
+        self.assertIs(self.tick(), True)
+        self.assertEqual(marker.read_text(), '1\n')
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+
     def test_known_devices_come_from_existing_records(self):
         cache = self.root / 'etc/cortex-clientid/cache.json'
         cache.write_text(json.dumps({'clients': {PHONE.upper(): {}}}))
