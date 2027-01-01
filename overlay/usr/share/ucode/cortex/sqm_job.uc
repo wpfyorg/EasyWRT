@@ -10,6 +10,8 @@ const JOB_FILE = JOB_DIR + '/job.json';
 const JOB_HELPER = '/usr/libexec/easywrt-autorate-rpc';
 const JOB_SERVICE = 'easywrt-sqm-job';
 const JOB_MAX = 65536;
+const OPKG_LOCK = '/var/lock/opkg.lock';
+const APK_LOCK = '/lib/apk/db/lock';
 const OPS = [ 'autorate-apply', 'autorate-disable', 'autorate-recover',
 	'sqm-apply', 'sqm-disable', 'sqm-recover' ];
 
@@ -142,8 +144,21 @@ function job_lock(fn) {
 	return result;
 }
 
+function lock_busy(path) {
+	let st = fs.lstat(path);
+	if (!st) return false;
+	if (st.type != 'file') return true;
+	let f = null;
+	try { f = fs.open(path, 'r'); } catch (e) { return true; }
+	if (!f) return true;
+	let acquired = false;
+	try { acquired = f.lock('xn'); } catch (e) { acquired = false; }
+	f.close();
+	return !acquired;
+}
+
 function router_busy() {
-	if (fs.lstat('/var/lock/opkg.lock') || fs.lstat('/lib/apk/db/lock'))
+	if (lock_busy(OPKG_LOCK) || lock_busy(APK_LOCK))
 		return 'A package operation is still running. Wait for it to finish and try again.';
 	let st = fs.lstat('/var/lock/easywrt-addons.lock');
 	if (!st) return null;

@@ -57,9 +57,13 @@ class Fixture:
         self.autorate_config = self.config / 'easywrt-autorate'
         self.job_dir = self.root / 'tmp/easywrt-sqm-jobs'
         self.job_helper = self.root / 'usr/libexec/easywrt-autorate-rpc'
+        self.opkg_lock = self.root / 'var/lock/opkg.lock'
+        self.apk_lock = self.root / 'lib/apk/db/lock'
         self.job_dir.mkdir(parents=True, exist_ok=True)
         self.job_dir.chmod(0o700)
         self.job_helper.parent.mkdir(parents=True, exist_ok=True)
+        self.opkg_lock.parent.mkdir(parents=True, exist_ok=True)
+        self.apk_lock.parent.mkdir(parents=True, exist_ok=True)
         self.tc_state = self.root / 'tc-state'
         self.tc_log = self.root / 'tc.log'
         self.init_log = self.root / 'init.log'
@@ -318,6 +322,8 @@ sys.exit(0)
             "const INIT = '/etc/init.d/easywrt-cake-autorate';": f"const INIT = {str(self.our_init)!r};",
             "const CONF_DIR = '/etc/easywrt-cake-autorate';": f"const CONF_DIR = {str(self.our_conf_dir)!r};",
             "const RUN_DIR = '/var/run/easywrt-cake-autorate';": f"const RUN_DIR = {str(self.our_run_dir)!r};",
+            "const OPKG_LOCK = '/var/lock/opkg.lock';": f"const OPKG_LOCK = {str(self.opkg_lock)!r};",
+            "const APK_LOCK = '/lib/apk/db/lock';": f"const APK_LOCK = {str(self.apk_lock)!r};",
         })
         ar_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_autorate.uc').read_text(), ar_mapping)
         (self.mod / 'cortex/sqm_autorate.uc').write_text(ar_src)
@@ -1206,6 +1212,35 @@ class SqmRpcTest(unittest.TestCase):
         self.assertIs(st['job']['ok'], False)
         self.assertEqual(st['job']['error'], 'stopped')
         self.assertTrue(st['job']['reason'])
+
+    def test_persistent_package_lock_file_does_not_block_jobs(self):
+        import fcntl
+        import time
+        self.fx.apk_lock.touch()
+        proc = self.fx.start('launch', 'sqm-disable', {'options': {}})
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        raw = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(raw.get('ok'), raw)
+        self.assertTrue(raw.get('pending'), raw)
+        job_id = raw['job']['id']
+        for _ in range(300):
+            st = self.fx.run('status')
+            if st.get('job') and st['job']['id'] == job_id and st['job']['done']:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail('job did not finish')
+
+        with open(self.fx.apk_lock, 'r+') as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            proc = self.fx.start('launch', 'sqm-disable', {'options': {}})
+            out, err = proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0, err)
+            busy = json.loads(out.strip().splitlines()[-1])
+            self.assertFalse(busy.get('ok'), busy)
+            self.assertEqual(busy.get('error'), 'busy')
+            self.assertIn('package operation', busy.get('reason', ''))
 
     def test_job_status_does_not_reap_while_job_lock_is_held(self):
         import fcntl
