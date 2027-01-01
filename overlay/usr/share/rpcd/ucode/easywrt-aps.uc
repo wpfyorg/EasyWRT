@@ -5,11 +5,14 @@ const base = '/etc/easywrt-aps', cache = '/tmp/easywrt-aps';
 const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key', 'deployed', 'deployed.json', 'pending-deploy.json'];
 const wifiFile = base + '/wifi.json', groupsFile = base + '/groups.json', backupRoot = base + '/backups';
 const ENC = [ 'none', 'owe', 'psk2', 'sae', 'sae-mixed', 'psk-mixed' ];
+function has_break(v) { return type(v) == 'string' && (index(v, '\n') >= 0 || index(v, '\r') >= 0); }
+function shq(s) { return "'" + replace('' + s, "'", "'\\''") + "'"; }
 function idof(mac) {
-	if (!match(mac ?? '', /^[0-9a-fA-F][02468aAcCeE](:[0-9a-fA-F]{2}){5}$/) || mac == '00:00:00:00:00:00') return null;
+	if (type(mac) != 'string' || has_break(mac) || !match(mac, /^[0-9a-fA-F][02468aAcCeE](:[0-9a-fA-F]{2}){5}$/) || mac == '00:00:00:00:00:00') return null;
 	return lc(join('', split(mac, ':')));
 }
 function address(v) {
+	if (type(v) != 'string' || has_break(v)) return false;
 	let a = split(v, '.');
 	if (length(a) != 4) return false;
 	for (let n in a) if (!match(n, /^(0|[1-9][0-9]{0,2})$/) || +n > 255) return false;
@@ -17,7 +20,7 @@ function address(v) {
 }
 function lookup(ip) {
 	// A single ping populates ARP even when ICMP replies are disabled.
-	system(`/bin/ping -c 1 -W 1 ${ip} >/dev/null 2>&1`);
+	system(`/bin/ping -c 1 -W 1 ${shq(ip)} >/dev/null 2>&1`);
 	let mac;
 	for (let line in split(fs.readfile('/proc/net/arp') || '', '\n')) {
 		let row = split(line, /[ \t]+/);
@@ -89,7 +92,7 @@ function validKey(k, enc) {
 function wifiAll() {
 	let doc = readJson(wifiFile, {}), out = [];
 	for (let x in (type(doc.items) == 'array' ? doc.items : []))
-		if (type(x) == 'object' && match(x.id ?? '', /^[a-z0-9_]{1,16}$/)) push(out, x);
+		if (type(x) == 'object' && !has_break(x.id) && match(x.id ?? '', /^[a-z0-9_]{1,16}$/)) push(out, x);
 	return out;
 }
 function publicWifi(x) {
@@ -109,8 +112,8 @@ function wifiSave(req) {
 	let a = req.args, doc = readJson(wifiFile, {}), items = wifiAll(), id = trim(a.id || ''), name = trim(a.name || '');
 	let nextId = wifiNext(doc, items);
 	let ssid = a.ssid, enc = a.encryption, network = trim(a.network || 'lan');
-	if (id && !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
-	if (!cleanName(name, 64) || !cleanSsid(ssid) || !(enc in ENC) || !match(network, /^[a-zA-Z0-9_]{1,15}$/)) return { error: 'invalid' };
+	if ((id && (has_break(a.id) || has_break(id) || !match(id, /^[a-z0-9_]{1,16}$/))) || has_break(a.network)) return { error: 'invalid' };
+	if (!cleanName(name, 64) || !cleanSsid(ssid) || !(enc in ENC) || has_break(network) || !match(network, /^[a-zA-Z0-9_]{1,15}$/)) return { error: 'invalid' };
 	let bands = [];
 	for (let b in (type(a.bands) == 'array' ? a.bands : []))
 		if ((b in [ '2g', '5g', '6g' ]) && index(bands, b) < 0) push(bands, b);
@@ -145,7 +148,7 @@ function wifiSave(req) {
 }
 function wifiRemove(req) {
 	let id = req.args.id;
-	if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	if (type(id) != 'string' || has_break(id) || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
 	let doc = readJson(wifiFile, {}), items = wifiAll(), nextId = wifiNext(doc, items), found = false, next = [];
 	for (let x in items) { if (x.id == id) found = true; else push(next, x); }
 	if (!found) return { error: 'not_found' };
@@ -155,13 +158,13 @@ function wifiRemove(req) {
 function groupsAll() {
 	let doc = readJson(groupsFile, {}), out = [];
 	for (let x in (type(doc.groups) == 'array' ? doc.groups : []))
-		if (type(x) == 'object' && match(x.id ?? '', /^[a-z0-9_]{1,16}$/) && type(x.members) == 'array') push(out, x);
+		if (type(x) == 'object' && !has_break(x.id) && match(x.id ?? '', /^[a-z0-9_]{1,16}$/) && type(x.members) == 'array') push(out, x);
 	return out;
 }
 function groupsList() { return { groups: groupsAll() }; }
 function groupSave(req) {
 	let a = req.args, items = groupsAll(), id = trim(a.id || ''), name = trim(a.name || '');
-	if (id && !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	if (id && (has_break(a.id) || has_break(id) || !match(id, /^[a-z0-9_]{1,16}$/))) return { error: 'invalid' };
 	if (!cleanName(name, 64)) return { error: 'invalid' };
 	let members = [];
 	for (let m in (type(a.members) == 'array' ? a.members : [])) {
@@ -187,7 +190,7 @@ function groupSave(req) {
 }
 function groupRemove(req) {
 	let id = req.args.id;
-	if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+	if (type(id) != 'string' || has_break(id) || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
 	let items = groupsAll(), found = false, next = [];
 	for (let x in items) { if (x.id == id) found = true; else push(next, x); }
 	if (!found) return { error: 'not_found' };
@@ -219,6 +222,7 @@ function storeBackup(id, raw) {
 	return writePrivate(dir + '/' + ts + '.conf', raw) ? ts : null;
 }
 function pollRead(args, limit) {
+	if (has_break(args)) return null;
 	let p = fs.popen('/usr/libexec/easywrt-ap-poll ' + args, 'r');
 	if (!p) return null;
 	let raw = p.read('all');
@@ -375,7 +379,7 @@ function prepare(req) {
 	if (!fs.access(dir)) {
 		if (length(fs.lsdir(base)) >= 32) return { error: 'limit' };
 		if (!fs.mkdir(dir, 0700)) return { error: 'write' };
-		if (system(`/usr/bin/ssh-keygen -q -t ed25519 -N '' -C easywrt-${id} -f ${dir}/key </dev/null >/dev/null 2>&1`) != 0) {
+		if (system(`/usr/bin/ssh-keygen -q -t ed25519 -N '' -C ${shq('easywrt-' + id)} -f ${shq(dir + '/key')} </dev/null >/dev/null 2>&1`) != 0) {
 			clear(id);
 			return { error: 'keygen' };
 		}
@@ -430,14 +434,15 @@ function channel(req, write) {
 	let a = req.args, id = idof(a.mac), cmd = a.action;
 	if (!id || !length(filter(list().aps, ap => ap.id == id && ap.chanai))) return { error: 'unavailable' };
 	if (write) {
-		if (!(cmd in ['optimize', 'apply', 'dismiss']) || !match(a.radio || '', /^radio[0-9]{1,3}$/)) return { error: 'invalid' };
+		if (!(cmd in ['optimize', 'apply', 'dismiss']) || has_break(a.radio) || !match(a.radio || '', /^radio[0-9]{1,3}$/)) return { error: 'invalid' };
 		cmd += ':' + a.radio;
 		if (a.action != 'optimize') {
-			if (!match(a.plan_id || '', /^radio[0-9]{1,3}-[0-9]{1,12}$/) || split(a.plan_id, '-')[0] != a.radio) return { error: 'invalid' };
+			if (has_break(a.plan_id) || !match(a.plan_id || '', /^radio[0-9]{1,3}-[0-9]{1,12}$/) || split(a.plan_id, '-')[0] != a.radio) return { error: 'invalid' };
 			cmd += ':' + a.plan_id;
 		}
 	} else if (!(cmd in ['status', '24h', '7d'])) return { error: 'invalid' };
-	let p = fs.popen(`/usr/libexec/easywrt-ap-poll chanai ${id} ${cmd}`, 'r');
+	if (has_break(cmd)) return { error: 'invalid' };
+	let p = fs.popen('/usr/libexec/easywrt-ap-poll chanai ' + shq(id) + ' ' + shq(cmd), 'r');
 	if (!p) return { error: 'ssh' };
 	let raw = p.read('all');
 	if (p.close() || !raw || length(raw) > 262144) return { error: 'ssh' };
@@ -456,7 +461,7 @@ function ping(req) {
 	if (!id) return { error: 'invalid' };
 	let ap = findAp(id).ap;
 	if (!ap || !ap.address || !address(ap.address)) return { error: 'unavailable' };
-	let p = fs.popen('/bin/ping -c 3 -W 1 ' + ap.address, 'r');
+	let p = fs.popen('/bin/ping -c 3 -W 1 ' + shq(ap.address), 'r');
 	if (!p) return { error: 'ping' };
 	let out = p.read('all');
 	let rc = p.close();
@@ -504,7 +509,7 @@ function rollback(req) {
 	if (!id) return { error: 'invalid' };
 	if (a.confirm !== true) return { error: 'confirm' };
 	let ts = type(a.ts) == 'int' ? '' + a.ts : a.ts;
-	if (type(ts) != 'string' || !match(ts, /^[0-9]{9,12}$/)) return { error: 'invalid' };
+	if (type(ts) != 'string' || has_break(ts) || !match(ts, /^[0-9]{9,12}$/)) return { error: 'invalid' };
 	let file = backupDir(id) + '/' + ts + '.conf';
 	let st = fs.lstat(file);
 	if (!st || st.type != 'file' || st.size <= 0 || st.size > 65536) return { error: 'not_found' };
@@ -517,7 +522,7 @@ function rollback(req) {
 }
 function kickClient(req) {
 	let a = req.args || {}, id = idof(a.mac), client = a.client;
-	if (!id || type(client) != 'string' || !match(client, /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/) ||
+	if (!id || type(client) != 'string' || has_break(client) || !match(client, /^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$/) ||
 	    lc(client) == '00:00:00:00:00:00' || lc(client) == 'ff:ff:ff:ff:ff:ff')
 		return { error: 'invalid' };
 	let ap = findAp(id).ap;
@@ -542,7 +547,7 @@ function kickClient(req) {
 function resolveTargets(a) {
 	let defs = [], defIds = [];
 	for (let id in (type(a.defs) == 'array' ? a.defs : [])) {
-		if (type(id) != 'string' || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+		if (type(id) != 'string' || has_break(id) || !match(id, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
 		if (index(defIds, id) >= 0) continue;
 		let d = filter(wifiAll(), x => x.id == id)[0];
 		if (!d) return { error: 'not_found' };
@@ -552,14 +557,14 @@ function resolveTargets(a) {
 	if (length(defs) > 16) return { error: 'limit' };
 	let ids = [], state = list();
 	for (let m in (type(a.aps) == 'array' ? a.aps : [])) {
-		let id = idof(m) || (type(m) == 'string' && match(m, /^[a-f0-9]{12}$/) ? m : null);
+		let id = idof(m) || (type(m) == 'string' && !has_break(m) && match(m, /^[a-f0-9]{12}$/) ? m : null);
 		if (!id) return { error: 'invalid' };
 		if (!filter(state.aps, p => p.id === id)[0]) return { error: 'not_found' };
 		if (index(ids, id) < 0) push(ids, id);
 	}
 	let groupIds = [], groups = groupsAll();
 	for (let gid in (type(a.groups) == 'array' ? a.groups : [])) {
-		if (type(gid) != 'string' || !match(gid, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
+		if (type(gid) != 'string' || has_break(gid) || !match(gid, /^[a-z0-9_]{1,16}$/)) return { error: 'invalid' };
 		let g = filter(groups, x => x.id == gid)[0];
 		if (!g) return { error: 'not_found' };
 		if (index(groupIds, gid) < 0) push(groupIds, gid);
@@ -707,7 +712,7 @@ function deployApply(req) {
 		}
 		let uuid = '';
 		try { uuid = trim(fs.readfile('/proc/sys/kernel/random/uuid', 64) || ''); } catch (e) {}
-		if (!match(uuid, /^[a-f0-9-]{36}$/)) uuid = time() + '-' + t.id;
+		if (has_break(uuid) || !match(uuid, /^[a-f0-9-]{36}$/)) uuid = time() + '-' + t.id;
 		let tmp = cache + '/.req-' + uuid;
 		if (!writePrivate(tmp, payload)) {
 			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save', backup: ts });
@@ -755,7 +760,7 @@ function deployConfirm(req) {
 	let pending = readJson(pendingPath, null);
 	if (ap.online && (!ap.manage || (ap.ctl || 1) < 2)) return { error: 'unavailable' };
 	let deployment = req.args.deployment;
-	if (type(deployment) != 'string' || !match(deployment, /^[a-f0-9]{64}$/)) return { error: 'unavailable' };
+	if (type(deployment) != 'string' || has_break(deployment) || !match(deployment, /^[a-f0-9]{64}$/)) return { error: 'unavailable' };
 	if (!pending && readJson(base + '/' + id + '/deployed.json', null)?.deployment === deployment)
 		return { ok: true, confirmed: true };
 	if (pending?.deployment !== deployment || type(pending.sections) != 'array') return { error: 'unavailable' };

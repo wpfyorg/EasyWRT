@@ -137,13 +137,12 @@ return view.extend({
 		if (!chanaiModule && (typeof L == 'undefined' || !L.require) && typeof chanai != 'undefined') chanaiModule = chanai;
 		const tree = typeof ui != 'undefined' && ui.menu?.load ? await ui.menu.load().catch(() => null) : null;
 		const admin = tree?.children?.admin?.children;
-		const viewPerm = !(typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false);
-		const devNode = admin?.devices;
-		this.devicesWritable = viewPerm && await set.canWrite([ 'admin', 'devices' ]);
+		/* The Devices page itself needs read access only; its settings write the system and network configuration. */
+		this.devicesWritable = await set.canWrite([ 'admin', 'settings', 'system' ]) && await set.canWrite([ 'admin', 'settings', 'networks' ]);
 		this.flash = admin?.system?.children?.flash;
 		const wifi = admin?.wifi;
 		this.wifiRoute = !!wifi && wifi.satisfied !== false;
-		this.wifiWritable = viewPerm && this.wifiRoute && await set.canWrite([ 'admin', 'wifi' ]);
+		this.wifiWritable = this.wifiRoute && await set.canWrite([ 'admin', 'wifi' ]);
 		const chanaiNode = wifi?.children?.chanai;
 		const hasChildren = !!wifi && Object.prototype.hasOwnProperty.call(wifi, 'children');
 		this.chanaiRoute = this.wifiRoute && (hasChildren
