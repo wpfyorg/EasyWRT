@@ -348,7 +348,3 @@ export function plan_apply(ifaces, schedules, now_tm, paused_ifaces, resume_only
 	};
 };
 
-/* Convenience wrapper returning only the diff list for `apply` */
-export function plan_changes(ifaces, schedules, now_tm, paused_ifaces) {
-	return plan_apply(ifaces, schedules, now_tm, paused_ifaces, false).changes;
-};

@@ -276,10 +276,6 @@ function sshDeleteLocked(keys, key, s, typesKnown) {
 	return isLast(keys.filter(sshKeyUsable)) || isLast(keys.filter((k) => typesKnown === false || k.usable !== false));
 }
 
-function activeAdminCount(accounts) {
-	return (accounts || []).filter((a) => a.role == 'admin' && !a.disabled).length;
-}
-
 function readErrorText(res, fallback) {
 	if (res && (res.error == 'session_list_failed' || res.error == 'session_destroy_failed'))
 		return fallback;

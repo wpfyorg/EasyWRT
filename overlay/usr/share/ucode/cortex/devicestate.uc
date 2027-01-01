@@ -81,11 +81,6 @@ function readJson(path, max) {
 	} catch (e) { return null; }
 }
 
-function hasAny(obj) {
-	for (let k, v in obj || {}) return true;
-	return false;
-}
-
 function copyUplink(u) {
 	if (type(u) != 'object' || !u) return null;
 	let out = { id: u.id ?? null, name: u.name ?? null, kind: u.kind ?? null };
