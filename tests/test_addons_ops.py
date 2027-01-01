@@ -395,6 +395,7 @@ class Fixture:
         self.feed_opkg = self.etc / 'opkg/distfeeds.conf'
         self.usr_share = tmp / 'usr/share'
         self.usr_libexec = tmp / 'usr/libexec'
+        self.usr_lib = tmp / 'usr/lib'
         self.sbin = tmp / 'usr/sbin'
         self.integration_files = [
             self.etc / 'config/cortex-speedtest',
@@ -547,7 +548,20 @@ class Fixture:
             self.www / 'cortex/sqm.js',
             self.rpcd / 'acl.d/easywrt-sqm.json',
             self.rpcd / 'ucode/easywrt-sqm.uc',
+            self.rpcd / 'acl.d/easywrt-autorate.json',
+            self.rpcd / 'ucode/easywrt-autorate.uc',
             self.usr_share / 'ucode/cortex/sqm.uc',
+            self.usr_share / 'ucode/cortex/sqm_autorate.uc',
+            self.usr_share / 'ucode/cortex/sqm_job.uc',
+            self.usr_share / 'ucode/cortex/autorate_scan.uc',
+            self.etc / 'init.d/easywrt-cake-autorate',
+            self.usr_libexec / 'easywrt-cake-autorate',
+            self.usr_libexec / 'easywrt-autorate-rpc',
+            self.usr_lib / 'easywrt-cake-autorate/LICENCE.md',
+            self.usr_lib / 'easywrt-cake-autorate/README.easywrt.md',
+            self.usr_lib / 'easywrt-cake-autorate/cake-autorate.sh',
+            self.usr_lib / 'easywrt-cake-autorate/defaults.sh',
+            self.usr_lib / 'easywrt-cake-autorate/lib.sh',
         ]
         self.parental_files = [
             self.etc / 'init.d/easywrt-parental',
@@ -1033,6 +1047,7 @@ sys.exit(0)
             ("'/etc/init.d/", "'" + str(self.etc / 'init.d') + '/'),
             ("'/usr/sbin/", "'" + str(self.sbin) + '/'),
             ("'/usr/libexec/", "'" + str(self.usr_libexec) + '/'),
+            ("'/usr/lib/", "'" + str(self.usr_lib) + '/'),
             ("'/usr/share/ucode/", "'" + str(self.usr_share / 'ucode') + '/'),
             ("'/usr/share/easywrt/", "'" + str(self.usr_share / 'easywrt') + '/'),
             ("'/usr/share/luci/", "'" + str(self.usr_share / 'luci') + '/'),

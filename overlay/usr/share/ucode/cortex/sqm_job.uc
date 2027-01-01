@@ -173,7 +173,18 @@ function router_busy() {
 }
 
 export const job_status = function() {
-	let job = job_read();
+	let job = null;
+	if (job_dir(false)) {
+		let lock = fs.open(JOB_DIR, 'r');
+		if (lock && lock.lock('xn')) {
+			try { job = job_reap_locked(); }
+			catch (e) { job = job_read(); }
+			lock.close();
+		} else {
+			if (lock) lock.close();
+			job = job_read();
+		}
+	}
 	let running = job_running(job);
 	return { busy: running, job: job_public(job) };
 };

@@ -180,14 +180,27 @@ import os, subprocess, sys
 subprocess.call([{exe!r}, '-L', {so!r}, '-L', {mod!r}, {helper!r}] + sys.argv[1:])
 """)
         self.job_helper.chmod(0o755)
+        self.job_lock_free = self.job_dir.parent / 'job-lock-free'
         self.ubus.write_text(f"""#!{sys.executable}
-import json, subprocess, sys
+import fcntl, json, os, subprocess, sys
 args = sys.argv[1:]
 if len(args) >= 3 and args[0] == 'call' and args[1] == 'service':
     payload = json.loads(args[3]) if len(args) > 3 else {{}}
     if args[2] == 'delete':
         sys.exit(0)
     if args[2] == 'set':
+        free = '0'
+        if os.path.isdir({str(self.job_dir)!r}):
+            fd = os.open({str(self.job_dir)!r}, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free = '1'
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+        with open({str(self.job_lock_free)!r}, 'w') as f:
+            f.write(free)
         for inst in (payload.get('instances') or {{}}).values():
             cmd = inst.get('command') or []
             if cmd:
@@ -1114,6 +1127,7 @@ class SqmRpcTest(unittest.TestCase):
         raw = json.loads(out.strip().splitlines()[-1])
         self.assertTrue(raw.get('ok'), raw)
         self.assertTrue(raw.get('pending'), raw)
+        self.assertEqual(self.fx.job_lock_free.read_text(), '1')
         job = raw['job']
         self.assertRegex(job['id'], r'^j\d+-\d+-')
         self.assertEqual(job['op'], 'sqm-apply')
@@ -1192,6 +1206,31 @@ class SqmRpcTest(unittest.TestCase):
         self.assertIs(st['job']['ok'], False)
         self.assertEqual(st['job']['error'], 'stopped')
         self.assertTrue(st['job']['reason'])
+
+    def test_job_status_does_not_reap_while_job_lock_is_held(self):
+        import fcntl
+        import os
+        import time
+        self.fx.job_dir.mkdir(mode=0o700, exist_ok=True)
+        job = {'id': 'j1-1-stale', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'starting', 'phase': 'starting', 'pid': 0,
+               't0': int(time.time()) - 20, 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        fd = os.open(self.fx.job_dir, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            st = self.fx.run('job')
+            self.assertFalse(st['busy'])
+            self.assertEqual(st['job']['state'], 'failed')
+            self.assertEqual(st['job']['error'], 'stopped')
+            self.assertEqual(json.loads(path.read_text())['state'], 'starting')
+        finally:
+            os.close(fd)
+        st = self.fx.run('job')
+        self.assertEqual(st['job']['state'], 'failed')
+        self.assertEqual(json.loads(path.read_text())['state'], 'failed')
 
     def test_job_helper_claims_only_matching_job_and_noop_exits_clean(self):
         import subprocess
