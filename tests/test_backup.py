@@ -67,6 +67,7 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
         init = (OVERLAY / 'etc/init.d/easywrt-backup-recover').read_text()
         self.assertIn('\nSTART=09\n', init)
         self.assertIn('mkdir -p /var/lock', init)
+        self.assertIn('/etc/easywrt-backups/.recovery-result', init)
         deactivate = (ROOT / 'packaging/deactivate.sh').read_text()
         self.assertIn('.restore-pending', deactivate)
         self.assertIn('EASYWRT_PACKAGE_UPGRADE', deactivate)

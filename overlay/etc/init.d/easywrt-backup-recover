@@ -3,8 +3,16 @@ START=09
 
 boot() {
 	mkdir -p /var/lock
+	started=$(date +%s)
+	resfile=/etc/easywrt-backups/.recovery-result
+	mkdir -p /etc/easywrt-backups 2>/dev/null
+	printf 'started=%s\n' "$started" > "$resfile.tmp" 2>/dev/null &&
+		mv "$resfile.tmp" "$resfile" 2>/dev/null
 	result=$(/usr/bin/ucode /usr/libexec/easywrt-backup recover 2>/dev/null)
 	rc=$?
+	printf 'started=%s finished=%s rc=%s result=%s\n' "$started" "$(date +%s)" "$rc" "$result" > "$resfile.tmp" 2>/dev/null &&
+		mv "$resfile.tmp" "$resfile" 2>/dev/null
+	sync
 	if [ "$rc" -eq 0 ]; then
 		logger -t easywrt-backup "restored the safety snapshot after an interrupted restore; rebooting"
 	elif [ "$rc" -eq 3 ]; then
