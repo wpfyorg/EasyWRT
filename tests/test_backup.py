@@ -1627,13 +1627,9 @@ return { locked, c, r };
                 self.assertTrue(marker.exists())
                 rec = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
                 self.assertFalse(rec['ok'])
-                self.assertFalse(marker.exists())
-
-                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
-                                  {'args': {'id': snap['id']}, 'opts': opts})
-                self.assertEqual(res['error'], 'restore_failed')
-                self.assertFalse(res['rolled_back'])
+                self.assertEqual(rec.get('attempts'), 1)
                 self.assertTrue(marker.exists())
+                self.assertEqual(json.loads(marker.read_text()).get('attempts'), 1)
 
                 fresh_id = json.loads(marker.read_text())['fresh']
                 created = self.run_uc(exe, 'return backup.create(DATA.args, DATA.opts);',
@@ -1864,6 +1860,63 @@ return { locked, c, r };
                                    {'args': {'id': snap3['id']}, 'opts': opts3})
                 self.assertTrue(free.get('started'), free)
 
+    def test_recovery_counts_attempts_before_extraction_and_stops_after_two(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'recover-attempts-{exe.parent.name}'
+                work = self.base / f'recover-attempts-tools-{exe.parent.name}'
+                work.mkdir()
+                fixture = work / 'fixture.tar.gz'
+                fixture.write_bytes(self.good_archive())
+                seen = work / 'seen-marker'
+                count = work / 'count'
+                sysup = work / 'sysupgrade'
+                sysup.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = "-b" ]; then\n'
+                    f'  cp "{fixture}" "$2" && chmod 600 "$2" || exit 1\n'
+                    '  exit 0\n'
+                    'fi\n'
+                    'if [ "$1" = "-r" ]; then\n'
+                    f'  cat "{bdir}/.restore-pending" > "{seen}"\n'
+                    f'  n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{count}"\n'
+                    '  exit 1\n'
+                    'fi\n'
+                    'exit 1\n'
+                )
+                sysup.chmod(0o755)
+                reboot = work / 'reboot'
+                reboot.write_text('#!/bin/sh\nexit 0\n')
+                reboot.chmod(0o755)
+                init = work / 'init'
+                init_log = work / 'init.log'
+                init.write_text(f'#!/bin/sh\necho "$@" >> "{init_log}"\nexit 0\n')
+                init.chmod(0o755)
+                opts = self.restore_opts(sysup, reboot, bdir, recovery_init=str(init))
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                marker = bdir / '.restore-pending'
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'],
+                                              'started': int(time.time()), 'version': 'OpenWrt 24.10.5',
+                                              'attempts': 0}))
+                marker.chmod(0o600)
+                first = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
+                self.assertFalse(first['ok'])
+                self.assertEqual(first.get('attempts'), 1)
+                self.assertFalse(first.get('exhausted'))
+                self.assertEqual(json.loads(seen.read_text())['attempts'], 1)
+                self.assertEqual(json.loads(marker.read_text())['attempts'], 1)
+                self.assertFalse(init_log.exists() and 'disable' in init_log.read_text().splitlines())
+                second = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
+                self.assertFalse(second['ok'])
+                self.assertEqual(second.get('attempts'), 2)
+                self.assertTrue(second.get('exhausted'))
+                self.assertEqual(json.loads(seen.read_text())['attempts'], 2)
+                self.assertEqual(json.loads(marker.read_text())['attempts'], 2)
+                self.assertIn('disable', init_log.read_text().splitlines())
+                third = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
+                self.assertTrue(third.get('exhausted'))
+                self.assertEqual(count.read_text().strip(), '2')
+
     def test_remove_refuses_snapshot_needed_for_recovery(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
@@ -1919,9 +1972,22 @@ return { locked, c, r };
                 mismatch = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);',
                                        {'opts': dict(opts, model='other,board')})
                 self.assertFalse(mismatch['ok'])
+                self.assertEqual(mismatch.get('attempts'), 1)
+                self.assertTrue(marker.exists())
+                self.assertFalse(restore_log.exists())
+                self.assertNotIn('disable', log.read_text().splitlines())
+                mismatch2 = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);',
+                                        {'opts': dict(opts, model='other,board')})
+                self.assertFalse(mismatch2['ok'])
+                self.assertTrue(mismatch2.get('exhausted'))
                 self.assertTrue(marker.exists())
                 self.assertFalse(restore_log.exists())
                 self.assertIn('disable', log.read_text().splitlines())
+                again = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);',
+                                    {'opts': dict(opts, model='other,board')})
+                self.assertFalse(again['ok'])
+                self.assertTrue(again.get('exhausted'))
+                self.assertFalse(restore_log.exists())
 
                 log.write_text('')
                 (bdir / f"{snap['id']}.tar.gz").unlink()

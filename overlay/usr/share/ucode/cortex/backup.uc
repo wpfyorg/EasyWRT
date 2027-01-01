@@ -417,7 +417,13 @@ export function list(opts) {
 	}
 	let snaps = scan_snapshots(dir, uid);
 	sort(snaps, (a, b) => a.id == b.id ? 0 : (a.id > b.id ? -1 : 1));
-	return { ok: true, snapshots: snaps, max_snapshots, free_kb };
+	let marker = read_marker(dir, uid);
+	let recovery = null;
+	if (marker && valid_id(marker.fresh)) {
+		let attempts = type(marker.attempts) == 'int' && marker.attempts >= 0 ? marker.attempts : 0;
+		recovery = { backup_id: marker.fresh, attempts, failed: attempts >= 2 };
+	}
+	return { ok: true, snapshots: snaps, max_snapshots, free_kb, recovery };
 };
 
 function prune_locked(dir, uid, keep_ids, max_snapshots) {
@@ -1343,28 +1349,35 @@ export function recover_pending(opts) {
 		disable_recovery(opts);
 		return { ok: true, none: true, stale: true };
 	}
+	let attempts = type(m.attempts) == 'int' && m.attempts >= 0 ? m.attempts : 0;
+	if (attempts >= 2) {
+		disable_recovery(opts);
+		return { ok: false, error: 'recover_failed', exhausted: true, attempts, backup_id: m.fresh };
+	}
+	let next_attempts = attempts + 1;
+	let give_up = () => {
+		if (next_attempts >= 2) disable_recovery(opts);
+		return { ok: false, error: 'recover_failed', exhausted: next_attempts >= 2,
+			attempts: next_attempts, backup_id: m.fresh };
+	};
+	let retry_marker = {};
+	for (let k in m) retry_marker[k] = m[k];
+	retry_marker.attempts = next_attempts;
+	if (!write_marker(dir, uid, retry_marker) || system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, m.fresh, uid, max_bytes);
-	if (!snap.ok) { disable_recovery(opts); return { ok: false, error: 'recover_failed', backup_id: m.fresh }; }
+	if (!snap.ok) return give_up();
 	let check = validate_archive(snap.path, opts);
-	if (!check.ok) { disable_recovery(opts); return { ok: false, error: 'recover_failed', backup_id: m.fresh }; }
+	if (!check.ok) return give_up();
 	let model = router_model(opts);
-	if (!length(model.id) || !length(snap.meta.model) || snap.meta.model != model.id) {
-		disable_recovery(opts);
-		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	}
+	if (!length(model.id) || !length(snap.meta.model) || snap.meta.model != model.id) return give_up();
 	let argv = build_restore_argv(opts, snap.path);
-	if (!argv || !fs.access(argv[0], 'x')) {
-		disable_recovery(opts);
-		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	}
-	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
-		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	if (!clear_marker(dir, uid)) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
-		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	if (run_argv_timeout(argv, timeout) !== 0) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (!argv || !fs.access(argv[0], 'x')) return give_up();
+	if (run_argv_timeout(argv, timeout) !== 0) return give_up();
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) return give_up();
+	if (!clear_marker(dir, uid)) return give_up();
 	system([ 'sync' ], cmd_timeout(opts, 5000));
 	disable_recovery(opts);
 	return { ok: true, recovered: true, backup_id: m.fresh, id: m.id ?? null };
@@ -1474,7 +1487,7 @@ export function restore(args, opts) {
 		}
 		return true;
 	};
-	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time(), version: router_version(opts) })) {
+	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time(), version: router_version(opts), attempts: 0 })) {
 		drop_fresh();
 		disable_recovery(opts);
 		lock.close();

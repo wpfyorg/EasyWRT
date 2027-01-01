@@ -674,7 +674,7 @@ return view.extend({
 			}
 		};
 
-		this.snap = { loaded: false, available: false, list: [], max: 5, free_kb: null, busy: null, busyId: null, note: '', error: null, status: null };
+		this.snap = { loaded: false, available: false, list: [], max: 5, free_kb: null, busy: null, busyId: null, note: '', error: null, status: null, recovery: null };
 		this.snapBody = E('div', { class: 'u-snap', hidden: '' });
 
 		const writable = this.managementWritable !== false;
@@ -757,6 +757,8 @@ return view.extend({
 		this.snap.list = res.snapshots;
 		this.snap.max = typeof res.max_snapshots === 'number' && res.max_snapshots > 0 ? res.max_snapshots : 5;
 		this.snap.free_kb = typeof res.free_kb === 'number' ? res.free_kb : null;
+		this.snap.recovery = res.recovery && res.recovery.failed === true && typeof res.recovery.backup_id === 'string'
+			? res.recovery : null;
 		this.drawSnapshots();
 		if (res.restore && typeof res.restore === 'object' && this.snap.busy !== 'restore')
 			this.resumeRestoreJob(res.restore);
@@ -813,6 +815,11 @@ return view.extend({
 			]));
 		}
 
+		if (this.snap.recovery)
+			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
+				data.icon('triangle-alert'),
+				E('span', {}, [ _('The router stopped trying to put back the safety snapshot %s after two attempts. Settings may be incomplete. Restore that snapshot from the LuCI flash page or with sysupgrade.').format(cleanText(this.snap.recovery.backup_id)) ])
+			]));
 		if (this.snap.error)
 			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
 				data.icon('triangle-alert'),
