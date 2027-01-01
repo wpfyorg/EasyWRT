@@ -88,7 +88,7 @@ return view.extend({
 				related('ew-related-top')
 			]),
 			canEdit ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
-			typeof storageMod.history == 'function' ? storageMod.history({ readonly: !canEdit }) : '',
+			cloudPresent && typeof storageMod.history == 'function' ? storageMod.history({ readonly: !canEdit }) : '',
 			editor || E('p', { class: 'u-muted' }, [
 				_('Cloud storage controls require the Cloud module. Existing storage settings are kept.'),
 				' ',

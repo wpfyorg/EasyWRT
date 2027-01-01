@@ -400,7 +400,7 @@ test('missing USB drive notice follows analytics status and stays hidden on erro
 	ctx.setAnalytics({ ...missing, usbState: 'unapproved' });
 	await ctx.polls[0].fn();
 	await new Promise((r) => setTimeout(r, 0));
-	assert.match(note(ctx.root).textContent, /needs your approval again.*never sent to EasyWRT Cloud/);
+	assert.match(note(ctx.root).textContent, /needs your approval again.*only sent to EasyWRT Cloud when cloud history is turned on/);
 	assert.ok(note(ctx.root).querySelector('a'));
 
 	// Existing refresh updates and hides it without a new timer.

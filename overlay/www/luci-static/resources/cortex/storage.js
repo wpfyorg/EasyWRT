@@ -588,11 +588,15 @@ function historyError(code) {
 	case 'disabled': return _('Cloud history is turned off on the server.');
 	case 'wrong_passphrase': return _('The backup passphrase is wrong. Nothing was changed.');
 	case 'damaged': return _('A cloud piece is damaged. Nothing was changed.');
+	case 'cleared': return _('History was cleared. Nothing was restored.');
 	case 'needs_passphrase':
 	case 'no_passphrase': return _('Set a backup passphrase first.');
 	case 'needs_encryption':
 	case 'unavailable': return _('Install openssl-util in Software first.');
 	case 'not_paired': return _('Connect this router to EasyWRT Cloud first.');
+	case 'busy': return _('Another cloud history job is running. Try again shortly.');
+	case 'too_large': return _('Some history is too large to copy. Lower the days limit or check the device.');
+	case 'unreadable': return _('Some history could not be read. Nothing new was copied.');
 	default: return _('Cloud history could not finish. Check the router and try again.');
 	}
 }
@@ -603,7 +607,7 @@ function historyPanel(opts = {}) {
 	const body = el('div', 'ew-stack ew-history-body');
 	const section = set.box(_('Keep history in EasyWRT Cloud'), null, [body]);
 	const unpairBody = el('div', 'ew-stack');
-	const unpair = set.box(_('Unpairing this router'), null, [unpairBody]);
+	const unpair = set.box(_('Cloud copy'), null, [unpairBody]);
 	unpair.hidden = true;
 	root.append(section, unpair);
 	let info = null;
@@ -651,22 +655,41 @@ function historyPanel(opts = {}) {
 		schedule();
 	}
 	async function setEnabled(want, input) {
-		if (readonly || busy) return;
-		if (want) {
-			if (!info.passphrase) { blocked = 'needs_passphrase'; input.checked = false; render(); return; }
-			if (!info.backup_available) { blocked = 'needs_encryption'; input.checked = false; render(); return; }
-			if (!info.paired) { blocked = 'not_paired'; input.checked = false; render(); return; }
-		}
+		if (readonly || busy || info?.error) return;
 		busy = true;
 		notice = null;
 		blocked = null;
 		render();
 		try {
+			if (want) {
+				try {
+					const fresh = await historyStatus();
+					if (fresh && !fresh.error) info = fresh;
+				} catch {}
+				if (!info.passphrase) { blocked = 'needs_passphrase'; input.checked = false; busy = false; render(); return; }
+				if (!info.backup_available) { blocked = 'needs_encryption'; input.checked = false; busy = false; render(); return; }
+				if (!info.paired) { blocked = 'not_paired'; input.checked = false; busy = false; render(); return; }
+			}
 			const res = await historySave(want, info.days || 30);
 			if (res?.error) {
 				blocked = res.error;
 				info = await historyStatus().catch(() => info);
 			} else info = res;
+		} catch { notice = historyError('rpc'); noticeError = true; }
+		busy = false;
+		render();
+		schedule();
+	}
+	async function retrySync() {
+		if (readonly || busy) return;
+		busy = true;
+		notice = null;
+		render();
+		try {
+			const res = await historySave(true, info.days || 30);
+			if (res?.error) { notice = historyError(res.error); noticeError = true; }
+			const fresh = await historyStatus();
+			if (fresh && !fresh.error) info = fresh;
 		} catch { notice = historyError('rpc'); noticeError = true; }
 		busy = false;
 		render();
@@ -716,12 +739,24 @@ function historyPanel(opts = {}) {
 	}
 
 	function render() {
-		if (!loaded) { body.replaceChildren(note(_('Checking cloud history…'))); return; }
+		if (!loaded) {
+			const oldHead = section.querySelector('.u-sbox-h');
+			if (oldHead) oldHead.remove();
+			unpair.hidden = true;
+			body.replaceChildren(note(_('Checking cloud history…')));
+			return;
+		}
 		if (info?.error === 'unavailable') {
+			const oldHead = section.querySelector('.u-sbox-h');
+			if (oldHead) oldHead.remove();
+			unpair.hidden = true;
 			body.replaceChildren(hint('triangle-alert', _('Cloud history is not available on this router.'), _('Local history is unchanged.'), 'error'));
 			return;
 		}
 		if (info?.error) {
+			const oldHead = section.querySelector('.u-sbox-h');
+			if (oldHead) oldHead.remove();
+			unpair.hidden = true;
 			body.replaceChildren(warn(_('Could not read cloud history settings. Check your connection and permissions.'), true), retry());
 			return;
 		}
@@ -763,7 +798,7 @@ function historyPanel(opts = {}) {
 			const when = info.last_attempt ? time(info.last_attempt) : _('just now');
 			const extra = [
 				link(L.url('admin/settings/storage') + '?cloud=1', _('Open Backup')),
-				button(_('Try again'), () => { busy = true; render(); historySave(true, info.days || 30).then(async () => { info = await historyStatus().catch(() => info); busy = false; render(); schedule(); }); }, 'ew-link')
+				button(_('Try again'), retrySync, 'ew-link')
 			];
 			parts.push(hint('triangle-alert', _('Last copy failed: %s').format(when), historyError(info.last_error), 'error', extra));
 			if (info.last_ok) parts.push(note(_('Last good copy: %s · %s').format(time(info.last_ok), bytes(info.size))));
@@ -788,7 +823,7 @@ function historyPanel(opts = {}) {
 			if (!readonly && state !== 'restoring')
 				actions.push(button(_('Delete cloud copy'), removeCopy, 'cbi-button-negative'));
 			unpairBody.replaceChildren(
-				note(_('Your cloud copy stays for 30 days, then is deleted. You can delete it now instead. This router keeps its own history.')),
+				note(_('Removing this router on the EasyWRT Cloud website deletes its cloud copy at once. Disconnecting here keeps the copy until the days limit removes it. This router keeps its own history.')),
 				actions.length ? el('div', 'ew-row', actions) : ''
 			);
 		}
