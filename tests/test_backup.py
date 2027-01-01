@@ -818,7 +818,8 @@ return backup.create(DATA.args, o);
                                   {'args': {'id': snap['id']}, 'opts': opts})
                 self.assertEqual(res['error'], 'restore_failed', res)
                 self.assertTrue(res['rolled_back'], res)
-                self.assertFalse((root / 'etc/config/oldservice').exists())
+                self.assertTrue((root / 'etc/config/oldservice').exists())
+                self.assertIn('etc/config/oldservice', res['extra_files'])
                 self.assertEqual(len(restore_log.read_text().splitlines()), 2)
 
     def test_restore_reports_reboot_failure(self):
@@ -1490,6 +1491,57 @@ return { locked, c, r };
                         self.assertTrue(res['ok'], res)
                         self.assertEqual(res['snapshot']['address'], expected, name)
 
+    def test_restore_enables_recovery_only_while_marker_exists(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'recovery-enable-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                init = self.base / f'recovery-init-{exe.parent.name}'
+                log = self.base / f'recovery-init-{exe.parent.name}.log'
+                init.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{log}"\n')
+                init.chmod(0o755)
+                opts = self.restore_opts(sysup, reboot, bdir, recovery_init=str(init))
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertEqual(log.read_text().splitlines(), ['enable', 'disable'])
+
+                bdir2 = self.base / f'recovery-enable-fail-{exe.parent.name}'
+                sysup2, reboot2, _, _ = self.make_restore_tools(fail_restore_times=1)
+                init2 = self.base / f'recovery-init-fail-{exe.parent.name}'
+                log2 = self.base / f'recovery-init-fail-{exe.parent.name}.log'
+                init2.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{log2}"\n')
+                init2.chmod(0o755)
+                opts2 = self.restore_opts(sysup2, reboot2, bdir2, recovery_init=str(init2))
+                snap2 = self.create_for_restore(exe, self.good_archive(), opts2)
+                res2 = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap2['id']}, 'opts': opts2})
+                self.assertEqual(res2['error'], 'restore_failed', res2)
+                self.assertTrue(res2['rolled_back'], res2)
+                self.assertEqual(log2.read_text().splitlines(), ['enable', 'disable'])
+
+                bdir3 = self.base / f'recovery-enable-stuck-{exe.parent.name}'
+                sysup3, reboot3, _, _ = self.make_restore_tools(fail_restore_times=99)
+                init3 = self.base / f'recovery-init-stuck-{exe.parent.name}'
+                log3 = self.base / f'recovery-init-stuck-{exe.parent.name}.log'
+                init3.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{log3}"\n')
+                init3.chmod(0o755)
+                opts3 = self.restore_opts(sysup3, reboot3, bdir3, recovery_init=str(init3))
+                snap3 = self.create_for_restore(exe, self.good_archive(), opts3)
+                res3 = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap3['id']}, 'opts': opts3})
+                self.assertEqual(res3['error'], 'restore_failed', res3)
+                self.assertFalse(res3['rolled_back'], res3)
+                self.assertTrue((bdir3 / '.restore-pending').exists())
+                self.assertEqual(log3.read_text().splitlines(), ['enable'])
+
+                rec_opts = dict(opts2, dir=str(bdir3), recovery_init=str(init3))
+                rec = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': rec_opts})
+                self.assertTrue(rec.get('recovered'), rec)
+                self.assertFalse((bdir3 / '.restore-pending').exists())
+                self.assertEqual(log3.read_text().splitlines(), ['enable', 'disable'])
+
     def test_restore_marker_recovery_and_deferred_prune(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
@@ -1505,6 +1557,12 @@ return { locked, c, r };
                 self.assertTrue(marker.exists())
                 rec = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
                 self.assertFalse(rec['ok'])
+                self.assertFalse(marker.exists())
+
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res['error'], 'restore_failed')
+                self.assertFalse(res['rolled_back'])
                 self.assertTrue(marker.exists())
 
                 sysup2, reboot2, restore_log2, reboot_log2 = self.make_restore_tools(fail_restore_times=0)
@@ -1595,6 +1653,83 @@ return { locked, c, r };
                 inv = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                   {'args': {'id': '../bad'}, 'opts': opts})
                 self.assertEqual(inv, {'ok': False, 'error': 'invalid_id'})
+
+    def test_start_restore_lock_and_addon_contention(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'start-lock-{exe.parent.name}'
+                sysup, reboot, _, _ = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                opts['status_file'] = str(self.base / f'start-lock-status-{exe.parent.name}.json')
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                first = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                    {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(first.get('started'), first)
+                second = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                     {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(second, {'ok': False, 'error': 'busy'})
+
+                bdir2 = self.base / f'start-addon-{exe.parent.name}'
+                opts2 = self.restore_opts(sysup, reboot, bdir2)
+                opts2['status_file'] = str(self.base / f'start-addon-status-{exe.parent.name}.json')
+                snap2 = self.create_for_restore(exe, self.good_archive(), opts2)
+                lock = bdir2 / '.addon-lock'
+                lock.mkdir()
+                (lock / 'owner').write_text(f'addon:{os.getpid()}:install')
+                busy = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap2['id']}, 'opts': opts2})
+                self.assertEqual(busy, {'ok': False, 'error': 'busy'})
+                (lock / 'owner').unlink()
+                lock.rmdir()
+
+    def test_remove_refuses_snapshot_needed_for_recovery(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'remove-recovery-{exe.parent.name}'
+                sysup, reboot, _, _ = self.make_restore_tools(fail_restore_times=99)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res['error'], 'restore_failed')
+                marker = json.loads((bdir / '.restore-pending').read_text())
+                blocked = self.run_uc(exe, 'return backup.remove(DATA.args, DATA.opts);',
+                                      {'args': {'id': marker['fresh']}, 'opts': opts})
+                self.assertEqual(blocked, {'ok': False, 'error': 'recovery_needed'})
+                self.assertTrue((bdir / f"{marker['fresh']}.tar.gz").exists())
+
+    def test_recovery_ignores_stale_version_and_invalid_markers(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'recover-stale-{exe.parent.name}'
+                sysup, reboot, restore_log, _ = self.make_restore_tools(fail_restore_times=99)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                marker = bdir / '.restore-pending'
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'],
+                                              'started': 1, 'version': 'OpenWrt 23.05.0'}))
+                marker.chmod(0o600)
+                res = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
+                self.assertEqual(res.get('stale'), True, res)
+                self.assertFalse(marker.exists())
+                self.assertFalse(restore_log.exists())
+
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'], 'started': 0,
+                                              'version': 'OpenWrt 24.10.5'}))
+                marker.chmod(0o600)
+                bad = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
+                self.assertFalse(bad['ok'])
+                self.assertTrue(marker.exists())
+                self.assertFalse(restore_log.exists())
+
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'], 'started': 1,
+                                              'version': 'OpenWrt 24.10.5'}))
+                marker.chmod(0o600)
+                mismatch = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);',
+                                       {'opts': dict(opts, model='other,board')})
+                self.assertFalse(mismatch['ok'])
+                self.assertTrue(marker.exists())
+                self.assertFalse(restore_log.exists())
 
 
 if __name__ == '__main__':

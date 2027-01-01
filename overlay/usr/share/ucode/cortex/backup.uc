@@ -697,6 +697,18 @@ export function remove(args, opts) {
 		lock.close();
 		return { ok: false, error: 'invalid_file' };
 	}
+	let mp = dir + '/.restore-pending';
+	let markst = fs.lstat(mp);
+	if (markst && markst.type == 'file' && markst.uid == uid && markst.nlink == 1 && (markst.mode & 0o077) == 0 &&
+	    markst.size > 0 && markst.size <= 4096) {
+		let body = fs.readfile(mp, 4096);
+		let obj = null;
+		try { obj = json(body); } catch (e) { obj = null; }
+		if (type(obj) == 'object' && obj.fresh == id) {
+			lock.close();
+			return { ok: false, error: 'recovery_needed' };
+		}
+	}
 	if (!fs.unlink(path)) {
 		lock.close();
 		return { ok: false, error: 'delete_failed' };
@@ -731,12 +743,17 @@ function run_argv_timeout(argv, timeout) {
 		'  ' + cmd + ' &\n' +
 		'fi\n' +
 		'child=$!\n' +
-		'(sleep ' + seconds + '; kill -KILL -$child 2>/dev/null; kill -KILL $child 2>/dev/null) &\n' +
+		'if command -v setsid >/dev/null 2>&1; then\n' +
+		'  setsid /bin/sh -c \'sleep "$1"; kill -KILL -"$2" 2>/dev/null; kill -KILL "$2" 2>/dev/null\' sh ' + seconds + ' "$child" >/dev/null 2>&1 &\n' +
+		'else\n' +
+		'  (sleep ' + seconds + '; kill -KILL -$child 2>/dev/null; kill -KILL $child 2>/dev/null) >/dev/null 2>&1 &\n' +
+		'fi\n' +
 		'watchdog=$!\n' +
 		'wait $child\n' +
 		'rc=$?\n' +
-		'kill -KILL $watchdog 2>/dev/null\n' +
+		'if command -v pkill >/dev/null 2>&1; then pkill -KILL -P $watchdog 2>/dev/null; fi\n' +
 		'kill -KILL -$watchdog 2>/dev/null\n' +
+		'kill -KILL $watchdog 2>/dev/null\n' +
 		'wait $watchdog 2>/dev/null\n' +
 		'kill -KILL -$child 2>/dev/null\n' +
 		'kill -KILL $child 2>/dev/null\n' +
@@ -785,6 +802,7 @@ function archive_segments(path) {
 
 function archive_target_allowed(entry, target, hardlink) {
 	if (type(target) != 'string' || !length(target) || index(target, '\0') >= 0) return false;
+	if (index(target, '\\') >= 0 || index(target, '\r') >= 0 || index(target, '\n') >= 0) return false;
 	let segs;
 	if (hardlink) {
 		if (substr(target, 0, 1) == '/') return false;
@@ -820,17 +838,32 @@ function validate_archive(path, opts) {
 		let rest = type(m[4]) == 'string' ? m[4] : m[3];
 		if (kind != '-' && kind != 'd' && kind != 'l' && kind != 'h')
 			return { ok: false, error: 'unsafe_archive' };
+		let arrows = 0, linkto = 0;
+		let off = 0;
+		while (true) {
+			let p = index(substr(rest, off), ' -> ');
+			if (p < 0) break;
+			arrows++; off += p + 4;
+		}
+		off = 0;
+		while (true) {
+			let p = index(substr(rest, off), ' link to ');
+			if (p < 0) break;
+			linkto++; off += p + 9;
+		}
 		let name = rest, target = null;
 		if (kind == 'l' || kind == 'h') {
-			let sep = index(rest, ' -> ');
-			if (sep < 0) sep = index(rest, ' link to ');
-			if (sep < 0) return { ok: false, error: 'unsafe_archive' };
+			if (arrows + linkto != 1) return { ok: false, error: 'unsafe_archive' };
+			let sep = arrows == 1 ? index(rest, ' -> ') : index(rest, ' link to ');
 			name = substr(rest, 0, sep);
-			target = substr(rest, sep + (substr(rest, sep, 4) == ' -> ' ? 4 : 9));
+			target = substr(rest, sep + (arrows == 1 ? 4 : 9));
+		} else if (arrows + linkto > 0) {
+			return { ok: false, error: 'unsafe_archive' };
 		}
 		while (substr(name, 0, 2) == './') name = substr(name, 2);
 		if (!length(name)) return { ok: false, error: 'unsafe_archive' };
-		if (substr(name, 0, 1) == '/' || index(name, '\0') >= 0 || index(split(name, '/'), '..') >= 0)
+		if (substr(name, 0, 1) == '/' || index(name, '\0') >= 0 || index(name, '\\') >= 0 ||
+		    index(name, '\r') >= 0 || index(split(name, '/'), '..') >= 0)
 			return { ok: false, error: 'unsafe_archive' };
 		if (kind == 'l' || kind == 'h') {
 			if (!archive_target_allowed(name, target, kind == 'h'))
@@ -1084,33 +1117,125 @@ export function restore_status(opts) {
 	return s;
 };
 
+function addon_lock_path(opts) {
+	if (type(opts?.addon_lock) == 'string' && length(opts.addon_lock)) return opts.addon_lock;
+	if (type(opts?.dir) == 'string' && length(opts.dir) && opts.dir != DEFAULT_DIR)
+		return opts.dir + '/.addon-lock';
+	return '/var/lock/easywrt-addons.lock';
+};
+
+function addon_lock_busy(opts) {
+	let path = addon_lock_path(opts);
+	let st = fs.lstat(path);
+	if (!st) return false;
+	if (st.type == 'directory') {
+		let owner = '';
+		try { owner = trim(fs.readfile(path + '/owner') ?? ''); } catch (e) {}
+		let m = match(owner, /^addon:([0-9]+):/);
+		if (m) {
+			let pid = int(m[1]);
+			let proc = type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
+			if (pid > 0 && fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + pid)) {
+				fs.unlink(path + '/owner');
+				fs.rmdir(path);
+				return false;
+			}
+		}
+	}
+	return true;
+};
+
+function restore_lock_acquire(opts) {
+	let path = addon_lock_path(opts);
+	if (!fs.mkdir(path, 0o700)) return false;
+	let token = 'addon:' + (current_pid() ?? 0) + ':restore';
+	let n = fs.writefile(path + '/owner', token);
+	if (n == null || n != length(token)) {
+		fs.unlink(path + '/owner');
+		fs.rmdir(path);
+		return false;
+	}
+	return true;
+};
+
+function restore_lock_release(opts) {
+	let path = addon_lock_path(opts);
+	let owner = '';
+	try { owner = trim(fs.readfile(path + '/owner') ?? ''); } catch (e) {}
+	if (match(owner, /:restore$/)) {
+		fs.unlink(path + '/owner');
+		fs.rmdir(path);
+	}
+};
+
+function start_lock_path(opts) {
+	if (type(opts?.dir) == 'string' && length(opts.dir) && opts.dir != DEFAULT_DIR)
+		return opts.dir + '/.restore-start.lock';
+	return '/var/lock/easywrt-backup-start.lock';
+};
+
 export function start_restore(args, opts) {
 	args ??= {};
 	opts ??= {};
 	let id = args.id;
 	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
+	let sl = fs.open(start_lock_path(opts), 'a', 0o600);
+	if (!sl || !sl.lock('xn')) {
+		if (sl) sl.close();
+		return { ok: false, error: 'busy' };
+	}
 	let prev = restore_status(opts);
-	if (prev && !prev.done) return { ok: false, error: 'busy' };
+	if (prev && (!prev.done || (prev.phase == 'rebooting' && prev.ok === true &&
+	    time() - int(prev.started ?? 0) < 60))) {
+		sl.close();
+		return { ok: false, error: 'busy' };
+	}
+	if (addon_lock_busy(opts)) {
+		sl.close();
+		return { ok: false, error: 'busy' };
+	}
 	let token = random_hex(8);
 	let job = {
 		token, id, started: time(), done: false, ok: null, phase: 'starting',
 		backup_id: null, changed: false, rolled_back: null, restored: false,
 		reboot: false, error: null, pid: null
 	};
-	if (!status_write(opts, job)) return { ok: false, error: 'storage' };
+	if (!status_write(opts, job)) {
+		sl.close();
+		return { ok: false, error: 'storage' };
+	}
 	let svc = 'easywrt-backup-restore';
 	let cmd = '/usr/bin/ucode /usr/libexec/easywrt-backup restore-job ' + shell_quote(token) + ' ' + shell_quote(id) + ' </dev/null >/dev/null 2>&1';
 	let doc = { name: svc, instances: { run: { command: [ '/bin/sh', '-c', cmd ] } } };
-	system([ '/bin/sh', '-c', 'ubus -t 5 call service delete ' + shell_quote(sprintf('%J', { name: svc })) + ' >/dev/null 2>&1 </dev/null' ], 7000);
-	system([ '/bin/sh', '-c', '(ubus -t 5 call service set ' + shell_quote(sprintf('%J', doc)) + ' >/dev/null 2>&1 </dev/null &) >/dev/null 2>&1' ], 1000);
+	let del = 'ubus -t 5 call service delete ' + shell_quote(sprintf('%J', { name: svc })) + ' >/dev/null 2>&1 </dev/null';
+	let set = 'ubus -t 5 call service set ' + shell_quote(sprintf('%J', doc)) + ' >/dev/null 2>&1 </dev/null';
+	let inner = '(' + del + '; ' + set + ') >/dev/null 2>&1 </dev/null &';
+	let launch = 'if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -c ' + shell_quote(inner) + '; else ' + inner + ' fi';
+	system([ '/bin/sh', '-c', launch ], 1000);
+	sl.close();
 	return { ok: true, started: true, job };
 };
 
-function ensure_recovery_enabled() {
-	let init = '/etc/init.d/easywrt-backup-recover';
-	if (!fs.access(init, 'x')) return;
-	system([ init, 'enable' ], 5000);
-	system([ 'sync' ], 5000);
+function recovery_init(opts) {
+	let init = type(opts?.recovery_init) == 'string' && length(opts.recovery_init)
+		? opts.recovery_init : '/etc/init.d/easywrt-backup-recover';
+	return fs.access(init, 'x') ? init : null;
+};
+
+function ensure_recovery_enabled(opts) {
+	let init = recovery_init(opts);
+	if (!init) return true;
+	if (system([ init, 'enable' ], 5000) !== 0) return false;
+	if (system([ 'sync' ], 5000) !== 0) return false;
+	return true;
+};
+
+function disable_recovery(opts) {
+	let init = recovery_init(opts);
+	if (!init) return true;
+	let a = system([ init, 'disable' ], 5000) === 0;
+	let b = system([ 'sync' ], 5000) === 0;
+	return a && b;
 };
 
 function marker_path(dir) {
@@ -1130,6 +1255,7 @@ function write_marker(dir, uid, obj) {
 		try { fs.unlink(tmp); } catch (e) {}
 		return false;
 	}
+	fs.chmod(tmp, 0o600);
 	let st = fs.lstat(tmp);
 	if (!st || st.type != 'file' || st.uid != uid || st.nlink != 1 || (st.mode & 0o777) != 0o600) {
 		try { fs.unlink(tmp); } catch (e) {}
@@ -1145,7 +1271,9 @@ function write_marker(dir, uid, obj) {
 function clear_marker(dir, uid) {
 	let path = marker_path(dir);
 	let st = fs.lstat(path);
-	if (st && st.type == 'file' && st.uid == uid) fs.unlink(path);
+	if (!st) return true;
+	if (st.type != 'file' || st.uid != uid) return false;
+	return !!fs.unlink(path);
 };
 
 function read_marker(dir, uid) {
@@ -1164,22 +1292,41 @@ export function recover_pending(opts) {
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
 	let uid = expected_uid(opts);
+	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
+		? opts.restore_timeout : cmd_timeout(opts, 60000);
 	let m = read_marker(dir, uid);
-	if (!m) return { ok: true, none: true };
-	if (!valid_id(m.fresh)) return { ok: false, error: 'recover_failed' };
+	if (!m) {
+		disable_recovery(opts);
+		return { ok: true, none: true };
+	}
+	if (!valid_id(m.fresh) || (m.id != null && !valid_id(m.id)) || type(m.started) != 'int' || m.started <= 0)
+		return { ok: false, error: 'recover_failed' };
+	let current_version = router_version(opts);
+	if (type(m.version) == 'string' && length(m.version) && length(current_version) && m.version != current_version) {
+		if (clear_marker(dir, uid)) system([ 'sync' ], cmd_timeout(opts, 5000));
+		disable_recovery(opts);
+		return { ok: true, none: true, stale: true };
+	}
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, m.fresh, uid, max_bytes);
 	if (!snap.ok) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	let check = validate_archive(snap.path, opts);
 	if (!check.ok) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	let model = router_model(opts);
+	if (!length(model.id) || !length(snap.meta.model) || snap.meta.model != model.id)
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	let argv = build_restore_argv(opts, snap.path);
 	if (!argv || !fs.access(argv[0], 'x')) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
-		? opts.restore_timeout : cmd_timeout(opts, 60000);
-	if (system(argv, timeout) !== 0) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	clear_marker(dir, uid);
-	system([ 'sync' ], cmd_timeout(opts, 5000));
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (!clear_marker(dir, uid)) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (run_argv_timeout(argv, timeout) !== 0) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	disable_recovery(opts);
 	return { ok: true, recovered: true, backup_id: m.fresh, id: m.id ?? null };
 };
 
@@ -1245,7 +1392,6 @@ export function restore(args, opts) {
 		cleanup();
 		return { ok: false, error: 'busy' };
 	}
-	ensure_recovery_enabled();
 	let copt = {};
 	for (let k in opts) copt[k] = opts[k];
 	copt.defer_prune = true;
@@ -1256,17 +1402,37 @@ export function restore(args, opts) {
 		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
 	}
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
+	let fresh_st = fs.lstat(fresh_path);
+	if (!fresh_st || fresh_st.type != 'file' || fresh_st.uid != uid || fresh_st.size <= 0 || fresh_st.size > max_bytes) {
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'storage' };
+	}
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
+	}
+	if (!ensure_recovery_enabled(opts)) {
+		disable_recovery(opts);
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'recovery_unavailable' };
 	}
 	let progress = (patch) => {
 		if (type(opts.on_progress) == 'function') {
 			try { opts.on_progress(patch); } catch (e) {}
 		}
 	};
-	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time() })) {
+	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time(), version: router_version(opts) })) {
+		disable_recovery(opts);
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'storage' };
+	}
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
+		clear_marker(dir, uid);
+		disable_recovery(opts);
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
@@ -1274,34 +1440,46 @@ export function restore(args, opts) {
 	progress({ phase: 'restoring', backup_id: fresh.snapshot.id, changed: true });
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
-	let introduced = [];
+	let extra_files = [];
 	for (let name in check.files) {
-		if (!fs.lstat(restore_path(opts, name))) push(introduced, name);
+		if (!fs.lstat(restore_path(opts, name))) push(extra_files, name);
 	}
 	let rc = run_argv_timeout(argv, timeout);
 	if (rc !== 0) {
 		cleanup();
 		progress({ phase: 'rolling_back', backup_id: fresh.snapshot.id, changed: true });
-		let removed = true;
-		for (let name in introduced) {
-			let target = restore_path(opts, name);
-			if (fs.lstat(target) && !fs.unlink(target)) removed = false;
-		}
 		let rollback = build_restore_argv(opts, fresh_path);
-		let rolled_back = !!(removed && rollback && run_argv_timeout(rollback, timeout) === 0);
+		let rolled_back = !!(rollback && run_argv_timeout(rollback, timeout) === 0);
 		if (rolled_back) {
-			clear_marker(dir, uid);
-			system([ 'sync' ], cmd_timeout(opts, 5000));
+			let flushed = system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
+			let cleared = flushed && clear_marker(dir, uid);
+			let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
+			disable_recovery(opts);
+			if (!synced) {
+				lock.close();
+				return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, extra_files, marker_cleared: false };
+			}
 		}
 		lock.close();
-		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
+		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, extra_files };
 	}
 	cleanup();
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
+		lock.close();
+		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id, extra_files };
+	}
+	let cleared = clear_marker(dir, uid);
+	let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
+	if (!synced) {
+		lock.close();
+		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id, extra_files };
+	}
+	let disabled = disable_recovery(opts);
 	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
 	prune_locked(dir, uid, [ id, fresh.snapshot.id ], max_snapshots);
-	clear_marker(dir, uid);
-	system([ 'sync' ], cmd_timeout(opts, 5000));
 	lock.close();
+	if (!disabled)
+		return { ok: false, error: 'recovery_unavailable', restored: true, backup_id: fresh.snapshot.id };
 	if (!schedule_reboot(opts))
 		return { ok: false, error: 'reboot_failed', restored: true, backup_id: fresh.snapshot.id };
 	return { ok: true, reboot: true, backup_id: fresh.snapshot.id };
@@ -1327,6 +1505,10 @@ export function run_restore_job(token, id, opts) {
 		update({ done: true, ok: false, phase: 'failed', error: 'busy', changed: false });
 		return { ok: false, error: 'busy' };
 	}
+	if (!restore_lock_acquire(opts)) {
+		update({ done: true, ok: false, phase: 'failed', error: 'busy', changed: false });
+		return { ok: false, error: 'busy' };
+	}
 	let ropts = {};
 	for (let k in opts) ropts[k] = opts[k];
 	ropts.on_progress = (patch) => update(patch);
@@ -1341,7 +1523,9 @@ export function run_restore_job(token, id, opts) {
 		});
 		/* Keep the service instance alive until the scheduled reboot fires;
 		   procd stops leftover children when the main job exits. */
-		if (result.reboot === true) system([ 'sleep', '5' ], 6000);
+		let delay = type(opts.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
+		let hold = delay + 3 > 5 ? delay + 3 : 5;
+		if (result.reboot === true) system([ 'sleep', '' + hold ], (hold + 1) * 1000);
 	} else {
 		let changed = cur.changed === true;
 		let rolled = result?.rolled_back;
@@ -1356,5 +1540,6 @@ export function run_restore_job(token, id, opts) {
 			error: result?.error ?? 'unknown'
 		});
 	}
+	restore_lock_release(opts);
 	return result;
 };

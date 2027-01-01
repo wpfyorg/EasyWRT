@@ -24,8 +24,9 @@ if (ARGV[0] == 'restore-job') {
 	exit(0);
 }
 if (ARGV[0] == 'recover') {
-	print(sprintf('%J', busy ? { ok: false, error: 'busy' } : recover_pending()));
-	exit(0);
+	let result = busy ? { ok: false, error: 'busy' } : recover_pending();
+	print(sprintf('%J', result));
+	exit(result?.recovered === true ? 0 : 1);
 }
 if (length(ARGV) || busy) exit(1);
 

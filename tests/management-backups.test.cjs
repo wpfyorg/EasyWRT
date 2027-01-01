@@ -605,6 +605,28 @@ test('Restore polls the detached job and reports its result', async () => {
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\./);
 });
 
+test('Restore resumes a running job after the page reloads', async () => {
+	let polls = 0;
+	const h = setup({
+		handlers: {
+			list: () => {
+				polls++;
+				const job = polls === 1
+					? { token: 'tok', done: false, ok: null, phase: 'extracting' }
+					: { token: 'tok', done: true, ok: true, reboot: true, backup_id: '20261228-210500' };
+				return { ok: true, snapshots: [], restore: job };
+			}
+		}
+	});
+	h.view.jobPollMs = 5;
+	await flush();
+	await new Promise((r) => setTimeout(r, 40));
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	assert.equal(h.calls.restore.length, 0);
+	assert.ok(polls >= 2);
+	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\./);
+});
+
 test('Restore reports a lost connection while polling the detached job', async () => {
 	let job = null;
 	const h = setup({

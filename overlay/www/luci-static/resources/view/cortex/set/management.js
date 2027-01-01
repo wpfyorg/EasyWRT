@@ -700,6 +700,7 @@ return view.extend({
 			empty_archive: _('The snapshot archive was empty.'),
 			too_large: _('This snapshot is too large to download here. Use Download backup for a copy of the current settings.'),
 			not_found: _('That snapshot is no longer on the router.'),
+			recovery_needed: _('This snapshot is needed to recover an unfinished restore, so it cannot be deleted.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
 		return text[code] || _('Could not complete the snapshot request.');
@@ -756,6 +757,8 @@ return view.extend({
 		this.snap.max = typeof res.max_snapshots === 'number' && res.max_snapshots > 0 ? res.max_snapshots : 5;
 		this.snap.free_kb = typeof res.free_kb === 'number' ? res.free_kb : null;
 		this.drawSnapshots();
+		if (res.restore && typeof res.restore === 'object' && this.snap.busy !== 'restore')
+			this.resumeRestoreJob(res.restore);
 		return true;
 	},
 
@@ -1013,6 +1016,7 @@ return view.extend({
 	async pollRestoreJob(token) {
 		const deadline = Date.now() + 10 * 60 * 1000;
 		let failures = 0;
+		let hadFailure = false;
 		for (;;) {
 			let listed;
 			try {
@@ -1020,7 +1024,8 @@ return view.extend({
 				failures = 0;
 			}
 			catch {
-				if (failures < 2) {
+				hadFailure = true;
+				if (failures < 60) {
 					failures++;
 					await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
 					continue;
@@ -1028,20 +1033,62 @@ return view.extend({
 				return { lost: true };
 			}
 			const job = listed?.restore;
-			if (job && job.token === token && job.done === true) return job;
+			if (job && job.token === token) {
+				if (job.done === true) return job;
+			} else if (job && job.token !== token) {
+				return { ok: false, error: 'busy' };
+			} else if (hadFailure) {
+				return { ok: true, rebooted: true };
+			}
 			if (Date.now() >= deadline) return { ok: false, error: 'timeout' };
 			await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
 		}
 	},
 
+	async resumeRestoreJob(job) {
+		if (!job || typeof job !== 'object') return;
+		if (job.done === true) {
+			if (!this.snap.error && !this.snap.status) {
+				this.showRestoreResult(job, null);
+				this.drawSnapshots();
+			}
+			return;
+		}
+		if (!job.token || this.snap.busy) return;
+		this.snap.busy = 'restore';
+		this.snap.busyId = job.id || null;
+		this.snap.error = null;
+		this.snap.status = null;
+		this.drawSnapshots();
+		try {
+			const res = await this.pollRestoreJob(job.token);
+			if (res?.lost) {
+				this.snap.error = _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
+			} else {
+				this.showRestoreResult(res, null);
+			}
+		} catch {
+			this.snap.error = _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
+		} finally {
+			await this.loadSnapshots(true);
+			this.finishSnapshot();
+		}
+	},
+
 	showRestoreResult(res, address) {
 		if (res && res.ok === true) {
+			if (res.rebooted === true) {
+				this.snap.status = address
+					? _('Settings restored. The router has restarted. Open http://%s and sign in.').format(address)
+					: _('Settings restored. The router has restarted. Open the router\'s address and sign in.');
+				return;
+			}
 			this.snap.status = address
 				? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
 				: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
 			return;
 		}
-		if (res?.error === 'reboot_failed' && res.restored === true) {
+		if ((res?.error === 'reboot_failed' || res?.error === 'marker_failed' || res?.error === 'recovery_unavailable') && res.restored === true) {
 			this.snap.error = _('Settings restored, but the router could not restart automatically. Restart it manually.');
 			return;
 		}
