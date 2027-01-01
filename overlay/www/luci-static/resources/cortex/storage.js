@@ -589,6 +589,7 @@ function historyError(code) {
 	case 'wrong_passphrase': return _('The backup passphrase is wrong. Nothing was changed.');
 	case 'damaged': return _('A cloud piece is damaged. Nothing was changed.');
 	case 'cleared': return _('History was cleared. Nothing was restored.');
+	case 'not_empty': return _('This router already has history. Clear it first to restore the cloud copy.');
 	case 'needs_passphrase':
 	case 'no_passphrase': return _('Set a backup passphrase first.');
 	case 'needs_encryption':

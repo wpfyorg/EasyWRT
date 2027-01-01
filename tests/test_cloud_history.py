@@ -243,7 +243,7 @@ class CloudHistoryTest(unittest.TestCase):
         hs = (ROOT / 'overlay/usr/share/ucode/cortex/historystore.uc').read_text()
         hs = hs.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{etc}';")
         hs = hs.replace('st.uid != 0', f'st.uid != {os.getuid()}').replace('st.uid == 0', f'st.uid == {os.getuid()}')
-        hs = hs.replace('function save_impl(st) {', "function save_impl(st) {\n\ttry { let f = fs.open('" + str(base / 'saves') + "', 'a', 0o600); if (f) { f.write('x'); f.close(); } } catch (e) {}", 1)
+        hs = hs.replace('function saveState(st) {', "function saveState(st) {\n\ttry { let f = fs.open('" + str(base / 'saves') + "', 'a', 0o600); if (f) { f.write('x'); f.close(); } } catch (e) {}", 1)
         (cortex / 'historystore.uc').write_text(hs)
         datafile = base / 'data.json'
         (cortex / 'analyticsstore.uc').write_text(f'''
@@ -388,7 +388,8 @@ esac
         (etc / 'history.json').write_text(json.dumps({'enabled': True, 'days': 90}))
         (etc / 'history.json').chmod(0o600)
         store.requests.clear()
-        self.assertEqual(sync().get('skipped'), 'unavailable')
+        res_old = sync()
+        self.assertEqual(res_old.get('skipped'), 'unavailable', res_old)
         self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
         (etc / 'history.json').unlink()
         set_openssl(OPENSSL)
@@ -510,7 +511,7 @@ esac
         reset_attempt()
         store.requests.clear()
         old_epoch = store.epoch
-        self.assertEqual(sync().get('skipped'), 'clock')
+        self.assertEqual(sync().get('skipped'), 'cleared')
         self.assertFalse(state()['pending_clear'])
         self.assertEqual(state()['epoch'], store.epoch)
         self.assertGreater(store.epoch, old_epoch)
@@ -564,26 +565,31 @@ esac
             seen_macs.update(delta.get('c', {}))
         self.assertEqual(sorted(seen_macs), ['aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02'])
 
-        # 4. Restore after local history is lost (and re-pair), merges through existing merge.
+        # 4. Restore only when local history is empty; re-pair and merge through existing merge.
         write_data({'events': [{'time': now - 10, 'id': 'local', 'kind': 'l'}],
                     'states': None, 'regions': None})
+        local_before = datafile.read_text()
         conf.unlink()
         conf.write_text(json.dumps({'provider': 'easywrt', 'token': token}))
         conf.chmod(0o600)
+        store.requests.clear()
+        self.assertEqual(restore().get('error'), 'not_empty')
+        self.assertEqual(datafile.read_text(), local_before)
+        self.assertEqual(store.requests, [])
+        write_data({'events': [], 'states': None, 'regions': None})
         store.requests.clear()
         res = restore()
         self.assertTrue(res.get('ok'), res)
         restored = json.loads(datafile.read_text())
         ids = sorted(e['id'] for e in restored['events'])
-        self.assertEqual(ids, ['e3', 'local'])
+        self.assertEqual(ids, ['e3'])
         self.assertIsInstance(restored['states'], dict)
         self.assertNotIn('kind', restored['states'])
         self.assertNotIn('day', restored['states'])
         self.assertTrue([r for r in store.requests if r['method'] == 'GET' and '/history-store/' in r['path']])
 
         # Wrong passphrase: nothing local or remote changes, page says why.
-        write_data({'events': [{'time': now - 10, 'id': 'local', 'kind': 'l'}],
-                    'states': None, 'regions': None})
+        write_data({'events': [], 'states': None, 'regions': None})
         local_before = datafile.read_text()
         remote_before = dict(store.pieces)
         passfile.write_text('wrong passphrase')
@@ -632,7 +638,7 @@ esac
         store.requests.clear()
         res = sync()
         self.assertTrue(res.get('ok'), res)
-        self.assertEqual(len([r for r in store.requests if r['method'] == 'PUT']), 20)
+        self.assertEqual(len([r for r in store.requests if r['method'] == 'PUT']), 20, (res, state(), store.requests))
         self.assertEqual(saves.read_text().count('x'), 1)
 
         # 10. Clear between reading local history and uploading: no piece is sent.
@@ -654,8 +660,7 @@ esac
         self.assertTrue(store.pieces)
 
         # 11. Clear between download and merge: local history is untouched.
-        write_data({'events': [{'time': now - 5, 'id': 'local-keep', 'kind': 'l'}],
-                    'states': None, 'regions': None})
+        write_data({'events': [], 'states': None, 'regions': None})
         local_before = datafile.read_text()
         (base / 'clear_on_merge').touch()
         res = restore()
@@ -666,14 +671,15 @@ esac
         reset_attempt()
         store.requests.clear()
         self.assertTrue(sync().get('ok'))
+        write_data({'events': [{'time': now - 5, 'id': 'fresh', 'kind': 'l'}],
+                    'states': None, 'regions': None})
         reset_attempt()
         store.requests.clear()
         self.assertTrue(sync().get('ok'))
         self.assertTrue(store.pieces)
 
         # 12. Restore does not start a service that was not running.
-        write_data({'events': [{'time': now - 5, 'id': 'local-keep', 'kind': 'l'}],
-                    'states': None, 'regions': None})
+        write_data({'events': [], 'states': None, 'regions': None})
         service_log = base / 'service.log'
         if service_log.exists():
             service_log.unlink()
@@ -685,6 +691,7 @@ esac
         self.assertFalse((base / 'service.running').exists())
 
         # 13. Restore restarts a running service even when merge throws.
+        write_data({'events': [], 'states': None, 'regions': None})
         (base / 'service.running').touch()
         if service_log.exists():
             service_log.unlink()
@@ -694,7 +701,7 @@ esac
         self.assertEqual(service_log.read_text().splitlines(), ['running', 'stop', 'start'])
         self.assertTrue((base / 'service.running').exists())
 
-        # 14. Regional restore keeps the larger value for a shared bucket.
+        # 14. Regional restore into empty local history keeps cloud values.
         r_en = action('history_settings', {'enabled': True, 'days': 90})
         self.assertTrue(r_en.get('enabled'), r_en)
         reg_cloud = {'since': now - 1000, 'trimmed': False,
@@ -705,17 +712,14 @@ esac
         store.requests.clear()
         self.assertTrue(sync().get('ok'))
         self.assertTrue([r for r in store.requests if r['method'] == 'PUT' and '/regions/' in r['path']])
-        reg_local = {'since': now - 900, 'trimmed': False,
-                     'hourly': {str(now): {'US': {'direct': 100, 'vpn': 7, 'unknown': 0, 'connections': 4, 'devices': {}}}},
-                     'daily': {}}
-        write_data({'events': [], 'states': None, 'regions': reg_local})
+        write_data({'events': [], 'states': None, 'regions': None})
         res = restore()
         self.assertTrue(res.get('ok'), res)
         reg_out = json.loads(datafile.read_text())['regions']
         bucket = reg_out['hourly'][str(now)]['US']
         self.assertEqual(bucket['direct'], 300)
-        self.assertEqual(bucket['vpn'], 7)
-        self.assertEqual(bucket['connections'], 4)
+        self.assertEqual(bucket['vpn'], 5)
+        self.assertEqual(bucket['connections'], 2)
         self.assertEqual(reg_out['since'], now - 1000)
 
         # 15. Changing the passphrase re-uploads pieces under the new passphrase.
@@ -805,6 +809,7 @@ esac
         reset_attempt()
         store.requests.clear()
         self.assertTrue(sync().get('ok'))
+        write_data({'events': [], 'states': None, 'regions': None})
         (base / 'service.running').touch()
         if service_log.exists():
             service_log.unlink()
