@@ -56,6 +56,7 @@ class SupervisorTest(unittest.TestCase):
              '/bin/sh "$LIB_DIR/cake-autorate.sh" "$conf"'),
             ('sleep 5 &', 'sleep 0.05 &'),
             ('sleep 0.1 2>/dev/null || sleep 1', 'sleep 0.05'),
+            ('IFUP_WAIT=15', 'IFUP_WAIT=2'),
             ('1) delay=2 ;;', '1) delay=0 ;;'),
             ('2) delay=6 ;;', '2) delay=0 ;;'),
             ('3) delay=12 ;;', '3) delay=0 ;;'),
@@ -119,6 +120,13 @@ class SupervisorTest(unittest.TestCase):
         (run / 'ifup-wan').touch()
         self.assertTrue(self.wait_for(
             lambda: self.lines(child_log)), 'child did not start after the ifup hook ran')
+
+    def test_starts_without_the_ifup_hook_after_a_wait(self):
+        proc, base, conf, run, init_log, child_log = self.make_supervisor(
+            'while :; do sleep 1; done', ifup_marker=False)
+        self.assertTrue(self.wait_for(
+            lambda: self.lines(child_log), timeout=5),
+            'child waited forever without the ifup hook')
 
     def test_wan_ifup_hook_tracks_interface_state(self):
         tmp = tempfile.TemporaryDirectory()
