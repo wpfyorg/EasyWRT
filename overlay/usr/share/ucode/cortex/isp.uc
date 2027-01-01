@@ -34,7 +34,7 @@ export function private_dir() {
 		chmod(DIR, 0o700);
 	st = lstat(DIR);
 	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
-}
+};
 
 
 /* an answer is fresh for a day; a failed one is retried after 10 minutes,
