@@ -1209,7 +1209,7 @@ function sample_traffic(period) {
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself
-	const r = hist.rates(rate_state, now, rows, undefined, period);
+	const r = hist.rates(rate_state, now, rows, null, period);
 	hist.remember(traffic, now, r);
 
 	const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
