@@ -13,13 +13,12 @@
  * the limits), the dialog that turns a connected WiFi Internet connection
  * into a repeater, and the one that undoes it (back to routed, or removed).
  *
- * Reaching the router: the switch keeps the LAN's address, so the browser
- * that applies it (on a LAN address it still holds) confirms LuCI's
- * checked apply, and a result the browser cannot reach rolls back by
- * itself. Afterwards devices get the main router's addresses and reach
- * this router at the address the main router gave it. Undoing it from that
- * address cannot be confirmed (the route back goes away), so that one is
- * applied without rollback and the page waits for the LAN address.
+ * Reaching the router: the switch keeps the LAN's address, so LuCI's
+ * checked apply rolls a result the browser cannot reach back by itself.
+ * Afterwards devices get the main router's addresses and reach this router
+ * at the address the main router gave it. Undoing it brings the LAN
+ * address back: the page follows it and confirms the change there, and
+ * without confirmation the repeater settings return by themselves.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -40,8 +39,8 @@ function limits() {
 }
 
 /* commit staged changes: checked (LuCI rolls back what the browser cannot
-   confirm), or unchecked and wait for the router at address to */
-async function apply(checked, to, msg) {
+   confirm), or apply with rollback and confirm at address `to` */
+async function apply(checked, to) {
 	await uci.save();
 	if (checked) {
 		await ui.changes.init();
@@ -50,13 +49,7 @@ async function apply(checked, to, msg) {
 		return;
 	}
 
-	await set.applyUnchecked();
-	ui.showModal(_('Applying'), [
-		E('p', {}, [ _('Devices get addresses from this router again when they reconnect: unplug and replug this computer\'s cable, or rejoin WiFi. This page follows the router to %s once it answers there.').format(to) ]),
-		E('p', { 'class': 'spinning' }, [ _('Waiting for http://%s/ …').format(to) ]),
-		msg || ''
-	]);
-	ui.awaitReconnect(to);
+	await set.applyRollback(to);
 }
 
 /* a dialog with a primary action; act() -> Promise; a failure shows in the dialog */
@@ -129,14 +122,12 @@ return baseclass.extend({
 
 	/*
 	 * Undo repeater r: routed (back to the WiFi Internet connection) or
-	 * removed. Unchecked when this page came through the address the main
-	 * router gave (that way back goes away), else checked.
+	 * removed. Applies with rollback and confirms at the LAN address, or
+	 * falls back to LuCI's checked apply when the LAN has no fixed address.
 	 */
 	undo(r, live, routed) {
 		const lan = r.lan ? uci.get('network', r.lan) : null;
 		const lanAddr = lan ? set.cidr(lan)?.split('/')[0] : null;
-		const up = ((live || []).find((x) => x.interface == r.net)?.['ipv4-address'] || [])[0]?.address;
-		const checked = !lanAddr || location.hostname != up;
 		const ssid = r.s.ssid || data.netLabel(r.net);
 
 		dialog(routed ? _('Stop Extending %s').format(ssid) : _('Remove the Repeater'), [
@@ -145,12 +136,12 @@ return baseclass.extend({
 				_('This router leaves %s and goes back to its own network. It has no WiFi Internet connection afterwards.').format(ssid) ]),
 			E('p', {}, [ _('Its DHCP server, the LAN firewall setting and the WiFi it changed go back to how they were. Devices get addresses from this router again once they reconnect (replug the cable, or rejoin WiFi).') ]),
 			lanAddr ? E('p', {}, [ E('strong', {}, [ _('Afterwards, open this router at ') ]), link(lanAddr), '.' ]) : '',
-			E('p', {}, [ checked ?
-				_('Applied with the automatic rollback: if this page cannot reach the router afterwards, it goes back to the repeater by itself after %d seconds.').format(L.env.apply_rollback || 90) :
-				_('This page reaches the router through the main router\'s network, which this change takes away, so it is applied without the automatic rollback.') ])
+			E('p', {}, [ lanAddr ?
+				_('Applied with the automatic rollback: this page tries to reach http://%s/ after the change and confirm it. If it is not confirmed within %d seconds, or this page is closed, the repeater settings come back by themselves.').format(lanAddr, L.env.apply_rollback || 90) :
+				_('Applied with the automatic rollback: if this page cannot reach the router afterwards, it goes back to the repeater by itself after %d seconds.').format(L.env.apply_rollback || 90) ])
 		], routed ? _('Stop Extending') : _('Remove'), async () => {
 			repeater.unstage(r, routed);
-			await apply(checked, lanAddr);
+			await apply(!lanAddr, lanAddr);
 		}, !routed);
 	},
 

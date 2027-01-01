@@ -608,8 +608,12 @@ return baseclass.extend({
 				if (ready && !applyNow)
 					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
 				leave?.();
-				if (ready && applyNow)
-					ui.changes.apply(true);
+				if (ready && applyNow) {
+					if (o.apply)
+						o.apply();
+					else
+						ui.changes.apply(true);
+				}
 			});
 		};
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
@@ -914,17 +918,106 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Apply the saved changes without LuCI's rollback, for a change of the
-	 * LAN address: the browser could not confirm the apply from the old
-	 * address, so it would roll back. -> Promise; rejects with a plain
-	 * message when the router refuses. Then follow the router with
-	 * ui.awaitReconnect(newAddress).
+	 * Apply the saved changes with LuCI's rollback and confirm them at `to`
+	 * (host or host:port where the router will answer; default this page).
+	 * The page tells the new address, tries to reach it and confirms there.
+	 * Without confirmation the router brings the old settings back by
+	 * itself, even when this page is closed. Then the page waits for the
+	 * old address again. -> Promise<boolean>: true once confirmed and the
+	 * page moves to `to`, false when the old settings came back. Rejects
+	 * with a plain message when the router refuses the apply.
 	 */
-	applyUnchecked() {
-		return L.Request.request(L.url('admin/uci/apply_unchecked'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } }).catch((e) => e).then((r) => {
-			if (r?.status != 204 && r?.status != 200)
-				throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
-		});
+	async applyRollback(to) {
+		const env = (typeof L != 'undefined' && L.env) || {};
+		const secs = +env.apply_rollback || 90;
+		const here = location.host;
+		const target = to || here;
+		const proto = String(location.protocol || 'http:').replace(/:$/, '');
+		const origin = (h) => `${proto}://${h}`;
+		const stay = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
+		const go = (host) => {
+			if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(host))
+				return;
+			location.assign(new URL(stay, origin(host)).href);
+		};
+		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
+		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
+		const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token } }).catch((e) => e);
+		if (r?.status == 204)
+			throw new Error(_('There are no changes to apply.'));
+		let token = null;
+		try { token = r?.json?.().token || null; } catch {}
+		if (r?.status != 200 || !token)
+			throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
+
+		/* same origin: the confirm answer tells us if the router took it.
+		   another address: a simple cross-origin POST, readable only as
+		   "the router answered"; the token is in the query and the body. */
+		const confirm = () => {
+			if (target == here)
+				return L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } })
+					.then((x) => !!x && (x.status == 200 || x.status == 204), () => false);
+			if (typeof fetch != 'function')
+				return Promise.resolve(false);
+			const url = `${origin(target)}${L.url('admin/uci/confirm')}?token=${encodeURIComponent(token)}`;
+			return fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'omit', cache: 'no-store',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `token=${encodeURIComponent(token)}` })
+				.then(() => true, () => false);
+		};
+
+		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(`${origin(target)}/`) ]);
+		const left = E('p', { 'class': 'u-muted' });
+		open(target != here ? _('Moving to the new address') : _('Applying changes'), E('div', {}, [
+			E('p', {}, [ target != here
+				? _('The router is changing its address to %s. This page is trying to reach it there and confirm the change.').format(`${origin(target)}/`)
+				: _('The router is applying the new settings. This page is confirming them.') ]),
+			status,
+			left,
+			E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page.').format(secs) ])
+		]));
+
+		const started = Date.now(), end = started + secs * 1000;
+		let ok = false;
+		while (Date.now() < end) {
+			dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+			if (await confirm()) {
+				ok = true;
+				break;
+			}
+			await wait(1000);
+		}
+
+		if (ok) {
+			status.className = 'u-muted';
+			dom.content(status, _('Confirmed. Opening %s …').format(`${origin(target)}/`));
+			dom.content(left, '');
+			await wait(target == here ? 400 : 800);
+			go(target);
+			return true;
+		}
+
+		const back = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(`${origin(here)}/`) ]);
+		const button = E('button', { 'class': 'btn cbi-button-positive important', 'type': 'button', 'click': () => go(here) }, [ _('Open %s').format(`${origin(here)}/`) ]);
+		const actions = E('div', { 'class': 'right', 'hidden': '' }, [ button ]);
+		open(_('Putting the old settings back'), E('div', {}, [
+			E('p', {}, [ _('The router did not answer at %s within %d seconds, so it is bringing the old settings back by itself.').format(`${origin(target)}/`, secs) ]),
+			back, actions
+		]));
+
+		/* give the router a moment to restore the network, then wait until
+		   the address this page was opened on answers again */
+		await wait(2000);
+		let up = false;
+		for (let i = 0; i < 30 && !up; i++) {
+			up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
+			if (!up) await wait(2000);
+		}
+		open(_('Old settings restored'), E('div', {}, [
+			E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(`${origin(target)}/`, secs) ]),
+			E('p', {}, [ _('This page is at %s again.').format(`${origin(here)}/`) ]), actions
+		]));
+		actions.removeAttribute('hidden');
+		return false;
 	},
 
 	/* Pending UCI changes for these configs, as a count. */
