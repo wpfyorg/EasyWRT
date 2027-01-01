@@ -510,6 +510,24 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertTrue(hand_uci.exists())
         self.assertEqual(self.snapshot(root, ('etc/config/sqm',)), before)
 
+    def test_sqm_remove_turns_off_quoted_autorate_sections(self):
+        root, _, env, _ = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        ours_uci = root / 'etc/config/easywrt-autorate'
+        ours_uci.write_text(
+            "config 'autorate' 'wan'\n"
+            "\toption 'enabled' '1'\n"
+            "\toption 'down_mbit' '250'\n"
+            "\toption enabled '1'\n")
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            ours_uci.read_text(),
+            "config 'autorate' 'wan'\n"
+            "\toption enabled '0'\n"
+            "\toption 'down_mbit' '250'\n"
+            "\toption easywrt_kept '1'\n")
+
     def test_sqm_remove_keeps_default_config_off_without_section(self):
         root, _, env, _ = self.make_root(
             'sqm', init_names=('easywrt-cake-autorate', 'sqm'))

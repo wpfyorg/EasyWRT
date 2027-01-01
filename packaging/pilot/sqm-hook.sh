@@ -81,6 +81,10 @@ keep_config() {
     tmp="$AUTORATE_CONFIG.easywrt.$$"
     rm -f "$tmp" 2>/dev/null || :
     if awk '
+        function unquote(s) {
+            gsub(/^['\''"]+|['\''"]+$/, "", s)
+            return s
+        }
         function flush_config() {
             if (kind == "autorate") {
                 if (!seen) print "\toption enabled '\''0'\''"
@@ -90,21 +94,24 @@ keep_config() {
         BEGIN { kind = ""; seen = 0; kept = 0 }
         /^[[:space:]]*config[[:space:]]+/ {
             flush_config()
-            kind = (tolower($2) == "autorate") ? "autorate" : "other"
+            kind = (tolower(unquote($2)) == "autorate") ? "autorate" : "other"
             seen = 0
             kept = 0
             print
             next
         }
-        kind == "autorate" && /^[[:space:]]*option[[:space:]]+enabled[[:space:]]/ {
-            print "\toption enabled '\''0'\''"
-            seen = 1
-            next
-        }
-        kind == "autorate" && /^[[:space:]]*option[[:space:]]+easywrt_kept[[:space:]]/ {
-            print "\toption easywrt_kept '\''1'\''"
-            kept = 1
-            next
+        kind == "autorate" && /^[[:space:]]*option[[:space:]]+/ {
+            name = unquote($2)
+            if (name == "enabled") {
+                if (!seen) print "\toption enabled '\''0'\''"
+                seen = 1
+                next
+            }
+            if (name == "easywrt_kept") {
+                if (!kept) print "\toption easywrt_kept '\''1'\''"
+                kept = 1
+                next
+            }
         }
         { print }
         END { flush_config() }
