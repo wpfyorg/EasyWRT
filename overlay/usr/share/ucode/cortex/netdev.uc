@@ -11,5 +11,6 @@
 export const NETDEV = /^[A-Za-z0-9._-]{1,15}$/;
 
 export function valid_netdev(s) {
-	return type(s) == 'string' && match(s, NETDEV) != null;
+	/* some ucode builds let ^ and $ match at a line break */
+	return type(s) == 'string' && index(s, '\n') < 0 && match(s, NETDEV) != null;
 };

@@ -300,6 +300,10 @@ class MultiwanLibraryTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(res.stdout)
 
+    def test_rejects_line_breaks_in_targets(self):
+        for v in ['1.1.1.1\nx', '1.1.1.1\n', '\n1.1.1.1']:
+            self.assertFalse(self.run_json(f'mw.valid_target({json.dumps(v)})'))
+
     def test_parse_config_defaults_to_off_and_rejects_balance(self):
         out = self.run_json('''(() => {
             const empty = mw.parse_config(null);
@@ -1181,6 +1185,14 @@ class MultiwanRpcdTest(unittest.TestCase):
             return json.loads(res.stdout)
 
         return root, conf, status_path, init_log, uci_log, call
+
+    def test_rejects_line_breaks_in_wan_names(self):
+        _, _, _, _, uci_log, call = self.make_rpcd()
+        for v in ['wan\nx', 'wan\n', '\nwan']:
+            res = call('set', {'mode': 'failover', 'wans': [{'name': v, 'enabled': True}]})
+            self.assertFalse(res['ok'])
+            self.assertIn('bad interface name', res['error'])
+        self.assertFalse(uci_log.exists())
 
     def test_status_defaults_off_and_filters_candidates(self):
         _, _, status_path, _, _, call = self.make_rpcd()
