@@ -150,3 +150,55 @@ class CloudInstallLock(unittest.TestCase):
                     capture_output=True, text=True, timeout=15, env=env)
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertEqual(json.loads(res.stdout), {'a': True, 'b': False, 'r': True, 'c': True})
+
+
+class BackupHourCron(unittest.TestCase):
+    @unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+    def test_failed_cron_start_rolls_back_schedule(self):
+        import tempfile
+        for exe in BUILDS:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                mod = tmp / 'mod' / 'cortex'
+                mod.mkdir(parents=True)
+                (mod / 'update.uc').write_text('')
+                (mod / 'common.uc').write_text('''
+                    import * as fs from 'fs';
+                    export function crontab_update(line, marker) {
+                        let f = fs.open(getenv('CRON_LOG'), 'a');
+                        f.write((line ?? 'none') + '\\n');
+                        f.close();
+                        return { ok: true };
+                    }
+                ''')
+                cloud = (CORTEX / 'cloud.uc').read_text()
+                cloud = cloud.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{tmp / 'cloud'}';")
+                cloud = cloud.replace("const CRON_INIT = '/etc/init.d/cron';", f"const CRON_INIT = '{tmp / 'cron.sh'}';")
+                cloud = cloud.replace("st.uid != 0 || ", "")
+                cloud = cloud.replace("let c = load_config(), curl = !!fs.access(CURL, 'x');", "let c = { provider: 'easywrt' }, curl = false;")
+                (mod / 'cloud.uc').write_text(cloud)
+                cdir = tmp / 'cloud'
+                cdir.mkdir()
+                (cdir / 'options.json').write_text(json.dumps({'checkin': True, 'dns': True, 'devices': True, 'backups': True, 'backup_min': 7, 'backup_hour': 2}))
+                (cdir / 'options.json').chmod(0o600)
+                cron = tmp / 'cron.sh'
+                cron.write_text('#!/bin/sh\nexit 1\n')
+                cron.chmod(0o755)
+                log = tmp / 'cron.log'
+                script = tmp / 'probe.uc'
+                script.write_text('''
+                    import { cloud } from 'cortex.cloud';
+                    print(sprintf('%J', cloud('backup_hour', { hour: 5 })));
+                ''')
+                env = dict(os.environ, CRON_LOG=str(log))
+                res = subprocess.run(
+                    [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(tmp / 'mod' / '*.uc'), str(script)],
+                    capture_output=True, text=True, timeout=15, env=env)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(json.loads(res.stdout), {'error': 'storage'})
+                opts = json.loads((cdir / 'options.json').read_text())
+                self.assertEqual(opts['backup_hour'], 2)
+                lines = log.read_text().splitlines()
+                self.assertEqual(len(lines), 2, lines)
+                self.assertIn(' 5 * * * ', lines[0])
+                self.assertIn(' 2 * * * ', lines[1])
