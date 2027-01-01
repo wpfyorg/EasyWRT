@@ -1399,12 +1399,6 @@ function install_reason(mgr) {
 	return mgr ? INSTALL_REASON : NO_MANAGER_REASON;
 }
 
-function integration_present(def) {
-	for (let path in def.files)
-		if (!stat(path)) return false;
-	return true;
-}
-
 function integration_files_state(def, skip_preserved_config) {
 	let present = 0, total = 0;
 	for (let path in def.files) {

@@ -21,7 +21,6 @@ import * as fs from 'fs';
 export const CLIENT_PREFIX = 'easywrt-parental:';
 export const CONFIG_PATH = '/etc/adguardhome/adguardhome.yaml';
 export const ACCESS_DIR = '/etc/easywrt-protection';
-export const ACCESS_FILE = ACCESS_DIR + '/access.json';
 export const ADGUARD_BIN = '/usr/bin/AdGuardHome';
 export const ADGUARD_INIT = '/etc/init.d/adguardhome';
 export const DHCP_CONFIG = '/etc/config/dhcp';
@@ -915,17 +914,6 @@ function extract_clients_list(resp) {
 	if (type(resp.clients) == 'array')
 		return resp.clients;
 	return null;
-}
-
-function drops_any_id(existing, desired) {
-	const next_ids = {};
-	for (let id in desired.ids)
-		next_ids[lc(id)] = true;
-	for (let id in (type(existing.ids) == 'array' ? existing.ids : [])) {
-		if (type(id) == 'string' && !next_ids[lc(id)])
-			return true;
-	}
-	return false;
 }
 
 /*
