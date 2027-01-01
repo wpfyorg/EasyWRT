@@ -235,6 +235,7 @@ class WatcherTest(unittest.TestCase):
         text = text.replace('STATE=/var/run/rpcd/snapshot-files', f'STATE={self.state}')
         text = text.replace('RUNTIME=/var/run/rpcd', f'RUNTIME={self.runtime}')
         text = text.replace('RELOAD=/sbin/reload_config', f'RELOAD={self.reload}')
+        text = text.replace('/' + 'tmp/' + 'easywrt-rollback-old.XXXXXX', str(self.tmp / 'ram-old.XXXXXX'))
         p = self.tmp / 'watcher.sh'
         p.write_text(text)
         return p
@@ -325,6 +326,7 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old\n')
         self.assertFalse((self.dir / 'notice').exists())
         self.assertFalse((self.dir / 'conflict').exists())
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
 
     def test_timeout_rollback_with_real_other_change_keeps_notice(self):
         self.pidfile.write_text('4242\n')
@@ -344,11 +346,70 @@ class WatcherTest(unittest.TestCase):
         notice = (self.dir / 'notice').read_text()
         self.assertIn('network', notice)
         self.assertIn('replaced that later change', notice)
-        self.assertEqual(WATCHER.read_text().count('&& ! old_matches'), 2)
+        self.assertIn('record_later_conflicts', WATCHER.read_text())
 
     def test_watcher_only_records_conflicts_when_old_files_differ(self):
         text = WATCHER.read_text()
-        self.assertEqual(text.count('&& ! old_matches'), 2)
+        self.assertNotIn('check.tmp', text)
+        self.assertIn('prepare_old', text)
+        self.assertIn('record_later_conflicts', text)
+        self.assertIn('cleanup_old', text)
+
+    def test_timeout_rollback_with_one_file_already_restored_writes_no_notice(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 4, configs='network,dhcp')
+        make_archive(self.dir / 'config.tar.gz', { 'network': 'old-network\n', 'dhcp': 'old-dhcp\n' })
+        (self.etc / 'config' / 'network').write_text('new-network\n')
+        (self.etc / 'config' / 'dhcp').write_text('new-dhcp\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        try:
+            time.sleep(1.4)
+            # rpcd has put back the first of two files; the second is still new.
+            (self.etc / 'config' / 'network').write_text('old-network\n')
+            proc.wait(timeout=8)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old-network\n')
+        self.assertEqual((self.etc / 'config' / 'dhcp').read_text(), 'old-dhcp\n')
+        self.assertFalse((self.dir / 'notice').exists())
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
+
+    def test_removes_ram_copy_when_kept(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending()
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '10'], env=self.env)
+        try:
+            time.sleep(0.6)
+            self.assertTrue(list(self.tmp.glob('ram-old.*')), 'old copy was not unpacked in RAM')
+            (self.dir / 'confirmed').write_text(PENDING_ID + '\n')
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
+
+    def test_removes_ram_copy_when_undo_clears_saved_files(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 10)
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '10'], env=self.env)
+        try:
+            time.sleep(0.6)
+            self.assertTrue(list(self.tmp.glob('ram-old.*')), 'old copy was not unpacked in RAM')
+            (self.dir / 'pending').unlink()
+            (self.dir / 'config.tar.gz').unlink()
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
+        self.assertFalse((self.dir / 'notice').exists())
 
     def test_shutdown_while_unconfirmed_keeps_copy_for_boot(self):
         self.pidfile.write_text('4242\n')

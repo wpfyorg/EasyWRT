@@ -58,25 +58,58 @@ rpcd_pid() {
 	echo "${1:-}"
 }
 
-old_matches() {
-	work="$DIR/check.tmp"
-	rm -rf "$work"
-	mkdir -p "$work" || return 1
-	if ! tar -xzf "$ARCHIVE" -C "$work" >/dev/null 2>&1 || [ ! -d "$work/etc/config" ]; then
-		rm -rf "$work"
+OLD_DIR=""
+cleanup_old() {
+	[ -n "$OLD_DIR" ] && rm -rf "$OLD_DIR"
+	OLD_DIR=""
+}
+prepare_old() {
+	OLD_DIR=$(mktemp -d /tmp/easywrt-rollback-old.XXXXXX) || { OLD_DIR=""; return 1; }
+	chmod 700 "$OLD_DIR" || { cleanup_old; return 1; }
+	if ! tar -xzf "$ARCHIVE" -C "$OLD_DIR" >/dev/null 2>&1 || [ ! -d "$OLD_DIR/etc/config" ]; then
+		cleanup_old
 		return 1
 	fi
-	ok=0
-	for c in $CONFIGS; do
-		if [ -f "$work/etc/config/$c" ]; then
-			cmp -s "$work/etc/config/$c" "$ETC_CONFIG/$c" || { ok=1; break; }
-		else
-			[ -e "$ETC_CONFIG/$c" ] && { ok=1; break; }
-		fi
-	done
-	rm -rf "$work"
-	return $ok
+	return 0
 }
+file_matches_old() {
+	c=$1
+	[ -n "$OLD_DIR" ] || return 1
+	if [ -f "$OLD_DIR/etc/config/$c" ]; then
+		[ -f "$ETC_CONFIG/$c" ] && cmp -s "$OLD_DIR/etc/config/$c" "$ETC_CONFIG/$c"
+	else
+		[ ! -e "$ETC_CONFIG/$c" ]
+	fi
+}
+file_matches_applied() {
+	c=$1
+	[ -s "$APPLIED" ] || return 1
+	want=$(awk -v f="$ETC_CONFIG/$c" '$2 == f { print $1; exit }' "$APPLIED" 2>/dev/null)
+	if [ -n "$want" ]; then
+		[ -f "$ETC_CONFIG/$c" ] || return 1
+		cur=$(md5sum "$ETC_CONFIG/$c" 2>/dev/null | awk '{ print $1 }')
+		[ "$cur" = "$want" ]
+	else
+		[ ! -e "$ETC_CONFIG/$c" ]
+	fi
+}
+record_later_conflicts() {
+	[ "$applied" = 1 ] || return 0
+	for c in $CONFIGS; do
+		file_matches_old "$c" && continue
+		file_matches_applied "$c" && continue
+		grep -qx "$c" "$CONFLICT" 2>/dev/null || printf '%s\n' "$c" >> "$CONFLICT"
+	done
+}
+old_matches() {
+	[ -n "$OLD_DIR" ] || return 1
+	for c in $CONFIGS; do
+		file_matches_old "$c" || return 1
+	done
+	return 0
+}
+prepare_old
+trap 'cleanup_old' EXIT
 
 config_signature() {
 	for c in $CONFIGS; do
@@ -132,9 +165,7 @@ while [ "$stopping" = 0 ] && [ "$(date +%s)" -lt "$P_END" ]; do
 				prev_sig=$sig
 			fi
 		fi
-		if [ "$applied" = 1 ] && ! old_matches; then
-			record_conflicts "$CONFIGS" "$APPLIED" "$CONFLICT"
-		fi
+		record_later_conflicts
 	else
 		# rpcd removed its apply state while the same rpcd process stayed
 		# alive: it confirmed the change or rolled it back itself.
@@ -187,7 +218,7 @@ if old_matches; then
 	cleanup_saved
 	exit 0
 fi
-[ "$applied" = 1 ] && ! old_matches && record_conflicts "$CONFIGS" "$APPLIED" "$CONFLICT"
+record_later_conflicts
 
 restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp" $CONFIGS
 rc=$?
