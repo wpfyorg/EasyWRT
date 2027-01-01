@@ -118,60 +118,14 @@ async function consentFlow(host, action, choice, options, title, paragraphs, con
 		E('div', { class: 'button-row' }, [E('button', { type: 'button', class: 'btn', click: () => ui.hideModal() }, [_('Cancel')]), confirm])
 	], 'ew-guard-modal');
 }
-let usteerPresent = null, usteerChecked = 0;
-const USTEER_CHECK_MS = 60000;
-function usteerAbsent(err) {
-	const code = err?.code ?? err?.status ?? err?.data?.code;
-	return code === -32000 || /object not found/i.test(String(err?.message ?? err ?? ''));
-}
-async function usteerReady() {
-	const now = Date.now();
-	if (usteerPresent === null || now - usteerChecked >= USTEER_CHECK_MS) {
-		if (typeof rpc.list != 'function') return true;
-		try {
-			const objects = await rpc.list();
-			if (objects && typeof objects == 'object') {
-				usteerPresent = !!objects.usteer;
-				usteerChecked = now;
-			}
-		} catch { return true; }
-	}
-	return usteerPresent !== false;
-}
-async function usteerCall(fn) {
-	try {
-		const value = await fn();
-		usteerPresent = true;
-		return value;
-	} catch (err) {
-		if (usteerAbsent(err)) {
-			usteerPresent = false;
-			usteerChecked = Date.now();
-		}
-		return null;
-	}
-}
 async function steering() {
 	const c = calls();
-	const ready = usteerReady();
-	const status = L.resolveDefault(c.status(), null);
-	const hosts = L.resolveDefault(c.hints(), null);
-	if (!(await ready)) {
-		const [s, h] = await Promise.all([status, hosts]);
-		return { here: null, peers: null, clients: null, hosts: h, live: null, status: s, conflict: s?.conflict || null };
-	}
-	const [peers, s, h] = await Promise.all([usteerCall(c.remotes), status, hosts]);
-	if (!(await usteerReady()))
-		return { here: null, peers: null, clients: null, hosts: h, live: null, status: s, conflict: s?.conflict || null };
-	const [here, clients, config] = await Promise.all([usteerCall(c.local), usteerCall(c.stations), usteerCall(c.config)]);
-	return { here, peers, clients, hosts: h, live: config, status: s, conflict: s?.conflict || null };
+	const [here, peers, clients, hosts, live, status] = await Promise.all([c.local, c.remotes, c.stations, c.hints, c.config, c.status].map(fn => L.resolveDefault(fn(), null)));
+	return { here, peers, clients, hosts, live, status, conflict: status?.conflict || null };
 }
 async function apData() {
 	const c = calls();
-	if (!(await usteerReady())) return { radios: null, clients: null };
-	const radios = await usteerCall(c.remotes);
-	if (!(await usteerReady())) return { radios: null, clients: null };
-	const clients = await usteerCall(c.stations);
+	const [radios, clients] = await Promise.all([c.remotes, c.stations].map(fn => L.resolveDefault(fn(), null)));
 	return { radios, clients };
 }
 const roams = () => calls().roams().then(r => r && typeof r == 'object'

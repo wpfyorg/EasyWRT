@@ -102,7 +102,6 @@ function devicesEnv({ modules = {}, wifiRoute = false, apModule } = {}) {
   Form.prototype.text = function () {};
   Form.prototype.head = function () {};
   const set = {
-    loadOpt: (...a) => data.loadOpt(...a),
     useStyles: async () => {}, canWrite: async () => true, radios: async () => { calls.setRadios++; return {}; },
     MTU_MIN: 576, MTU_MAX: 9000, Form, editor: () => E('div'), put() {}, delete() {}, has() {}, add() {}, cidr: () => ''
   };
@@ -236,7 +235,6 @@ function internetEnv({ modules = {}, wifiRoute = false, wans = [] } = {}) {
     put() {}, add() {}, set() {}, save: async () => {}, remove() {}
   };
   const set = {
-    loadOpt: (...a) => data.loadOpt(...a),
     PROTO_LABEL: { dhcp: 'DHCP' }, EDITABLE_PROTO: ['dhcp', 'static', 'pppoe'],
     useStyles: async () => {}, canWrite: async () => true,
     quiet: (p, fallback) => Promise.resolve(p).catch(() => fallback),
@@ -253,7 +251,7 @@ function internetEnv({ modules = {}, wifiRoute = false, wans = [] } = {}) {
     Form
   };
   const data = {
-    load: async () => snap, loadOpt: async names => { for (const n of names) await uci.load(n); return names; }, isp: async () => null, icon: () => E('span'),
+    load: async () => snap, isp: async () => null, icon: () => E('span'),
     netLabel: s => s, linkSpeed: s => String(s), fmtDuration: String,
     fmtMbit: v => `${(+v).toFixed(1)} Mbit/s`, fmtBytes: String, fmtMs: String, BAND: {},
     isLinkLocal: () => false, rrdPath: (host, dev) => `/rrd/${host}/${dev}`

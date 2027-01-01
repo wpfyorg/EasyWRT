@@ -126,11 +126,10 @@ return baseclass.extend({
 		if (!uci || typeof uci.load != 'function')
 			return Promise.resolve(false);
 
-		const loadP = data && typeof data.loadOpt == 'function'
-			? Promise.resolve().then(() => data.loadOpt([ 'ddns' ])).then((have) => Array.isArray(have) && have.indexOf('ddns') >= 0, () => false)
-			: resolveDefault(Promise.resolve().then(() => uci.load('ddns')).then((res) => res !== undefined ? !!res : null), false);
-
-		return loadP.then((loaded) => {
+		return resolveDefault(
+			Promise.resolve().then(() => uci.load('ddns')).then((res) => res !== undefined ? !!res : null),
+			false
+		).then((loaded) => {
 			if (loaded === false)
 				return false;
 

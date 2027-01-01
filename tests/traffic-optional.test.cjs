@@ -22,14 +22,7 @@ function loadNlbw({ rpcHandlers = {}, exec = async () => null, read = async () =
 	};
 	const fsMock = {
 		exec_direct: async (action, args, mode) => {
-			let timeout = null;
-			if (action === '/usr/bin/timeout') {
-				const at = args.indexOf('/usr/libexec/nlbwmon-action');
-				timeout = args.slice(0, at);
-				action = args[at];
-				args = args.slice(at + 1);
-			}
-			calls.push({ method: 'exec', action, args, mode, timeout });
+			calls.push({ method: 'exec', action, args, mode });
 			return exec(action, args);
 		},
 		read: async (file) => {
@@ -138,23 +131,12 @@ test('stalled nlbw reads time out as unavailable instead of hanging', async () =
 	assert.equal(state.absent, false);
 	assert.match(state.error, /timed out/i);
 	assert.equal(await loaded.mod.run(['download'], 25), null);
-	assert.equal(loaded.calls.filter(c => c.method === 'exec').length, 1, 'timeout is cached instead of starting another helper');
 	assert.equal((await loaded.mod.periodsState(25)).timeout, true);
-	assert.equal(loaded.calls.filter(c => c.method === 'exec').length, 2);
 
 	const names = await loaded.mod.namesState(25);
 	assert.equal(names.state, 'unavailable');
 	assert.equal(names.timeout, true);
 	assert.ok(Date.now() - started < 1000, 'bounded reads must not wait for the default timeout');
-});
-
-test('nlbw runs its helper directly with the granted action', async () => {
-	const loaded = loadNlbw({ exec: async () => ({ columns: [], data: [] }) });
-	await loaded.mod.runState(['download'], 1000);
-	const call = loaded.calls.find(c => c.method === 'exec');
-	assert.ok(call, 'helper was started');
-	assert.equal(call.action, '/usr/libexec/nlbwmon-action');
-	assert.deepEqual(call.args, [ 'download' ]);
 });
 
 test('nlbw RPC declarations reject non-zero ubus statuses', () => {

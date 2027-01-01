@@ -132,7 +132,6 @@ function createHarness(opts = {}) {
 	};
 
 	const data = {
-		loadOpt: async () => { if (!uciData.upnpd) return []; await uci.load('upnpd'); return [ 'upnpd' ]; },
 		splitList: (v) => Array.isArray(v) ? v.filter(Boolean) : String(v || '').trim().split(/[\s,]+/).filter(Boolean),
 		netLabel: (n) => n === 'wan' ? 'WAN' : n === 'lan' ? 'LAN' : n,
 		isMainTable: (t) => t == null || [ 'main', '254' ].includes(String(t)),
@@ -143,7 +142,6 @@ function createHarness(opts = {}) {
 
 	const set = {
 		quiet: (p, fb) => Promise.resolve(p).catch(() => fb),
-		loadOpt: async names => { for (const n of names) await uci.load(n); return names; },
 		zoneOf: (iface) => zones.find((z) => (z.network || []).includes(iface)),
 		mask2bits: () => 24,
 		info: (text) => E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ text ]) ]),

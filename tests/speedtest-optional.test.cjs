@@ -166,7 +166,6 @@ function internetEnv(opts = {}) {
   };
   const set = {
     PROTO_LABEL: { dhcp: 'DHCP', pppoe: 'PPPoE' }, EDITABLE_PROTO: ['dhcp', 'pppoe'],
-    loadOpt: async names => names,
     useStyles: async () => {},
     quiet: (p, fallback) => Promise.resolve(p).catch(() => fallback),
     ifaces: async () => [{ interface: 'wan', up: true, device: 'eth0', l3_device: 'eth0', 'ipv4-address': [] }],

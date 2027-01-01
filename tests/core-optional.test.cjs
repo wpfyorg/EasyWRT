@@ -551,36 +551,42 @@ test('data reports traffic rates once the collector has them without running nlb
   } finally { cleanup(); }
 });
 
-test('data.loadOpt loads only configs that exist and may be read', async () => {
-  const source = fs.readFileSync(path.join(resources, 'cortex/data.js'), 'utf8');
-  const calls = [];
-  let flakyCalls = 0;
-  const rpc = { declare: ({ object, method }) => async (...args) => {
-    if (object === 'uci' && method === 'get') {
-      calls.push(`get ${args[0]}`);
-      if (args[0] === 'flaky') return ++flakyCalls === 1 ? 5 : { main: {} };
-      return { network: { main: {} }, firewall: 6, wireless: 4, missing: 4 }[args[0]];
-    }
-    throw new Error(`unexpected ${object}.${method}`);
-  } };
-  const loaded = [];
-  const uci = { load: async (names) => { loaded.push(...[].concat(names)); } };
-  const env = {
-    baseclass: { extend: x => x }, models: {}, rpc, poll: {}, uci, _: s => s,
-    L: {}, window: new JSDOM('').window, document: new JSDOM('').window.document, E: () => ({}),
-  };
-  const data = Function(...Object.keys(env), source)(...Object.values(env));
-  assert.deepEqual(await data.loadOpt([ 'network', 'firewall', 'wireless', 'missing' ]), [ 'network' ]);
-  assert.deepEqual(loaded, [ 'network' ]);
-  assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ]);
-  assert.deepEqual(await data.loadOpt([ 'network' ]), [ 'network' ]);
-  assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ], 'config checks are cached');
+test('data retries clientid access after rejected session.access and caches explicit denial', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    let attempts = 0, mode = 'reject';
+    const access = () => {
+      attempts++;
+      if (mode === 'reject') throw new Error('rpc unavailable');
+      return { access: mode === 'allow' };
+    };
+    const first = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, access);
+    let snap = await first.data.load();
+    assert.equal(snap.clientidAvailable, false);
+    assert.equal(attempts, 1);
+    mode = 'allow';
+    snap = await first.data.load();
+    assert.equal(snap.clientidAvailable, true);
+    assert.equal(attempts, 2);
 
-  assert.deepEqual(await data.loadOpt([ 'flaky' ]), [], 'transient error hides config on first check');
-  assert.deepEqual(await data.loadOpt([ 'flaky' ]), [ 'flaky' ], 'transient error is retried on a later check');
-  assert.deepEqual(calls.slice(-2), [ 'get flaky', 'get flaky' ]);
-  assert.deepEqual(await data.loadOpt([ 'missing' ]), [], 'not-found config stays cached');
-  assert.deepEqual(calls.slice(-2), [ 'get flaky', 'get flaky' ], 'cached statuses make no new calls');
+    let denied = 0;
+    const second = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, () => { denied++; return { access: false }; });
+    assert.equal((await second.data.load()).clientidAvailable, false);
+    assert.equal((await second.data.load()).clientidAvailable, false);
+    assert.equal(denied, 1);
+  } finally { cleanup(); }
+});
+
+test('data access check rejects ubus errors and defaults missing access to false', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    const { data, specs } = dataModule(copy, {}, () => ({}));
+    const accessSpec = specs.find(s => s.object === 'session' && s.method === 'access');
+    assert.ok(accessSpec);
+    assert.equal(accessSpec.reject, true);
+    assert.deepEqual(accessSpec.expect, { access: false });
+    assert.equal((await data.load()).clientidAvailable, false);
+  } finally { cleanup(); }
 });
 
 function clientsView(copy, modules, snap) {

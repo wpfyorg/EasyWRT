@@ -186,7 +186,7 @@ function makeHarness({
     icon: (name) => E('span', { 'class': 'cx-icon', 'data-icon': name }),
     ifaces: async () => ifaces,
     ago: (ts) => `${ts}s`,
-    loadOpt: async (names) => names.filter((n) => n !== 'ddns' || ddnsInstalled)
+    loadOpt: async () => []
   };
 
   const setEnv = {

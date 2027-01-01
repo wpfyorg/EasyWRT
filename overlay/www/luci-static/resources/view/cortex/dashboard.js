@@ -272,7 +272,7 @@ return view.extend({
 		this.installBlocked = false;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
-		if (this.nlbwMod?.periods) {
+		if (this.nlbwMod?.periods && this.snap?.nlbwState?.state !== 'unavailable') {
 			Promise.resolve().then(() => this.nlbwMod.periods()).then((p) => {
 				const start = dashw.period(p, this.interval);
 				if (start && start !== this.periodStart) {

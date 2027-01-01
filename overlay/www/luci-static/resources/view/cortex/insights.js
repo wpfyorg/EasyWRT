@@ -165,7 +165,7 @@ return view.extend({
 		this.protocolNamesState = protos?.state || 'ok';
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
-		if (this.traffic && this.nlbw?.periods) {
+		if (this.traffic && this.nlbw?.periods && this.snap?.nlbwState?.state !== 'unavailable') {
 			Promise.resolve().then(() => this.nlbw.periods()).then((p) => {
 				const list = (p && Array.isArray(p.periods)) ? p.periods.slice().sort().reverse() : [];
 				if (list.join('\0') === this.periods.join('\0')) return;

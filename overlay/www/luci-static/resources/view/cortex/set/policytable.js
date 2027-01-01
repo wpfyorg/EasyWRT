@@ -144,14 +144,14 @@ return view.extend({
 			fw.load(),
 			set.quiet(uci.load('dhcp'), null),
 			set.quiet(ui.menu?.load(), null),
+			callUpnpStatus ? L.resolveDefault(callUpnpStatus(), null) : Promise.resolve(null),
+			L.resolveDefault(uci.load('upnpd'), null),
 			routeAllowed([ 'admin', 'services', 'upnp' ]),
-			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'policy', 'table' ]) : true,
-			data.loadOpt([ 'upnpd' ]).then((have) => have.indexOf('upnpd') >= 0, () => true)
-		]).then(([ m, , tree, upnpRoute, writable ]) => {
+			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'policy', 'table' ]) : true
+		]).then(([ m, , tree, upnpStatus, , upnpRoute, writable ]) => {
 			const route = tree?.children?.admin?.children?.settings?.children?.parental;
 			this.parental = !!route && route.satisfied !== false;
-			return Promise.resolve(callUpnpStatus ? L.resolveDefault(callUpnpStatus(), null) : null)
-				.then((upnpStatus) => [ m, upnpStatus, upnpRoute, writable ]);
+			return [ m, upnpStatus, upnpRoute, writable ];
 		});
 	},
 
