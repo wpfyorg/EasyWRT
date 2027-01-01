@@ -551,6 +551,9 @@ export function merge(a, b) {
         restored = json.loads(datafile.read_text())
         ids = sorted(e['id'] for e in restored['events'])
         self.assertEqual(ids, ['e3', 'local'])
+        self.assertIsInstance(restored['states'], dict)
+        self.assertNotIn('kind', restored['states'])
+        self.assertNotIn('day', restored['states'])
         self.assertTrue([r for r in store.requests if r['method'] == 'GET' and '/history-store/' in r['path']])
 
         # Wrong passphrase: nothing local or remote changes, page says why.

@@ -1867,17 +1867,20 @@ history_restore_run = function(c, hs, st, tmp, pass) {
 			if (type(merged) != 'array') return { error: 'damaged' };
 			aEvents = merged; hasEvents = true;
 		} else if (p.kind == 'states') {
-			if (aStates === null) aStates = data;
+			let local = { v: 1, first: data.first, last: data.last, key: data.key, d: data.d };
+			if (aStates === null) aStates = local;
 			else {
-				let merged = ds.merge(aStates, data);
+				let merged = ds.merge(aStates, local);
 				if (type(merged) != 'object') return { error: 'damaged' };
 				aStates = merged;
 			}
 			hasStates = true;
 		} else {
-			if (aRegions === null) aRegions = data;
+			let local = { v: 1, since: data.since, hourly: data.hourly, daily: data.daily,
+				trimmed: data.trimmed === true };
+			if (aRegions === null) aRegions = local;
 			else {
-				let merged = reg.merge(aRegions, data);
+				let merged = reg.merge(aRegions, local);
 				if (type(merged) != 'object') return { error: 'damaged' };
 				aRegions = merged;
 			}
