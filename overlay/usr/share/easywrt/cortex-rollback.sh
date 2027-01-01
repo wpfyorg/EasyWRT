@@ -233,6 +233,14 @@ if old_matches; then
 	exit 0
 fi
 final_conflicts
+confirmed && { cleanup_saved; exit 0; }
+[ "$(sed -n '1p' "$PENDING" 2>/dev/null)" = "$TOKEN" ] || exit 0
+if old_matches; then
+	write_conflict_notice "$CONFLICT" "$NOTICE"
+	clear_staged
+	cleanup_saved
+	exit 0
+fi
 
 restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp" $CONFIGS
 rc=$?

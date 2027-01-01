@@ -408,6 +408,26 @@ class WatcherTest(unittest.TestCase):
         self.assertFalse((self.dir / 'conflict').exists())
         self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
 
+    def test_confirmed_during_final_wait_keeps_new_settings(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 2)
+        (self.etc / 'config' / 'network').write_text('new\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '2'], env=self.env)
+        try:
+            self.wait_applied()
+            time.sleep(1.4)
+            (self.dir / 'confirmed').write_text(PENDING_ID + '\n')
+            proc.wait(timeout=8)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual((self.etc / 'config' / 'network').read_text(), 'new\n')
+        self.assertFalse((self.dir / 'config.tar.gz').exists())
+        self.assertFalse((self.dir / 'pending').exists())
+        self.assertEqual(list(self.tmp.glob('ram-old.*')), [])
+
     def test_removes_ram_copy_when_kept(self):
         self.pidfile.write_text('4242\n')
         self.write_pending()
