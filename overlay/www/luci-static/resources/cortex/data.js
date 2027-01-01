@@ -24,15 +24,7 @@
  * interfaces, ports and radios from several modules at once (set.js,
  * wanform.js and data.load()), which used to be one request each. */
 const inflight = {};
-/* One generation per fresh (non-polling) load. Requests from an older
-   generation may finish for their caller, but never join or overwrite the
-   cache used by a later load. */
-let loadEpoch = 0, activeEpoch = null;
-const currentEpoch = () => activeEpoch ?? loadEpoch;
-const shared = (key, fn) => {
-	const k = key + ':' + currentEpoch();
-	return inflight[k] ??= Promise.resolve().then(fn).finally(() => { delete inflight[k]; });
-};
+const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally(() => { delete inflight[key]; });
 
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
@@ -273,42 +265,23 @@ const fallbackPrev = {};
 const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
 const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
-const snapshotCache = new Map();
+const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
 
 function snapshotField(name, read, polling, fallback) {
 	const cached = snapshotCache.get(name);
-	if (polling && cached && Date.now() - cached.time < 30000)
+	if (polling && cached && Date.now() - cached.time < 60000)
 		return Promise.resolve(cached.value);
 
-	let owner = false, gen;
-	if (polling) {
-		gen = loadEpoch;
-		const key = 'snap:' + name + ':' + gen;
-		if (inflight[key]) return inflight[key];
-	}
-	else {
-		if (activeEpoch == null) {
-			loadEpoch++;
-			activeEpoch = loadEpoch;
-			owner = true;
-		}
-		gen = activeEpoch;
+	const gen = polling ? (snapshotEpochs.get(name) || 0) : (snapshotEpochs.get(name) || 0) + 1;
+	if (!polling) {
+		snapshotEpochs.set(name, gen);
 		snapshotCache.delete(name);
 	}
-
-	const key = 'snap:' + name + ':' + gen;
-	let valueP;
-	try { valueP = Promise.resolve(read()); }
-	catch (e) { valueP = Promise.reject(e); }
-	if (owner) activeEpoch = null;
-
-	const p = valueP.then((value) => {
-		if (gen === loadEpoch) snapshotCache.set(name, { time: Date.now(), value });
+	return read().then((value) => {
+		if (gen === (snapshotEpochs.get(name) || 0)) snapshotCache.set(name, { time: Date.now(), value });
 		return value;
-	}).catch(() => fallback).finally(() => { if (inflight[key] === p) delete inflight[key]; });
-	inflight[key] = p;
-	return p;
+	}).catch(() => fallback);
 }
 
 /* Per-session memory (bridge names and member port numbers), so the bridge
@@ -1103,7 +1076,6 @@ return baseclass.extend({
 			raw = upP.then((up) => {
 				if (up !== null && wirelessUp !== up) {
 					snapshotCache.delete('wireless');
-					loadEpoch++;
 					wirelessUp = up;
 				}
 				return snapshotField('wireless', read, true, {});
@@ -1196,32 +1168,25 @@ return baseclass.extend({
 	 */
 	async load(polling = false, { bandwidth = true } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
-		let gen = polling ? loadEpoch : ++loadEpoch;
-		const prev = activeEpoch;
-		activeEpoch = gen;
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbCache = {};
 		const fdbGuess = quiet(this.loadFdb(guess, fdbCache), {});
-		activeEpoch = prev;
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
-		if (!polling) gen = ++loadEpoch;
-		activeEpoch = gen;
-		try {
 		/* the client list carries the collector's nlbwmon rates */
 		const identP = clientidOk ? loadIdent(polling) : Promise.resolve(null);
 		const devicesP = this.netDevices();
 
 		return Promise.all([
-			snapshotField('board', () => shared('board', callBoard), polling, {}),
+			snapshotField('board', callBoard, polling, {}),
 			this.info(),
 			quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
 			this.hints(polling),
 			this.leases(polling),
-			snapshotField('ports', () => shared('ports', callPorts), polling, []),
-			snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), polling, {}),
+			snapshotField('ports', callPorts, polling, []),
+			snapshotField('netcfg', () => callUci('network'), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
 			identP
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
@@ -1240,17 +1205,13 @@ return baseclass.extend({
 					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident,
 					clientidAvailable: clientidOk }));
 		});
-		}
-		finally {
-			activeEpoch = prev;
-		}
 	},
 
 	/* The known clients, named and filtered as on the Clients page, without
 	 * the radio, bridge and traffic requests of load(). */
 	async knownClients() {
 		const [ ifaces, devices, hints, leases, netcfg, ident ] = await Promise.all([ this.ifaces(), this.netDevices(),
-			this.hints(), this.leases(), snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), false, {}),
+			this.hints(), this.leases(), snapshotField('netcfg', () => callUci('network'), false, {}),
 			hasClientid().then((ok) => ok ? fetchIdent() : null) ]);
 
 		return this.build({ ifaces, devices, hints, leases, netcfg, ident, wifaces: [], fdb: {} }).clients;

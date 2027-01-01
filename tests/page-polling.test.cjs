@@ -84,7 +84,7 @@ function loadData(overrides = {}) {
   return { data, calls, fixtures, document, poll, setNow: (t) => { now = t; }, count: (m) => calls.filter((c) => c.m === m).length };
 }
 
-test('concurrent callers share one answer and slow fields use the 30 s TTL', async () => {
+test('concurrent callers share one answer and slow fields use the 60 s TTL', async () => {
   const h = loadData();
   const [ a, b ] = await Promise.all([ h.data.info(), h.data.info() ]);
   assert.deepEqual(a, b);
@@ -97,10 +97,10 @@ test('concurrent callers share one answer and slow fields use the 30 s TTL', asy
   assert.equal(h.count('luci-rpc.getHostHints'), 1, 'concurrent loads share hints');
   h.setNow(5000);
   await h.data.load(true, { bandwidth: false });
-  assert.equal(h.count('luci-rpc.getHostHints'), 1, 'hints cached within 30 s');
-  h.setNow(30000);
+  assert.equal(h.count('luci-rpc.getHostHints'), 1, 'hints cached within 60 s');
+  h.setNow(60000);
   await h.data.load(true, { bandwidth: false });
-  assert.equal(h.count('luci-rpc.getHostHints'), 2, 'hints refetched after 30 s');
+  assert.equal(h.count('luci-rpc.getHostHints'), 2, 'hints refetched after 60 s');
 });
 
 test('a save during a running poll starts a fresh request and old answers do not overwrite the cache', async () => {
