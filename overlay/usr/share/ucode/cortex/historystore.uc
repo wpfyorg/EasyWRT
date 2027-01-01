@@ -17,7 +17,7 @@ function defaults() {
 		pending_settings: false, last_attempt: 0, last_ok: 0, last_error: null,
 		fail_count: 0, next_attempt: 0, keep_days: null, server_days: null,
 		server_enabled: null, server_used: 0, pieces: {}, last_restore: 0,
-		last_size: 0
+		last_size: 0, pass_salt: null, pass_check: null
 	};
 }
 
@@ -55,6 +55,8 @@ function clean(raw) {
 	if (type(raw.server_enabled) == 'bool') out.server_enabled = raw.server_enabled;
 	if (type(raw.server_used) == 'int' && raw.server_used >= 0) out.server_used = raw.server_used;
 	if (type(raw.last_size) == 'int' && raw.last_size >= 0) out.last_size = raw.last_size;
+	if (type(raw.pass_salt) == 'string' && match(raw.pass_salt, /^[0-9a-f]{32}$/)) out.pass_salt = raw.pass_salt;
+	if (type(raw.pass_check) == 'string' && match(raw.pass_check, /^[0-9a-f]{64}$/)) out.pass_check = raw.pass_check;
 	if (type(raw.pieces) == 'object' && raw.pieces && type(raw.pieces) != 'array') {
 		for (let k, p in raw.pieces) {
 			if (type(p) != 'object' || !p) continue;
@@ -90,6 +92,9 @@ function privateDir() {
 
 function save_impl(st) {
 	if (!privateDir()) return false;
+	let guard = fs.open(DIR + '/history.lock', 'a', 0o600);
+	if (!guard) return false;
+	if (!guard.lock('x')) { guard.close(); return false; }
 	let cleanSt = clean(st);
 	// A clear or retention change may land while a sync job holds an older copy.
 	if (exists_impl()) {
@@ -107,15 +112,18 @@ function save_impl(st) {
 	}
 	let data = sprintf('%J', cleanSt);
 	let tmp = FILE + '.new';
+	let ok = false;
 	try { fs.unlink(tmp); } catch (e) {}
 	let f = fs.open(tmp, 'w', 0o600);
-	if (!f) return false;
-	let ok = f.write(data) == length(data);
-	if (ok) { try { f.flush(); } catch (e) {} }
-	f.close();
-	if (!ok) { try { fs.unlink(tmp); } catch (e) {} return false; }
-	if (!fs.rename(tmp, FILE)) { try { fs.unlink(tmp); } catch (e) {} return false; }
-	return true;
+	if (f) {
+		ok = f.write(data) == length(data);
+		if (ok) { try { f.flush(); } catch (e) {} }
+		f.close();
+		if (ok && fs.rename(tmp, FILE)) { guard.close(); return true; }
+		try { fs.unlink(tmp); } catch (e) {}
+	}
+	guard.close();
+	return false;
 }
 
 function dayStart_impl(day) {
@@ -225,10 +233,11 @@ function statesPieces(raw, keepDays, now) {
 		let snap = copyObj(doc.key) || { clients: {}, aps: {} };
 		for (let delta in before) stateApply(snap, delta);
 		if (!within(d, keepDays, now)) continue;
-		let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : start;
+		let begin = first && d == dayKey_impl(first) ? first : start;
+		let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : begin;
 		push(out, {
 			kind: 'states', day: d,
-			data: { v: 1, kind: 'states', day: d, first: start, last, key: snap, d: dayDeltas }
+			data: { v: 1, kind: 'states', day: d, first: begin, last, key: snap, d: dayDeltas }
 		});
 	}
 	return out;
@@ -284,14 +293,14 @@ function pieces_impl(kind, raw, keepDays, now) {
 
 function kinds_impl() { return KINDS; }
 function allowedDays_impl() { return DAYS; }
-export function load() { return load_impl(); }
-export function save(st) { return save_impl(st); }
-export function exists() { return exists_impl(); }
-export function dayKey(sec) { return dayKey_impl(sec); }
-export function validDay(day) { return validDay_impl(day); }
-export function dayStart(day) { return dayStart_impl(day); }
-export function clearEpoch() { return clearEpoch_impl(); }
-export function retentionChanged(days) { return retentionChanged_impl(days); }
-export function pieces(kind, raw, keepDays, now) { return pieces_impl(kind, raw, keepDays, now); }
-export function kinds() { return kinds_impl(); }
-export function allowedDays() { return allowedDays_impl(); }
+export function load() { return load_impl(); };
+export function save(st) { return save_impl(st); };
+export function exists() { return exists_impl(); };
+export function dayKey(sec) { return dayKey_impl(sec); };
+export function validDay(day) { return validDay_impl(day); };
+export function dayStart(day) { return dayStart_impl(day); };
+export function clearEpoch() { return clearEpoch_impl(); };
+export function retentionChanged(days) { return retentionChanged_impl(days); };
+export function pieces(kind, raw, keepDays, now) { return pieces_impl(kind, raw, keepDays, now); };
+export function kinds() { return kinds_impl(); };
+export function allowedDays() { return allowedDays_impl(); };

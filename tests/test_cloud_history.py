@@ -220,6 +220,10 @@ class CloudHistoryTest(unittest.TestCase):
             ("const VSTATE = '/tmp/easywrt-cloud.state.json';", f"const VSTATE = '{base / 'vstate.json'}';"),
             ("const HISTORY_LOCK = '/tmp/easywrt-cloud-history.lock';", f"const HISTORY_LOCK = '{base / 'lock'}';"),
             ("const HISTORY_JOB = '/tmp/easywrt-cloud-history-job.json';", f"const HISTORY_JOB = '{base / 'job.json'}';"),
+            ("const ANALYTICS_LOCK = '/etc/easywrt-analytics/.lock';", f"const ANALYTICS_LOCK = '{base / 'analytics.lock'}';"),
+            ("const ANALYTICS_SAMPLER_LOCK = '/etc/easywrt-analytics/.sampler.lock';", f"const ANALYTICS_SAMPLER_LOCK = '{base / 'sampler.lock'}';"),
+            ("const ANALYTICS_INIT = '/etc/init.d/easywrt-analytics';", f"const ANALYTICS_INIT = '{base / 'analytics.init'}';"),
+            ("const HISTORY_PLAIN = 4 * 1024 * 1024;", "const HISTORY_PLAIN = 262144;"),
             ('/tmp/easywrt-cloud-', str(base / 'ram-')),
             ('/proc/sys/kernel/random/uuid', str(base / 'id')),
             ('st.uid == 0', f'st.uid == {os.getuid()}'),
@@ -239,20 +243,27 @@ class CloudHistoryTest(unittest.TestCase):
         hs = (ROOT / 'overlay/usr/share/ucode/cortex/historystore.uc').read_text()
         hs = hs.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{etc}';")
         hs = hs.replace('st.uid != 0', f'st.uid != {os.getuid()}').replace('st.uid == 0', f'st.uid == {os.getuid()}')
+        hs = hs.replace('function save_impl(st) {', "function save_impl(st) {\n\ttry { let f = fs.open('" + str(base / 'saves') + "', 'a', 0o600); if (f) { f.write('x'); f.close(); } } catch (e) {}", 1)
         (cortex / 'historystore.uc').write_text(hs)
         datafile = base / 'data.json'
         (cortex / 'analyticsstore.uc').write_text(f'''
 import * as fs from 'fs';
+import * as h from 'cortex.historystore';
 const F = '{datafile}';
 export function clockOk() {{
   try {{ let c = json(fs.readfile('{base}/clock.json')); if (c && c.ok === false) return false; }} catch (e) {{}}
   return true;
 }}
 export function read(kind) {{
-  try {{ let d = json(fs.readfile(F)); return d ? d[kind] : null; }} catch (e) {{ return null; }}
+  if (fs.access('{base}/throw_on_read')) throw 'boom';
+  let d = null;
+  try {{ d = json(fs.readfile(F)); }} catch (e) {{ d = null; }}
+  try {{ if (fs.access('{base}/clear_on_read')) {{ fs.unlink('{base}/clear_on_read'); h.clearEpoch(); }} }} catch (e) {{}}
+  return d ? d[kind] : null;
 }}
 export function limit(kind) {{ return 1048576; }}
 export function mergeCloud(saved, merges) {{
+  if (fs.access('{base}/throw_on_merge')) {{ fs.unlink('{base}/throw_on_merge'); throw 'boom'; }}
   let d = {{}};
   try {{ d = json(fs.readfile(F)) || {{}}; }} catch (e) {{}}
   if (saved.events) d.events = d.events == null ? saved.events : merges.events(d.events, saved.events);
@@ -263,7 +274,10 @@ export function mergeCloud(saved, merges) {{
 ''')
         (cortex / 'devicestate.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/devicestate.uc').read_text())
         (cortex / 'eventhistory.uc').write_text('''
+import * as fs from 'fs';
+import * as h from 'cortex.historystore';
 export function merge(a, b) {
+  try { if (fs.access(''' + json.dumps(str(base / 'clear_on_merge')) + ''')) { fs.unlink(''' + json.dumps(str(base / 'clear_on_merge')) + '''); h.clearEpoch(); } } catch (e) {}
   let out = [], seen = {};
   for (let list in [ a || [], b || [] ]) {
     for (let x in list) {
@@ -291,6 +305,17 @@ export function merge(a, b) {
         passfile = etc / 'passphrase'
         passfile.write_text(passphrase)
         passfile.chmod(0o600)
+        init = base / 'analytics.init'
+        init.write_text("""#!/bin/sh
+echo "$1" >> '"""+str(base / 'service.log')+"""'
+case "$1" in
+  running) [ -f '"""+str(base / 'service.running')+"""' ] ;;
+  stop) rm -f '"""+str(base / 'service.running')+"""' ;;
+  start) touch '"""+str(base / 'service.running')+"""' ;;
+  *) exit 1 ;;
+esac
+""")
+        init.chmod(0o700)
 
         outputs = []
 
@@ -590,10 +615,225 @@ export function merge(a, b) {
         self.assertEqual(store.pieces, {})
         self.assertFalse(state()['enabled'])
 
+        # 9. Save once per sync: 20 uploaded pieces produce one state write.
+        store.keep_days = 90
+        write_data({'events': [], 'states': None, 'regions': None})
+        r_enable = action('history_settings', {'enabled': True, 'days': 90})
+        self.assertTrue(r_enable.get('enabled'), r_enable)
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        evs = [{'time': now - i * 86400 - 60, 'id': f'd{i}', 'kind': 'x'} for i in range(20)]
+        write_data({'events': evs, 'states': None, 'regions': None})
+        saves = base / 'saves'
+        if saves.exists():
+            saves.unlink()
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(len([r for r in store.requests if r['method'] == 'PUT']), 20)
+        self.assertEqual(saves.read_text().count('x'), 1)
+
+        # 10. Clear between reading local history and uploading: no piece is sent.
+        (base / 'clear_on_read').touch()
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('ok'), res)
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        self.assertTrue(state()['pending_clear'])
+        # Clear is sent before any later upload.
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertFalse(state()['pending_clear'])
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertTrue(store.pieces)
+
+        # 11. Clear between download and merge: local history is untouched.
+        write_data({'events': [{'time': now - 5, 'id': 'local-keep', 'kind': 'l'}],
+                    'states': None, 'regions': None})
+        local_before = datafile.read_text()
+        (base / 'clear_on_merge').touch()
+        res = restore()
+        self.assertEqual(res.get('error'), 'cleared', res)
+        self.assertEqual(datafile.read_text(), local_before)
+        self.assertTrue(state()['pending_clear'])
+        # Send that clear, then upload fresh history for the service checks.
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertTrue(store.pieces)
+
+        # 12. Restore does not start a service that was not running.
+        write_data({'events': [{'time': now - 5, 'id': 'local-keep', 'kind': 'l'}],
+                    'states': None, 'regions': None})
+        service_log = base / 'service.log'
+        if service_log.exists():
+            service_log.unlink()
+        if (base / 'service.running').exists():
+            (base / 'service.running').unlink()
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(service_log.read_text().splitlines(), ['running'])
+        self.assertFalse((base / 'service.running').exists())
+
+        # 13. Restore restarts a running service even when merge throws.
+        (base / 'service.running').touch()
+        if service_log.exists():
+            service_log.unlink()
+        (base / 'throw_on_merge').touch()
+        res = restore()
+        self.assertEqual(res.get('error'), 'storage', res)
+        self.assertEqual(service_log.read_text().splitlines(), ['running', 'stop', 'start'])
+        self.assertTrue((base / 'service.running').exists())
+
+        # 14. Regional restore keeps the larger value for a shared bucket.
+        r_en = action('history_settings', {'enabled': True, 'days': 90})
+        self.assertTrue(r_en.get('enabled'), r_en)
+        reg_cloud = {'since': now - 1000, 'trimmed': False,
+                     'hourly': {str(now): {'US': {'direct': 300, 'vpn': 5, 'unknown': 0, 'connections': 2, 'devices': {}}}},
+                     'daily': {}}
+        write_data({'events': [], 'states': None, 'regions': reg_cloud})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertTrue([r for r in store.requests if r['method'] == 'PUT' and '/regions/' in r['path']])
+        reg_local = {'since': now - 900, 'trimmed': False,
+                     'hourly': {str(now): {'US': {'direct': 100, 'vpn': 7, 'unknown': 0, 'connections': 4, 'devices': {}}}},
+                     'daily': {}}
+        write_data({'events': [], 'states': None, 'regions': reg_local})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        reg_out = json.loads(datafile.read_text())['regions']
+        bucket = reg_out['hourly'][str(now)]['US']
+        self.assertEqual(bucket['direct'], 300)
+        self.assertEqual(bucket['vpn'], 7)
+        self.assertEqual(bucket['connections'], 4)
+        self.assertEqual(reg_out['since'], now - 1000)
+
+        # 15. Changing the passphrase re-uploads pieces under the new passphrase.
+        old_pass = passphrase
+        new_pass = 'new-horse-' + secrets.token_hex(4)
+        write_data({'events': [{'time': now - 15, 'id': 'pp', 'kind': 'x'}], 'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        before_bodies = dict(store.pieces)
+        passfile.write_text(new_pass)
+        passfile.chmod(0o600)
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        puts = [r for r in store.requests if r['method'] == 'PUT']
+        self.assertTrue(puts)
+        self.assertTrue(any(store.pieces[k] != before_bodies.get(k) for k in store.pieces))
+        write_data({'events': [], 'states': None, 'regions': None})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        self.assertIn('pp', [e['id'] for e in json.loads(datafile.read_text())['events']])
+        passphrase = new_pass
+
+        # 16. Expired piece records are pruned before saving.
+        st_path = etc / 'history.json'
+        st = state()
+        st['pieces']['events/20000101'] = {'sha256': '0' * 64, 'plain': '0' * 64, 'size': 1,
+                                           'kind': 'events', 'day': '20000101'}
+        st_path.write_text(json.dumps(st))
+        st_path.chmod(0o600)
+        write_data({'events': [{'time': now - 5, 'id': 'prune', 'kind': 'x'}], 'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertNotIn('events/20000101', state()['pieces'])
+
+        # 17. Unreadable and oversized pieces are reported, not silently skipped.
+        (base / 'throw_on_read').touch()
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        (base / 'throw_on_read').unlink()
+        self.assertEqual(res.get('error'), 'unreadable')
+        self.assertEqual(state()['last_error'], 'unreadable')
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        write_data({'events': [{'time': now - 5, 'id': 'big', 'kind': 'x' * 300000}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertEqual(res.get('error'), 'too_large')
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+
+        # 18. Settings refuse while a job holds the lock.
+        with open(base / 'lock', 'a+') as lockf:
+            fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(action('history_settings', {'enabled': False, 'days': 30}).get('error'), 'busy')
+            fcntl.flock(lockf, fcntl.LOCK_UN)
+
+        # 19. Clear is sent even while storage is off; no uploads follow.
+        r_en = action('history_settings', {'enabled': True, 'days': 90})
+        self.assertTrue(r_en.get('enabled'), r_en)
+        write_data({'events': [{'time': now - 5, 'id': 'offclear', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertTrue(store.pieces)
+        r_off = action('history_settings', {'enabled': False, 'days': 90})
+        self.assertFalse(r_off.get('enabled'), r_off)
+        self.assertTrue(clear_epoch())
+        write_data({'events': [], 'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertEqual(res.get('skipped'), 'off', res)
+        self.assertFalse(state()['pending_clear'])
+        self.assertEqual(store.pieces, {})
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+
+        # 20. Restore refuses to merge while the sampler holds its lock, and restarts service.
+        r_en = action('history_settings', {'enabled': True, 'days': 90})
+        self.assertTrue(r_en.get('enabled'), r_en)
+        write_data({'events': [{'time': now - 5, 'id': 'samp', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        (base / 'service.running').touch()
+        if service_log.exists():
+            service_log.unlink()
+        lockf = open(base / 'sampler.lock', 'a+')
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            res = restore()
+        finally:
+            fcntl.flock(lockf, fcntl.LOCK_UN)
+            lockf.close()
+        self.assertEqual(res.get('error'), 'service', res)
+        self.assertEqual(service_log.read_text().splitlines(), ['running', 'stop', 'start'])
+        self.assertTrue((base / 'service.running').exists())
+
+        # 21. The first states piece starts at the first capture, not midnight.
+        write_data({'events': [], 'regions': None, 'states': {
+            'first': t1 - 100, 'last': t1 + 100, 'key': {'clients': {}, 'aps': {}},
+            'd': [{'t': t1, 'c': {}, 'a': {}}]}})
+        out = ucode('import * as h from "cortex.historystore"; import * as fs from "fs"; '
+                    'let raw = json(fs.readfile("data.json")); '
+                    'let ps = h.pieces("states", raw.states, 90, ' + str(now) + '); '
+                    'print(sprintf("%J", ps));')
+        self.assertEqual(out[0]['data']['first'], t1 - 100)
+
         # 7. Secrets never appear in process arguments or logs.
         args_log = (base / 'curlargs').read_text() if (base / 'curlargs').exists() else ''
         for text in [args_log] + outputs:
             self.assertNotIn(token, text)
+            self.assertNotIn(old_pass, text)
             self.assertNotIn(passphrase, text)
 
 
