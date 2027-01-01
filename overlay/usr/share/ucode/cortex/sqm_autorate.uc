@@ -722,7 +722,6 @@ export const review = function(action, options) {
 	if (fs.lstat(CONFIG_PATH) && (config_mode() == null || !cursor(CONFIG_DIR).load(CONFIG_NAME)))
 		add_blocker(blockers, 'The existing Automatic speed configuration is not readable.');
 	if (staged()) add_blocker(blockers, 'Apply or revert pending network, firewall, Smart Queue or Automatic speed settings first.');
-	if (length(all_views) >= MAX_INSTANCES && action == 'enable') add_blocker(blockers, 'Too many Automatic speed connections to manage here.');
 	let wanName = options.wan;
 	let net = network_wan(wanName);
 	if (net.error && action != 'disable') add_blocker(blockers, 'Choose an existing Internet connection with a supported protocol.');
@@ -748,6 +747,8 @@ export const review = function(action, options) {
 	let active = [];
 	for (let v in all_views) if (v.enabled && v.owned) push(active, v);
 	if (sid) for (let v in all_views) if (v.id == sid && (v.owned || v.kept)) before = v;
+	if (action == 'enable' && !before && length(all_views) >= MAX_INSTANCES)
+		add_blocker(blockers, 'Too many Automatic speed connections to manage here.');
 	if (action == 'disable') {
 		if (before?.enabled && external_running())
 			add_blocker(blockers, 'Another cake-autorate is already running. Turn it off before changing Smart Queue speeds.');

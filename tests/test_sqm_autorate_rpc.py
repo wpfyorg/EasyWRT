@@ -519,6 +519,33 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertTrue(st['enabled'])
         self.assertTrue(st['running'])
 
+    def test_instance_limit_allows_enabling_an_existing_kept_section(self):
+        def kept(sid, wan):
+            return (
+                f"config autorate '{sid}'\n"
+                f"\toption wan '{wan}'\n"
+                f"\toption instance '{sid}'\n"
+                "\toption enabled '0'\n"
+                "\toption easywrt_kept '1'\n"
+                "\toption download_min '25000'\n"
+                "\toption download_base '90000'\n"
+                "\toption download_max '120000'\n"
+                "\toption upload_min '5000'\n"
+                "\toption upload_base '18000'\n"
+                "\toption upload_max '30000'\n")
+        sections = [kept('ew_wan', 'wan')]
+        for i in range(31):
+            sections.append(kept(f'kept{i}', f'kept{i}'))
+        self.fx.autorate_config.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.autorate_config.write_text(''.join(sections))
+        r = self.review('enable', opts())
+        self.assertTrue(r['can_apply'], r)
+        self.apply('enable', opts())
+        self.fx.make_owned_sqm(wan='wan2', download='50000', upload='10000')
+        r = self.review('enable', opts(wan='wan2'))
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('Too many Automatic speed' in b for b in r['blockers']), r)
+
     def test_wan_renamed_can_still_be_turned_off_and_blocks_new_enable(self):
         self.enable()
         text = self.fx.network_config.read_text()
