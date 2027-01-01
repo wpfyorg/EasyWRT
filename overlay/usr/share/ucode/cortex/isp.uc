@@ -18,9 +18,24 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
-import { readfile } from 'fs';
+import { readfile, lstat, mkdir, chmod } from 'fs';
 
 export const DIR = '/tmp/cortex';
+
+/* the cache directory is private to root: a directory planted in /tmp by
+   another user must never receive or redirect these files */
+export function private_dir() {
+	let st = lstat(DIR);
+	if (!st) {
+		mkdir(DIR, 0o700);
+		st = lstat(DIR);
+	}
+	if (st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) != 0)
+		chmod(DIR, 0o700);
+	st = lstat(DIR);
+	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
+}
+
 
 /* an answer is fresh for a day; a failed one is retried after 10 minutes,
    and so is an attempt for the same key */

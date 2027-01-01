@@ -58,7 +58,8 @@ function lookup(p, key, args) {
 	const stale = !c || c.key != key || time() - (c.time ?? 0) > isp.MAX_AGE || (c.asn == null && time() - (c.time ?? 0) > isp.RETRY);
 
 	if (key && stale && !pending && (!tried || time() - tried.mtime > isp.RETRY || readfile(p.attempt) != key)) {
-		mkdir(isp.DIR);
+		if (!isp.private_dir())
+			return { c: c && c.key == key ? c : null, pending: false };
 		writefile(p.attempt, key);
 		writefile(p.run, '');
 		system(`/usr/libexec/cortex-isp '${replace(key, /[^A-Za-z0-9._\/:-]/g, '')}'${args ?? ''} >/dev/null 2>&1 &`);
@@ -132,9 +133,10 @@ const methods = {
 				writefile(CONSENT, '1');
 			} else {
 				unlink(CONSENT);
-				for (let f in lsdir(isp.DIR) ?? [])
-					if (match(f, isp.CLEAN))
-						unlink(`${isp.DIR}/${f}`);
+				if (isp.private_dir())
+					for (let f in lsdir(isp.DIR) ?? [])
+						if (match(f, isp.CLEAN))
+							unlink(`${isp.DIR}/${f}`);
 			}
 
 			return { enabled: enabled() };

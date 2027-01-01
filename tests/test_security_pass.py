@@ -1,0 +1,92 @@
+"""Regression checks for the security pass: private /tmp state and safe links."""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OVERLAY = ROOT / 'overlay'
+SHARE = OVERLAY / 'usr/share'
+CORTEX = SHARE / 'ucode/cortex'
+RPCD = SHARE / 'rpcd/ucode'
+BINS = [p for p in sorted(ROOT.glob('.work/ctest*/ucode')) if p.is_file()]
+UCODE = shutil.which('ucode')
+if UCODE:
+    BINS.append(Path(UCODE))
+BIN = BINS[0] if BINS else None
+
+
+def patch_uid(text):
+    return (text.replace('st.uid == 0', f'st.uid == {os.getuid()}')
+                .replace('st.uid != 0', f'st.uid != {os.getuid()}'))
+
+
+def run_ucode(script, *args, modules=None):
+    assert BIN is not None
+    cmd = [str(BIN), '-L', str(BIN.parent / '*.so')]
+    if modules:
+        cmd += ['-L', str(modules / '*.uc')]
+    cmd += [str(script), *map(str, args)]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class IspCacheTest(unittest.TestCase):
+    def fixture(self, tmp):
+        mod = tmp / 'mod'
+        (mod / 'cortex').mkdir(parents=True)
+        for name in ('common.uc', 'netdev.uc'):
+            shutil.copy(CORTEX / name, mod / 'cortex' / name)
+        cache = tmp / 'cortex'
+        isp = patch_uid((CORTEX / 'isp.uc').read_text())
+        isp = isp.replace("export const DIR = '/tmp/cortex';", f"export const DIR = '{cache}';")
+        (mod / 'cortex/isp.uc').write_text(isp)
+        (mod / 'ubus.uc').write_text("export function connect() { return null; };\n")
+        return mod, cache
+
+    def test_lookup_refuses_attacker_owned_cache_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            mod, cache = self.fixture(tmp)
+            target = tmp / 'target'
+            target.mkdir(mode=0o755)
+            cache.symlink_to(target, target_is_directory=True)
+            consent = tmp / 'consent'
+            consent.write_text('1')
+            route = tmp / 'route'
+            route.write_text('eth0\t00000000\t0100A8C0\t0003\t0\t0\t0\t00000000\t0\t0\t0\n')
+            source = (RPCD / 'cortex-isp.uc').read_text()
+            source = source.replace("const CONSENT = '/etc/cortex/isp-enabled';", f"const CONSENT = '{consent}';")
+            source = source.replace("readfile('/proc/net/route')", f"readfile('{route}')")
+            source = source.replace('system(', 'counted(')
+            source = source.replace("import * as isp from 'cortex.isp';",
+                                    "import * as isp from 'cortex.isp';\nlet spawns = 0;\nfunction counted(cmd) { spawns++; return 0; }")
+            source = source.replace("return { 'cortex.isp': methods };",
+                                    "print(sprintf('%J', { st: methods.status.call(), spawns }));")
+            script = tmp / 'rpcd.uc'
+            script.write_text(source)
+            proc = run_ucode(script, modules=mod)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertFalse(out['st']['pending'])
+            self.assertEqual(out['spawns'], 0)
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertEqual(target.stat().st_mode & 0o777, 0o755)
+
+            cache.unlink()
+            cache.mkdir(mode=0o777)
+            proc = run_ucode(script, modules=mod)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertTrue(out['st']['pending'])
+            self.assertEqual(out['spawns'], 1)
+            self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((cache / 'isp.running').exists())
+            self.assertTrue((cache / 'isp.attempt').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

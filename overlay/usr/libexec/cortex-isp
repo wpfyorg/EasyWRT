@@ -50,7 +50,7 @@ function known_name(asn) {
 	return length(name) ? name : null;
 }
 
-mkdir(isp.DIR);
+if (!isp.private_dir()) exit(1);
 
 const CURL = access('/usr/bin/curl', 'x');
 const UPLINK = ARGV[3] == 'uplink';
