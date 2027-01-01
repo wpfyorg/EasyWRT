@@ -26,7 +26,7 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
-const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from', 'sid' ] });
+const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from', 'sid', 'configs' ] });
 const callRollbackConfirm = rpc.declare({ object: 'cortex.wan', method: 'rollback_confirm' });
 const callUciApply = rpc.declare({ object: 'uci', method: 'apply', params: [ 'timeout', 'rollback' ] });
 
@@ -396,6 +396,15 @@ async function restoreWait(here, oldRoot, newRoot, secs, go, wait, open) {
 	/* The old settings are back; refresh the header's change count. */
 	if (ui.changes && typeof ui.changes.init == 'function') {
 		try { await ui.changes.init(); } catch { await wait(1000); try { await ui.changes.init(); } catch {} }
+	}
+	if (!up) {
+		open(_('Still trying to reach the old address'), E('div', {}, [
+			E('p', {}, [ _('The router did not answer at %s within %d seconds. The old settings should be back, but this page has not reached them yet.').format(newRoot, secs) ]),
+			E('p', {}, [ _('Try again in a moment. If the page still does not open, connect to the router at %s or reset it.').format(oldRoot) ]),
+			actions
+		]));
+		actions.removeAttribute('hidden');
+		return false;
 	}
 	open(_('Old settings restored'), E('div', {}, [
 		E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(newRoot, secs) ]),
@@ -961,7 +970,7 @@ return baseclass.extend({
 	 * router restarts. -> Promise<boolean>: true once the change was kept,
 	 * false when the old settings came back.
 	 */
-	async applyRollback(to) {
+	async applyRollback(to, configs) {
 		const env = (typeof L !== 'undefined' && L.env) || {};
 		const here = location.host;
 		const port = location.port ? `:${location.port}` : '';
@@ -981,7 +990,8 @@ return baseclass.extend({
 		   the restart safety net and falls back after that timer ends. */
 		const secs = +env.apply_rollback || 90;
 		const armSecs = secs + 5;
-		const armed = await callArmRollback(armSecs, move ? here : '', env.sessionid).catch((err) => ({ ok: false, error: err?.message }));
+		const touched = configs || [ 'network', 'dhcp', 'firewall' ];
+		const armed = await callArmRollback(armSecs, move ? here : '', env.sessionid, touched).catch((err) => ({ ok: false, error: err?.message }));
 		if (!armed || armed.ok !== true)
 			throw new Error(armed?.error || _('Could not save the current settings. Nothing was changed.'));
 

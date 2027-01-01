@@ -228,7 +228,7 @@ return baseclass.extend({
 			try {
 				wifiwan.stageMove(lan, t);
 				await uci.save();
-				await set.applyRollback(t.address);
+				await set.applyRollback(t.address, [ 'network', 'dhcp', 'firewall' ]);
 			}
 			catch (e) {
 				console.warn('cortex.wifiwan move', e);

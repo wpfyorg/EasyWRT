@@ -49,7 +49,7 @@ async function apply(checked, to) {
 		return;
 	}
 
-	await set.applyRollback(to);
+	await set.applyRollback(to, [ 'network', 'dhcp', 'firewall', 'wireless' ]);
 }
 
 /* a dialog with a primary action; act() -> Promise; a failure shows in the dialog */

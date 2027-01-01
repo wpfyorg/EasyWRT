@@ -9,11 +9,14 @@ esac
 [ "${EASYWRT_PILOT_ACTION:-}" = upgrade ] && upgrade=1
 [ "${EASYWRT_PACKAGE_UPGRADE:-}" = 1 ] && upgrade=1
 if [ "$upgrade" = 1 ] && [ -e /etc/cortex-rollback/config.tar.gz ]; then
+    # Keep the boot hook and its link while a lockout copy is waiting.
     :
-elif [ -x /etc/init.d/easywrt-lockout-rollback ]; then
-    /etc/init.d/easywrt-lockout-rollback disable
+else
+    if [ -x /etc/init.d/easywrt-lockout-rollback ]; then
+        /etc/init.d/easywrt-lockout-rollback disable
+    fi
+    rm -f /etc/rc.d/S9easywrt-lockout-rollback /etc/rc.d/S09easywrt-lockout-rollback /etc/rc.d/S13easywrt-lockout-rollback
 fi
-rm -f /etc/rc.d/S9easywrt-lockout-rollback /etc/rc.d/S09easywrt-lockout-rollback /etc/rc.d/S13easywrt-lockout-rollback
 if [ "$upgrade" = 1 ] && [ -e /etc/easywrt-backups/.restore-pending ]; then
     :
 elif [ -x /etc/init.d/easywrt-backup-recover ]; then

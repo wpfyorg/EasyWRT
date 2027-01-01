@@ -43,6 +43,7 @@ function buildState() {
 	let timer = null;
 	let left = null;
 	let buttons = null;
+	let noticeShown = false;
 
 	const clearTimer = () => {
 		if (timer) {
@@ -82,21 +83,18 @@ function buildState() {
 		dom.content(left, _('Saving this address…'));
 		const r = await callConfirm().catch((err) => ({ ok: false, error: err?.message }));
 		if (r && r.ok === true) {
-			let active = true;
 			for (let i = 0; i < 8; i++) {
 				await wait(300);
 				const st = await callStatus().catch(() => null);
-				if (!st || st.ok !== true || st.active !== true) {
-					active = false;
-					break;
+				if (st && st.ok === true && st.active === false) {
+					finish(_('New address kept.'));
+					return;
 				}
 			}
-			if (!active) {
-				finish(_('New address kept.'));
-				return;
-			}
+			showError(_('Could not check whether this address was kept. Reload this page to check again, or press Undo to go back.'));
+			return;
 		}
-		showError(r?.error || _('Could not keep the change. Try again, or undo to go back to the old address.'));
+		showError(_('This address is not kept yet. Try again, or undo to go back to the old address.'));
 	};
 
 	const openOld = async (oldHost) => {
@@ -129,12 +127,12 @@ function buildState() {
 		}
 		const oldHost = res.from || state.from;
 		if (!oldHost || !HOST_RE.test(oldHost)) {
-			showError(_('The old settings are back, but this page could not reach %s. Open it there.').format(origin(state.from) + '/'));
+			showError(_('Could not reach the old address. Wait a moment, then open %s.').format(origin(state.from) + '/'));
 			return;
 		}
 		const reached = await openOld(oldHost);
 		if (!reached)
-			showError(_('The old settings are back, but this page could not reach %s. Open it there.').format(origin(oldHost) + '/'));
+			showError(_('Could not reach the router at %s. Check the cable or Wi-Fi, then open that address.').format(urlAt(oldHost)));
 	};
 
 	const back = async () => {
@@ -154,7 +152,7 @@ function buildState() {
 			}
 			await wait(2000);
 		}
-		dom.content(left, _('The old settings are back. Open %s in the browser.').format(urlAt(oldHost)));
+		dom.content(left, _('Could not reach the router at %s. Check the cable or Wi-Fi, then open that address.').format(urlAt(oldHost)));
 	};
 
 	const tick = () => {
@@ -213,6 +211,10 @@ function buildState() {
 			clearTimer();
 		}
 		const st = await callStatus().catch(() => null);
+		if (st && st.ok === true && st.active === false && st.notice && !noticeShown) {
+			noticeShown = true;
+			ui.addNotification(null, E('p', {}, [ st.notice ]), 'warning');
+		}
 		if (!st || st.ok !== true || st.active !== true) {
 			removeBar();
 			clearTimer();

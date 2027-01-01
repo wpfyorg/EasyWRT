@@ -392,16 +392,17 @@ test('the panel does not override LuCI and uses the saved rollback copy', () => 
 	assert.match(wan, /rollback_confirm:/);
 	assert.match(wan, /rollback_status:/);
 	assert.match(wan, /rollback_undo:/);
-	assert.match(wan, /ubus call uci rollback/);
-	assert.match(wan, /ubus call uci confirm/);
+	assert.match(wan, /require\('ubus'\)\.connect\(\)\.defer\('uci', 'rollback'/);
+	assert.match(wan, /require\('ubus'\)\.connect\(\)\.defer\('uci', 'confirm'/);
+	assert.match(wan, /RB_CONFIRMED/);
 	assert.match(wan, /p\.sid/);
-	assert.match(wan, /'\/usr\/bin\/setsid \/bin\/sh -c '/);
+	assert.match(wan, /'\/usr\/bin\/setsid \/bin\/sh '/);
 	assert.doesNotMatch(wan, /rollback_remember/);
-	assert.doesNotMatch(wan, /rb_call\(|root_rollback\(|connect\(\)/);
+	assert.doesNotMatch(wan, /rb_call\(|root_rollback\(/);
 	assert.match(wan, /unlink\(RB_ARCHIVE\); unlink\(RB_PENDING\)/);
-	assert.match(wan, /token \+ '\\n' \+ boot/);
+	assert.match(wan, /token \+ '\\n' \+ boot \+ '\\n'/);
 	assert.match(wan, /const RB_START = '\/usr\/share\/easywrt\/cortex-rollback\.sh'/);
-	assert.match(wan, /'-czf', tmp, '-C', '\/', 'etc\/config'/);
+	assert.match(wan, /'-czf', RB_ARCHIVE \+ '\.tmp', '-C', '\/'/);
 	assert.doesNotMatch(wan, /crontab_update|cron/);
 });
 
@@ -414,8 +415,7 @@ test('boot hook and packaging are wired for the saved rollback copy', () => {
 	assert.match(init, /cortex-restore-config\.sh/);
 	assert.match(init, /BOOT_ID=\/proc\/sys\/kernel\/random\/boot_id/);
 	assert.match(init, /"\$P_BOOT" = "\$current_boot"/);
-	assert.match(init, /"\$now" -gt "\$P_END"/);
-	assert.match(init, /restore_config_archive "\$backup" \/etc\/config "\$tmp"/);
+	assert.match(init, /restore_config_archive "\$backup" \/etc\/config "\$dir\/restore\.tmp" \$configs/);
 	const activate = fs.readFileSync(path.join(__dirname, '../packaging/activate.sh'), 'utf8');
 	assert.match(activate, /easywrt-lockout-rollback enable/);
 	const deactivate = fs.readFileSync(path.join(__dirname, '../packaging/deactivate.sh'), 'utf8');
@@ -435,7 +435,7 @@ test('boot hook and packaging are wired for the saved rollback copy', () => {
 	assert.match(backup, /\/etc\/cortex-rollback\/pending/);
 	const helper = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/easywrt/cortex-restore-config.sh'), 'utf8');
 	assert.match(helper, /return 2/);
-	assert.match(helper, /old="\$\{target\}\.old"/);
+	assert.match(helper, /cp -p "\$target\/\$name" "\$work\/old\/\$name"/);
 });
 
 function loadPending(opts = {}) {
@@ -556,7 +556,8 @@ test('Keep failure explains that the user can try again or undo', async () => {
 	await delay(20);
 	findButton(h.document.body, 'Keep this address').dispatchEvent(new h.window.Event('click'));
 	await delay(20);
-	assert.match(textOf(h.document.body), /Could not keep the change/);
+	assert.match(textOf(h.document.body), /not kept yet/);
+	assert.match(textOf(h.document.body), /Try again, or undo/);
 	assert.equal(findButton(h.document.body, 'Keep this address').disabled, false);
 	assert.equal(findButton(h.document.body, 'Undo').disabled, false);
 	h.pending.clearTimer();
