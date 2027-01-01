@@ -146,58 +146,28 @@ const Table = baseclass.extend({
 		}, [ c.title, s.key == c.key ? data.icon(s.dir > 0 ? 'arrow-up' : 'arrow-down') : '' ]) : '')));
 
 		const key = this.opts.rowKey || 'id';
-		const thead = E('thead', {}, head);
-		const rowNodes = list.slice(start, end).map((r) => {
-			const openable = this.opts.onclick && (!this.opts.canOpen || this.opts.canOpen(r));
-			const tr = E('tr', {
-				'class': [ openable ? 'u-click' : '', this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '' ].join(' '),
-				'data-key': r[key],
-				'click': openable ? () => this.opts.onclick(tr._row) : null
-			}, cols.map((c) => {
-				const v = c.render ? c.render(r) : this.value(c, r);
-				const content = (v == null || v === '') ? '-' : v;
 
-				return E('td', { 'class': c.cls || '', 'data-label': c.title, 'style': c.w ? `max-width:${c.w}px` : null }, [
-					openable && c.action ? E('button', {
-						'type': 'button', 'class': 'u-tbl-action', 'data-table-focus': `row:${r[key]}`
-					}, [ content ]) : content
-				]);
-			}));
-			tr._row = r;
-			return tr;
-		});
-		const oldTable = this.content.querySelector('table');
+		dom.content(this.content, E('table', { 'class': 'u-tbl' }, [
+			E('thead', {}, head),
+			E('tbody', {}, list.slice(start, end).map((r) => {
+				const openable = this.opts.onclick && (!this.opts.canOpen || this.opts.canOpen(r));
 
-		if (!oldTable) {
-			dom.content(this.content, E('table', { 'class': 'u-tbl' }, [ thead, E('tbody', {}, rowNodes) ]));
-		} else {
-			const oldHead = oldTable.querySelector('thead');
-			if (!oldHead || oldHead.outerHTML !== thead.outerHTML) {
-				if (oldHead) oldHead.replaceWith(thead);
-				else oldTable.insertBefore(thead, oldTable.firstChild);
-			}
-			let tbody = oldTable.querySelector('tbody');
-			if (!tbody) {
-				tbody = E('tbody');
-				oldTable.appendChild(tbody);
-			}
-			const oldRows = new Map();
-			[...tbody.children].forEach((tr) => {
-				const k = tr.getAttribute('data-key');
-				if (k != null && !oldRows.has(k)) oldRows.set(k, tr);
-			});
-			const used = new Set();
-			rowNodes.forEach((node, i) => {
-				const old = oldRows.get(node.getAttribute('data-key'));
-				const use = old && !used.has(old) && old.outerHTML === node.outerHTML ? old : node;
-				if (use === old) use._row = node._row;
-				if (old && old !== use && !used.has(old)) old.remove();
-				const at = tbody.children[i];
-				if (at !== use) tbody.insertBefore(use, at || null);
-				used.add(use);
-			});
-			[...tbody.children].forEach((tr) => { if (!used.has(tr)) tr.remove(); });
-		}
+				return E('tr', {
+					'class': [ openable ? 'u-click' : '', this.selected == r[key] ? 'sel' : '', r.online === false ? 'off' : '' ].join(' '),
+					'data-key': r[key],
+					'click': openable ? () => this.opts.onclick(r) : null
+				}, cols.map((c) => {
+					const v = c.render ? c.render(r) : this.value(c, r);
+					const content = (v == null || v === '') ? '-' : v;
+
+					return E('td', { 'class': c.cls || '', 'data-label': c.title, 'style': c.w ? `max-width:${c.w}px` : null }, [
+						openable && c.action ? E('button', {
+							'type': 'button', 'class': 'u-tbl-action', 'data-table-focus': `row:${r[key]}`
+						}, [ content ]) : content
+					]);
+				}));
+			}))
+		]));
 
 		if (focusKey) {
 			const target = this.node.querySelector(`[data-table-focus="${CSS.escape(focusKey)}"]`);
