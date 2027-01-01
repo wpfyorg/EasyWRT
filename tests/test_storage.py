@@ -590,6 +590,64 @@ export function scan() {{"""
         env['point'].mkdir(mode=0o700, exist_ok=True)
         (env['base'] / 'private/owner').write_text(f'7:{dev}')
 
+    def test_other_history_is_bounded_and_unsaved_drive_reads_the_header(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            env = self.make_env(base, enabled=None)
+            store = base / 'store.uc'
+            store.write_text(store.read_text() +
+                '\nexport function testOtherHistory(p) { return otherHistory(p); }\n'
+                'export function testUnsavedDrive() { return unsavedDrive(); }\n')
+
+            def check(expr):
+                out = subprocess.check_output(
+                    [self.binary, '-L', str(self.binary.parent / '*.so'),
+                     '-L', str(base / '*.uc'), '-e',
+                     f'import {{ testOtherHistory, testUnsavedDrive }} from "store"; print(sprintf("%J", {expr}));'],
+                    timeout=3)
+                return json.loads(out)
+
+            point = env['point']
+            (base / 'private').mkdir(mode=0o700, exist_ok=True)
+            point.mkdir(mode=0o700)
+            history = base / 'history'
+            history.mkdir(mode=0o700)
+            for name in ('regions', 'events', 'states'):
+                (point / (name + '.json')).write_text('x')
+                (history / (name + '.json')).write_text('x')
+            self.assertFalse(check(f'testOtherHistory({json.dumps(str(point))})'))
+
+            # Difference after the first 64 KiB chunk is still detected.
+            big = 'a' * 70000
+            (point / 'regions.json').write_text(big)
+            (history / 'regions.json').write_text('a' * 69999 + 'b')
+            self.assertTrue(check(f'testOtherHistory({json.dumps(str(point))})'))
+            (point / 'regions.json').write_text(big)
+            (history / 'regions.json').write_text(big)
+            self.assertFalse(check(f'testOtherHistory({json.dumps(str(point))})'))
+
+            # Size mismatch, symlinks and oversized equal-size files are not compared.
+            (history / 'regions.json').write_text(big + 'x')
+            self.assertTrue(check(f'testOtherHistory({json.dumps(str(point))})'))
+            (history / 'regions.json').unlink()
+            (history / 'regions.json').symlink_to(point / 'regions.json')
+            self.assertTrue(check(f'testOtherHistory({json.dumps(str(point))})'))
+            (history / 'regions.json').unlink()
+            (history / 'regions.json').write_text(big)
+            huge = 16 * 1024 * 1024 + 1
+            with open(point / 'regions.json', 'wb') as f:
+                f.truncate(huge)
+            with open(history / 'regions.json', 'wb') as f:
+                f.truncate(huge)
+            self.assertTrue(check(f'testOtherHistory({json.dumps(str(point))})'))
+
+            analytics = base / 'analytics'
+            analytics.mkdir(mode=0o700)
+            identity = f"drive-1:200000:ext4:{env['identifier']}"
+            (analytics / 'unsaved-events.json').write_text(
+                '{"drive":' + json.dumps(identity) + ',"pending":true,"data":"' + 'x' * 2000 + '"}')
+            self.assertEqual(check('testUnsavedDrive()'), identity)
+
     def test_reattach_mounts_with_dns_off_and_leaves_counts_and_preference(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

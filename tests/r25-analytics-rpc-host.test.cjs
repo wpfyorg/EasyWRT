@@ -147,7 +147,11 @@ function setup({ delay = 0, stopWait = null } = {}) {
   fs.writeFileSync(path.join(mod, 'cortex/analyticsstore.uc'), store);
 
   const storage = rewrite(fs.readFileSync(path.join(cortex, 'storage.uc'), 'utf8'), {
-    '/etc/easywrt-activity': activity
+    '/etc/easywrt-activity': activity,
+    '/etc/easywrt-analytics': dir,
+    '/tmp/easywrt-analytics': ram,
+    '/tmp/easywrt-log-drive/volume': point,
+    '/sys/': path.join(tmp, 'sys') + '/'
   }).replaceAll("fs.stat('/etc').uid", String(uid))
     .replaceAll('st.uid != 0', `st.uid != ${uid}`)
     .replaceAll('file.uid != 0', `file.uid != ${uid}`);
@@ -156,6 +160,27 @@ function setup({ delay = 0, stopWait = null } = {}) {
   fs.writeFileSync(marker, '36:' + devstr);
   fs.writeFileSync(mounts, `36 35 ${devstr} / ${point} rw - ext4 /dev/sda1 rw\n`);
 
+  const script = path.join(tmp, 'analytics.uc');
+  const wrapper = path.join(tmp, 'ucode-wrapper');
+  fs.writeFileSync(wrapper,
+    `#!/bin/sh\nexec "${exe}" -L "${path.dirname(fsSo)}/*.so" -L "${mod}/*.uc" "$@"\n`);
+  fs.chmodSync(wrapper, 0o755);
+  fs.writeFileSync(path.join(mod, 'ubus.uc'),
+    `import * as fs from 'fs';\n` +
+    `function q(s) { return "'" + s + "'"; }\n` +
+    `function connect() { return { call: () => null, disconnect: () => {}, defer: (obj, method, params, cb) => {\n` +
+    `  if (obj != 'file' || method != 'exec' || !params || !params.command) return null;\n` +
+    `  let cmd = q(params.command);\n` +
+    `  for (let a in params.params || []) cmd += ' ' + q(a);\n` +
+    `  let out = '${tmp}/defer.out', err = '${tmp}/defer.err', rc = '${tmp}/defer.rc';\n` +
+    `  let p = fs.popen(cmd + ' >' + q(out) + ' 2>' + q(err) + '; echo $? >' + q(rc), 'r');\n` +
+    `  if (p) { p.read(); p.close(); }\n` +
+    `  let code = int(trim(fs.readfile(rc) ?? '-1'));\n` +
+    `  cb(0, { code: code, stdout: fs.readfile(out) ?? '', stderr: fs.readfile(err) ?? '' });\n` +
+    `  return true;\n` +
+    `} }; }\n` +
+    `return { connect };\n`);
+
   let source = rewrite(fs.readFileSync(backendPath, 'utf8'), {
     '/etc/easywrt-analytics': dir,
     '/etc/init.d/easywrt-analytics': init,
@@ -163,13 +188,14 @@ function setup({ delay = 0, stopWait = null } = {}) {
     '/usr/libexec/easywrt-traffic-persist': trafficHelper,
     '/etc/init.d/easywrt-nlbwmon-watchdog': watchdogInit,
     '/sbin/logread': logread,
-    "const uciBin = 'uci';": `const uciBin = '${uci}';`
+    "const uciBin = 'uci';": `const uciBin = '${uci}';`,
+    "const ucodeBin = '/usr/bin/ucode';": `const ucodeBin = '${wrapper}';`,
+    "const analyticsScript = '/usr/share/rpcd/ucode/easywrt-analytics.uc';": `const analyticsScript = '${script}';`
   });
   source = source.replace('const owner = 0;', 'const owner = ' + process.getuid() + ';');
   if (stopWait != null) source = source.replace('const stopWait = 5000;', `const stopWait = ${stopWait};`);
   source = source.replace("return { 'easywrt.analytics':", "const obj = { 'easywrt.analytics':");
-  source += `\nlet request = json(ARGV[1]); print(sprintf('%J', obj['easywrt.analytics'][ARGV[0]].call({ args: request })));\n`;
-  const script = path.join(tmp, 'analytics.uc');
+  source += `\nlet request = json(ARGV[1]); let reply = null; let ret = obj['easywrt.analytics'][ARGV[0]].call({ args: request, reply: (v) => { reply = v; } }); print(sprintf('%J', reply !== null ? reply : ret));\n`;
   fs.writeFileSync(script, source);
 
   function args() {
@@ -471,5 +497,37 @@ test('analytics RPC fails closed when the old sampler does not exit in time', as
     assert.ok(actions.includes('enable') && actions.includes('restart'));
     assert.equal(fs.existsSync(h.done), false);
     await waitForFile(h.done);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC answers busy immediately for approve_drive and defers approval', async (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    // Hold the same non-blocking lock a configure or another approval would take.
+    const held = path.join(fx.tmp, 'held');
+    const holder = spawn(exe, [ '-L', path.dirname(fsSo) + '/*.so', '-e',
+      `import * as fs from 'fs'; let f = fs.open('${fx.dir}/.lock', 'a', 0o600);` +
+      `if (!f || !f.lock('x')) exit(2); fs.writefile('${held}', '1'); sleep(5000);` ],
+      { stdio: 'ignore' });
+    const deadline = Date.now() + 2000;
+    while (!fs.existsSync(held)) {
+      if (Date.now() > deadline) throw new Error('lock holder did not start');
+      await new Promise(r => setTimeout(r, 10));
+    }
+    const started = Date.now();
+    assert.deepEqual(fx.call('approve_drive'), { error: 'busy' });
+    assert.ok(Date.now() - started < 500, 'busy answer must not wait');
+    assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), false);
+    holder.kill('SIGKILL');
+    await new Promise(resolve => holder.on('close', resolve));
+
+    fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '1\n', { mode: 0o600 });
+    const approved = fx.call('approve_drive');
+    assert.equal(approved.usb, true, JSON.stringify(approved));
+    assert.equal(approved.usbReady, true);
+    assert.equal(fs.existsSync(path.join(fx.tmp, 'defer.out')), true);
+    // The deferred child is independent and leaves the lock free.
+    assert.equal(fx.call('approve_drive').usb, true);
   } finally { fx.cleanup(); }
 });
