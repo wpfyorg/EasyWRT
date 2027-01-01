@@ -24,16 +24,23 @@
  * interfaces, ports and radios from several modules at once (set.js,
  * wanform.js and data.load()), which used to be one request each. */
 const inflight = {};
-const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally(() => { delete inflight[key]; });
+/* One generation per fresh (non-polling) load. Requests from an older
+   generation may finish for their caller, but never join or overwrite the
+   cache used by a later load. */
+let loadEpoch = 0, activeEpoch = null;
+const currentEpoch = () => activeEpoch ?? loadEpoch;
+const shared = (key, fn) => {
+	const k = key + ':' + currentEpoch();
+	return inflight[k] ??= Promise.resolve().then(fn).finally(() => { delete inflight[k]; });
+};
 
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
-let identCache = null, identEpoch = 0, identLiteCache = null;
+let identCache = null, identEpoch = 0;
 
 function invalidateIdent() {
 	identEpoch++;
 	identCache = null;
-	identLiteCache = null;
 }
 
 function fetchIdent() {
@@ -52,16 +59,11 @@ function loadIdent(polling) {
 		return fetchIdent();
 
 	const cache = identCache;
-	if (identLiteCache && identLiteCache.epoch === identEpoch && Date.now() - identLiteCache.time < 20000)
-		return Promise.resolve({ ...cache.data, rates: identLiteCache.rates, now: identLiteCache.now });
 
-	return quiet(shared('ident.lite', () => callIdentLite(1)), null).then((lite) => {
-		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache) {
-			identLiteCache = null;
+	return quiet(shared('ident.lite:' + identEpoch, () => callIdentLite(1)), null).then((lite) => {
+		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache)
 			return fetchIdent();
-		}
 
-		identLiteCache = { epoch: identEpoch, time: Date.now(), rates: lite.rates, now: lite.now };
 		return { ...cache.data, rates: lite.rates, now: lite.now };
 	});
 }
@@ -85,7 +87,8 @@ const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices
 const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 const callWirelessSafe = rpc.declare({ object: 'easywrt.wireless', method: 'status', expect: { '': {} } });
 function readWireless() {
-	return quiet(shared('wireless', callWireless), {}).then((w) => Object.keys(w || {}).length ? w : quiet(shared('wireless-safe', callWirelessSafe), {}));
+	return shared('wireless', callWireless).catch(() => ({})).then((w) =>
+		Object.keys(w || {}).length ? w : shared('wireless-safe', callWirelessSafe));
 }
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
@@ -270,11 +273,34 @@ function snapshotField(name, read, polling, fallback) {
 	if (polling && cached && Date.now() - cached.time < 30000)
 		return Promise.resolve(cached.value);
 
-	const key = 'snap:' + name;
-	return (inflight[key] ??= Promise.resolve().then(read).then((value) => {
-		snapshotCache.set(name, { time: Date.now(), value });
+	let owner = false, gen;
+	if (polling) {
+		gen = loadEpoch;
+		const key = 'snap:' + name + ':' + gen;
+		if (inflight[key]) return inflight[key];
+	}
+	else {
+		if (activeEpoch == null) {
+			loadEpoch++;
+			activeEpoch = loadEpoch;
+			owner = true;
+		}
+		gen = activeEpoch;
+		snapshotCache.delete(name);
+	}
+
+	const key = 'snap:' + name + ':' + gen;
+	let valueP;
+	try { valueP = Promise.resolve(read()); }
+	catch (e) { valueP = Promise.reject(e); }
+	if (owner) activeEpoch = null;
+
+	const p = valueP.then((value) => {
+		if (gen === loadEpoch) snapshotCache.set(name, { time: Date.now(), value });
 		return value;
-	}).catch(() => fallback).finally(() => { delete inflight[key]; }));
+	}).catch(() => fallback).finally(() => { if (inflight[key] === p) delete inflight[key]; });
+	inflight[key] = p;
+	return p;
 }
 
 /* Per-session memory (bridge names and member port numbers), so the bridge
@@ -880,16 +906,29 @@ return baseclass.extend({
 	   poller is still running. */
 	poll(fn, interval) {
 		const t0 = Date.now();
-		let busy = false;
+		let busy = false, stopped = false;
 		const run = () => {
-			if (busy || document.hidden || Date.now() - t0 < 2000) return Promise.resolve();
+			if (stopped || busy || document.hidden || Date.now() - t0 < 2000) return Promise.resolve();
 			busy = true;
 			return Promise.resolve().then(fn).finally(() => { busy = false; });
 		};
+		const onVisible = () => {
+			if (!document.hidden && !stopped && (typeof poll.active != 'function' || poll.active())) run();
+		};
 
-		document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.active()) run(); });
+		document.addEventListener('visibilitychange', onVisible);
+		const timer = poll.add(run, interval);
 
-		return poll.add(run, interval);
+		return {
+			stop() {
+				if (stopped) return;
+				stopped = true;
+				document.removeEventListener('visibilitychange', onVisible);
+				if (typeof poll.remove == 'function') poll.remove(run);
+				else if (typeof timer == 'number') clearInterval(timer);
+				else if (typeof timer == 'function') timer();
+			}
+		};
 	},
 
 	board() { return quiet(callBoard(), {}); },
@@ -912,8 +951,8 @@ return baseclass.extend({
 
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
 	ports: () => quiet(shared('ports', callPorts), []),
-	radios: () => readWireless(),
-	info: (polling = false) => snapshotField('info', () => shared('info', callInfo), polling, {}),
+	radios: () => quiet(readWireless(), {}),
+	info: () => quiet(shared('info', callInfo), {}),
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
 	netDevices: () => quiet(shared('devices', callDevices), {}),
@@ -1055,6 +1094,7 @@ return baseclass.extend({
 			raw = upP.then((up) => {
 				if (up !== null && wirelessUp !== up) {
 					snapshotCache.delete('wireless');
+					loadEpoch++;
 					wirelessUp = up;
 				}
 				return snapshotField('wireless', read, true, {});
@@ -1147,18 +1187,25 @@ return baseclass.extend({
 	 */
 	async load(polling = false, { bandwidth = true } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
+		let gen = polling ? loadEpoch : ++loadEpoch;
+		const prev = activeEpoch;
+		activeEpoch = gen;
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
 		const fdbCache = {};
 		const fdbGuess = quiet(this.loadFdb(guess, fdbCache), {});
+		activeEpoch = prev;
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
+		if (!polling) gen = ++loadEpoch;
+		activeEpoch = gen;
+		try {
 		/* the client list carries the collector's nlbwmon rates */
 		const identP = clientidOk ? loadIdent(polling) : Promise.resolve(null);
 		const devicesP = this.netDevices();
 
 		return Promise.all([
 			snapshotField('board', () => shared('board', callBoard), polling, {}),
-			this.info(polling),
+			this.info(),
 			quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
@@ -1181,6 +1228,10 @@ return baseclass.extend({
 					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident,
 					clientidAvailable: clientidOk }));
 		});
+		}
+		finally {
+			activeEpoch = prev;
+		}
 	},
 
 	/* The known clients, named and filtered as on the Clients page, without
@@ -1228,7 +1279,7 @@ return baseclass.extend({
 				routes.push({ target: '0.0.0.0', mask: 0, nexthop: cfg.gateway, static: true });
 
 			if (!(i['dns-server'] || []).length && cfg.dns)
-				i['dns-server'] = Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/);
+				i = { ...i, 'dns-server': Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/) };
 
 			const routes6 = own(cfg.ip6table) ? [] : (i.route || []).filter((r) => r.target == '::' && r.mask == 0 && isMainTable(r.table));
 			/* a repeater's station network (or its IPv6 companion on "@net")

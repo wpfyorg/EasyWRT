@@ -734,7 +734,7 @@ return view.extend({
 	},
 
 	async refreshHealth(info = null) {
-		const [stat, got] = await Promise.all([L.resolveDefault(readHealth(), {}), info ? Promise.resolve(info) : L.resolveDefault(data.info(true), this.snap.info)]);
+		const [stat, got] = await Promise.all([L.resolveDefault(readHealth(), {}), info ? Promise.resolve(info) : L.resolveDefault(data.info(), this.snap.info)]);
 		info ||= got;
 		const prev = this.cpuTicks, mem = info?.memory;
 		this.cpuTicks = stat;

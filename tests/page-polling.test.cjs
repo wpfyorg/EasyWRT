@@ -2,6 +2,30 @@
 const fs = require('fs'), path = require('path'), test = require('node:test'), assert = require('node:assert');
 const root = path.join(__dirname, '..', 'overlay/www/luci-static/resources');
 
+function fakeDocument() {
+  const listeners = new Map();
+  return {
+    hidden: false,
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    listenerCount(type) { return listeners.get(type)?.size ?? 0; },
+    fire(type) { for (const fn of [...(listeners.get(type) || [])]) fn(); }
+  };
+}
+
+function fakePoll() {
+  const timers = new Map();
+  let active = true;
+  return {
+    add(fn, seconds) { timers.set(fn, seconds); },
+    remove(fn) { timers.delete(fn); },
+    active: () => active,
+    setActive(v) { active = v; },
+    count: () => timers.size,
+    tick() { return Promise.all([...timers.keys()].map((fn) => fn())); }
+  };
+}
+
 function loadData(overrides = {}) {
   let now = 0;
   class FakeDate extends Date {
@@ -18,13 +42,14 @@ function loadData(overrides = {}) {
     'network.device.status': { up: true, statistics: {} },
     'luci-rpc.getNetworkDevices': {},
     'luci-rpc.getWirelessDevices': {},
-    'luci-rpc.getHostHints': { 'aa:bb:cc:dd:ee:01': { name: 'old', ipaddrs: [ '192.168.1.2' ] } },
+    'luci-rpc.getHostHints': {},
     'luci-rpc.getDHCPLeases': { dhcp_leases: [], dhcp6_leases: [] },
     'luci.getBuiltinEthernetPorts': [],
     'uci.get': { values: {} },
     'file.list': { entries: [] },
     'file.read': { data: '' },
     'file.exec': { code: 0, stdout: '{"columns":[],"data":[]}' },
+    'easywrt.wireless.status': {},
     'cortex.clientid.list': { clients: {}, rates: {}, now: 0, token: 't1' },
     'cortex.clientid.list_lite': { rates: {}, now: 0, token: 't1' },
     'cortex.clientid.get_settings': { device_icons: false },
@@ -41,8 +66,10 @@ function loadData(overrides = {}) {
   } };
   const baseclass = { extend: (obj) => { const C = function () { return obj; }; Object.assign(C, obj); return C; } };
   const L = { env: { resource: '/resources', resource_version: '1' }, require: () => Promise.reject(new Error('optional')) };
+  const document = fakeDocument();
+  const poll = overrides.poll || fakePoll();
   const env = {
-    baseclass, models: { lookup: () => null }, rpc, poll: { add: () => ({ stop() {} }) }, uci: {}, L, window: {}, document: {}, Date: FakeDate,
+    baseclass, models: { lookup: () => null }, rpc, poll, uci: {}, L, window: {}, document, Date: FakeDate,
     _: (s) => s, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame: () => 0,
@@ -51,41 +78,59 @@ function loadData(overrides = {}) {
   };
   const src = fs.readFileSync(path.join(root, 'cortex/data.js'), 'utf8')
     .replace(/^'require [^']+';$/gm, '')
-    .replace(/^'require ([^']+) as ([^']+)';$/gm, '');
+    .replace(/^'require ([^']+) as ([^']+)$/gm, '');
   const names = Object.keys(env), vals = Object.values(env);
   const data = Function(...names, src)(...vals);
-  return { data, calls, fixtures, setNow: (t) => { now = t; }, count: (m) => calls.filter((c) => c.m === m).length };
+  return { data, calls, fixtures, document, poll, setNow: (t) => { now = t; }, count: (m) => calls.filter((c) => c.m === m).length };
 }
 
-test('concurrent callers share one answer and polling reuses it until the slow TTL', async () => {
+test('concurrent callers share one answer and slow fields use the 30 s TTL', async () => {
   const h = loadData();
-  const [ a, b ] = await Promise.all([ h.data.info(true), h.data.info(true) ]);
+  const [ a, b ] = await Promise.all([ h.data.info(), h.data.info() ]);
   assert.deepEqual(a, b);
   assert.equal(h.count('system.info'), 1, 'two callers, one request');
-  await h.data.info(true);
-  assert.equal(h.count('system.info'), 1, 'poll reuses cached system info');
-  h.setNow(15000);
-  await h.data.info(true);
-  assert.equal(h.count('system.info'), 1, 'still cached at 15 s');
+  await h.data.info();
+  assert.equal(h.count('system.info'), 2, 'system info is never cached between calls');
+
+  h.setNow(0);
+  await Promise.all([ h.data.load(true, { bandwidth: false }), h.data.load(true, { bandwidth: false }) ]);
+  assert.equal(h.count('luci-rpc.getHostHints'), 1, 'concurrent loads share hints');
+  h.setNow(5000);
+  await h.data.load(true, { bandwidth: false });
+  assert.equal(h.count('luci-rpc.getHostHints'), 1, 'hints cached within 30 s');
   h.setNow(30000);
-  const c = await h.data.info(true);
-  assert.equal(h.count('system.info'), 2, 'refetched at 30 s');
-  assert.deepEqual(c, a);
+  await h.data.load(true, { bandwidth: false });
+  assert.equal(h.count('luci-rpc.getHostHints'), 2, 'hints refetched after 30 s');
 });
 
-test('concurrent page loads share slow fields in flight', async () => {
-  const h = loadData();
-  await Promise.all([
-    h.data.load(true, { bandwidth: false }),
-    h.data.load(true, { bandwidth: false })
-  ]);
-  for (const m of [ 'system.info', 'system.board', 'luci-rpc.getNetworkDevices', 'luci-rpc.getDHCPLeases', 'luci-rpc.getHostHints' ])
-    assert.equal(h.count(m), 1, `${m} fetched once for two concurrent loads`);
+test('a save during a running poll starts a fresh request and old answers do not overwrite the cache', async () => {
+  let releaseOld;
+  const oldBoard = new Promise((resolve) => { releaseOld = resolve; });
+  let boardCalls = 0;
+  const h = loadData({
+    'system.board': () => (++boardCalls === 1 ? oldBoard : { hostname: 'new' })
+  });
+  const pollP = h.data.load(true, { bandwidth: false });
+  while (boardCalls === 0) await new Promise((r) => setImmediate(r));
+
+  const freshP = h.data.load(false, { bandwidth: false });
+  const fresh = await freshP;
+  assert.equal(fresh.board.hostname, 'new', 'non-polling load does not join the earlier poll');
+  assert.equal(boardCalls, 2, 'non-polling load started its own request');
+
+  releaseOld({ hostname: 'old' });
+  const old = await pollP;
+  assert.equal(old.board.hostname, 'old', 'old poll still answers its caller');
+
+  const cached = await h.data.load(true, { bandwidth: false });
+  assert.equal(cached.board.hostname, 'new', 'old answer did not overwrite the cache');
+  assert.equal(boardCalls, 2, 'fresh answer stayed cached');
 });
 
-test('saving an alias invalidates identity and non-polling loads bypass cached fields', async () => {
+test('saving an alias invalidates identity immediately and lite polls are not cached', async () => {
   const h = loadData({
     'session.access': { access: true },
+    'luci-rpc.getHostHints': { 'aa:bb:cc:dd:ee:01': { name: 'old', ipaddrs: [ '192.168.1.2' ] } },
     'cortex.clientid.list': () => ({ clients: { 'AA:BB:CC:DD:EE:01': { name: 'old' } }, rates: {}, now: 0, token: 't1' }),
     'cortex.clientid.list_lite': () => ({ rates: {}, now: 0, token: 't1' })
   });
@@ -95,10 +140,7 @@ test('saving an alias invalidates identity and non-polling loads bypass cached f
   await h.data.load(true, { bandwidth: false });
   h.setNow(15000);
   await h.data.load(true, { bandwidth: false });
-  assert.equal(h.count('cortex.clientid.list_lite'), 1, 'lite poll cached for 20 s');
-  h.setNow(20000);
-  await h.data.load(true, { bandwidth: false });
-  assert.equal(h.count('cortex.clientid.list_lite'), 2, 'lite poll refetched after 20 s');
+  assert.equal(h.count('cortex.clientid.list_lite'), 2, 'lite poll fetched on every poll');
 
   h.fixtures['cortex.clientid.list'] = () => ({ clients: { 'AA:BB:CC:DD:EE:01': { name: 'new' } }, rates: {}, now: 0, token: 't2' });
   h.fixtures['cortex.clientid.list_lite'] = () => ({ rates: {}, now: 0, token: 't2' });
@@ -108,8 +150,8 @@ test('saving an alias invalidates identity and non-polling loads bypass cached f
   assert.equal(h.count('cortex.clientid.list'), 2, 'save invalidated the full list cache');
 
   const before = h.count('system.info');
-  await h.data.info(false);
-  assert.equal(h.count('system.info'), before + 1, 'non-polling load always asks the router');
+  await h.data.info();
+  assert.equal(h.count('system.info'), before + 1, 'non-polling info always asks the router');
 });
 
 test('a failed call is not cached and the next caller retries', async () => {
@@ -120,16 +162,53 @@ test('a failed call is not cached and the next caller retries', async () => {
       return { uptime: 99 };
     }
   });
-  assert.deepEqual(await h.data.info(true), {}, 'failure falls back for this caller');
+  assert.deepEqual(await h.data.info(), {}, 'failure falls back for this caller');
   assert.equal(h.count('system.info'), 1);
   fail = false;
-  const ok = await h.data.info(true);
+  const ok = await h.data.info();
   assert.equal(ok.uptime, 99, 'next call retries instead of returning the cached failure');
   assert.equal(h.count('system.info'), 2);
 });
 
-test('chart card polls through data.poll so hidden tabs stop asking', () => {
+test('data.poll returns a handle that stops the poller and removes its visibility listener', async () => {
+  const h = loadData();
+  let calls = 0;
+  const handle = h.data.poll(() => { calls++; }, 5);
+  assert.equal(h.poll.count(), 1);
+  assert.equal(h.document.listenerCount('visibilitychange'), 1);
+
+  h.document.hidden = true;
+  h.setNow(10000);
+  await h.poll.tick();
+  assert.equal(calls, 0, 'hidden tick does nothing');
+  h.document.hidden = false;
+  h.setNow(11000);
+  h.document.fire('visibilitychange');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 1, 'becoming visible refreshes once');
+
+  handle.stop();
+  assert.equal(h.poll.count(), 0, 'poller removed');
+  assert.equal(h.document.listenerCount('visibilitychange'), 0, 'visibility listener removed');
+  h.document.fire('visibilitychange');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 1, 'stopped poll does not run when the tab changes');
+});
+
+test('data.poll also works with demo-style poll.add returning a timer id', async () => {
+  const h = loadData({
+    poll: { add: () => 42 }
+  });
+  // clearInterval comes from the Function environment; the demo's numeric timer must not throw.
+  const handle = h.data.poll(() => {}, 5);
+  assert.equal(typeof handle.stop, 'function');
+  handle.stop();
+  assert.equal(h.document.listenerCount('visibilitychange'), 0);
+});
+
+test('chart cards poll through data.poll and stop through its handle', () => {
   const src = fs.readFileSync(path.join(root, 'cortex/chart.js'), 'utf8');
   assert.match(src, /handle\s*=\s*data\.poll\(fn, opts\.poll\)/);
+  assert.match(src, /handle\?\.stop\(\)/);
   assert.doesNotMatch(src, /poll\.add\(/);
 });

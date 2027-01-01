@@ -35,7 +35,7 @@ test('poll ticks reuse slow snapshot fields and share host hints across modules'
   };
   const baseclass = { extend: obj => obj };
   const models = { lookup: () => null };
-  const poll = { add() { return { stop() {} }; } };
+  const poll = { add() {}, remove() {}, active: () => true };
   const uci = { load: async () => {}, loadPackage: async () => {} };
   const env = {
     baseclass, models, rpc, poll, uci, L, window: { L }, document: {},
@@ -60,7 +60,7 @@ test('poll ticks reuse slow snapshot fields and share host hints across modules'
     assert.equal(count('uci.get'), tick === 0 ? 1 : 0, `tick ${tick}: network config cached`);
     assert.equal(count('luci-rpc.getNetworkDevices'), 1, `tick ${tick}: device counters fresh`);
     assert.equal(count('network.interface.dump'), 1, `tick ${tick}: interface state fresh`);
-    assert.equal(count('system.info'), tick === 0 ? 1 : 0, `tick ${tick}: system info cached`);
+    assert.equal(count('system.info'), 1, `tick ${tick}: system info fresh`);
     calls.length = 0;
   }
 });
