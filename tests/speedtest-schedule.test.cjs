@@ -35,7 +35,7 @@ function load(serverSchedule, servers) {
     constructor() { this.v = {}; this.node = E('div'); }
     check(k, _l, v) { this.v[k] = v; }
     fold() { this.foldButton = document.createElement('button'); }
-    select(k, _l, v, _choices, o) { const ctl = E('select'); ctl.value = v; this.ctls = { ...(this.ctls || {}), [k]: ctl }; this.v[k] = v; this.node.append(ctl); if (o?.help) this.node.append(o.help); return { ctl }; }
+    select(k, _l, v, choices, o) { const ctl = E('select'); for (const [val, text] of choices || []) ctl.append(E('option', { value: val }, [ text ])); ctl.value = v; this.ctls = { ...(this.ctls || {}), [k]: ctl }; this.v[k] = v; this.node.append(ctl); if (o?.help) this.node.append(o.help); return { ctl }; }
     input(k, _l, v) { this.v[k] = v; }
     values() { return { ...this.v }; }
     validate() { return true; }
@@ -130,3 +130,41 @@ test('the server list is not requested until Advanced is opened', async () => {
   assert.equal(asked, 1);
 });
 
+
+test('a server picked while the list loads is not overwritten', async () => {
+  let release;
+  const pending = new Promise((r) => { release = r; });
+  const t = load(() => ({ ...base, server: '29482' }), () => pending);
+  t.mod.settings(t.set, { ...base, server: '29482' }, [], () => {});
+  t.form().foldButton.click();
+  const ctl = t.form().ctls.server;
+  ctl.value = '';
+  release({ servers: [ { id: '15525', name: 'Bhubaneswar', sponsor: 'Jio', distance: 2 }, { id: '29482', name: 'Bhubaneswar', sponsor: 'Wefe', distance: 0 } ] });
+  await flush(); await flush();
+  assert.equal(ctl.value, '');
+});
+
+test('a failed server list is retried when Advanced is opened again', async () => {
+  let asked = 0;
+  const t = load(() => ({ ...base }), () => {
+    asked++;
+    if (asked == 1) throw new Error('offline');
+    if (asked == 2) return { servers: [] };
+    return { servers: [ { id: '15525', name: 'Bhubaneswar', sponsor: 'Jio', distance: 2 } ] };
+  });
+  t.mod.settings(t.set, { ...base }, [], () => {});
+  t.form().foldButton.click();
+  await flush(); await flush();
+  assert.match(t.form().node.textContent, /server list could not be loaded/);
+  t.form().foldButton.click();
+  await flush(); await flush();
+  assert.equal(asked, 2);
+  assert.match(t.form().node.textContent, /server list could not be loaded/);
+  t.form().foldButton.click();
+  await flush(); await flush();
+  assert.equal(asked, 3);
+  t.form().foldButton.click();
+  await flush();
+  assert.equal(asked, 3);
+  assert.ok([...t.form().ctls.server.options].some((o) => o.value === '15525'));
+});

@@ -623,7 +623,7 @@ function lock_pid_alive(pid) {
 	return pid > 0 && !!fs.stat('/proc/' + pid + '/stat');
 }
 
-function lock_is_stale(cfg) {
+export function lock_is_stale(cfg) {
 	let st = fs.stat(cfg.lock);
 	if (!st) return false;
 	let now = time();
@@ -654,7 +654,7 @@ function lock_is_stale(cfg) {
 		return now - t > LOCK_GRACE;
 	}
 	return false;
-}
+};
 
 function lock_acquire_raw(cfg, token) {
 	if (!fs.mkdir(cfg.lock, 0o700)) return false;
@@ -681,7 +681,7 @@ function lock_acquire(cfg, token) {
 	return lock_with_guard(cfg, () => lock_acquire_raw(cfg, token));
 }
 
-function lock_release(cfg, token) {
+export function lock_release(cfg, token) {
 	// The guard is only held briefly; retry so a contended release cannot
 	// strand a lock owned by this live process.
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -695,7 +695,7 @@ function lock_release(cfg, token) {
 		sleep(10);
 	}
 	return false;
-}
+};
 
 function lock_remove_stale_raw(cfg) {
 	if (!lock_is_stale(cfg)) return false;
@@ -712,13 +712,13 @@ function lock_remove_stale_raw(cfg) {
 	return true;
 }
 
-function lock_acquire_or_recover(cfg, token) {
+export function lock_acquire_or_recover(cfg, token) {
 	return lock_with_guard(cfg, () => {
 		if (lock_acquire_raw(cfg, token)) return true;
 		if (lock_remove_stale_raw(cfg) && lock_acquire_raw(cfg, token)) return true;
 		return false;
 	});
-}
+};
 
 export function job_view(cfg, job) {
 	if (type(job) != 'object') return null;
