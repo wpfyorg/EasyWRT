@@ -623,5 +623,32 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse((self.fx.job_dir / 'job.json').exists())
 
 
+    def test_disable_restarts_sqm_and_reports_when_fixed_rates_not_restored(self):
+        self.enable()
+        self.fx.init_log.write_text('')
+        (self.fx.root / 'fail-tc').write_text('1')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('disable', dict({'wan': 'wan'}, base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
+        self.assertIn('restart', self.fx.init_log.read_text().splitlines())
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], a)
+        self.assertTrue(st['running'], a)
+
+    def test_disable_removed_wan_still_checks_external_running(self):
+        self.enable()
+        self.fx.network_config.write_text('')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(instance='primary', content="dl_if='ifb4eth1'\nul_if='eth1'\n")
+        self.fx.make_autorate_run_dir('primary')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('cake-autorate is already running' in b for b in r['blockers']), r)
+
+
 if __name__ == '__main__':
     unittest.main()
