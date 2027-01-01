@@ -840,6 +840,8 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.u-stbl-wrap { padding-bottom: 2px; }
 	.u-stbl { min-width: max-content; }
 	.u-stbl :is(th, td) { padding-inline: 10px; }
+	.u-slinks:not(.u-wlinks) { gap: 8px 16px; }
+	.u-slinks:not(.u-wlinks) > * + * { margin-left: 0; padding-left: 0; border-left: 0; }
 	.u-set button, .u-set .btn, .u-set a.btn, .u-set button.u-link, .u-set a.u-link { min-height: 44px; }
 	.u-set button { height: auto; }
 	.u-set :is(.u-sbox-fold, .u-back, .u-pw-reveal, .u-forder-btns > button, .u-mv button) { min-width: 44px; min-height: 44px; }
