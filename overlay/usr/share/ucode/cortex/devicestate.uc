@@ -147,7 +147,8 @@ let prevCache = null;
 
 function docStamp() {
 	let file = statSig(STATES), dir = statSig(RAM_DIR, true);
-	return file != null && dir != null ? dir + '|' + file : null;
+	let gen = type(store.generation) == 'function' ? store.generation() : 0;
+	return file != null && dir != null ? dir + '|' + file + '|' + gen : null;
 }
 
 function readDoc() {
@@ -438,6 +439,42 @@ function diff(mac, p, c, t) {
 	return out;
 }
 
+function historyDays() {
+	let d = 90;
+	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
+	return d == 7 || d == 30 || d == 90 ? d : 90;
+}
+
+function retentionCutoff(now) {
+	let days = historyDays();
+	if (days >= 90) return 0;
+	let trusted = true;
+	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
+	return trusted ? now - days * 86400 : 0;
+}
+
+function limitAge(doc, now) {
+	let cutoff = retentionCutoff(now);
+	if (!cutoff) return { doc, changed: false };
+	let first = type(doc.first) == 'int' ? doc.first : cutoff;
+	let list = type(doc.d) == 'array' ? doc.d : [];
+	let idx = 0;
+	while (idx < length(list)) {
+		let item = list[idx];
+		let t = type(item) == 'object' && item ?
+			(type(item.t) == 'int' ? item.t : (type(item.t) == 'double' ? int(item.t) : 0)) : 0;
+		if (t >= cutoff) break;
+		applyDelta(doc.key, item);
+		idx++;
+	}
+	let changed = idx > 0 || first < cutoff;
+	if (!changed) return { doc, changed: false };
+	doc.d = slice(list, idx);
+	doc.first = cutoff;
+	if (type(doc.last) != 'int' || doc.last < cutoff) doc.last = cutoff;
+	return { doc, changed: true };
+}
+
 // Drop the oldest deltas and fold them into the keyframe until it fits.
 export function prune(doc, limit) {
 	limit = int(limit);
@@ -462,13 +499,28 @@ export function prune(doc, limit) {
 	}
 };
 
+export function pruneHistory() {
+	let doc = readDoc();
+	if (!doc) return true;
+	let r = limitAge(doc, int(time()));
+	if (!r.changed) return true;
+	doc = prune(r.doc, store.limit('states'));
+	return store.write('states', doc);
+};
+
 export function capture(now) {
 	if (!on()) return false;
 	if (type(now) != 'int' && type(now) != 'double') now = time();
 	now = int(now);
 	let snap = collect(now);
 	let stamp = docStamp();
-	let doc = readDoc();
+	let doc = readDoc(), aged = false;
+	if (doc) {
+		let r = limitAge(doc, now);
+		doc = r.doc;
+		aged = r.changed;
+	}
+	if (aged) prevCache = null;
 	if (!doc) {
 		prevCache = null;
 		let clients = {}, aps = {};
@@ -487,7 +539,7 @@ export function capture(now) {
 	if (after != null && after == stamp && prevCache && prevCache.stamp == after) prev = prevCache.prev;
 	else {
 		prev = lastState(doc);
-		if (after != null && after == stamp) prevCache = { stamp: after, prev: prev };
+		if (!aged && after != null && after == stamp) prevCache = { stamp: after, prev: prev };
 	}
 	for (let mac, p in prev.clients) {
 		if (exists(snap.clients, mac)) continue;
@@ -534,10 +586,12 @@ export function capture(now) {
 			}
 		}
 	}
-	if (!dirty) return true;
+	if (!dirty && !aged) return true;
 	prevCache = null;
-	push(doc.d, { t: now, c: dc, a: da });
-	doc.last = now;
+	if (dirty) {
+		push(doc.d, { t: now, c: dc, a: da });
+		doc.last = now;
+	}
 	doc = prune(doc, store.limit('states'));
 	return store.write('states', doc);
 };
@@ -594,6 +648,7 @@ export function merge(saved, live) {
 	let last = length(dlist) ? dlist[length(dlist) - 1].t : bridgeT;
 	let first = type(saved.first) == 'int' ? saved.first : bridgeT;
 	let doc = { v: 1, first: first, last: last, key: key, d: dlist };
+	doc = limitAge(doc, int(time())).doc;
 	return prune(doc, store.limit('states'));
 };
 
@@ -605,7 +660,9 @@ export function state(args) {
 	let doc = readDoc();
 	if (!doc) return { time: t != null ? t : now, first: null, last: null, clients: [], aps: [] };
 	let q = t != null ? t : doc.last;
-	let s = q < doc.first ? { clients: {}, aps: {} } : stateAt(doc, q);
+	let cutoff = retentionCutoff(now);
+	let floor = max(doc.first, cutoff);
+	let s = t == null ? lastState(doc) : (q < floor ? { clients: {}, aps: {} } : stateAt(doc, q));
 	let clients = [];
 	for (let mac, c in s.clients) {
 		push(clients, {
@@ -618,7 +675,7 @@ export function state(args) {
 	let aps = [];
 	for (let id, a in s.aps) push(aps, { id, name: a.name, online: !!a.online });
 	sort(aps, (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-	return { time: t != null ? t : doc.last, first: doc.first, last: doc.last, clients, aps };
+	return { time: t != null ? t : doc.last, first: floor, last: doc.last, clients, aps };
 };
 
 export function changes(args) {

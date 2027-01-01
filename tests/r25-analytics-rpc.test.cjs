@@ -55,7 +55,8 @@ function fixture({ usbInfo = true } = {}) {
     `'use strict'; import * as fs from 'fs';\n` +
     `export function usbReady() { return trim(fs.readfile('${usb}', 64) || '') != ''; }\n` +
     (usbInfo ? `export function usbInfo() { let raw = fs.readfile('${tmp}/usbinfo.json', 1024); return raw ? json(raw) : {}; }\n` : '') +
-    `export function switchCheck() { return { ok: true }; };\n`);
+    `export function switchCheck() { return { ok: true }; };\n` +
+    `export function clear() { fs.writefile('${tmp}/cleared', '1'); return { ok: true }; };\n`);
 
   let source = fs.readFileSync(backendPath, 'utf8');
   source = rewrite(source, {
@@ -86,7 +87,10 @@ function fixture({ usbInfo = true } = {}) {
 test('analytics ACL keeps read and write methods separate', () => {
   const acl = JSON.parse(fs.readFileSync(aclPath, 'utf8'))['easywrt-analytics'];
   assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status', 'traffic_status' ] } });
-  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'geoip_download', 'approve_drive', 'traffic_switch' ] } });
+  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'clear', 'geoip_download', 'approve_drive', 'traffic_switch' ] } });
+  for (const method of [ 'configure', 'clear', 'geoip_download', 'approve_drive', 'traffic_switch' ]) {
+    assert.equal(acl.read.ubus['easywrt.analytics'].includes(method), false, `read-only users must not get ${method}`);
+  }
 });
 
 test('analytics RPC argument declarations use typed defaults', () => {
@@ -102,7 +106,7 @@ test('analytics RPC status reports flags, geoip and running state', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = fixture();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: true, running: true });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, driveApproved: false, geoip: true, running: true });
     fs.writeFileSync(fx.running, '0');
     assert.equal(fx.call('status').running, false);
   } finally { fx.cleanup(); }
@@ -115,16 +119,16 @@ test('analytics RPC reports pending and saved state when the store provides it',
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: true, saved: 1700003600 }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true,
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true,
       pending: true, saved: 1700003600
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: false, saved: 'bad' }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true,
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true,
       pending: false
     });
   } finally { fx.cleanup(); }
@@ -137,8 +141,23 @@ test('analytics RPC still works when the store lacks usbInfo', (t) => {
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, geoip: true, running: true, usbReady: true
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true
     });
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC clear runs the clear method, restarts the recorder and reports restart failure', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = fixture();
+  try {
+    let result = fx.call('clear');
+    assert.equal(typeof result.events, 'boolean');
+    assert.equal(fs.existsSync(path.join(fx.tmp, 'cleared')), true);
+    assert.deepEqual(fx.actions().slice(-2), [ 'stop', 'disable' ]);
+    fs.writeFileSync(path.join(fx.tmp, 'cleared'), '0');
+    fs.writeFileSync(fx.fail, 'disable');
+    result = fx.call('clear');
+    assert.deepEqual(result, { error: 'restart' });
   } finally { fx.cleanup(); }
 });
 
@@ -146,7 +165,7 @@ test('analytics configure enables, restarts, stops and disables the service', (t
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = fixture();
   try {
-    let result = fx.call('configure', { events: true });
+    let result = fx.call('configure', { events: true, days: 0 });
     assert.equal(result.events, true);
     assert.equal(result.regions, false);
     assert.deepEqual(fx.actions(), [ 'enable', 'restart' ]);
@@ -202,6 +221,7 @@ test('analytics RPC validates summary days and bounds geoip lookups', (t) => {
   const fx = fixture();
   try {
     assert.deepEqual(fx.call('summary', { days: 7 }), { days: 7, rows: [ { region: 'US', n: 7 } ] });
+    assert.deepEqual(fx.call('summary', { days: 1 }), { days: 1, rows: [ { region: 'US', n: 1 } ] });
     for (const days of [ 0, 2, 31, '7' ]) assert.deepEqual(fx.call('summary', { days }), { error: 'invalid' });
 
     const ok = fx.call('lookup', { ips: [ '8.8.8.8', '1.1.1.1', '9.9.9.9', 'not-an-ip', '8.8.8.8' ] });
