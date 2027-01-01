@@ -263,3 +263,45 @@ test('networks LAN address change is wired to applyRollback with the new IPv4 ad
 	assert.match(src, /if \(moves && ip && ip != oldIp\)\s+return set\.applyRollback\(ip\);/);
 	assert.match(src, /If its address changes, this page follows the new address and confirms it there/);
 });
+
+test('applyRollback keeps a rollback copy on the router and clears it after the timeout', async () => {
+	const requests = [];
+	let pings = 0;
+	const h = loadSet({
+		env: { apply_rollback: 1 },
+		request: async (url, options) => {
+			requests.push({ url, options });
+			if (url.endsWith('admin/uci/apply_rollback'))
+				return { status: 200, json: () => ({ token: 'rb' }) };
+			return { status: 204 };
+		},
+		fetch: async () => { throw new Error('unreachable'); },
+		ui: { pingDevice: async () => { pings++; if (pings < 2) throw new Error('down'); } }
+	});
+	const ok = await h.set.applyRollback('192.168.2.1');
+	assert.equal(ok, false);
+	const apply = requests.find((r) => r.url.endsWith('admin/uci/apply_rollback'));
+	assert.equal(apply.options.query.persist, 1);
+	const clears = requests.filter((r) => r.url.endsWith('admin/uci/confirm') && r.options.query.token === 'rb');
+	assert.ok(clears.length >= 1, 'sends confirm after the deadline to clear the saved copy');
+	assert.match(textOf(h.calls.modals[0].children), /router restarts/);
+});
+
+test('the LuCI rollback hook keeps its copy and cron timer on flash', () => {
+	const fs = require('node:fs');
+	const path = require('node:path');
+	const uci = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/ucode/luci/controller/admin/uci.uc'), 'utf8');
+	assert.match(uci, /mkdir\(ROLLBACK_DIR, 0o700\)/);
+	assert.match(uci, /\/bin\/tar/);
+	assert.match(uci, /\/usr\/share\/easywrt\/cortex-rollback\.sh/);
+	assert.match(uci, /crontab_update\(/);
+	assert.match(uci, /pending\.token == token && time\(\) >= pending\.deadline/);
+	assert.match(uci, /rollback_arm\(token, time\(\) \+ wait\)/);
+	const scriptPath = path.join(__dirname, '../overlay/usr/share/easywrt/cortex-rollback.sh');
+	const sh = fs.readFileSync(scriptPath, 'utf8');
+	assert.ok(fs.statSync(scriptPath).mode & 0o111);
+	assert.match(sh, /tar -xf "\$BACKUP" -C \//);
+	assert.match(sh, /reload_config/);
+	assert.match(sh, /cortex-lockout/);
+	assert.match(sh, /"\$\(date \+%s\)" -ge "\$DEADLINE"/);
+});

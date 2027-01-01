@@ -942,7 +942,7 @@ return baseclass.extend({
 		};
 		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
 		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
-		const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token } }).catch((e) => e);
+		const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token, persist: 1 } }).catch((e) => e);
 		if (r?.status == 204)
 			throw new Error(_('There are no changes to apply.'));
 		let token = null;
@@ -973,7 +973,7 @@ return baseclass.extend({
 				: _('The router is applying the new settings. This page is confirming them.') ]),
 			status,
 			left,
-			E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page.').format(secs) ])
+			E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
 		]));
 
 		const started = Date.now(), end = started + secs * 1000;
@@ -1012,6 +1012,8 @@ return baseclass.extend({
 			up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
 			if (!up) await wait(2000);
 		}
+		/* the old settings are back; the router drops its saved copy now */
+		await L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } }).catch(() => {});
 		open(_('Old settings restored'), E('div', {}, [
 			E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(`${origin(target)}/`, secs) ]),
 			E('p', {}, [ _('This page is at %s again.').format(`${origin(here)}/`) ]), actions
