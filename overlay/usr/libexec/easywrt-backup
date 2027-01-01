@@ -1,13 +1,17 @@
 #!/usr/bin/ucode
 'use strict';
 import * as fs from 'fs';
-import { create, DEFAULT_SYSUPGRADE } from 'cortex.backup';
+import { create, restore, DEFAULT_SYSUPGRADE } from 'cortex.backup';
 
 // sysupgrade uses one global list, even when writing to different archives.
 const lock = fs.open('/var/lock/easywrt-backup.lock', 'ae', 0600);
 const busy = !lock || !lock.lock('xn');
 if (ARGV[0] == 'create') {
 	print(sprintf('%J', busy ? { ok: false, error: 'busy' } : create({ note: ARGV[1] })));
+	exit(0);
+}
+if (ARGV[0] == 'restore') {
+	print(sprintf('%J', busy ? { ok: false, error: 'busy' } : restore({ id: ARGV[1] })));
 	exit(0);
 }
 if (length(ARGV) || busy) exit(1);
