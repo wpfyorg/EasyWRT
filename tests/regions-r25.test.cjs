@@ -65,6 +65,14 @@ const rpc = {
 };
 const _ = (s) => s;
 const ui = { showModal() {}, hideModal() {} };
+const cui = {
+	section(title, body) {
+		return E('section', { 'class': 'u-card u-psec' }, [
+			title ? E('div', { 'class': 'u-psec-t' }, [ title ]) : '',
+			E('div', { 'class': 'u-psec-b' }, body)
+		]);
+	}
+};
 
 const set = {
 	Form: class {
@@ -96,7 +104,7 @@ const set = {
 };
 const src = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
 const icons = Function('baseclass', 'E', fs.readFileSync('overlay/www/luci-static/resources/cortex/serviceicons.js', 'utf8'))({ extend: x => x }, E);
-const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', 'set', 'ui', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons, set, ui);
+const mod = new Function('baseclass', 'rpc', 'data', 'regionmap', 'E', '_', 'icons', 'set', 'cui', 'ui', src)({ extend: x => x }, rpc, data, regionmap, E, _, icons, set, cui, ui);
 
 const saveButton = (root) => [ ...root.querySelectorAll('button') ].find((b) => b.textContent === 'Save settings');
 const tick = () => new Promise((r) => setTimeout(r, 0));
