@@ -1191,10 +1191,6 @@ function flowEndpoint(ip, port) {
 	return (index(host, ':') >= 0 ? '[' + host + ']' : host) + ':' + port;
 }
 
-function flowJoinKey(e) {
-	return e.src + '|' + e.sport + '|' + e.dst + '|' + e.dport + '|' + (e.p ?? lc(e.proto || ''));
-}
-
 function flowRouteKind(s) {
 	if (s == null) return 'unknown';
 	let v = lc(trim('' + s));
