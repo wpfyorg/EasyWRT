@@ -388,6 +388,11 @@ function resolve_now(opts) {
 	return time();
 }
 
+function cmd_timeout(opts, fallback) {
+	let t = opts?.cmd_timeout;
+	return type(t) == 'int' && t >= 0 ? t : fallback;
+};
+
 function build_sysupgrade_argv(opts, tmp_archive) {
 	let cmd = opts?.sysupgrade ?? DEFAULT_SYSUPGRADE;
 	if (type(cmd) == 'array') {
@@ -414,7 +419,7 @@ export function list(opts) {
 	return { ok: true, snapshots: snaps, max_snapshots, free_kb };
 };
 
-export function create(args, opts) {
+function create_locked(args, opts) {
 	args ??= {};
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
@@ -431,13 +436,7 @@ export function create(args, opts) {
 	let d = ensure_dir(dir, uid, true);
 	if (!d.ok) return { ok: false, error: d.error };
 
-	let lock = fs.open(dir, 're');
-	if (!lock || !lock.lock('xn')) {
-		if (lock) lock.close();
-		return { ok: false, error: 'busy' };
-	}
-
-	let unlock = () => { lock.close(); };
+	let unlock = () => {};
 
 	// The exclusive lock rules out another snapshot writer. Only remove our own temporary files.
 	for (let name in fs.lsdir(dir) ?? []) {
@@ -487,7 +486,7 @@ export function create(args, opts) {
 	pre.close();
 
 	// The helper's stdout must contain only the JSON reply.
-	let rc = system([ '/bin/sh', '-c', 'exec "$@" >/dev/null', 'backup', ...argv ], 15000);
+	let rc = system([ '/bin/sh', '-c', 'exec "$@" >/dev/null', 'backup', ...argv ], cmd_timeout(opts, 15000));
 	if (rc !== 0) {
 		fs.unlink(tmp_archive);
 		unlock();
@@ -526,7 +525,7 @@ export function create(args, opts) {
 		return { ok: false, error: 'low_space', free_kb: remaining_kb, min_free_kb };
 	}
 
-	if (system([ 'gunzip', '-t', tmp_archive ], 5000) !== 0) {
+	if (system([ 'gunzip', '-t', tmp_archive ], cmd_timeout(opts, 5000)) !== 0) {
 		fs.unlink(tmp_archive);
 		unlock();
 		return { ok: false, error: 'sysupgrade_failed' };
@@ -596,6 +595,26 @@ export function create(args, opts) {
 			note
 		}
 	};
+};
+
+export function create(args, opts) {
+	args ??= {};
+	opts ??= {};
+	let dir = opts.dir ?? DEFAULT_DIR;
+	let uid = expected_uid(opts);
+	if (would_recurse(dir, opts)) {
+		return { ok: false, error: 'recursive_config' };
+	}
+	let d = ensure_dir(dir, uid, true);
+	if (!d.ok) return { ok: false, error: d.error };
+	let lock = fs.open(dir, 're');
+	if (!lock || !lock.lock('xn')) {
+		if (lock) lock.close();
+		return { ok: false, error: 'busy' };
+	}
+	let res = create_locked(args, opts);
+	lock.close();
+	return res;
 };
 
 export function download(args, opts) {
@@ -808,7 +827,7 @@ function restore_target(opts) {
 function schedule_reboot(opts) {
 	let delay = type(opts?.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
 	let cmd = '(sleep ' + delay + '; ' + shell_quote(restore_target(opts)) + ') >/dev/null 2>&1 &';
-	return system([ '/bin/sh', '-c', cmd ], 5000) === 0;
+	return system([ '/bin/sh', '-c', cmd ], cmd_timeout(opts, 5000)) === 0;
 };
 
 export function inspect(args, opts) {
@@ -899,21 +918,31 @@ export function restore(args, opts) {
 	let reboot = restore_target(opts);
 	if (!fs.access(reboot, 'x')) { cleanup(); return { ok: false, error: 'reboot_missing' }; }
 
-	let fresh = create({ note: 'Before restore', keep_id: id }, opts);
+	let lock = fs.open(dir, 're');
+	if (!lock || !lock.lock('xn')) {
+		if (lock) lock.close();
+		cleanup();
+		return { ok: false, error: 'busy' };
+	}
+	let fresh = create_locked({ note: 'Before restore', keep_id: id }, opts);
 	if (!fresh || fresh.ok !== true || !fresh.snapshot?.id) {
+		lock.close();
 		cleanup();
 		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
 	}
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
-	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout > 0 ? opts.restore_timeout : 60000;
+	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
+		? opts.restore_timeout : cmd_timeout(opts, 60000);
 	let rc = system(argv, timeout);
 	if (rc !== 0) {
 		cleanup();
 		let rollback = build_restore_argv(opts, fresh_path);
 		let rolled_back = !!(rollback && system(rollback, timeout) === 0);
+		lock.close();
 		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
 	}
 	cleanup();
+	lock.close();
 	schedule_reboot(opts);
 	return { ok: true, reboot: true, backup_id: fresh.snapshot.id };
 };

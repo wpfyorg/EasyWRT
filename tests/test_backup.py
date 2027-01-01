@@ -125,6 +125,7 @@ class BackupUcodeTest(unittest.TestCase):
             'keep_dir': str(self.keep_dir),
             'free_kb': 4096,
             'now': 1798480000,
+            'cmd_timeout': 0,
         }
         opts.update(overrides)
         return opts
@@ -524,11 +525,12 @@ return backup.create(DATA.args, o);
     def make_restore_tools(self, fail_restore_times=0, fail_backup=False, backup_payload=None):
         if backup_payload is None:
             backup_payload = self.good_archive()
-        fixture = self.base / 'restore-backup-fixture.tar.gz'
+        work = Path(tempfile.mkdtemp(dir=self.base))
+        fixture = work / 'restore-backup-fixture.tar.gz'
         fixture.write_bytes(backup_payload)
-        restore_log = self.base / 'restore.log'
-        reboot_log = self.base / 'reboot.log'
-        count = self.base / 'restore.count'
+        restore_log = work / 'restore.log'
+        reboot_log = work / 'reboot.log'
+        count = work / 'restore.count'
         script = (
             '#!/bin/sh\n'
             f'printf \'%s\\n\' "$@" >> "{self.argv_log}"\n'
@@ -546,10 +548,10 @@ return backup.create(DATA.args, o);
             'fi\n'
             'exit 1\n'
         )
-        sysup = self.base / 'restore-sysupgrade'
+        sysup = work / 'restore-sysupgrade'
         sysup.write_text(script)
         sysup.chmod(0o755)
-        reboot = self.base / 'fake-reboot'
+        reboot = work / 'fake-reboot'
         reboot.write_text(f'#!/bin/sh\necho reboot >> "{reboot_log}"\n')
         reboot.chmod(0o755)
         return sysup, reboot, restore_log, reboot_log
@@ -559,7 +561,7 @@ return backup.create(DATA.args, o);
         tmp_dir.mkdir(exist_ok=True)
         opts = self.base_opts(
             dir=str(bdir), sysupgrade=str(sysup), reboot=str(reboot),
-            reboot_delay=0, tmp_dir=str(tmp_dir), restore_timeout=5000,
+            reboot_delay=0, tmp_dir=str(tmp_dir), restore_timeout=0,
             model='test,board', model_name='Test Board', version='OpenWrt 24.10.5',
         )
         opts.update(overrides)
@@ -596,7 +598,7 @@ return backup.create(DATA.args, o);
     def test_inspect_and_restore_apply_fresh_backup_and_reboot(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
-                bdir = self.base / 'restore-ok'
+                bdir = self.base / f'restore-ok-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
                 opts = self.restore_opts(sysup, reboot, bdir)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
@@ -653,7 +655,7 @@ return backup.create(DATA.args, o);
     def test_restore_failure_rolls_back_and_keeps_fresh_snapshot(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
-                bdir = self.base / 'restore-fail'
+                bdir = self.base / f'restore-fail-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_restore_times=1)
                 opts = self.restore_opts(sysup, reboot, bdir)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
@@ -674,7 +676,7 @@ return backup.create(DATA.args, o);
     def test_restore_failure_reports_when_rollback_also_fails(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
-                bdir = self.base / 'restore-fail2'
+                bdir = self.base / f'restore-fail2-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_restore_times=99)
                 opts = self.restore_opts(sysup, reboot, bdir)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
@@ -689,7 +691,7 @@ return backup.create(DATA.args, o);
     def test_restore_stops_before_apply_when_fresh_snapshot_fails(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
-                bdir = self.base / 'restore-nobackup'
+                bdir = self.base / f'restore-nobackup-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools(fail_backup=True)
                 opts = self.restore_opts(sysup, reboot, bdir)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
@@ -760,7 +762,7 @@ return backup.create(DATA.args, o);
     def test_restore_refuses_model_mismatch_missing_meta_size_and_perms(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
-                bdir = self.base / 'model-check'
+                bdir = self.base / f'model-check-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
                 opts = self.restore_opts(sysup, reboot, bdir)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
