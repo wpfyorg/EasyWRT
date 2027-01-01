@@ -123,6 +123,11 @@ async function setupInsights(opts = {}) {
 	};
 	const rpc = {
 		declare: spec => async (...args) => {
+			if (spec.object === 'file' && spec.method === 'exec') {
+				calls.push({ method: 'exec', action: args[0], args: args[1] });
+				const out = opts.exec ? opts.exec(args[1]) : (args[1][0] === 'periods' ? { periods: [] } : null);
+				return out == null ? { code: 1, stdout: '' } : { code: 0, stdout: JSON.stringify(out) };
+			}
 			calls.push({ object: spec.object, method: spec.method, args });
 			const fn = handlers[spec.method];
 			if (fn) return fn(...args);
@@ -530,6 +535,11 @@ async function setupDashboard(opts = {}) {
 	};
 	const rpc = {
 		declare: spec => async (...args) => {
+			if (spec.object === 'file' && spec.method === 'exec') {
+				calls.push({ method: 'exec', action: args[0], args: args[1] });
+				const out = opts.exec ? opts.exec(args[1]) : (args[1][0] === 'periods' ? { periods: [] } : null);
+				return out == null ? { code: 1, stdout: '' } : { code: 0, stdout: JSON.stringify(out) };
+			}
 			calls.push({ object: spec.object, method: spec.method, args });
 			const fn = handlers[spec.method];
 			if (fn) return fn(...args);

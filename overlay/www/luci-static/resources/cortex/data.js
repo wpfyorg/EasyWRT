@@ -108,6 +108,7 @@ const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' 
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
 const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: { 'data': '' } });
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
+const callNlbw = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ], nobatch: true });
 /* the ISP behind the WAN address (cortex.isp, package luci-app-cortex) */
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
@@ -121,7 +122,6 @@ const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_se
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
-const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], reject: false });
 
 /* Optional modules are checked through their files or ACL; absent ones get no RPC/file calls. */
 function optionalLoader() {
@@ -268,71 +268,8 @@ const WIDE_MARK = /^(samsung|honor|oppo|vivo|sony|asus|acer|lenovo|lg|dell|epson
 
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
 const fallbackPrev = {};
-const NLBW_FALLBACK_TTL = 15000;
-const NLBW_FALLBACK_TIMEOUT = 5000;
-let fallbackResult = null, fallbackAt = 0, fallbackPending = null;
-
-function startNlbwFallback() {
-	if (fallbackPending) return;
-
-	const finish = (res) => {
-		fallbackResult = res;
-		fallbackAt = Date.now();
-		fallbackPending = null;
-	};
-	const timer = setTimeout(() => {
-		fallbackResult = { map: null, state: 'unavailable', error: 'timeout' };
-		fallbackAt = Date.now();
-	}, NLBW_FALLBACK_TIMEOUT);
-
-	fallbackPending = Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
-		clearTimeout(timer);
-		if (!res || res.code != 0) {
-			const error = String(res?.stderr || res?.error || '');
-			finish({ map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error });
-			return;
-		}
-		let j = null;
-
-		try { j = JSON.parse(res.stdout); }
-		catch { j = null; }
-
-		if (!j || !Array.isArray(j.columns)) {
-			finish({ map: null, state: 'unavailable', error: 'invalid' });
-			return;
-		}
-
-		const col = {}, out = {}, now = Date.now();
-
-		j.columns.forEach((c, i) => col[c] = i);
-		(j.data || []).forEach((r) => {
-			const mac = upper(r[col.mac]);
-			const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
-			const p = fallbackPrev[mac];
-
-			if (!p || p.rx != e.rx || p.tx != e.tx) {
-				if (p && now > p.t)
-					p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
-
-				fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
-			}
-
-			const q = fallbackPrev[mac];
-
-			if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
-			else if (p) { e.down = 0; e.up = 0; }
-
-			out[mac] = e;
-		});
-
-		Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
-		finish({ map: out, state: 'ok', error: '' });
-	}, (error) => {
-		clearTimeout(timer);
-		finish({ map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable',
-			error: String(error?.message ?? error ?? '') });
-	});
-}
+const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
+const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
 const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
@@ -897,21 +834,6 @@ function clientUplink(mac, label, transit = null, wifi = false) {
    attrs: more attributes, e.g. { title } (not 'class') */
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
-const uciAccess = new Map();
-function uciAllowed(name) {
-	if (!uciAccess.has(name))
-		uciAccess.set(name, Promise.resolve().then(() => callUciGet(name))
-			.then((res) => {
-				if (res !== null && typeof res == 'object') return true;
-				/* 4 = not found, 6 = permission denied: stable for this session */
-				if (res === 4 || res === 6) return false;
-				/* any other status is transient: allow a later retry */
-				uciAccess.delete(name);
-				return false;
-			}, () => { uciAccess.delete(name); return false; }));
-	return uciAccess.get(name);
-}
-
 return baseclass.extend({
 	localProduct, clientDisplay, cached: (name, read, polling, fallback, ttl) => snapshotField(name, read, polling, fallback, ttl),
 	/* shared facts and helpers (see the block above) */
@@ -1021,8 +943,8 @@ return baseclass.extend({
 	 * more request each (14 on the setup wizard). The requests still go out
 	 * at once (uci.loadPackage); one uci.load() then takes them all. */
 	loadOpt(names) {
-		return Promise.all(names.map((n) => uciAllowed(n))).then((ok) => {
-			const have = names.filter((n, i) => ok[i]);
+		return Promise.all(names.map((n) => uci.loadPackage(n).then(() => n, () => null))).then((ok) => {
+			const have = ok.filter(Boolean);
 
 			return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
 		});
@@ -1088,10 +1010,11 @@ return baseclass.extend({
 	/*
 	 * nlbwmon per-MAC counters for the current accounting period and the
 	 * live rate per MAC: { conns, rx, tx, down, up } (bytes, bit/s). The
-	 * client collector samples nlbwmon and serves the rates in the identity
-	 * snapshot (cortex.clientid list -> rates). Without collector rates it
-	 * reports unavailable so the page paints; when the collector is absent or
-	 * stopped, one bounded background nlbw read fills the numbers in later.
+	 * client collector samples nlbwmon every 30 s and computes the rates
+	 * (cortex.clientid list -> rates), so the browser does not run nlbw.
+	 * Only while the collector is off or down is nlbw run here; the rates
+	 * then come from this tab's own readings (null on the first one).
+	 * Resolves to null when nlbwmon is missing or the ACL does not allow it.
 	 */
 	loadNlbwState(ident, collectorOnly = false) {
 		const rates = ident?.rates;
@@ -1105,16 +1028,58 @@ return baseclass.extend({
 		}
 
 		if (collectorOnly) return Promise.resolve(null);
-		return hasModule('cortex.nlbw').then((ok) => {
-			if (!ok) return { map: null, state: 'absent', error: '' };
-			if (ident && ident.running === true)
-				return { map: null, state: 'unavailable', error: '' };
+		if (ident && ident.running === true)
+			return Promise.resolve({ map: null, state: 'unavailable', error: '' });
+		return hasModule('cortex.nlbw').then((ok) => ok ? Promise.resolve().then(() => callNlbw('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
+			if (!res || res.code != 0) {
+				const error = String(res?.stderr || res?.error || '');
+				return { map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error };
+			}
+			let j = null;
 
-			if (!fallbackPending && (!fallbackResult || Date.now() - fallbackAt >= NLBW_FALLBACK_TTL))
-				startNlbwFallback();
+			try { j = JSON.parse(res.stdout); }
+			catch (e) { j = null; }
 
-			return fallbackResult || { map: null, state: 'unavailable', error: '' };
-		});
+			if (!j || !Array.isArray(j.columns))
+				return { map: null, state: 'unavailable', error: 'invalid' };
+
+			const col = {};
+			const out = {};
+
+			j.columns.forEach((c, i) => col[c] = i);
+
+			const now = Date.now();
+
+			(j.data || []).forEach((r) => {
+				const mac = upper(r[col.mac]);
+				const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
+				const p = fallbackPrev[mac];
+
+				/* the rule of history.rates() in the collector: rate from the
+				   last two different readings, idle after 65 s unchanged */
+				if (!p || p.rx != e.rx || p.tx != e.tx) {
+					if (p && now > p.t)
+						p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
+
+					fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
+				}
+
+				const q = fallbackPrev[mac];
+
+				if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
+				else if (p) { e.down = 0; e.up = 0; }
+
+				out[mac] = e;
+			});
+
+			Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
+
+			return { map: out, state: 'ok', error: '' };
+		}, (error) => ({
+			map: null,
+			state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable',
+			error: String(error?.message ?? error ?? '')
+		})) : { map: null, state: 'absent', error: '' });
 	},
 
 	loadNlbw(ident) {

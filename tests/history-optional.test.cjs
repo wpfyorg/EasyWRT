@@ -151,6 +151,52 @@ test('chart drawing works when history.js is physically absent', async () => {
   }
 });
 
+test('live scale rounds in the shown unit and falls only after the hold', () => {
+  const { chart } = makeChart();
+  /* rates are bit/s: 1 KB/s is 8000 bit/s */
+  assert.equal(chart.unitTop(0, 4, 250000 * 8, 8000), 400000 * 8);
+  assert.equal(chart.unitTop(75000 * 8, 4, 250000 * 8, 8000), 400000 * 8);
+  assert.equal(chart.unitTop(20000000 * 8, 4, 250000 * 8, 8000), 20000000 * 8);
+  assert.equal(chart.unitTop(20400000 * 8, 4, 250000 * 8, 8000), 40000000 * 8);
+  let s = chart.holdTop(null, 20000000 * 8, 0);
+  s = chart.holdTop(s, 10000000 * 8, 1000);
+  assert.equal(s.top, 20000000 * 8);
+  s = chart.holdTop(s, 10000000 * 8, 30999);
+  assert.equal(s.top, 20000000 * 8);
+  s = chart.holdTop(s, 10000000 * 8, 31000);
+  assert.equal(s.top, 10000000 * 8);
+  s = chart.holdTop(s, 40000000 * 8, 32000);
+  assert.equal(s.top, 40000000 * 8);
+});
+
+test('live chart keeps gaps and the monotone curve never overshoots', () => {
+  const { chart } = makeChart();
+  const pts = [ [ 0, 0 ], [ 10, 50 ], [ 20, 20 ], [ 30, 20 ], [ 40, 10 ], [ 50, 0 ] ];
+  const d = chart.smooth(pts);
+  const seg = [...d.matchAll(/C([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+),([\d.-]+)/g)];
+  assert.equal(seg.length, pts.length - 1);
+  seg.forEach((m, j) => {
+    const [ y0, y1 ] = [ pts[j][1], pts[j + 1][1] ];
+    const [ , , c1y, , c2y, , ey ] = m;
+    for (let t = 0; t <= 1; t += 0.05) {
+      const y = (1 - t) ** 3 * y0 + 3 * (1 - t) ** 2 * t * +c1y + 3 * (1 - t) * t ** 2 * +c2y + t ** 3 * +ey;
+      assert.ok(y >= Math.min(y0, y1) - 1e-6 && y <= Math.max(y0, y1) + 1e-6, `overshoot at segment ${j}, t=${t}: ${y}`);
+    }
+  });
+  const c = chart.create({ series: [ { label: 'Down', cls: 'down' } ], fmt: String, height: 120 });
+  c.update({ times: [ 0, 1000, 2000 ], values: [ [ 1, null, 3 ] ], labels: [], gaps: true });
+  assert.equal(c.node.querySelectorAll('path.u-line').length, 2);
+  c.update({ times: [ 0, 1000, 2000 ], values: [ [ 1, null, 3 ] ], labels: [] });
+  assert.equal(c.node.querySelectorAll('path.u-line').length, 1);
+  c.update({ times: [ 0, 1000, 2000 ], values: [ [ 1000000000, null, 1000000000 ] ], labels: [] });
+  assert.equal(c.yax.firstChild.textContent, String(chart.scaleTop(1000000000, 4, 1)));
+  const lc = chart.create({ series: [ { label: 'Down', cls: 'down' } ], curve: 'linear', fmt: String, height: 120 });
+  lc.update({ times: [ 0, 1000, 2000 ], values: [ [ 1, 2, 3 ] ], plot: [ [ 1, 2, 3 ] ], scale: { min: 2000000, unit: 8000 }, labels: [] });
+  assert.ok(lc.svg.querySelector('path.u-line').getAttribute('d').includes('C'));
+  lc.update({ times: [ 0, 1000, 2000 ], values: [ [ 1, 2, 3 ] ], labels: [] });
+  assert.ok(!lc.svg.querySelector('path.u-line').getAttribute('d').includes('C'));
+});
+
 test('history.rrd fetches, parses null samples and returns null on failure', async () => {
   const ok = makeHistory({ execResult: { code: 0, stdout: '1700000000: 10 20\n1700000300: nan 30\n' } });
   const parsed = await ok.mod.rrd('/tmp/rrd/r/if_octets.rrd', '1d', 'MAX');

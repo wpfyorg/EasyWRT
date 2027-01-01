@@ -112,7 +112,7 @@ function loadSpeedtest() {
 /* the hourly latency per WAN to the health target (/usr/libexec/cortex-health) */
 const readHealth = rpc.declare({ object: 'easywrt', method: 'health', reject: true });
 const callHealth = rpc.declare({ object: 'cortex.health', method: 'status', expect: { '': {} } });
-const LIVE = 2000, SPAN = 300000, POINTS = SPAN / LIVE;
+const LIVE = 2000, SPAN = 300000, POINTS = SPAN / LIVE, AVG = 8000;
 /* Internet uptime at least this share of latency probes answered (percent) is healthy */
 const HEALTHY_PCT = 99;
 
@@ -272,7 +272,7 @@ return view.extend({
 		this.installBlocked = false;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
-		if (this.nlbwMod?.periods && this.snap?.nlbwState?.state !== 'unavailable') {
+		if (this.nlbwMod?.periods) {
 			Promise.resolve().then(() => this.nlbwMod.periods()).then((p) => {
 				const start = dashw.period(p, this.interval);
 				if (start && start !== this.periodStart) {
@@ -820,10 +820,34 @@ return view.extend({
 				peak[k][i] = b.peak[k];
 			}
 		}
-		const rates = this.metricMenu.value === 'peak' ? peak : avg;
+		const key = this.metricMenu.value === 'peak' ? 'peak' : 'avg';
+		const rates = key === 'peak' ? peak : avg;
+		/* trailing 8 s average by time; a missing bucket stays null so
+		   the line keeps its gap, and older points do not change later */
+		const plotted = [empty(), empty()];
+		this.recent.forEach((b, j) => {
+			const i = POINTS - 1 - (end - b.t) / LIVE;
+			if (i < 0 || i >= POINTS) return;
+			for (let k = 0; k < 2; k++) {
+				let sum = 0, weight = 0;
+				for (let p = j; p >= 0; p--) {
+					const q = this.recent[p];
+					if (q.t <= b.t - AVG) break;
+					/* only the part of the sample inside the window counts */
+					const w = Math.min(q.seconds || 0, (q.t - b.t + AVG) / 1000);
+					if (w > 0) {
+						sum += q[key][k] * w;
+						weight += w;
+					}
+				}
+				if (weight > 0) plotted[k][i] = sum / weight;
+			}
+		});
 		if (this.chartBody.firstChild !== this.chart.node) dom.content(this.chartBody, this.chart.node);
-		this.chart.update({ times, values: this.latencyMod ? [...rates, empty()] : rates, detail: { avg, peak, lat: [] },
-			labels: chart.labels(times, 60, this.liveClock) });
+		this.chart.update({ times, values: this.latencyMod ? [...rates, empty()] : rates, plot: plotted,
+			/* rates are bit/s: 250 KB/s is 2,000,000 bit/s and 1 KB/s is 8,000 */
+			scale: { min: 250000 * 8, unit: 1000 * 8, hold: 30000, key: this.recentKey }, gaps: true,
+			detail: { avg, peak, lat: [] }, labels: chart.labels(times, 60, this.liveClock) });
 		this.showLegend(this.recent.at(-1).latest);
 	},
 

@@ -20,6 +20,7 @@ const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies'
 const callFeatureReview = rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ], reject: true });
 const callFeatureApply = rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: [ 'feature', 'confirm' ], reject: true });
 const callJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ], reject: true });
+const callPeriods = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ], nobatch: true });
 
 function cleanText(value) {
 	return typeof value === 'string' ? value.trim() : '';
@@ -41,8 +42,6 @@ function isAbsent(error) {
 
 const READ_TIMEOUT = 8000;
 const READ_TIMEOUT_ERROR = 'Timed out reading traffic accounting data';
-const TIMEOUT_TTL = 30000;
-const timeoutAt = new Map();
 
 function withTimeout(promise, ms, message) {
 	return new Promise((resolve, reject) => {
@@ -172,12 +171,6 @@ return baseclass.extend({
 	   permission check times out on a busy rpcd, so a refusal is retried
 	   twice before it is reported as denied. */
 	runState(args, timeoutMs = READ_TIMEOUT, retries = 2) {
-		const key = args.join('\0');
-		const failedAt = timeoutAt.get(key);
-
-		if (failedAt && Date.now() - failedAt < TIMEOUT_TTL)
-			return Promise.resolve({ ok: false, data: null, denied: false, absent: false, timeout: true, error: READ_TIMEOUT_ERROR });
-
 		return Promise.resolve().then(() => withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR)).then(
 			(data) => data == null ? { ok: false, data: null, denied: false, absent: false, timeout: false, error: 'empty' } :
 				{ ok: true, data, denied: false, absent: false, timeout: false, error: '' },
@@ -185,13 +178,17 @@ return baseclass.extend({
 				const text = String(error?.message ?? error ?? '');
 				if (isDenied(error) && retries > 0)
 					return new Promise((resolve) => setTimeout(resolve, this.retryMs)).then(() => this.runState(args, timeoutMs, retries - 1));
-				if (text === READ_TIMEOUT_ERROR) timeoutAt.set(key, Date.now());
 				return { ok: false, data: null, denied: isDenied(error), absent: isAbsent(error),
 					timeout: text === READ_TIMEOUT_ERROR, error: text };
 			}
 		);
 	},
-	periods(timeoutMs) { return this.run([ 'periods' ], timeoutMs); },
+	periods(timeoutMs) {
+		return Promise.resolve().then(() => withTimeout(callPeriods(ACTION, [ 'periods' ]), timeoutMs ?? READ_TIMEOUT, READ_TIMEOUT_ERROR)).then((res) => {
+			if (!res || res.code != 0) return null;
+			try { return JSON.parse(res.stdout); } catch (e) { return null; }
+		}).catch(() => null);
+	},
 	periodsState(timeoutMs) { return this.runState([ 'periods' ], timeoutMs); },
 	/* the protocols file: absent, denied and empty stay distinct */
 	namesState(timeoutMs = READ_TIMEOUT) {

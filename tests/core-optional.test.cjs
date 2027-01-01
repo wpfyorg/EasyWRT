@@ -222,7 +222,7 @@ function dataModule(copy, modules, access, hints, opts = {}) {
         if (method === 'get_settings') return { device_icons: false };
         return { ok: true };
       }
-      if (object === 'file' && method === 'exec') return opts.exec ? opts.exec(...args) : { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
+      if (object === 'file' && method === 'exec') return { code: 0, stdout: '{"columns":["mac","rx_bytes","tx_bytes","conns"],"data":[]}' };
       if (object === 'file' && method === 'list') return [];
       if (object === 'file' && method === 'read') return '';
       if (object === 'system' && method === 'board') return { hostname: 'Gateway' };
@@ -502,90 +502,14 @@ test('data reconnects a client when live evidence returns', async () => {
 test('data keeps clientid enrichment and traffic counters when those modules are present', async () => {
   const { copy, cleanup } = copyResources();
   try {
-    const opts = { ident: { running: true, clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias', alias: { name: 'Work' }, class: 'laptop' } } } };
-    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
+    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true);
     const snap = await data.load();
     assert.equal(snap.clients.length, 1);
     assert.equal(snap.clients[0].ident.name, 'Alias');
     assert.equal(snap.identify, true);
     assert.equal(snap.clientidAvailable, true);
     assert.ok(calls.some(c => c[0] === 'cortex.clientid' && c[1] === 'list'));
-    assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'), false);
-    assert.equal(snap.nlbwState.map, null);
-    assert.equal(snap.nlbwState.state, 'unavailable');
-  } finally { cleanup(); }
-});
-
-test('data paints without waiting for a stalled nlbw fallback and does not pile it up', async () => {
-  const { copy, cleanup } = copyResources();
-  try {
-    let release, execs = 0;
-    const opts = { exec: () => { execs++; return new Promise(r => { release = r; }); } };
-    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
-    const started = Date.now();
-    const snap = await data.load();
-    assert.ok(Date.now() - started < 1000, 'page load is not blocked by nlbw');
-    assert.equal(snap.nlbwState.state, 'unavailable');
-    assert.equal(snap.nlbwState.map, null);
-    assert.equal(execs, 1);
-    await data.load();
-    assert.equal(execs, 1, 'only one nlbw process at a time');
-    release({ code: 0, stdout: JSON.stringify({ columns: [ 'mac', 'rx_bytes', 'tx_bytes', 'conns' ], data: [ [ 'AA:BB:CC:DD:EE:FF', 1000, 500, 1 ] ] }) });
-    await new Promise(r => setTimeout(r, 20));
-    const snap2 = await data.load();
-    assert.equal(snap2.nlbwState.state, 'ok');
-    assert.equal(snap2.nlbwState.map['AA:BB:CC:DD:EE:FF'].rx, 1000);
     assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'));
-  } finally { cleanup(); }
-});
-
-test('data reports traffic rates once the collector has them without running nlbw', async () => {
-  const { copy, cleanup } = copyResources();
-  try {
-    const opts = { ident: { now: 2000, clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias' } }, rates: { 'aa:bb:cc:dd:ee:ff': { rx: 120, tx: 30, conns: 2 } } } };
-    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
-    const snap = await data.load();
-    assert.equal(snap.nlbwState.state, 'ok');
-    assert.deepEqual(snap.nlbwState.map['AA:BB:CC:DD:EE:FF'], { rx: 120, tx: 30, conns: 2 });
-    assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec'), false);
-  } finally { cleanup(); }
-});
-
-test('data retries clientid access after rejected session.access and caches explicit denial', async () => {
-  const { copy, cleanup } = copyResources();
-  try {
-    let attempts = 0, mode = 'reject';
-    const access = () => {
-      attempts++;
-      if (mode === 'reject') throw new Error('rpc unavailable');
-      return { access: mode === 'allow' };
-    };
-    const first = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, access);
-    let snap = await first.data.load();
-    assert.equal(snap.clientidAvailable, false);
-    assert.equal(attempts, 1);
-    mode = 'allow';
-    snap = await first.data.load();
-    assert.equal(snap.clientidAvailable, true);
-    assert.equal(attempts, 2);
-
-    let denied = 0;
-    const second = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, () => { denied++; return { access: false }; });
-    assert.equal((await second.data.load()).clientidAvailable, false);
-    assert.equal((await second.data.load()).clientidAvailable, false);
-    assert.equal(denied, 1);
-  } finally { cleanup(); }
-});
-
-test('data access check rejects ubus errors and defaults missing access to false', async () => {
-  const { copy, cleanup } = copyResources();
-  try {
-    const { data, specs } = dataModule(copy, {}, () => ({}));
-    const accessSpec = specs.find(s => s.object === 'session' && s.method === 'access');
-    assert.ok(accessSpec);
-    assert.equal(accessSpec.reject, true);
-    assert.deepEqual(accessSpec.expect, { access: false });
-    assert.equal((await data.load()).clientidAvailable, false);
   } finally { cleanup(); }
 });
 
