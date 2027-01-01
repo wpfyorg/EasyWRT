@@ -96,6 +96,22 @@ const geoDownload = rpc.declare({ object: 'easywrt.analytics', method: 'geoip_do
 const trafficStatus = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_status', reject: true });
 const trafficSwitch = rpc.declare({ object: 'easywrt.analytics', method: 'traffic_switch', params: [ 'on' ], reject: true });
 
+// Collection changes stop and start the sampler, which can take longer than
+// LuCI's default RPC timeout. Give these calls room without retrying them.
+function longCall(fn) {
+	const env = typeof L != 'undefined' ? L.env : null;
+	const previous = env?.rpctimeout;
+	const restore = () => {
+		if (!env) return;
+		if (previous === undefined) delete env.rpctimeout;
+		else env.rpctimeout = previous;
+	};
+	if (env) env.rpctimeout = Math.max(previous ?? 20, 120);
+	let out;
+	try { out = fn(); } catch (e) { restore(); throw e; }
+	return Promise.resolve(out).finally(restore);
+}
+
 function geoError(job) {
 	const size = (n) => data.fmtBytes(Number(n) || 0);
 	if (job?.error === 'space') return _('Not enough free storage. Country data needs %s, %s is free.').format(size(job.need), size(job.free));
@@ -156,7 +172,8 @@ function collectionSettings(status, refresh) {
 	const actionRow = E('div', {});
 	const settings = E('div', {});
 	const trafficBox = E('div', { class: 'u-traffic-persist' });
-	const box = E('div', {}, [ note, actionRow, stored, settings, trafficBox ]);
+	const trafficHead = E('div', { class: 'u-fhead', hidden: true });
+	const box = E('div', {}, [ note, actionRow, stored, settings, trafficHead, trafficBox ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
@@ -251,7 +268,7 @@ function collectionSettings(status, refresh) {
 			cancel.disabled = true;
 			msg.textContent = _('Clearing history…');
 			try {
-				const result = await clearHistory();
+				const result = await longCall(clearHistory);
 				if (result && typeof result.events === 'boolean') {
 					status = result;
 					ui.hideModal();
@@ -292,25 +309,38 @@ function collectionSettings(status, refresh) {
 		const savedDays = [ 7, 30, 90 ].includes(Number(status.days)) ? Number(status.days) : 90;
 		const saved = { events: status.events === true, regions: status.regions === true, usb: status.usb === true, days: savedDays };
 		const form = new set.Form();
+		form.head(_('What to record'));
 		const evRow = form.check('events', _('Keep timeline events'), saved.events);
 		const regRow = form.check('regions', _('Sample regional traffic'), saved.regions);
 		const usbRow = form.check('usb', _('Use the approved USB drive instead of router storage'), saved.usb);
+		form.head(_('History to keep'));
 		const dayRow = form.select('days', _('Keep history for'), String(saved.days), [
 			[ '7', _('7 days') ], [ '30', _('30 days') ], [ '90', _('90 days') ]
 		], { help: _('Choosing fewer days deletes older history when you save.') });
+		const daySelect = dayRow.ctl?.tagName === 'SELECT' ? dayRow.ctl : dayRow.ctl?.querySelector?.('select');
+		const dayWarn = E('div', { class: 'u-fhelp u-reg-warn', role: 'status' });
+		(dayRow.row?.querySelector?.('.u-fctl') || form.node).appendChild(dayWarn);
+		const updateDayWarn = () => {
+			const days = Number(daySelect?.value ?? saved.days);
+			dayWarn.textContent = days < saved.days
+				? _('Saving will delete history older than %s days. This cannot be undone.').format(days) : '';
+		};
+		daySelect?.addEventListener('change', updateDayWarn);
+		updateDayWarn();
 		const setCheck = (row, v) => { const input = row.ctl?.querySelector?.('input'); if (input) input.checked = !!v; };
 		const revert = () => {
 			setCheck(evRow, saved.events);
 			setCheck(regRow, saved.regions);
 			setCheck(usbRow, saved.usb);
-			if (dayRow.ctl) dayRow.ctl.value = String(saved.days);
+			if (daySelect) daySelect.value = String(saved.days);
+			updateDayWarn();
 		};
 		const save = E('button', { type: 'button', class: 'btn', click: async () => {
 			save.disabled = true;
 			form.node.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
 			const vals = form.values();
 			try {
-				const result = await configure(vals.events, vals.regions, vals.usb, Number(vals.days));
+				const result = await longCall(() => configure(vals.events, vals.regions, vals.usb, Number(vals.days)));
 				if (result?.error === 'usb') { revert(); note.textContent = _('Connect and approve a drive in Storage & Cloud first.'); }
 				else if (result?.error === 'conflict') { revert(); note.textContent = _('That location has different history. Storage was not changed. Stop both collectors and back up the destination history before moving it aside.'); }
 				else if (result?.error === 'rollback') { revert(); note.textContent = _('Could not restore the previous settings. Reload to check what changed.'); }
@@ -321,6 +351,7 @@ function collectionSettings(status, refresh) {
 					saved.regions = !!vals.regions;
 					saved.usb = !!vals.usb;
 					saved.days = Number(vals.days);
+					updateDayWarn();
 					describe(status); renderAction(status); if (typeof refresh === 'function') refresh(status);
 				}
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
@@ -337,6 +368,8 @@ function collectionSettings(status, refresh) {
 
 	function drawTraffic(t) {
 		trafficBox.replaceChildren();
+		trafficHead.hidden = !(t && typeof t.enabled === 'boolean');
+		trafficHead.textContent = t && typeof t.enabled === 'boolean' ? _('Traffic history') : '';
 		if (!t || typeof t.enabled !== 'boolean') return;
 		const size = t.present && Number.isFinite(Number(t.size)) ? data.fmtBytes(Number(t.size)) : null;
 		const state = E('p', { class: `u-traffic-state ${t.enabled ? 'on' : 'off'}`, role: 'status' });

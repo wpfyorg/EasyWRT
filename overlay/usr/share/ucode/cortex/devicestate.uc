@@ -147,7 +147,8 @@ let prevCache = null;
 
 function docStamp() {
 	let file = statSig(STATES), dir = statSig(RAM_DIR, true);
-	return file != null && dir != null ? dir + '|' + file : null;
+	let gen = type(store.generation) == 'function' ? store.generation() : 0;
+	return file != null && dir != null ? dir + '|' + file + '|' + gen : null;
 }
 
 function readDoc() {

@@ -754,10 +754,14 @@ function fileStamp(key) {
 	try { return store.stamp(key); } catch (e) { return null; }
 }
 
+function storeGeneration() {
+	try { return type(store.generation) == 'function' ? store.generation() : 0; } catch (e) { return 0; }
+}
+
 function stateKey(now) {
 	let stamp = fileStamp('regions');
 	if (!stamp) return null;
-	return stamp + ':' + int(now / HOUR) + ':' + int(now / DAY);
+	return stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + int(now / HOUR) + ':' + int(now / DAY);
 }
 
 function cacheable(raw, state, now) {
@@ -781,7 +785,7 @@ function loadCleaned(now) {
 
 function remember(state, now) {
 	let stamp = fileStamp('regions');
-	cached = stamp ? { key: stamp + ':' + int(now / HOUR) + ':' + int(now / DAY),
+	cached = stamp ? { key: stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + int(now / HOUR) + ':' + int(now / DAY),
 		state: state, dropped: false, at: now } : null;
 }
 

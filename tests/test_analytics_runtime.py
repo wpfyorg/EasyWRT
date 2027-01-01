@@ -443,6 +443,86 @@ print(sprintf('%J', {
             if path.exists():
                 self.assertNotIn('WAN up', path.read_text())
 
+
+    def test_clear_and_days_change_invalidate_recorder_caches(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        now = int(time.time())
+        day = now // 86400 * 86400
+        old = old_event(now - 3600, 'WAN up')
+        new = old_event(now, 'Connected')
+        seed_events(self.fx.ram_dir / 'events.json', [old])
+        seed_events(self.fx.etc_dir / 'events.json', [old])
+        self.fx.log_fixture.write_text('')
+
+        out = self.fx.run_expr(f"""
+import * as s from 'cortex.analyticsstore';
+import * as t from 'cortex.timeline';
+let before = map(t.snapshot().events, e => e.action);
+let cleared = s.clear(false);
+let wrote = s.write('events', [{json.dumps(new)}]);
+let after = map(t.snapshot().events, e => e.action);
+print(sprintf('%J', {{ before: before, cleared: cleared, wrote: wrote, after: after }}));
+""")
+        self.assertIn('WAN up', out['before'])
+        self.assertEqual(out['cleared'], {'ok': True})
+        self.assertTrue(out['wrote'])
+        self.assertNotIn('WAN up', out['after'])
+        self.assertIn('Connected', out['after'])
+
+        make_geoip(self.fx.etc_dir)
+        self.fx.conntrack.write_text(
+            'ipv4     2 tcp      6 100 ESTABLISHED src=192.168.1.10 dst=8.8.8.8 '
+            'sport=12345 dport=443 src=8.8.8.8 dst=192.168.1.10 sport=443 '
+            'dport=12345 [ASSURED] mark=0 packets=1 bytes=1000 packets=1 bytes=1000 use=1\n')
+        bucket = {'US': {'direct': 5, 'vpn': 0, 'unknown': 0, 'connections': 1, 'devices': {}}}
+        saved = {'v': 1, 'since': day - 80 * 86400, 'hourly': {},
+                 'daily': {str(day - 80 * 86400): bucket, str(day - 3 * 86400): bucket}}
+        old_day = str(day - 80 * 86400)
+        recent_day = str(day - 3 * 86400)
+        out = self.fx.run_expr(f"""
+import * as s from 'cortex.analyticsstore';
+import {{ sample }} from 'cortex.regional';
+s.setRetention(90);
+s.write('regions', {json.dumps(saved)});
+sample();
+let before = keys(s.read('regions').daily);
+let changed = s.setRetention(7);
+sample();
+let after = keys(s.read('regions').daily);
+print(sprintf('%J', {{ before: before, changed: changed, after: after }}));
+""")
+        self.assertIn(old_day, out['before'])
+        self.assertTrue(out['changed'])
+        self.assertNotIn(old_day, out['after'])
+        self.assertIn(recent_day, out['after'])
+
+        old_mac = 'aa:bb:cc:dd:ee:ff'
+        new_mac = '11:22:33:44:55:66'
+        old_client = {'name': 'Old', 'online': True, 'ip': '192.168.1.2', 'since': now - 3600}
+        new_client = {'name': 'New', 'online': True, 'ip': '192.168.1.3', 'since': now}
+        old_doc = {'v': 1, 'first': now - 3600, 'last': now, 'key': {'clients': {old_mac: old_client}, 'aps': {}},
+                   'd': [{'t': now - 3600, 'c': {old_mac: old_client}, 'a': {}}]}
+        new_doc = {'v': 1, 'first': now, 'last': now, 'key': {'clients': {new_mac: new_client}, 'aps': {}},
+                   'd': [{'t': now, 'c': {new_mac: new_client}, 'a': {}}]}
+        seed_events(self.fx.ram_dir / 'states.json', old_doc)
+        out = self.fx.run_expr(f"""
+import * as s from 'cortex.analyticsstore';
+import * as d from 'cortex.devicestate';
+s.setRetention(90);
+d.capture({now});
+let cleared = s.clear(false);
+let wrote = s.write('states', {json.dumps(new_doc)});
+d.capture({now + 1});
+let stored = s.read('states');
+print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.clients) }}));
+""")
+        self.assertEqual(out['cleared'], {'ok': True})
+        self.assertTrue(out['wrote'])
+        self.assertNotIn(old_mac, out['clients'])
+        self.assertIn(new_mac, out['clients'])
+
     def test_idle_events_not_rewritten_and_same_second_line_captured(self):
         fast_service(self.fx)
         self.fx.etc_dir.mkdir(mode=0o700)

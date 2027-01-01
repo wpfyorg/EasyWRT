@@ -26,7 +26,14 @@ const MAX_STATES_USB = 16 * 1024 * 1024;
 const RESERVE_BYTES = 65536;
 const KEYS = ['regions', 'events', 'states'];
 const HISTORY_FILE = 'history.json';
+const CLEAR_FILE = 'clear.json';
+const CLEAR_MAX = 64;
 const ALLOWED_DAYS = [1, 7, 30, 90];
+let storeGeneration = 0;
+
+export function generation() {
+	return storeGeneration;
+};
 
 function validKey(key) {
 	return key == 'regions' || key == 'events' || key == 'states';
@@ -213,22 +220,7 @@ function settle(entries) {
 }
 
 // Record keys whose RAM data lacks the target's saved history before capture.
-export function markPending() {
-	let p = pendingRead();
-	if (!p.ok || !settle(p.entries).ok) return false;
-	let changed = false;
-	for (let key in KEYS) {
-		if (read(key) != null) continue;
-		if (exists(p.entries, key)) continue;
-		p.entries[key] = '';
-		changed = true;
-	}
-	if (!changed) return true;
-	return pendingWrite(p.entries);
-};
 
-// Keep the parts of a scan identity that survive a reboot or re-enumeration.
-// This matches the persisted approval written by storage.uc.
 function stable(identity) {
 	let p = split(identity || '', ':');
 	if (length(p) != 7 || !match(p[0], /^sd[a-z]+\d*$/) || !match(p[1], /^\d+$/) ||
@@ -314,7 +306,9 @@ export function retentionDays() {
 export function setRetention(days) {
 	if (type(days) != 'int' || index(ALLOWED_DAYS, days) < 0) return false;
 	if (!private(fs.lstat(FLASH_DIR))) return false;
-	return atomicWrite(FLASH_DIR, HISTORY_FILE, sprintf('%J', { days }), 64);
+	let ok = atomicWrite(FLASH_DIR, HISTORY_FILE, sprintf('%J', { days }), 64);
+	if (ok) storeGeneration++;
+	return ok;
 };
 
 function fileSize(path, max) {
@@ -359,7 +353,25 @@ function unlinkPrivate(path, max) {
 	return !!fs.unlink(path);
 }
 
-export function clear(requireUsb) {
+function clearRead() {
+	let dir = fs.lstat(FLASH_DIR);
+	if (!dir) return { ok: true, none: true };
+	if (!private(dir)) return { ok: false };
+	let st = fs.lstat(FLASH_DIR + '/' + CLEAR_FILE);
+	if (!st) return { ok: true, none: true };
+	if (!privateFile(st, CLEAR_MAX)) return { ok: false };
+	try {
+		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_FILE, CLEAR_MAX + 1));
+		if (type(v) != 'object' || !v || type(v.usb) != 'bool' || type(v.ram) != 'bool') return { ok: false };
+		return { ok: true, marker: v };
+	} catch (e) { return { ok: false }; }
+}
+
+function clearWrite(usb, ram) {
+	return atomicWrite(FLASH_DIR, CLEAR_FILE, sprintf('%J', { usb: !!usb, ram: !!ram }), CLEAR_MAX);
+}
+
+function clearLocal() {
 	let ok = true;
 	if (fs.lstat(RAM_DIR)) {
 		if (!private(fs.lstat(RAM_DIR))) ok = false;
@@ -374,32 +386,114 @@ export function clear(requireUsb) {
 			if (!unlinkPrivate(unsavedPath(key), unsavedMax(key))) ok = false;
 		}
 	}
-	let checkUsb = requireUsb || privateFile(fs.lstat(APPROVAL), 512);
-	let needPending = false, usbError = false;
-	if (checkUsb) {
-		let t = usbTarget(true);
-		if (t.mode == 'usb') {
-			for (let key in KEYS) {
-				if (!unlinkPrivate(t.path + '/' + key + '.json', keyMax(key, 'usb'))) {
-					ok = false;
-					needPending = true;
-				}
-			}
-			if (t.fd) t.fd.close();
-		} else {
-			usbError = true;
-			needPending = true;
-			if (t.fd) t.fd.close();
-		}
+	return ok;
+}
+
+// Delete only the three history files on the approved drive. Never touch an
+// unapproved or changed drive; usbTarget validates the approval and device.
+function clearUsb() {
+	let t = usbTarget(true);
+	if (t.mode != 'usb') {
+		if (t.fd) t.fd.close();
+		return 'usb';
 	}
-	if (needPending) {
-		let entries = {};
-		for (let key in KEYS) entries[key] = 'clear';
-		if (!pendingWrite(entries)) ok = false;
-	}
+	let ok = true;
+	for (let key in KEYS)
+		if (!unlinkPrivate(t.path + '/' + key + '.json', keyMax(key, 'usb'))) ok = false;
+	if (t.fd) t.fd.close();
+	return ok ? 'ok' : 'storage';
+}
+
+function pendingClear() {
+	let entries = {};
+	for (let key in KEYS) entries[key] = 'clear';
+	return pendingWrite(entries);
+}
+
+function removeClearMarker() {
+	let path = FLASH_DIR + '/' + CLEAR_FILE;
+	let st = fs.lstat(path);
+	if (!st) return true;
+	if (!privateFile(st, CLEAR_MAX)) return false;
+	if (!fs.unlink(path)) return false;
 	system([ 'sync' ]);
-	if (usbError) return { error: 'usb' };
-	if (!ok) return { error: 'storage' };
+	return true;
+}
+
+// Finish an interrupted clear. The marker is written before any history is
+// deleted, so a crash can only leave work to repeat, never old history behind.
+function recoverClear() {
+	let c = clearRead();
+	if (!c.ok) return { error: 'storage' };
+	if (c.none) return { ok: true };
+	storeGeneration++;
+	let m = c.marker;
+	if (!m.ram) {
+		if (!clearLocal()) return { error: 'storage' };
+		if (!clearWrite(m.usb, true)) return { error: 'storage' };
+		system([ 'sync' ]);
+		m.ram = true;
+	}
+	if (m.usb) {
+		let r = clearUsb();
+		if (r == 'usb') {
+			if (!pendingClear()) return { error: 'storage' };
+			system([ 'sync' ]);
+			return { ok: true, pending: true };
+		}
+		if (r != 'ok') return { error: 'storage' };
+		if (!clearWrite(false, true)) return { error: 'storage' };
+		system([ 'sync' ]);
+	}
+	if (!removeClearMarker()) return { error: 'storage' };
+	return { ok: true };
+}
+
+export function markPending() {
+	let rec = recoverClear();
+	if (rec.error) return false;
+	let p = pendingRead();
+	if (!p.ok || !settle(p.entries).ok) return false;
+	let changed = false;
+	for (let key in KEYS) {
+		if (read(key) != null) continue;
+		if (exists(p.entries, key)) continue;
+		p.entries[key] = '';
+		changed = true;
+	}
+	if (!changed) return true;
+	return pendingWrite(p.entries);
+};
+
+// Keep the parts of a scan identity that survive a reboot or re-enumeration.
+// This matches the persisted approval written by storage.uc.
+export function clear(requireUsb) {
+	let rec = recoverClear();
+	if (rec.error) return { error: rec.error };
+	let dir = fs.lstat(FLASH_DIR);
+	if (!dir) {
+		if (!fs.mkdir(FLASH_DIR, 0o700) || !fs.chmod(FLASH_DIR, 0o700)) return { error: 'storage' };
+		dir = fs.lstat(FLASH_DIR);
+	}
+	if (!private(dir)) return { error: 'storage' };
+	let checkUsb = requireUsb || privateFile(fs.lstat(APPROVAL), 512);
+	if (!clearWrite(checkUsb, false)) return { error: 'storage' };
+	storeGeneration++;
+	system([ 'sync' ]);
+	if (!clearLocal()) return { error: 'storage' };
+	if (!clearWrite(checkUsb, true)) return { error: 'storage' };
+	system([ 'sync' ]);
+	if (checkUsb) {
+		let r = clearUsb();
+		if (r == 'usb') {
+			if (!pendingClear()) return { error: 'storage' };
+			system([ 'sync' ]);
+			return { error: 'usb' };
+		}
+		if (r != 'ok') return { error: 'storage' };
+	}
+	if (!removeClearMarker()) return { error: 'storage' };
+	system([ 'sync' ]);
 	return { ok: true };
 };
 
@@ -530,6 +624,8 @@ function target() {
 }
 
 export function checkpoint(force) {
+	let c = clearRead();
+	if (!c.ok || c.marker) return { error: 'pending' };
 	if (changed()) return { error: 'changed' };
 	let pending = pendingRead();
 	let blocking = false;
@@ -582,6 +678,8 @@ export function checkpoint(force) {
 // Before switching storage, refuse when the new target already holds history
 // that differs from live RAM. Missing keys can be restored without overwriting.
 export function switchCheck() {
+	let c = clearRead();
+	if (!c.ok || c.marker) return { error: 'pending' };
 	let t = target();
 	if (t.skipped) return { ok: true };
 	if (t.error) return { error: t.error };
@@ -630,6 +728,8 @@ function loadSaved(path, st, max) {
 }
 
 export function restore(mergers) {
+	let rec = recoverClear();
+	if (rec.error) return { error: rec.error };
 	if (changed()) return { error: 'changed' };
 	let t = target();
 	if (t.skipped) return { ok: true, skipped: t.skipped };
@@ -756,6 +856,8 @@ function inRam(key, st) {
 // While the drive cannot be saved to, copy RAM history to the router once a day
 // and on stop, so a reboot does not lose it. It belongs to the approved drive.
 export function keepUnsaved(force) {
+	let c = clearRead();
+	if (!c.ok || (c.marker && !c.marker.ram)) return false;
 	if (pin() != 'usb' || !pinnedDrive || changed()) return true;
 	if (!private(fs.lstat(FLASH_DIR))) return false;
 	let p = pendingRead();
@@ -778,11 +880,12 @@ export function keepUnsaved(force) {
 
 // After a reboot, put the router copy back in RAM before anything is captured.
 export function loadUnsaved(mergers) {
+	let rec = recoverClear();
+	if (rec.error) return { error: rec.error };
 	if (pin() != 'usb' || !pinnedDrive) return { ok: true };
 	if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
 	let p = pendingRead();
 	if (!p.ok) return { error: 'pending' };
-	for (let key in KEYS) if (p.entries[key] == 'clear') return { ok: true };
 	let result = { ok: true };
 	for (let key in KEYS) {
 		let path = unsavedPath(key), st = fs.lstat(path);

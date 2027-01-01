@@ -180,3 +180,4 @@
 }
 .u-traffic-confirm[hidden] { display: none; }
 .u-traffic-confirm p { margin: 0; }
+.u-reg-warn { color: var(--u-orange); }

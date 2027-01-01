@@ -399,9 +399,12 @@ function clearLocked() {
 	let stop = active(state) || serviceRunning(), sampler = null, result = null;
 	try {
 		if (stop) {
-			if (system([ service, 'stop' ]) != 0) return { error: 'service' };
-			sampler = acquireSamplerLock();
-			if (!sampler) result = { error: 'service' };
+			if (system([ service, 'stop' ]) != 0) {
+				result = { error: 'service' };
+			} else {
+				sampler = acquireSamplerLock();
+				if (!sampler) result = { error: 'service' };
+			}
 		}
 		if (!result) {
 			try { result = mod.clear(state.usb === true); }

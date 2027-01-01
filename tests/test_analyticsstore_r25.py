@@ -821,5 +821,66 @@ class AnalyticsStoreTest(unittest.TestCase):
                 self.assertIsNone(run('s.read("events")'))
 
 
+    def test_clear_marker_recovers_after_power_loss(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.write_text('{"usb": true, "ram": false}')
+                os.chmod(marker, 0o600)
+                merge = '{events: function(a, b) { return [...a, ...b]; }, regions: function(a, b) { return a; }, states: function(a, b) { return a; }}'
+                self.assertEqual(run(f's.restore({merge})'), {'ok': True})
+                self.assertFalse(marker.exists())
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertFalse((folder / name).exists())
+                self.assertTrue((flash / 'history.json').exists())
+                self.assertTrue((flash / 'usb.enabled').exists())
+
+    def test_clear_keeps_new_events_when_drive_returns(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.write_text('{"usb": true, "ram": true}')
+                os.chmod(marker, 0o600)
+                new = '[{"time": 5000, "action": "Connected"}]'
+                (ram / 'events.json').write_text(new)
+                os.chmod(ram / 'events.json', 0o600)
+                moved = base / 'usb-off'
+                usb.rename(moved)
+                merge = '{events: function(a, b) { return [...a, ...b]; }, regions: function(a, b) { return a; }, states: function(a, b) { return a; }}'
+                self.assertEqual(run(f's.restore({merge})'), {'error': 'usb'})
+                self.assertTrue(marker.exists())
+                self.assertEqual((ram / 'events.json').read_text(), new)
+                moved.rename(usb)
+                self.assertEqual(run(f's.restore({merge})'), {'ok': True})
+                self.assertFalse(marker.exists())
+                self.assertEqual(json.loads((usb / 'events.json').read_text()), json.loads(new))
+                self.assertEqual(json.loads((ram / 'events.json').read_text()), json.loads(new))
+
+    def test_failed_clear_and_unapproved_drive_are_reported(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.mkdir(mode=0o700)
+                self.assertEqual(run('s.clear(true)'), {'error': 'storage'})
+                self.assertTrue((ram / 'events.json').exists())
+                self.assertTrue((usb / 'events.json').exists())
+                marker.rmdir()
+                approval.unlink()
+                self.assertEqual(run('s.clear(true)'), {'error': 'usb'})
+                self.assertTrue((usb / 'events.json').exists())
+                self.assertFalse((ram / 'events.json').exists())
+                self.assertTrue(marker.exists())
+
+
 if __name__ == '__main__':
     unittest.main()
