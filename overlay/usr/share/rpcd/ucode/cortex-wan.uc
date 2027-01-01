@@ -19,6 +19,8 @@ const cert_paths = (d) => ({ crt: `${ACME_DIR}/${d}.fullchain.crt`, key: `${ACME
 const RB_DIR = '/etc/cortex-rollback';
 const RB_ARCHIVE = RB_DIR + '/config.tar.gz';
 const RB_PENDING = RB_DIR + '/pending';
+const RB_BOOT_ID = '/proc/sys/kernel/random/boot_id';
+const RB_START = '/usr/share/easywrt/cortex-rollback.sh';
 
 function sh(cmd) {
 	const p = popen(`${cmd} 2>&1`, 'r');
@@ -80,8 +82,19 @@ const methods = {
 	rollback_arm: {
 		args: { timeout: 90 },
 		call: function(req) {
-			if (access(RB_ARCHIVE) || access(RB_PENDING))
-				return { ok: false, error: 'An earlier change is still waiting for confirmation. Restart the router before making another.' };
+			const boot = trim(readfile(RB_BOOT_ID) ?? '');
+			if (!match(boot, /^[0-9a-f-]+$/))
+				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
+			const now = time();
+			if (access(RB_ARCHIVE) && access(RB_PENDING)) {
+				const prev = split(readfile(RB_PENDING) ?? '', '\n');
+				if (match(prev[0] ?? '', /^[0-9a-f-]+$/) && prev[1] == boot && int(prev[2] ?? 0) > now)
+					return { ok: false, error: 'An earlier change is still waiting for confirmation. Restart the router before making another.' };
+			}
+			/* Remove any stale copy left by an earlier change. */
+			unlink(RB_ARCHIVE); unlink(RB_PENDING);
+			unlink(RB_ARCHIVE + '.tmp'); unlink(RB_PENDING + '.tmp');
+			system([ '/bin/rm', '-rf', RB_DIR + '/restore.tmp' ]);
 
 			if (!mkdir(RB_DIR, 0o700) && !stat(RB_DIR)) {
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
@@ -89,27 +102,26 @@ const methods = {
 			chmod(RB_DIR, 0o700);
 
 			const tmp = RB_ARCHIVE + '.tmp';
-			unlink(tmp);
 			if (system([ '/bin/tar', '-czf', tmp, '-C', '/', 'etc/config' ]) != 0 ||
 			    !chmod(tmp, 0o600) || system('sync') != 0 || !rename(tmp, RB_ARCHIVE)) {
 				unlink(tmp);
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
 			}
 
+			let timeout = int(req.args?.timeout ?? 90);
+			if (timeout < 1) timeout = 90;
+			if (timeout > 600) timeout = 600;
 			let token = '';
 			try { token = trim(readfile('/proc/sys/kernel/random/uuid') ?? ''); } catch (e) {}
-			if (!match(token, /^[0-9a-f-]+$/)) token = sprintf('%x', time());
+			if (!match(token, /^[0-9a-f-]+$/)) token = sprintf('%x', now);
 			const ptmp = RB_PENDING + '.tmp';
-			if (writefile(ptmp, token + '\n') == null || !chmod(ptmp, 0o600) ||
+			if (writefile(ptmp, token + '\n' + boot + '\n' + (now + timeout) + '\n') == null || !chmod(ptmp, 0o600) ||
 			    system('sync') != 0 || !rename(ptmp, RB_PENDING)) {
 				unlink(ptmp); unlink(RB_ARCHIVE); unlink(RB_PENDING);
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
 			}
 
-			let timeout = int(req.args?.timeout ?? 90);
-			if (timeout < 1) timeout = 90;
-			if (timeout > 600) timeout = 600;
-			const cmd = '/usr/bin/setsid /bin/sh /usr/share/easywrt/cortex-rollback.sh ' + token + ' ' + timeout + ' </dev/null >/dev/null 2>&1 &';
+			const cmd = '/usr/bin/setsid /bin/sh ' + RB_START + ' ' + token + ' ' + timeout + ' </dev/null >/dev/null 2>&1 &';
 			if (system(cmd) != 0) {
 				unlink(RB_PENDING); unlink(RB_ARCHIVE);
 				return { ok: false, error: 'Could not start the safety timer. Nothing was changed.' };

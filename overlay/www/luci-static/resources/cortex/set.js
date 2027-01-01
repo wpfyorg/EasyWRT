@@ -903,7 +903,7 @@ return baseclass.extend({
 			const segs = Array.isArray(path) ? path : String(path || '').split('/').filter(Boolean);
 			const node = segs.reduce((n, k) => n?.children?.[k], tree);
 			return !!node && node.satisfied !== false && node.readonly !== true;
-		} catch (e) {
+		} catch {
 			return false;
 		}
 	},
@@ -932,7 +932,8 @@ return baseclass.extend({
 		const env = (typeof L != 'undefined' && L.env) || {};
 		const secs = +env.apply_rollback || 90;
 		const here = location.host;
-		const target = to || here;
+		const port = location.port ? `:${location.port}` : '';
+		const target = to ? (/:\d+$/.test(to) ? to : `${to}${port}`) : here;
 		const proto = String(location.protocol || 'http:').replace(/:$/, '');
 		const origin = (h) => `${proto}://${h}`;
 		const stay = `${location.pathname || '/'}${location.search || ''}${location.hash || ''}`;
@@ -955,18 +956,17 @@ return baseclass.extend({
 			throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
 
 		/* same origin: the confirm answer tells us if the router took it.
-		   another address: a simple cross-origin POST, readable only as
-		   "the router answered"; the token is in the query and the body. */
+		   another address: stock admin/uci/confirm accepts the token from
+		   another origin; only its 200 or 204 answer counts as confirmed. */
 		const confirm = () => {
 			if (target == here)
 				return L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } })
-					.then((x) => !!x && (x.status == 200 || x.status == 204), () => false);
+					.then((x) => !!x && x.status == 200, () => false);
 			if (typeof fetch != 'function')
 				return Promise.resolve(false);
 			const url = `${origin(target)}${L.url('admin/uci/confirm')}?token=${encodeURIComponent(token)}`;
-			return fetch(url, { method: 'POST', mode: 'no-cors', credentials: 'omit', cache: 'no-store',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `token=${encodeURIComponent(token)}` })
-				.then(() => true, () => false);
+			return fetch(url, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store' })
+				.then((x) => !!x && x.status == 200, () => false);
 		};
 
 		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(`${origin(target)}/`) ]);
@@ -1017,7 +1017,7 @@ return baseclass.extend({
 			if (!up) await wait(2000);
 		}
 		/* the old settings are back; refresh the header's change count */
-		try { await ui.changes.init(); } catch (e) { await wait(1000); try { await ui.changes.init(); } catch (e2) {} }
+		try { await ui.changes.init(); } catch { await wait(1000); try { await ui.changes.init(); } catch {} }
 		open(_('Old settings restored'), E('div', {}, [
 			E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(`${origin(target)}/`, secs) ]),
 			E('p', {}, [ _('This page is at %s again.').format(`${origin(here)}/`) ]), actions

@@ -933,6 +933,12 @@ export function restore(args, opts) {
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
+	// A snapshot restore replaces /etc/config; an older lockout copy must not
+	// be restored over it on the next boot.
+	for (let f in [ '/etc/cortex-rollback/config.tar.gz', '/etc/cortex-rollback/config.tar.gz.tmp',
+	                '/etc/cortex-rollback/pending', '/etc/cortex-rollback/pending.tmp' ])
+		try { fs.unlink(f); } catch (e) {}
+	system([ '/bin/rm', '-rf', '/etc/cortex-rollback/restore.tmp' ]);
 	let rc = system(argv, timeout);
 	if (rc !== 0) {
 		cleanup();

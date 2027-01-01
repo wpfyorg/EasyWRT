@@ -4,30 +4,61 @@
 
 START=13
 
+. /usr/share/easywrt/cortex-restore-config.sh
+
 boot() {
 	dir=/etc/cortex-rollback
 	backup="$dir/config.tar.gz"
+	pending="$dir/pending"
+	BOOT_ID=/proc/sys/kernel/random/boot_id
+
 	if [ -e /etc/easywrt-backups/.restore-pending ]; then
-		rm -f "$backup" "$dir/pending" "$backup.tmp" "$dir/pending.tmp"
+		rm -f "$backup" "$pending" "$backup.tmp" "$pending.tmp"
+		rm -rf "$dir/restore.tmp"
 		return 0
 	fi
-	[ -f "$backup" ] || return 0
+	if [ ! -f "$backup" ]; then
+		rm -f "$pending" "$pending.tmp"
+		return 0
+	fi
+	if [ ! -f "$pending" ]; then
+		rm -f "$backup" "$backup.tmp"
+		return 0
+	fi
+
+	P_TOKEN=""; P_BOOT=""; P_END=""
+	{ IFS= read -r P_TOKEN; IFS= read -r P_BOOT; IFS= read -r P_END; } < "$pending" 2>/dev/null
+	case "$P_END" in
+		''|*[!0-9]*)
+			rm -f "$backup" "$pending" "$backup.tmp" "$pending.tmp"
+			return 0 ;;
+	esac
+	current_boot=$(cat "$BOOT_ID" 2>/dev/null)
+	now=$(date +%s)
+	# Only a copy saved during the boot just before this one, and still
+	# inside its confirmation limit, may replace the config.
+	if [ -n "$current_boot" ] && [ "$P_BOOT" = "$current_boot" ]; then
+		return 0
+	fi
+	if [ "$now" -gt "$P_END" ]; then
+		rm -f "$backup" "$pending" "$backup.tmp" "$pending.tmp"
+		rm -rf "$dir/restore.tmp"
+		return 0
+	fi
 
 	tmp="$dir/restore.tmp"
-	rm -rf "$tmp"
-	if ! mkdir -p "$tmp" ||
-	   ! tar -tzf "$backup" >/dev/null 2>&1 ||
-	   ! tar -xzf "$backup" -C "$tmp" >/dev/null 2>&1 ||
-	   [ ! -d "$tmp/etc/config" ]; then
+	restore_config_archive "$backup" /etc/config "$tmp"
+	rc=$?
+	if [ "$rc" = 0 ]; then
+		rm -rf "$tmp" "$backup" "$pending" "$backup.tmp" "$pending.tmp"
+		sync
+		logger -t easywrt-lockout "restored the old settings after a restart before the change was confirmed"
+	elif [ "$rc" = 2 ]; then
 		logger -t easywrt-lockout "saved settings could not be read; left the current settings alone"
-		rm -rf "$tmp" "$backup" "$dir/pending"
-		return 0
+		rm -rf "$tmp" "$backup" "$pending" "$backup.tmp" "$pending.tmp"
+	else
+		logger -t easywrt-lockout "could not put the old settings back; kept the saved copy"
+		rm -rf "$tmp"
 	fi
-
-	rm -rf /etc/config
-	mv "$tmp/etc/config" /etc/config
-	rm -rf "$tmp" "$backup" "$dir/pending"
-	sync
-	logger -t easywrt-lockout "restored the old settings after a restart before the change was confirmed"
 	return 0
 }

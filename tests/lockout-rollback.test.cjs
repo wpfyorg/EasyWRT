@@ -70,7 +70,7 @@ function loadSet(opts = {}) {
 		addNotification() {}
 	}, opts.ui || {});
 	const location = Object.assign({
-		host: '192.168.1.1', hostname: '192.168.1.1', protocol: 'http:',
+		host: '192.168.1.1', hostname: '192.168.1.1', port: '', protocol: 'http:',
 		pathname: '/cgi-bin/luci/admin/network/network', search: '', hash: '',
 		assign(url) { this.href = url; }
 	}, opts.location || {});
@@ -98,7 +98,7 @@ function loadSet(opts = {}) {
 const applyOk = (calls, token = 'rb') => async (url, options) => {
 	calls.request.push({ url, options });
 	if (url.endsWith('admin/uci/apply_rollback')) return { status: 200, json: () => ({ token }) };
-	return { status: 204 };
+	return { status: 200 };
 };
 
 test('applyRollback arms before apply_rollback and confirms a same-origin change', async () => {
@@ -127,7 +127,7 @@ test('applyRollback arms before calling apply_rollback, not after', async () => 
 		arm: () => { events.push('arm'); return { ok: true }; },
 		request: async (url) => {
 			events.push(url.endsWith('admin/uci/apply_rollback') ? 'apply' : url);
-			return url.endsWith('admin/uci/apply_rollback') ? { status: 200, json: () => ({ token: 'rb' }) } : { status: 204 };
+			return url.endsWith('admin/uci/apply_rollback') ? { status: 200, json: () => ({ token: 'rb' }) } : { status: 200 };
 		}
 	});
 	await h.set.applyRollback();
@@ -144,15 +144,15 @@ test('applyRollback follows the new address, confirms there, and opens it', asyn
 			assert.match(url, /admin\/uci\/apply_rollback$/);
 			return { status: 200, json: () => ({ token: 'rb-token' }) };
 		},
-		fetch: async (url, options) => { fetches.push({ url, options }); return { type: 'opaque' }; }
+		fetch: async (url, options) => { fetches.push({ url, options }); return { status: 200 }; }
 	});
 	const ok = await h.set.applyRollback('192.168.2.1');
 	assert.equal(ok, true);
 	assert.equal(fetches.length, 1);
 	assert.equal(fetches[0].url, 'http://192.168.2.1/cgi-bin/luci/admin/uci/confirm?token=rb-token');
 	assert.equal(fetches[0].options.method, 'POST');
-	assert.equal(fetches[0].options.mode, 'no-cors');
-	assert.equal(fetches[0].options.body, 'token=rb-token');
+	assert.equal(fetches[0].options.mode, 'cors');
+	assert.equal(fetches[0].options.credentials, 'omit');
 	assert.equal(h.location.href, 'http://192.168.2.1/cgi-bin/luci/admin/network/network#networks');
 	assert.match(textOf(h.calls.modals[0].children), /192\.168\.2\.1/);
 });
@@ -182,6 +182,36 @@ test('applyRollback puts the old settings back by itself when the new address ne
 	assert.ok(button);
 	button.dispatchEvent(new h.document.defaultView.Event('click'));
 	assert.equal(h.location.href, 'http://192.168.1.1/cgi-bin/luci/admin/network/network');
+});
+
+test('applyRollback keeps the current port when following a new LAN address', async () => {
+	const fetches = [];
+	const h = loadSet({
+		location: { host: '192.168.1.1:8080', hostname: '192.168.1.1', port: '8080' },
+		request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
+		fetch: async (url, options) => { fetches.push({ url, options }); return { status: 200 }; }
+	});
+	const ok = await h.set.applyRollback('192.168.2.1');
+	assert.equal(ok, true);
+	assert.equal(fetches[0].url, 'http://192.168.2.1:8080/cgi-bin/luci/admin/uci/confirm?token=rb');
+	assert.equal(h.location.href, 'http://192.168.2.1:8080/cgi-bin/luci/admin/network/network');
+});
+
+test('applyRollback does not count a refused or unreadable cross-origin answer as confirmed', async () => {
+	for (const answer of [ { status: 403 }, { status: 204 }, { type: 'opaque' }, null ]) {
+		const h = loadSet({
+			env: { apply_rollback: 1 },
+			request: async () => ({ status: 200, json: () => ({ token: 'rb' }) }),
+			fetch: async () => {
+				if (answer === null) throw new Error('network');
+				return answer;
+			},
+			ui: { pingDevice: async () => {} }
+		});
+		const ok = await h.set.applyRollback('192.168.2.1');
+		assert.equal(ok, false, JSON.stringify(answer));
+		assert.deepEqual(h.calls.modals.map((m) => m.title), [ 'Moving to the new address', 'Putting the old settings back', 'Old settings restored' ]);
+	}
 });
 
 test('applyRollback reports a refused apply and does not pretend to wait', async () => {
@@ -321,8 +351,11 @@ test('the panel does not override LuCI and uses the saved rollback copy', () => 
 	assert.match(wan, /chmod\(tmp, 0o600\)/);
 	assert.match(wan, /system\('sync'\)/);
 	assert.match(wan, /rename\(tmp, RB_ARCHIVE\)/);
-	assert.match(wan, /access\(RB_ARCHIVE\) \|\| access\(RB_PENDING\)/);
-	assert.match(wan, /\/usr\/share\/easywrt\/cortex-rollback\.sh/);
+	assert.match(wan, /RB_BOOT_ID = '\/proc\/sys\/kernel\/random\/boot_id'/);
+	assert.match(wan, /prev\[1\] == boot/);
+	assert.match(wan, /unlink\(RB_ARCHIVE\); unlink\(RB_PENDING\)/);
+	assert.match(wan, /token \+ '\\n' \+ boot/);
+	assert.match(wan, /const RB_START = '\/usr\/share\/easywrt\/cortex-rollback\.sh'/);
 	assert.match(wan, /'-czf', tmp, '-C', '\/', 'etc\/config'/);
 	assert.doesNotMatch(wan, /crontab_update|cron/);
 });
@@ -333,10 +366,11 @@ test('boot hook and packaging are wired for the saved rollback copy', () => {
 	assert.ok(fs.statSync(initPath).mode & 0o111);
 	assert.match(init, /\nSTART=13\n/);
 	assert.match(init, /\.restore-pending/);
-	assert.match(init, /tar -tzf "\$backup"/);
-	assert.match(init, /tar -xzf "\$backup" -C "\$tmp"/);
-	assert.match(init, /rm -rf \/etc\/config/);
-	assert.match(init, /mv "\$tmp\/etc\/config" \/etc\/config/);
+	assert.match(init, /cortex-restore-config\.sh/);
+	assert.match(init, /BOOT_ID=\/proc\/sys\/kernel\/random\/boot_id/);
+	assert.match(init, /"\$P_BOOT" = "\$current_boot"/);
+	assert.match(init, /"\$now" -gt "\$P_END"/);
+	assert.match(init, /restore_config_archive "\$backup" \/etc\/config "\$tmp"/);
 	const activate = fs.readFileSync(path.join(__dirname, '../packaging/activate.sh'), 'utf8');
 	assert.match(activate, /easywrt-lockout-rollback enable/);
 	const deactivate = fs.readFileSync(path.join(__dirname, '../packaging/deactivate.sh'), 'utf8');
@@ -344,8 +378,17 @@ test('boot hook and packaging are wired for the saved rollback copy', () => {
 	assert.match(deactivate, /easywrt-lockout-rollback.*disable/s);
 	const removed = fs.readFileSync(path.join(__dirname, '../packaging/removed.sh'), 'utf8');
 	assert.match(removed, /S09easywrt-lockout-rollback/);
+	assert.match(removed, /rm -rf \/etc\/cortex-rollback/);
 	const watcher = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/easywrt/cortex-rollback.sh'), 'utf8');
 	assert.match(watcher, /\/var\/run\/rpcd\/snapshot-files/);
-	assert.match(watcher, /-lt 20/);
+	assert.match(watcher, /pidof rpcd/);
+	assert.match(watcher, /lost=1/);
+	assert.match(watcher, /restore_config_archive "\$ARCHIVE"/);
+	assert.doesNotMatch(watcher, /-lt 20/);
 	assert.doesNotMatch(watcher, /cron/);
+	const backup = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/ucode/cortex/backup.uc'), 'utf8');
+	assert.match(backup, /\/etc\/cortex-rollback\/pending/);
+	const helper = fs.readFileSync(path.join(__dirname, '../overlay/usr/share/easywrt/cortex-restore-config.sh'), 'utf8');
+	assert.match(helper, /return 2/);
+	assert.match(helper, /old="\$\{target\}\.old"/);
 });

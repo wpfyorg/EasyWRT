@@ -1,37 +1,95 @@
 #!/bin/sh
-# Started detached by the panel before an apply with rollback. Removes the
-# saved config once rpcd's own rollback window has ended (confirmed or
-# rolled back), or if the apply never started. Boot restores the copy if the
-# router restarts before this runs.
+# Started detached by the panel before an apply with rollback. Allows boot
+# to restore the saved copy if the router restarts before confirmation, and
+# puts the old settings back itself if rpcd loses its rollback state.
 
-trap 'exit 0' TERM INT HUP
+. /usr/share/easywrt/cortex-restore-config.sh
 
 TOKEN=$1
 LIMIT=${2:-90}
 DIR=/etc/cortex-rollback
+ETC_CONFIG=/etc/config
 ARCHIVE="$DIR/config.tar.gz"
 PENDING="$DIR/pending"
 STATE=/var/run/rpcd/snapshot-files
+RUNTIME=/var/run/rpcd
+RELOAD=/sbin/reload_config
 
-start=$(date +%s)
-end=$((start + LIMIT + 30))
+cleanup() {
+	rm -f "$ARCHIVE" "$PENDING" "$ARCHIVE.tmp" "$PENDING.tmp"
+	rm -rf "$DIR/restore.tmp"
+}
+
+rpcd_pid() {
+	set -- $(pidof rpcd 2>/dev/null)
+	echo "${1:-}"
+}
+
+P_TOKEN=""
+P_END=""
+if [ -f "$PENDING" ]; then
+	{ IFS= read -r P_TOKEN; IFS= read -r _boot; IFS= read -r P_END; } < "$PENDING" 2>/dev/null
+fi
+[ "$P_TOKEN" = "$TOKEN" ] || exit 0
+case "$P_END" in
+	''|*[!0-9]*) P_END=$(( $(date +%s) + LIMIT )) ;;
+esac
+
+stopping=0
+trap 'stopping=1' TERM INT HUP
+
 started=0
-i=0
-while [ "$i" -lt 20 ]; do
-	if [ -d "$STATE" ]; then
+applied_pid=""
+lost=0
+while [ "$stopping" = 0 ] && [ "$(date +%s)" -lt "$P_END" ]; do
+	pid=$(rpcd_pid)
+	if [ "$started" = 0 ] && [ -d "$STATE" ] && [ -n "$pid" ]; then
 		started=1
-		break
+		applied_pid=$pid
+	fi
+	if [ "$started" = 1 ]; then
+		if [ -n "$applied_pid" ] && [ "$pid" != "$applied_pid" ]; then
+			lost=1
+		fi
+		# rpcd removed its apply state while the same rpcd process stayed
+		# alive: it confirmed the change or rolled it back itself.
+		if [ "$lost" = 0 ] && [ ! -d "$STATE" ] && [ -d "$RUNTIME" ]; then
+			cleanup
+			exit 0
+		fi
 	fi
 	sleep 1
-	i=$((i + 1))
 done
 
-if [ "$started" = 1 ]; then
-	while [ -d "$STATE" ] && [ "$(date +%s)" -lt "$end" ]; do sleep 1; done
+pid=$(rpcd_pid)
+if [ "$stopping" = 1 ]; then
+	if [ "$started" = 1 ] && [ "$lost" = 0 ] && [ ! -d "$STATE" ] && [ -d "$RUNTIME" ] &&
+	   [ -n "$applied_pid" ] && [ "$pid" = "$applied_pid" ]; then
+		cleanup
+	fi
+	exit 0
 fi
 
-# rpcd is still running after confirm, timeout or rollback. During a reboot
-# its runtime directory disappears; leave the saved copy for boot to restore.
-[ -d /var/run/rpcd ] || exit 0
-[ -f "$PENDING" ] && [ "$(cat "$PENDING" 2>/dev/null)" = "$TOKEN" ] || exit 0
-rm -f "$ARCHIVE" "$PENDING" "$ARCHIVE.tmp" "$PENDING.tmp"
+[ -f "$PENDING" ] && [ "$(sed -n '1p' "$PENDING" 2>/dev/null)" = "$TOKEN" ] || exit 0
+if [ "$started" = 0 ]; then
+	cleanup
+	exit 0
+fi
+if [ "$lost" = 0 ] && [ ! -d "$STATE" ] && [ -d "$RUNTIME" ] && [ -n "$applied_pid" ] && [ "$pid" = "$applied_pid" ]; then
+	cleanup
+	exit 0
+fi
+
+restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp"
+rc=$?
+if [ "$rc" = 0 ]; then
+	[ -x "$RELOAD" ] && "$RELOAD" >/dev/null 2>&1
+	logger -t easywrt-lockout "restored the old settings after rpcd lost the rollback state"
+	cleanup
+elif [ "$rc" = 2 ]; then
+	logger -t easywrt-lockout "saved settings could not be read; left the current settings alone"
+	cleanup
+else
+	logger -t easywrt-lockout "could not put the old settings back; kept the saved copy"
+	rm -rf "$DIR/restore.tmp"
+fi
