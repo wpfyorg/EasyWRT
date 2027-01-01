@@ -80,6 +80,8 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
         install = mod.core_preinstall('install', '1.0').decode()
         self.assertIn('EASYWRT_PACKAGE_UPGRADE=1', upgrade)
         self.assertIn('.restore-pending', upgrade)
+        self.assertIn(')\nEASYWRT_PACKAGE_UPGRADE=1', upgrade)
+        self.assertLess(upgrade.index('EASYWRT_PILOT_ACTION=upgrade'), upgrade.index(')\nEASYWRT_PACKAGE_UPGRADE=1'))
         self.assertNotIn('EASYWRT_PACKAGE_UPGRADE', install)
 
     def test_openwrt_2410_export_function_semicolons(self):
@@ -614,6 +616,16 @@ return backup.create(DATA.args, o);
         self.assertTrue(res['ok'], res)
         return res['snapshot']
 
+    def seed_restore_status(self, opts, token, snap_id, **overrides):
+        status = {'token': token, 'id': snap_id, 'started': int(time.time()), 'done': False,
+                  'ok': None, 'phase': 'preparing', 'backup_id': None, 'changed': False,
+                  'rolled_back': None, 'restored': False, 'reboot': False, 'error': None,
+                  'pid': None}
+        status.update(overrides)
+        path = Path(opts['status_file'])
+        path.write_text(json.dumps(status))
+        path.chmod(0o600)
+
     def test_create_records_router_model_and_version(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
@@ -839,6 +851,7 @@ return backup.create(DATA.args, o);
                 opts['status_file'] = str(work / 'status.json')
                 archive = self.good_archive(extra=[('etc/config/oldservice', b'old')])
                 snap = self.create_for_restore(exe, archive, opts)
+                self.seed_restore_status(opts, 'tok', snap['id'])
                 res = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                   {'token': 'tok', 'id': snap['id'], 'opts': opts})
                 self.assertEqual(res['error'], 'restore_failed', res)
@@ -965,6 +978,7 @@ return backup.create(DATA.args, o);
             ('absolute', self.make_archive([('/etc/config/system', b'x')]), 'unsafe_archive'),
             ('dotdot', self.make_archive([('etc/config/../../../tmp/pwn', b'x')]), 'unsafe_archive'),
             ('dotdot_middle', self.make_archive([('etc/config/../shadow', b'x')]), 'unsafe_archive'),
+            ('newline', self.make_archive([('etc/config/bad\nname', b'x')]), 'unsafe_archive'),
             ('no_etc', self.make_archive([('tmp/only', b'x')]), 'invalid_archive'),
             ('empty_tar', self.make_archive([]), 'invalid_archive'),
             ('not_gzip', self.make_archive([('etc/config/system', b'x')], compress=False), 'invalid_archive'),
@@ -1731,6 +1745,7 @@ return { locked, c, r };
                 status = self.base / f'status-{exe.parent.name}.json'
                 opts['status_file'] = str(status)
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
+                self.seed_restore_status(opts, 'tok', snap['id'])
                 res = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                   {'token': 'tok', 'id': snap['id'], 'opts': opts})
                 self.assertTrue(res['ok'], res)
@@ -1748,6 +1763,7 @@ return { locked, c, r };
                 status2 = self.base / f'status-fail-{exe.parent.name}.json'
                 opts2['status_file'] = str(status2)
                 snap2 = self.create_for_restore(exe, self.good_archive(), opts2)
+                self.seed_restore_status(opts2, 'tok2', snap2['id'])
                 res2 = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                    {'token': 'tok2', 'id': snap2['id'], 'opts': opts2})
                 self.assertEqual(res2['error'], 'restore_failed')
@@ -1764,6 +1780,7 @@ return { locked, c, r };
                 status3 = self.base / f'status-nochange-{exe.parent.name}.json'
                 opts3['status_file'] = str(status3)
                 snap3 = self.create_for_restore(exe, self.good_archive(), opts3)
+                self.seed_restore_status(opts3, 'tok3', snap3['id'])
                 self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                             {'token': 'tok3', 'id': snap3['id'], 'opts': opts3})
                 st3 = self.run_uc(exe, 'return backup.restore_status(DATA.opts);', {'opts': opts3})
@@ -1788,6 +1805,22 @@ return { locked, c, r };
                                   {'args': {'id': '../bad'}, 'opts': opts})
                 self.assertEqual(inv, {'ok': False, 'error': 'invalid_id'})
 
+    def test_restore_job_refuses_to_overwrite_another_jobs_status(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'job-other-token-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir, status_file=str(self.base / f'other-status-{exe.parent.name}.json'))
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                self.seed_restore_status(opts, 'other-token', snap['id'])
+                before = Path(opts['status_file']).read_text()
+                res = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
+                                  {'token': 'tok', 'id': snap['id'], 'opts': opts})
+                self.assertEqual(res, {'ok': False, 'error': 'superseded'})
+                self.assertEqual(Path(opts['status_file']).read_text(), before)
+                self.assertFalse(restore_log.exists())
+                self.assertFalse((bdir / '.addon-lock').exists())
+
     def test_restore_status_detects_pid_reuse_and_reports_changed_by_phase(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
@@ -1799,7 +1832,7 @@ return { locked, c, r };
                 status = self.base / f'status-pid-reuse-{exe.parent.name}.json'
                 opts = self.base_opts(proc_dir=str(proc), status_file=str(status))
 
-                def read_status(extra):
+                def read_status(extra, status=status, exe=exe, opts=opts):
                     record = {'token': 't', 'id': '20261228-174640', 'started': int(time.time()),
                               'done': False, 'ok': None, 'phase': 'restoring', 'changed': True,
                               'pid': 1234, 'pid_start': '111', 'backup_id': None,
@@ -1862,6 +1895,7 @@ return { locked, c, r };
                 reboot.chmod(0o755)
                 opts = self.restore_opts(sysup, reboot, bdir, status_file=str(status))
                 snap = self.create_for_restore(exe, self.good_archive(), opts)
+                self.seed_restore_status(opts, 'tok', snap['id'])
                 res = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                   {'token': 'tok', 'id': snap['id'], 'opts': opts})
                 self.assertEqual(res['error'], 'restore_failed', res)
@@ -1878,7 +1912,7 @@ return { locked, c, r };
                 bdir = self.base / f'recover-sync-{exe.parent.name}'
                 work = self.base / f'recover-sync-tools-{exe.parent.name}'
                 work.mkdir()
-                sysup, reboot, restore_log, _ = self.make_restore_tools()
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
                 init = work / 'init'
                 init_log = work / 'init.log'
                 init.write_text(f'#!/bin/sh\necho "$@" >> "{init_log}"\nexit 0\n')
@@ -1912,6 +1946,10 @@ return { locked, c, r };
                 self.assertFalse(marker.exists())
                 self.assertEqual(len(restore_log.read_text().splitlines()), 1)
                 self.assertIn('disable', init_log.read_text().splitlines())
+                deadline = time.time() + 2
+                while time.time() < deadline and not (reboot_log.exists() and reboot_log.read_text().strip()):
+                    time.sleep(0.01)
+                self.assertEqual(reboot_log.read_text().strip(), 'reboot')
 
     def test_start_restore_lock_and_addon_contention(self):
         for exe in BUILDS:
@@ -1938,6 +1976,7 @@ return { locked, c, r };
                 busy = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                    {'args': {'id': snap2['id']}, 'opts': opts2})
                 self.assertEqual(busy, {'ok': False, 'error': 'busy'})
+                self.seed_restore_status(opts2, 'tok', snap2['id'])
                 job_busy = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                        {'token': 'tok', 'id': snap2['id'], 'opts': opts2})
                 self.assertEqual(job_busy, {'ok': False, 'error': 'busy'})
@@ -2036,11 +2075,8 @@ return { locked, c, r };
 
                 status_path = Path(opts['status_file'])
 
-                def start():
-                    try:
-                        status_path.unlink()
-                    except FileNotFoundError:
-                        pass
+                def start(status_path=status_path, exe=exe, opts=opts, snap=snap):
+                    status_path.unlink(missing_ok=True)
                     return self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                        {'args': {'id': snap['id']}, 'opts': opts})
 

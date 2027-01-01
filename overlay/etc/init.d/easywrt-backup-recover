@@ -7,7 +7,6 @@ boot() {
 	rc=$?
 	if [ "$rc" -eq 0 ]; then
 		logger -t easywrt-backup "restored the safety snapshot after an interrupted restore; rebooting"
-		reboot
 	elif [ "$rc" -eq 3 ]; then
 		logger -t easywrt-backup "stopped trying to restore the safety snapshot after 2 attempts; settings may be incomplete, restore the saved snapshot manually: $result"
 	elif [ "$rc" -ne 2 ]; then

@@ -404,7 +404,7 @@ def core_preinstall(action, version):
             'EASYWRT_PILOT_ACTION=%s\n'
             'EASYWRT_PILOT_VERSION=%s\n'
             'export EASYWRT_PILOT_ACTION EASYWRT_PILOT_VERSION\n' % (action, version)
-            + hook_body(PILOT_PREINSTALL))
+            + '(\n' + hook_body(PILOT_PREINSTALL) + ')\n')
     if action == 'upgrade':
         deactivate = (ROOT / 'packaging/deactivate.sh').read_text().split('\n', 1)[1]
         text += ('EASYWRT_PACKAGE_UPGRADE=1\nexport EASYWRT_PACKAGE_UPGRADE\n' + deactivate)

@@ -902,8 +902,8 @@ function validate_archive(path, opts) {
 		}
 		while (substr(name, 0, 2) == './') name = substr(name, 2);
 		if (!length(name)) return { ok: false, error: 'unsafe_archive' };
-		if (substr(name, 0, 1) == '/' || index(name, '\0') >= 0 || index(name, '\\') >= 0 ||
-		    index(name, '\r') >= 0 || index(split(name, '/'), '..') >= 0)
+		if (substr(name, 0, 1) == '/' || index(name, '\0') >= 0 || index(name, '\n') >= 0 ||
+		    index(name, '\\') >= 0 || index(name, '\r') >= 0 || index(split(name, '/'), '..') >= 0)
 			return { ok: false, error: 'unsafe_archive' };
 		if (kind == 'l' || hard) {
 			if (!archive_target_allowed(name, target, hard))
@@ -1415,6 +1415,8 @@ export function recover_pending(opts) {
 	if (!clear_marker(dir, uid)) return give_up();
 	system([ 'sync' ], cmd_timeout(opts, 5000));
 	disable_recovery(opts);
+	if (!schedule_reboot(opts))
+		return { ok: false, error: 'reboot_failed', restored: true, backup_id: m.fresh, id: m.id ?? null };
 	return { ok: true, recovered: true, backup_id: m.fresh, id: m.id ?? null };
 };
 
@@ -1609,21 +1611,29 @@ export function restore(args, opts) {
 
 export function run_restore_job(token, id, opts) {
 	opts ??= {};
-	let update = (patch) => {
+	let base_status = () => ({
+		token, id, started: time(), done: false, ok: null, phase: 'preparing',
+		backup_id: null, changed: false, rolled_back: null, restored: false,
+		reboot: false, error: null, pid: null
+	});
+	let own_status = () => {
 		let cur = status_read_raw(opts);
-		if (!cur || cur.token != token) {
-			cur = {
-				token, id, started: time(), done: false, ok: null, phase: 'preparing',
-				backup_id: null, changed: false, rolled_back: null, restored: false,
-				reboot: false, error: null, pid: null
-			};
-		}
+		if (cur) return cur.token == token ? cur : null;
+		if (fs.lstat(status_path(opts))) return null;
+		return base_status();
+	};
+	let update = (patch) => {
+		let cur = own_status();
+		if (!cur) return null;
 		for (let k in patch) cur[k] = patch[k];
 		if (!status_write(opts, cur)) return null;
 		return cur;
 	};
+	let initial = status_read_raw(opts);
+	if (!initial || initial.token != token) return { ok: false, error: 'superseded' };
 	let pid = current_pid();
-	update({ pid, pid_start: proc_start_time(pid, proc_dir(opts)), phase: 'preparing', changed: false });
+	if (!update({ pid, pid_start: proc_start_time(pid, proc_dir(opts)), phase: 'preparing', changed: false }))
+		return { ok: false, error: 'storage' };
 	if (opts.lock_busy) {
 		update({ done: true, ok: false, phase: 'failed', error: 'busy', changed: false });
 		return { ok: false, error: 'busy' };
@@ -1632,18 +1642,29 @@ export function run_restore_job(token, id, opts) {
 		update({ done: true, ok: false, phase: 'failed', error: 'busy', changed: false });
 		return { ok: false, error: 'busy' };
 	}
+	if (!own_status()) {
+		restore_lock_release(opts);
+		return { ok: false, error: 'superseded' };
+	}
 	let ropts = {};
 	for (let k in opts) ropts[k] = opts[k];
 	ropts.on_progress = (patch) => update(patch) != null;
 	let result = restore({ id }, ropts);
-	let cur = status_read_raw(opts) ?? {};
+	let cur = own_status();
+	if (!cur) {
+		restore_lock_release(opts);
+		return { ok: false, error: 'superseded' };
+	}
 	if (result && result.ok === true) {
-		update({
+		if (!update({
 			done: true, ok: true, phase: 'rebooting', changed: true,
 			backup_id: result.backup_id ?? cur.backup_id ?? null,
 			rolled_back: null, restored: true, reboot: result.reboot === true,
 			error: null
-		});
+		})) {
+			restore_lock_release(opts);
+			return { ok: false, error: 'superseded' };
+		}
 		/* Keep the service instance alive until the scheduled reboot fires;
 		   procd stops leftover children when the main job exits. */
 		let delay = type(opts.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
@@ -1652,7 +1673,7 @@ export function run_restore_job(token, id, opts) {
 	} else {
 		let changed = cur.changed === true || result?.error === 'restore_failed' || result?.restored === true;
 		let rolled = result?.rolled_back;
-		update({
+		if (!update({
 			done: true, ok: false,
 			phase: changed ? (rolled === true ? 'rolled_back' : (rolled === false ? 'rollback_failed' : 'failed')) : 'failed',
 			changed,
@@ -1661,7 +1682,10 @@ export function run_restore_job(token, id, opts) {
 			restored: result?.restored === true,
 			reboot: false,
 			error: result?.error ?? 'unknown'
-		});
+		})) {
+			restore_lock_release(opts);
+			return { ok: false, error: 'superseded' };
+		}
 	}
 	restore_lock_release(opts);
 	return result;

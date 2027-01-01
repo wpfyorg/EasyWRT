@@ -4,6 +4,15 @@ const fs = require('node:fs');
 const { JSDOM } = require('jsdom');
 
 const flush = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
+const waitFor = async (check, timeoutMs = 2000) => {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		const value = check();
+		if (value) return value;
+		if (Date.now() > end) throw new Error('timed out waiting for condition');
+		await new Promise((r) => setTimeout(r, 5));
+	}
+};
 
 function setup(opts = {}) {
 	const { window } = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -620,7 +629,7 @@ test('Restore treats a vanished job after reboot as complete', async () => {
 	h.view.jobPollMs = 5;
 	await flush();
 	const sec = h.document.querySelector('[data-sec="backups"]');
-	await new Promise((r) => setTimeout(r, 40));
+	await waitFor(() => /Settings restored\. The router has restarted\./.test(sec.querySelector('[role="status"]')?.textContent || ''));
 	assert.equal(polls, 4);
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router has restarted\./);
 });
@@ -638,7 +647,7 @@ test('Restore treats a vanished job while restoring as a lost connection', async
 	h.view.jobPollMs = 5;
 	await flush();
 	const sec = h.document.querySelector('[data-sec="backups"]');
-	await new Promise((r) => setTimeout(r, 40));
+	await waitFor(() => /Lost connection to the router/.test(sec.querySelector('[role="alert"]')?.textContent || ''));
 	assert.ok(polls >= 3);
 	assert.match(sec.querySelector('[role="alert"]').textContent, /Lost connection to the router/);
 });
@@ -658,8 +667,8 @@ test('Restore resumes a running job after the page reloads', async () => {
 	});
 	h.view.jobPollMs = 5;
 	await flush();
-	await new Promise((r) => setTimeout(r, 40));
 	const sec = h.document.querySelector('[data-sec="backups"]');
+	await waitFor(() => /Settings restored\. The router is restarting\./.test(sec.querySelector('[role="status"]')?.textContent || ''));
 	assert.equal(h.calls.restore.length, 0);
 	assert.ok(polls >= 2);
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\./);
