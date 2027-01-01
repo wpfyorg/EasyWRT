@@ -71,7 +71,7 @@ return view.extend({
 					[ _('Firewall Zone'), (s) => this.zoneLabel(set.zoneOf(s['.name'])?.name) ],
 					[ _('Clients'), (s) => String(wg.peers(s['.name']).length) ]
 				], servers, this.writable ? (s) => this.editServer(s) : null, _('No VPN servers yet.'))
-			], [ this.writable && ready ? [ _('Create New'), () => this.editServer(null) ] : null ]),
+			], [ this.writable ? [ _('Create New'), () => this.editServer(null) ] : null ]),
 			servers.length ? set.box(_('Clients'), 'users', [
 				set.table([
 					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')) ],
@@ -90,7 +90,7 @@ return view.extend({
 					[ _('Endpoint'), (s) => this.clientEndpoint(s), 'hide-sm' ],
 					[ _('Last Handshake'), (s) => this.clientHandshake(s), 'hide-sm' ]
 				], wg.clientIfaces(), this.writable ? (s) => this.editClient(s) : null, _('No VPN clients yet.'))
-			], [ this.writable && ready ? [ _('Import VPN'), () => this.editClient(null) ] : null ]) : ''
+			], [ this.writable ? [ _('Import VPN'), () => this.editClient(null) ] : null ]) : ''
 		]);
 	},
 

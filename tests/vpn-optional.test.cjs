@@ -60,7 +60,8 @@ test('without WireGuard packages the page names them and offers no way to create
 	assert.match(without.node.textContent, /VPN needs an extra package to work/);
 	assert.equal(without.node.querySelector('[data-tip]').getAttribute('data-tip'), 'Packages: luci-proto-wireguard, wireguard-tools');
 	assert.equal(without.node.querySelector('a').getAttribute('href'), '/admin/settings/management');
-	assert.equal(without.links.length, 0);
+	assert.equal(without.links.length, 1);
+	assert.equal(without.links[0][0], 'Create New');
 
 	const ready = await run([]);
 	assert.doesNotMatch(ready.node.textContent, /VPN needs/);
