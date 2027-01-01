@@ -70,31 +70,55 @@ const autoLimits = (entry) => {
 const tr = (s) => typeof s == 'string' ? _(s) : s;
 const pendingJob = (res) => res?.ok === true && res.pending === true && res.job && typeof res.job.id == 'string' ? res.job : null;
 const runningJob = (st) => st?.job && st.job.done !== true ? st.job : null;
-const resJob = (res) => pendingJob(res) || (res?.error == 'busy' && res?.status?.busy && runningJob(res.status) ? res.status.job : null);
+const resJob = (res) => pendingJob(res);
 const jobBusyText = (job) => job?.action == 'disable' ? _('Turning off…') : _('Applying…');
 const jobErrorText = (job, fallback) => {
 	const blockers = Array.isArray(job?.blockers) ? job.blockers.filter(Boolean) : [];
 	const list = blockers.length ? blockers : [ job?.reason || (job?.error && job.error != 'failed' && job.error != 'busy' && job.error != 'stopped' ? job.error : '') ];
 	return list.map(tr).join(' ') || tr(fallback);
 };
-const waitForJob = (job, fetch, isStopped) => new Promise((resolve) => {
-	let tries = 90;
+const waitForJob = (job, fetch, isStopped) => {
+	let resolveFn, timer = null, finished = false, tries = 90;
+	const finish = (value) => {
+		if (finished) return;
+		finished = true;
+		if (timer != null) { window.clearTimeout(timer); timer = null; }
+		resolveFn(value);
+	};
+	const promise = new Promise((resolve) => { resolveFn = resolve; });
+	const schedule = () => {
+		if (isStopped && isStopped()) return finish({ done: true, cancelled: true });
+		timer = window.setTimeout(tick, 1000);
+	};
 	const tick = () => {
-		if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
+		timer = null;
+		if (isStopped && isStopped()) return finish({ done: true, cancelled: true });
 		Promise.resolve(fetch()).then((st) => {
-			if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
+			if (isStopped && isStopped()) return finish({ done: true, cancelled: true });
+			if (st?.job && st.job.id !== job.id)
+				return finish({ done: true, failed: true, reason: _('Another Smart Queue change replaced this one. Refresh this page to check the result.'), status: st?.ok ? st : null });
 			const j = st?.job && st.job.id === job.id ? st.job : null;
-			if (j && j.done === true) return resolve({ done: true, job: j, status: st });
-			if (--tries <= 0) return resolve({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.'), status: st?.ok ? st : null });
-			window.setTimeout(tick, 1000);
+			if (j && j.done === true) return finish({ done: true, job: j, status: st });
+			if (--tries <= 0) return finish({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.'), status: st?.ok ? st : null });
+			schedule();
 		}).catch(() => {
-			if (isStopped && isStopped()) return resolve({ done: true, cancelled: true });
-			if (--tries <= 0) return resolve({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.') });
-			window.setTimeout(tick, 1000);
+			if (isStopped && isStopped()) return finish({ done: true, cancelled: true });
+			if (--tries <= 0) return finish({ done: true, failed: true, reason: _('The change is still running. Refresh this page to check the result.') });
+			schedule();
 		});
 	};
+	promise.cancel = () => finish({ done: true, cancelled: true });
 	tick();
-});
+	return promise;
+};
+const trackedWait = (ctx, promise) => {
+	if (ctx?.waits) {
+		ctx.waits.add(promise);
+		const drop = () => ctx.waits.delete(promise);
+		promise.then(drop, drop);
+	}
+	return promise;
+};
 const requirementText = (s) => {
 	const known = {
 		'Turn on Smart Queues for this connection with CAKE first.': _('Turn on Smart Queues for this connection with CAKE first.'),
@@ -175,12 +199,12 @@ function connectionChanged(v, connection) {
 		v.tagged !== connection.tagged || (v.tagged && v.vlan !== connection.vlan);
 }
 
-function uiModal(title, content, onConfirm) {
+function uiModal(title, content, onConfirm, onCancel) {
 	const uiMod = ui;
 	uiMod.showModal(title, [
 		...content,
 		E('div', { 'class': 'right' }, [
-			E('button', { 'class': 'btn', 'click': () => uiMod.hideModal() }, [ _('Cancel') ]), ' ',
+			E('button', { 'class': 'btn', 'click': () => { uiMod.hideModal(); onCancel?.(); } }, [ _('Cancel') ]), ' ',
 			E('button', { 'class': 'btn cbi-button-positive important', 'click': () => { uiMod.hideModal(); return onConfirm(); } }, [ _('Apply') ])
 		])
 	]);
@@ -267,7 +291,8 @@ return baseclass.extend({
 		if (x.autorate) {
 			const ar = x.autorate;
 			if (ar.managed === true) {
-				f.text(_('Smart Queues'), E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ _('Speeds are set by Automatic speed below.') ]) ]), { show: man });
+				const text = ctx?.direct === true ? _('Speeds are set by Automatic speed below.') : _('Speeds are set by Automatic speed.');
+				f.text(_('Smart Queues'), E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ text ]) ]), { show: man });
 				return;
 			}
 			const shown = x.interface || iface;
@@ -315,7 +340,7 @@ return baseclass.extend({
 				recBtn.hidden = !st?.recoverable || st.restore_wan !== n;
 				f.changed();
 			};
-			recBtn.addEventListener('click', () => this.recover(recMsg, sync));
+			recBtn.addEventListener('click', () => this.recover(recMsg, sync, recBtn, ctx));
 			f.text(_('Smart Queues'), E('div', { 'class': 'u-sinfo' }, [
 				E('span', {}, [ notice + ' ' ]),
 				E('a', { 'href': L.url('admin/network/sqm') }, [ _('Open SQM settings') ]),
@@ -367,13 +392,13 @@ return baseclass.extend({
 			}
 			f.changed();
 		};
-		recBtn.addEventListener('click', () => this.recover(msg, sync));
+		recBtn.addEventListener('click', () => this.recover(msg, sync, recBtn, ctx));
 		f.add({
 			key: 'sqmact', get: () => undefined, show: (v) => man(v) && v.sqm !== undefined,
 			ctl: E('div', { 'class': 'u-sqmact' }, [ btn, ' ', recBtn, ' ', msg ]),
 			help: _('Review the exact Smart Queue change, then confirm it separately.')
 		}, '');
-		btn.addEventListener('click', () => this.reviewAndApply(f, x, n, ctx.connection, btn, msg, sync, ctx?.direct === true));
+		btn.addEventListener('click', () => this.reviewAndApply(f, x, n, ctx.connection, btn, msg, sync, ctx?.direct === true, ctx));
 	},
 
 	/* Automatic speed card in the Smart Queues drawer; reads easywrt.autorate. */
@@ -383,7 +408,7 @@ return baseclass.extend({
 		const note = _('Filled in from your fixed speeds. Change them if you know your line better.');
 		const pingNote = _('While you use the internet, the router sends about 20 small pings a second to public DNS servers such as Cloudflare, Google and Quad9.');
 		let stopped = false, timer = null, retryTimer = null, current = null, wantedOn = false, editing = false, loading = true;
-		let live = null, busy = false, cardError = '', installedWaiting = false, installedWasEnabled = false, modalCleanup = null;
+		let live = null, busy = false, cardError = '', installedWaiting = false, installedWasEnabled = false, modalCleanup = null, activeWait = null;
 		let statusSeq = 0, statusChain = Promise.resolve();
 
 		const box = (title, body) => typeof set.box == 'function' ? set.box(title, 'activity', body) : E('section', {}, [ title ? E('div', {}, [ title ]) : '', ...[].concat(body) ]);
@@ -474,7 +499,7 @@ return baseclass.extend({
 				[ 'upload_max', _('Highest upload (Mbit/s)'), _('Never goes above this speed.') ]
 			];
 			spec.forEach(([ key, label, help ]) => {
-				af.input(key, label, values[key] || '', { validate: vAutoRate, help });
+				af.input(key, label, values[key] || '', { type: 'number', validate: vAutoRate, help });
 			});
 			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 			const primary = E('button', { 'type': 'button', 'class': 'btn primary' }, [
@@ -719,7 +744,7 @@ return baseclass.extend({
 					const e = entry();
 					const missing = st.packages?.missing || [];
 					const prevMissing = prev?.packages?.missing || [];
-					if (!wasBusy && !nowBusy && e?.state === 'running' && !missing.length && !prevMissing.length && live && JSON.stringify(missing) === JSON.stringify(prevMissing)) refreshLive(e);
+					if (!wasBusy && !nowBusy && e?.state === 'running' && !missing.length && !prevMissing.length && live) refreshLive(e);
 					else render();
 				}
 			}).catch(() => {}).finally(() => {
@@ -750,15 +775,12 @@ return baseclass.extend({
 			}
 			if (current.busy || runningJob(current)) {
 				const job = runningJob(current) || current.job;
-				host.replaceChildren(box(_('Automatic speed'), withError([
-					E('div', { 'class': 'u-sinfo', 'role': 'status' }, [ E('span', {}, [ jobBusyText(job) ]) ])
-				])));
+				const busy = cardError ? '' : E('div', { 'class': 'u-sinfo', 'role': 'status' }, [ E('span', {}, [ jobBusyText(job) ]) ]);
+				host.replaceChildren(box(_('Automatic speed'), withError([ busy ])));
 				disableReadonly(host.firstChild || host);
 				schedulePoll();
 				return;
 			}
-			if (!cardError && current.job?.done === true && current.job?.ok === false)
-				cardError = jobErrorText(current.job, _('The change could not be applied.'));
 			const e = entry();
 			if (!e) {
 				host.replaceChildren(unavailableCard(_('Automatic speed is not available for this connection.')));
@@ -878,7 +900,10 @@ return baseclass.extend({
 							const started = !!pendingJob(res);
 							setMsg(msg, jobBusyText(job), false);
 							if (host && host.querySelectorAll) host.querySelectorAll('button,input,select').forEach((el) => { el.disabled = true; });
-							return waitForJob(job, fetchStatus, () => stopped).then((out) => {
+							const wait = waitForJob(job, fetchStatus, () => stopped);
+							activeWait = wait;
+							return wait.then((out) => {
+								if (activeWait === wait) activeWait = null;
 								if (stopped || out.cancelled) return;
 								if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
 									cardError = out.failed ? out.reason : jobErrorText(out.job, _('The change could not be applied.'));
@@ -1037,6 +1062,8 @@ return baseclass.extend({
 			reload: load,
 			stop() {
 				stopped = true;
+				activeWait?.cancel?.();
+				activeWait = null;
 				clearTimer();
 				if (typeof document != 'undefined' && document && document.removeEventListener)
 					document.removeEventListener('visibilitychange', onVisibility);
@@ -1060,7 +1087,9 @@ return baseclass.extend({
 	direct(s, n, speed, readonly, onChange) {
 		const f = new set.Form();
 		const x = this.extras(s, n);
-		const ctx = { s, n, connection: null, direct: true, readonly: readonly === true };
+		const waits = new Set();
+		let closed = false;
+		const ctx = { s, n, connection: null, direct: true, readonly: readonly === true, isStopped: () => closed, waits };
 		const build = () => {
 			this.fields(f, x, speed, ctx);
 			f.refresh();
@@ -1095,7 +1124,12 @@ return baseclass.extend({
 		const auto = this.autorateCard(s, n, readonly === true, onChange);
 		f.autoNode = auto.node;
 		f.reloadAutorate = auto.reload;
-		f.stopAutorate = auto.stop;
+		f.stopAutorate = () => {
+			closed = true;
+			for (const wait of waits) wait.cancel?.();
+			waits.clear();
+			auto.stop();
+		};
 		return f;
 	},
 
@@ -1125,7 +1159,8 @@ return baseclass.extend({
 		this.checkDraft(v, b);
 	},
 
-	reviewAndApply(f, x, n, connection, btn, msg, sync, direct) {
+	reviewAndApply(f, x, n, connection, btn, msg, sync, direct, ctx) {
+		const stopped = () => typeof ctx?.isStopped == 'function' && ctx.isStopped();
 		const v = f.values();
 		msg.textContent = '';
 		if (!n) { msg.textContent = _('Save and apply this connection first, then set up Smart Queues.'); return; }
@@ -1138,7 +1173,9 @@ return baseclass.extend({
 		if (action != 'disable') { options.download = v.sqmdown; options.upload = v.sqmup; }
 		btn.disabled = true;
 		msg.textContent = _('Reviewing…');
-		Promise.resolve(callReview(action, options)).then((r) => {
+		const finish = () => { if (!stopped()) btn.disabled = false; };
+		return Promise.resolve(callReview(action, options)).then((r) => {
+			if (stopped()) return;
 			if (!r?.can_apply) {
 				msg.textContent = (r?.blockers || [ r?.reason || _('The change could not be reviewed.') ]).join(' ');
 				return;
@@ -1151,89 +1188,104 @@ return baseclass.extend({
 			}
 			(r.steps || []).forEach((step) => lines.push(E('p', {}, [ step ])));
 			(r.warnings || []).forEach((w) => lines.push(E('p', { 'class': 'u-warn' }, [ w ])));
-			uiModal(_('Apply Smart Queue changes?'), lines, () => {
-				const opts = Object.assign({}, options, { base: r.base, confirm: true });
-				msg.textContent = _('Applying…');
-				const call = action == 'disable' ? callDisable(opts) : callApply(action, opts);
-				const doneText = action == 'disable' ? _('Smart Queues turned off.') : _('Smart Queue settings applied and checked.');
-				const follow = (job, started) => {
-					msg.textContent = jobBusyText(job);
-					return waitForJob(job, callStatus, () => false).then((out) => {
-						if (out.cancelled) return;
-						if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
-							msg.textContent = out.failed ? out.reason : jobErrorText(out.job, _('The change could not be applied.'));
-							const st = out.status?.ok ? out.status : null;
-							if (st) sync(st);
-							else return Promise.resolve(callStatus()).then((fresh) => { if (fresh?.ok) sync(fresh); }).catch(() => {});
+			return new Promise((resolve) => {
+				let settled = false;
+				const done = () => { if (settled) return; settled = true; finish(); resolve(); };
+				uiModal(_('Apply Smart Queue changes?'), lines, () => {
+					if (stopped()) { done(); return; }
+					const opts = Object.assign({}, options, { base: r.base, confirm: true });
+					msg.textContent = _('Applying…');
+					const call = action == 'disable' ? callDisable(opts) : callApply(action, opts);
+					const doneText = action == 'disable' ? _('Smart Queues turned off.') : _('Smart Queue settings applied and checked.');
+					const follow = (job, started) => {
+						msg.textContent = jobBusyText(job);
+						return trackedWait(ctx, waitForJob(job, callStatus, stopped)).then((out) => {
+							if (stopped() || out.cancelled) return;
+							if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
+								msg.textContent = out.failed ? out.reason : jobErrorText(out.job, _('The change could not be applied.'));
+								const st = out.status?.ok ? out.status : null;
+								if (st) sync(st);
+								else return Promise.resolve(callStatus()).then((fresh) => { if (!stopped() && fresh?.ok) sync(fresh); }).catch(() => {});
+								return;
+							}
+							return Promise.resolve(callStatus()).then((st) => {
+								if (stopped()) return;
+								if (st?.ok) sync(st);
+								if (direct) f.reloadAutorate?.();
+								if (started) msg.textContent = doneText;
+							}).catch(() => {
+								if (!stopped() && started) msg.textContent = _('The change was applied, but the new state could not be read.');
+							});
+						});
+					};
+					return Promise.resolve(call).then((res) => {
+						if (stopped()) return;
+						const job = resJob(res);
+						if (job) return follow(job, !!pendingJob(res));
+						if (!res?.ok) {
+							msg.textContent = (res?.blockers || [ res?.reason || _('The change could not be applied.') ]).join(' ');
+							if (res?.partial)
+								Promise.resolve(callStatus()).then((st) => { if (!stopped() && st?.ok) sync(st); }).catch(() => {});
 							return;
 						}
-						return Promise.resolve(callStatus()).then((st) => {
-							if (st?.ok) sync(st);
-							if (direct) f.reloadAutorate?.();
-							if (started) msg.textContent = doneText;
-						}).catch(() => {
-							if (started) msg.textContent = _('The change was applied, but the new state could not be read.');
-						});
-					});
-				};
-				return Promise.resolve(call).then((res) => {
-					const job = resJob(res);
-					if (job) return follow(job, !!pendingJob(res));
-					if (!res?.ok) {
-						msg.textContent = (res?.blockers || [ res?.reason || _('The change could not be applied.') ]).join(' ');
-						if (res?.partial)
-							Promise.resolve(callStatus()).then((st) => { if (st?.ok) sync(st); }).catch(() => {});
-						return;
-					}
-					sync(res.status);
-					if (direct) f.reloadAutorate?.();
-					msg.textContent = doneText;
-				}).catch((e) => { msg.textContent = e?.message || _('The change could not be applied.'); });
+						sync(res.status);
+						if (direct) f.reloadAutorate?.();
+						msg.textContent = doneText;
+					}).catch((e) => { if (!stopped()) msg.textContent = e?.message || _('The change could not be applied.'); })
+						.finally(done);
+				}, done);
 			});
-		}).catch((e) => { msg.textContent = e?.message || _('The change could not be reviewed.'); })
-			.finally(() => { btn.disabled = false; msg.textContent == _('Reviewing…') && (msg.textContent = ''); });
+		}).catch((e) => { if (!stopped()) msg.textContent = e?.message || _('The change could not be reviewed.'); })
+			.finally(() => { if (msg.textContent === _('Reviewing…')) msg.textContent = ''; finish(); });
 	},
 
-	recover(msg, sync) {
+	recover(msg, sync, btn, ctx) {
+		const stopped = () => typeof ctx?.isStopped == 'function' && ctx.isStopped();
 		const run = () => Promise.resolve(callRecover({ confirm: true, base: this.status.base })).then((res) => {
+			if (stopped()) return;
 			const job = resJob(res);
 			if (job) {
 				msg.textContent = jobBusyText(job);
-				return waitForJob(job, callStatus, () => false).then((out) => {
-					if (out.cancelled) return;
+				return trackedWait(ctx, waitForJob(job, callStatus, stopped)).then((out) => {
+					if (stopped() || out.cancelled) return;
 					if (out.failed || (out.job && out.job.done && out.job.ok === false)) {
 						msg.textContent = out.failed ? out.reason : jobErrorText(out.job, _('The previous settings could not be restored.'));
 						const st = out.status?.ok ? out.status : null;
 						if (st) sync(st);
-						else return Promise.resolve(callStatus()).then((fresh) => { if (fresh?.ok) sync(fresh); }).catch(() => {});
+						else return Promise.resolve(callStatus()).then((fresh) => { if (!stopped() && fresh?.ok) sync(fresh); }).catch(() => {});
 						return;
 					}
 					return Promise.resolve(callStatus()).then((st) => {
+						if (stopped()) return;
 						if (st?.ok) sync(st);
 						msg.textContent = _('Previous Smart Queue settings restored.');
-					}).catch(() => { msg.textContent = _('Previous Smart Queue settings restored.'); });
+					}).catch(() => { if (!stopped()) msg.textContent = _('Previous Smart Queue settings restored.'); });
 				});
 			}
 			if (!res?.ok) {
 				const text = (res?.blockers || [ res?.reason || _('The previous settings could not be restored.') ]).join(' ');
 				if (res?.partial) {
 					return Promise.resolve(callStatus()).then((st) => {
+						if (stopped()) return;
 						if (st?.ok) sync(st);
 						msg.textContent = text;
-					}).catch(() => { msg.textContent = text; });
+					}).catch(() => { if (!stopped()) msg.textContent = text; });
 				}
 				msg.textContent = text;
 				return;
 			}
 			sync(res.status);
 			msg.textContent = _('Previous Smart Queue settings restored.');
-		}).catch((e) => { msg.textContent = e?.message || _('The previous settings could not be restored.'); });
+		}).catch((e) => { if (!stopped()) msg.textContent = e?.message || _('The previous settings could not be restored.'); });
 		const uiMod = ui;
+		let settled = false;
+		const finish = () => { if (settled) return; settled = true; if (btn && !stopped()) btn.disabled = false; };
+		if (btn) btn.disabled = true;
 		uiMod.showModal(_('Restore previous Smart Queue settings?'), [
 			E('p', {}, [ _('This restores the saved configuration from before the last Smart Queue change. It is refused if the settings changed outside EasyWRT.' ) ]),
 			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': () => uiMod.hideModal() }, [ _('Cancel') ]), ' ',
-				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => { uiMod.hideModal(); return run(); } }, [ _('Restore') ])
+				E('button', { 'class': 'btn', 'click': () => { uiMod.hideModal(); finish(); } }, [ _('Cancel') ]), ' ',
+				E('button', { 'class': 'btn cbi-button-negative important', 'click': () => { uiMod.hideModal(); return run().finally(finish); } }, [ _('Restore') ])
 			])
 		]);
 	},

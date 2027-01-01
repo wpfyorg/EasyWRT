@@ -487,7 +487,6 @@ return view.extend({
 			cui.drawer(title, () => body, () => { gone = true; current?.stopAutorate?.(); this.list(); });
 			return;
 		}
-		if (!this.writable) return;
 		if (this.sqmMissing) {
 			const msg = E('div', {}, [
 				set.info(_('Smart Queues needs the sqm-scripts package. It is not installed yet.')),
