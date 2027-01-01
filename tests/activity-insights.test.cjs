@@ -634,7 +634,7 @@ test('Dashboard Data Usage distinguishes missing packages, stopped data, valid z
 	assert.equal(ctx.view.usageEl.getAttribute('href'), '/luci/admin/settings/addons');
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 1);
 	assert.equal(rpcCalls(ctx, 'feature_review').length, 0);
-	assert.deepEqual(ctx.polls, [3, 30, 60, 120, 20, 300]);
+	assert.deepEqual(ctx.polls, [15, 30, 60, 120, 20, 300]);
 	assert.equal(ctx.view.liveEl.textContent, '-', 'live throughput row remains');
 
 	ctx = await setupDashboard({ missing: {}, snap: snapWith([client()]), exec: args => args[0] === 'periods' ? { periods: [] } : null });

@@ -378,7 +378,7 @@ return view.extend({
 		this.healthCard = E('section', { 'class': 'u-box u-router-health' });
 		this.trends = [[], []];
 		this.refreshHealth(snap.info);
-		data.poll(() => this.refreshHealth(), 3);
+		data.poll(() => this.refreshHealth(), 15);
 		this.draw();
 		const afterLatency = () => {
 			if (this.latency?.st) this.latSt = this.latency.st;
