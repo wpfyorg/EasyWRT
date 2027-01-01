@@ -246,7 +246,11 @@ function trafficSwitch(req) {
 	}, (rc, res) => {
 		let result;
 		if (!rc && res?.code === 0) {
-			try { result = { traffic: trafficInfo() }; } catch (e) {}
+			try {
+				result = { traffic: trafficInfo() };
+				if (match(res?.stdout ?? '', /RAM history not merged/))
+					result.notice = 'ram_not_merged';
+			} catch (e) {}
 		}
 		if (!result) {
 			let detail = trim((res?.stderr ?? '') + (res?.stdout ?? ''));

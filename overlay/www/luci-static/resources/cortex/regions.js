@@ -139,7 +139,7 @@ function trafficError(detail) {
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
 	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
-	if (/Both RAM and saved history contain/.test(d)) return _('This month has traffic saved both in memory and on router storage after a restart. Nothing was changed; both copies are kept.');
+	if (/Earlier RAM history copy .* differs/.test(d)) return _('An earlier copy of traffic counted since a restart is already stored on router storage. Move it before trying again.');
 	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
 	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
 	if (/Saved history folder is missing or unsafe/.test(d)) return _('The saved history folder is missing or unsafe. Nothing was changed.');
@@ -256,7 +256,7 @@ function collectionSettings(status, refresh) {
 			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save);
 	}).catch(() => {});
 
-	function drawTraffic(t) {
+	function drawTraffic(t, notice) {
 		trafficBox.replaceChildren();
 		if (!t || typeof t.enabled !== 'boolean') return;
 		const size = t.present && Number.isFinite(Number(t.size)) ? data.fmtBytes(Number(t.size)) : null;
@@ -293,8 +293,9 @@ function collectionSettings(status, refresh) {
 			setMsg(on ? _('Saving traffic history…') : _('Turning off saved traffic history…'), 'busy');
 			trafficSwitch(on).then((result) => {
 				if (result && typeof result.traffic?.enabled === 'boolean') {
-					setMsg('');
-					drawTraffic(result.traffic);
+					drawTraffic(result.traffic, result.notice === 'ram_not_merged'
+						? _('Traffic counted since the restart was not added to this month.')
+						: '');
 					if (typeof refresh === 'function') refresh(result);
 				} else {
 					if (toggle) toggle.checked = t.enabled;
@@ -327,6 +328,7 @@ function collectionSettings(status, refresh) {
 			}
 		}).catch(() => {});
 		trafficBox.append(...[ state, tradeoff, wd, msg, confirm ].filter(Boolean));
+		if (notice) setMsg(notice);
 	}
 	trafficStatus().then((t) => { if (t && typeof t.enabled === 'boolean') drawTraffic(t); }).catch(() => {});
 	return box;

@@ -479,6 +479,11 @@ test('analytics RPC keeps traffic details out of status and reads them on demand
     fs.writeFileSync(fx.helperOut, 'Traffic history: Existing destination; not replacing it\n');
     const failed = fx.call('traffic_switch', { on: false });
     assert.deepEqual(failed, { error: 'failed', detail: 'Traffic history: Existing destination; not replacing it' });
+    fs.writeFileSync(fx.helperRc, '0');
+    fs.writeFileSync(fx.helperOut, 'Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at /etc/easywrt/nlbwmon.ram)\nTraffic history enabled at /etc/easywrt/nlbwmon\n');
+    const aside = fx.call('traffic_switch', { on: true });
+    assert.equal(aside.traffic.enabled, true);
+    assert.equal(aside.notice, 'ram_not_merged');
   } finally { fx.cleanup(); }
 });
 

@@ -45,6 +45,7 @@ if uci -q get 'nlbwmon.@nlbwmon[1]' >/dev/null; then fail 'Multiple nlbwmon sect
 old=$(uci -q get "$section.database_directory" || :)
 ram_parent=$(dirname "$src")
 marker=$ram_parent/.easywrt-nlbwmon-continued
+aside=
 if [ "$action" = enable ]; then
     [ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
     [ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
@@ -57,6 +58,10 @@ if [ "$action" = enable ]; then
     [ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
     target_fs=$parent
     source_dir=$src
+    aside=$parent/nlbwmon.ram
+    if [ -e "$aside" ] || [ -L "$aside" ]; then
+        [ -d "$aside" ] && [ ! -L "$aside" ] || fail 'Earlier RAM history folder is missing or unsafe'
+    fi
 else
     [ "$old" = "$dest" ] || fail 'Traffic history is not saved on the router'
     [ -d "$dest" ] && [ ! -L "$dest" ] || fail 'Saved history folder is missing or unsafe'
@@ -79,8 +84,11 @@ changed=0
 ram_created=0
 marker_written=0
 backup=
+aside_stage=
+aside_created=0
 dest_new=0
 continued=0
+notice=0
 if [ -f "$marker" ] && [ ! -L "$marker" ]; then continued=1; fi
 check_entry() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || fail 'Unsafe database entry'
@@ -114,6 +122,7 @@ restore_saved() {
 rollback() {
     trap - EXIT HUP INT TERM
     rm -rf "$stage"
+    [ -z "$aside_stage" ] || rm -rf "$aside_stage"
     if [ "$stopped" = 0 ]; then
         restore_saved || :
         [ "$marker_written" = 0 ] || rm -f "$marker"
@@ -125,6 +134,9 @@ rollback() {
     fi
     restore_failed=0
     restore_saved || restore_failed=1
+    if [ "$aside_created" = 1 ] && [ -e "$aside" ]; then
+        rm -rf "$aside" || :
+    fi
     if [ "$changed" = 1 ]; then
         if [ -n "$old" ]; then
             uci set "$section.database_directory=$old" || commit_failed=1
@@ -157,7 +169,10 @@ stopped=1
 "$init" stop || fail 'Could not stop nlbwmon'
 if "$init" running; then fail 'nlbwmon is still running'; fi
 free=$(df -Pk "$target_fs" | awk 'END {print $4}')
-used=$(du -skc "$source_dir" ${saved:+"$saved"} | awk 'END {print $1}')
+set -- "$source_dir"
+[ -z "$saved" ] || set -- "$@" "$saved"
+[ -z "$aside" ] || [ ! -d "$aside" ] || set -- "$@" "$aside"
+used=$(du -skc "$@" | awk 'END {print $1}')
 [ "$used" -le 8192 ] && [ "$free" -gt $((used + 4096)) ] || fail 'History too large or insufficient space'
 have=0
 for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
@@ -173,7 +188,21 @@ if [ -n "$saved" ]; then
         if [ -e "$stage/$name" ]; then
             if [ "$continued" = 1 ]; then continue; fi
             cmp -s "$file" "$stage/$name" && continue
-            fail "Both RAM and saved history contain $name; refusing to choose"
+            notice=1
+            if [ -e "$aside/$name" ] || [ -L "$aside/$name" ]; then
+                [ -f "$aside/$name" ] && [ ! -L "$aside/$name" ] || fail 'Earlier RAM history copy is missing or unsafe'
+                if cmp -s "$stage/$name" "$aside/$name"; then
+                    copy_entry "$file"
+                    continue
+                fi
+                fail "Earlier RAM history copy $aside/$name differs; move it before switching on"
+            fi
+            if [ -z "$aside_stage" ]; then
+                aside_stage=$(mktemp -d "$target_fs/.nlbwmon.ram.XXXXXX") || fail 'Cannot stage RAM history'
+            fi
+            cp "$stage/$name" "$aside_stage/$name" && chmod 600 "$aside_stage/$name" && cmp -s "$stage/$name" "$aside_stage/$name" || fail 'RAM history copy failed'
+            copy_entry "$file"
+            continue
         fi
         copy_entry "$file"
     done
@@ -192,6 +221,21 @@ if [ "$action" = enable ]; then
     changed=1
     uci commit nlbwmon || fail 'Could not save nlbwmon configuration'
     "$init" start && healthy || fail 'Persistent database did not start'
+    if [ -n "$aside_stage" ]; then
+        if [ -e "$aside" ] || [ -L "$aside" ]; then
+            for file in "$aside_stage"/*; do
+                [ -e "$file" ] || continue
+                mv "$file" "$aside/${file##*/}" || fail 'Could not keep RAM history copy'
+            done
+            rm -rf "$aside_stage" || :
+            aside_stage=
+        else
+            mv "$aside_stage" "$aside" || fail 'Could not keep RAM history copy'
+            aside_stage=
+            aside_created=1
+        fi
+        sync
+    fi
     if [ -n "$backup" ]; then
         if [ -e "$previous" ] || [ -L "$previous" ]; then
             mv "$previous" "$backup/old" || fail 'Could not set the earlier copy aside'
@@ -203,6 +247,7 @@ if [ "$action" = enable ]; then
     rm -f "$marker" 2>/dev/null || :
     stopped=0
     trap - EXIT HUP INT TERM
+    [ "$notice" = 0 ] || echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at $aside)"
     echo "Traffic history enabled at $dest"
 else
     if [ -e "$src" ] || [ -L "$src" ]; then
