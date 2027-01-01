@@ -433,6 +433,56 @@ class SqmAutorateTest(unittest.TestCase):
         rec = self.fx.run_autorate('recover', {})
         self.assertFalse(rec['ok'])
 
+    def test_linebreak_names_rejected_and_generated_config_quoted(self):
+        for bad in ('wan\n', 'wan\r', 'wan\noption enabled 1', 'wan\r\n'):
+            r = self.review('enable', opts(wan=bad))
+            self.assertFalse(r['can_apply'], (bad, r))
+            self.assertTrue(r['blockers'], (bad, r))
+        # interface/device linebreak must be rejected too
+        self.fx.network_config.write_text(
+            "config interface 'wan'\n\toption proto 'dhcp'\n"
+            "\toption device 'eth0\\nul_if=evil'\n")
+        r = self.review('enable', opts())
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(r['blockers'], r)
+        # normal values are quoted in the generated shell file
+        self.fx.write_network()
+        self.enable()
+        gen = (self.fx.our_conf_dir / 'config.ew_wan.sh').read_text()
+        self.assertIn("dl_if='ifb4eth0'", gen)
+        self.assertIn("ul_if='eth0'", gen)
+        self.assertNotIn('ul_if=eth0', gen)
+
+    def test_supervisor_tick_and_bounded_stop_contract(self):
+        sup = SUPERVISOR.read_text()
+        self.assertIn('TICK=$((TICK + 5))', sup)
+        self.assertNotIn('TICK=$((TICK + 1))', sup)
+        self.assertIn('STOP_DEADLINE=', sup)
+        self.assertIn('kill -KILL', sup)
+        self.assertIn('wait "$pid"', sup)
+        self.assertIn('STOP_DEADLINE=$(( $(date +%s) + 8 ))', sup)
+
+    def test_sqm_disable_checks_before_switching_autorate_off(self):
+        self.enable()
+        # missing confirmation must not turn Automatic speed off
+        r = self.fx.run('disable', {'wan': 'wan'})
+        self.assertFalse(r['ok'], r)
+        self.assertTrue(self.fx.run_autorate('status')['enabled'])
+        # stale base must not turn Automatic speed off
+        r = self.fx.run('disable', {'wan': 'wan', 'base': '0' * 64, 'confirm': True})
+        self.assertFalse(r['ok'], r)
+        self.assertTrue(self.fx.run_autorate('status')['enabled'])
+        self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+
+    def test_rpcd_defers_slow_autorate_operations(self):
+        src = RPCD.read_text()
+        self.assertIn("defer('file', 'exec'", src)
+        self.assertIn('/usr/libexec/easywrt-autorate-rpc', src)
+        self.assertNotIn("import { apply", src)
+        acl = json.loads(ACL.read_text())['easywrt-autorate']
+        self.assertEqual(acl['write']['file']['/usr/libexec/easywrt-autorate-rpc *'], ['exec'])
+        self.assertTrue((OVERLAY / 'usr/libexec/easywrt-autorate-rpc').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -170,6 +170,7 @@ SQM = {
     'usr/share/ucode/cortex/sqm.uc',
     'etc/init.d/easywrt-cake-autorate',
     'usr/libexec/easywrt-cake-autorate',
+    'usr/libexec/easywrt-autorate-rpc',
     'usr/lib/easywrt-cake-autorate/LICENCE.md',
     'usr/lib/easywrt-cake-autorate/README.easywrt.md',
     'usr/lib/easywrt-cake-autorate/cake-autorate.sh',

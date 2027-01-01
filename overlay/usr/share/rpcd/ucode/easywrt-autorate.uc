@@ -7,12 +7,27 @@
 //   recover -> restore the previous configuration after drift-free check
 'use strict';
 
-import { status, review, apply, disable, recover } from 'cortex.sqm_autorate';
+import { status, review } from 'cortex.sqm_autorate';
+
+let bus;
+function deferred(req, op, payload) {
+	bus ??= require('ubus').connect();
+	const failure = { ok: false, error: 'failed' };
+	return bus?.defer('file', 'exec', {
+		command: '/usr/libexec/easywrt-autorate-rpc', params: [ op, sprintf('%J', payload) ]
+	}, (rc, res) => {
+		let result;
+		if (!rc && res?.code === 0) {
+			try { result = json(res.stdout); } catch (e) {}
+		}
+		req.reply(result ?? failure);
+	}) ?? failure;
+}
 
 return { 'easywrt.autorate': {
 	status: { call: function() { return status(); } },
 	review: { args: { action: '', options: {} }, call: function(req) { return review(req.args.action, req.args.options ?? {}); } },
-	apply: { args: { action: '', options: {} }, call: function(req) { return apply(req.args.action, req.args.options ?? {}); } },
-	disable: { args: { options: {} }, call: function(req) { return disable(req.args.options ?? {}); } },
-	recover: { args: { options: {} }, call: function(req) { return recover(req.args.options ?? {}); } }
+	apply: { args: { action: '', options: {} }, call: function(req) { return deferred(req, 'apply', { action: req.args.action, options: req.args.options ?? {} }); } },
+	disable: { args: { options: {} }, call: function(req) { return deferred(req, 'disable', { options: req.args.options ?? {} }); } },
+	recover: { args: { options: {} }, call: function(req) { return deferred(req, 'recover', { options: req.args.options ?? {} }); } }
 } };

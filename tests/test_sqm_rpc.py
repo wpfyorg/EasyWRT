@@ -214,6 +214,7 @@ sys.exit(0)
     def write_modules(self):
         own = rewrite(OWNERSHIP.read_text(), self.ownership_paths())
         (self.mod / 'cortex/service_ownership.uc').write_text(own)
+        (self.mod / 'cortex/common.uc').write_text((OVERLAY / 'usr/share/ucode/cortex/common.uc').read_text())
         tx_dir = str(self.etc / 'easywrt/transactions')
         cursor_src = FAKE_CURSOR.replace(
             'function cursor(dir) {',
@@ -994,6 +995,18 @@ class SqmRpcTest(unittest.TestCase):
         self.assertEqual(len(st2['autorate']['instances']), 32)
         self.assertTrue(st2['autorate']['installed'])
         self.assertFalse(st2['autorate']['running'])
+
+    def test_linebreak_names_are_rejected(self):
+        for bad in ('wan\n', 'wan\r', 'wan\noption enabled 1'):
+            r = self.fx.run('review', 'update', {'wan': bad, 'download': '90', 'upload': '18'})
+            self.assertFalse(r['can_apply'], (bad, r))
+            self.assertTrue(r['blockers'], (bad, r))
+        self.fx.network_config.write_text(
+            "config interface 'wan'\n\toption proto 'dhcp'\n"
+            "\toption device 'eth0\\nul_if=evil'\n")
+        r = self.fx.run('review', 'update', {'wan': 'wan', 'download': '90', 'upload': '18'})
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(r['blockers'], r)
 
 
 if __name__ == '__main__':

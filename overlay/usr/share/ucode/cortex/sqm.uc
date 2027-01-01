@@ -10,6 +10,7 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import { autorate_state, ifb_name, autorate_for_iface } from 'cortex.autorate_scan';
+import { has_linebreak } from 'cortex.common';
 import { review as review_autorate, apply as apply_autorate } from 'cortex.sqm_autorate';
 import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
@@ -97,7 +98,8 @@ function ownership_entry() {
 	let queues = {};
 	if (type(e.queues) == 'object') {
 		for (let k, v in e.queues)
-			if (match(k, ID_RE) && type(v) == 'string' && match(v, SHA_RE))
+			if (!has_linebreak(k) && match(k, ID_RE) && type(v) == 'string' &&
+			    !has_linebreak(v) && match(v, SHA_RE))
 				queues[k] = v;
 	}
 	return {
@@ -154,7 +156,7 @@ function queue_views(owned_map) {
 }
 
 function network_wan(name) {
-	if (type(name) != 'string' || !match(name, WAN_RE)) return { error: 'wan' };
+	if (type(name) != 'string' || has_linebreak(name) || !match(name, WAN_RE)) return { error: 'wan' };
 	let internet = false;
 	for (let zone in load_sections('firewall', 'zone')) {
 		if (zone.name != 'wan') continue;
@@ -177,12 +179,12 @@ function network_wan(name) {
 		if (type(dev) == 'array') dev = dev[0] ?? '';
 		iface = '' + dev;
 	}
-	if (!iface || length(iface) > 15 || !match(iface, /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)) return { error: 'device' };
+	if (!iface || has_linebreak(iface) || length(iface) > 15 || !match(iface, /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/)) return { error: 'device' };
 	return { name: name, proto: proto, device: scalar(sec.device ?? sec.ifname), iface: iface };
 }
 
 function parse_rate_mbit(v) {
-	if (type(v) != 'string' || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
+	if (type(v) != 'string' || has_linebreak(v) || !match(v, /^[0-9]{1,5}(\.[0-9]{1,3})?$/)) return null;
 	let parts = split(v, '.');
 	let whole = int(parts[0], 10);
 	if (whole > 10000) return null;
@@ -194,7 +196,7 @@ function parse_rate_mbit(v) {
 }
 
 function valid_iface(v) {
-	return type(v) == 'string' && !!match(v, IFACE_RE);
+	return type(v) == 'string' && !has_linebreak(v) && !!match(v, IFACE_RE);
 }
 
 function ingress_ifb(iface, tc) {
@@ -294,7 +296,7 @@ function parse_tc_qdisc(out) {
 
 function observe_queue(q, tc) {
 	let base = { id: q.id, interface: q.interface, root: false, ingress: false, ifb: null, ifb_live: false, live: false, traffic: false };
-	if (!q.enabled || !tc || !match(q.interface, IFACE_RE)) return base;
+	if (!q.enabled || !tc || !valid_iface(q.interface)) return base;
 	let root = parse_tc_qdisc(sh(shq(tc) + ' -s qdisc show dev ' + shq(q.interface) + ' 2>/dev/null').out);
 	base.root = root.root_kind == 'cake';
 	base.ingress = root.ingress;
@@ -802,9 +804,17 @@ function disable_managed_autorate(options) {
 }
 
 export const disable = function(options) {
+	options = (type(options) == 'object' && options) ? options : {};
+	if (options.confirm !== true)
+		return fail_result('disable', options, [ 'Confirm the reviewed Smart Queue changes.' ], [], [], { error: 'confirmation_required' });
+	let rv = review('disable', options);
+	if (!rv.can_apply)
+		return fail_result('disable', options, rv.blockers, rv.warnings, rv.steps, { error: 'blocked', base: rv.base });
+	if (!rv.base || options.base !== rv.base)
+		return fail_result('disable', options, [ 'The Smart Queue state changed. Review the changes again.' ], rv.warnings, rv.steps, { error: 'stale' });
 	let off = disable_managed_autorate(options);
 	if (!off.ok)
-		return fail_result('disable', options, [ off.reason ], [], [], { error: off.error });
+		return fail_result('disable', options, [ off.reason ], rv.warnings, rv.steps, { error: off.error });
 	return apply('disable', options);
 };
 

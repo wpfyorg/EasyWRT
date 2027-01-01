@@ -1,0 +1,14 @@
+#!/usr/bin/ucode
+'use strict';
+import { apply, disable, recover } from 'cortex.sqm_autorate';
+
+let op = ARGV[0];
+let payload = {};
+try { payload = json(ARGV[1] ?? '{}') ?? {}; } catch (e) { payload = {}; }
+let result;
+if (op == 'apply') result = apply(payload.action, payload.options ?? {});
+else if (op == 'disable') result = disable(payload.options ?? {});
+else if (op == 'recover') result = recover(payload.options ?? {});
+else exit(1);
+print(sprintf('%J', result));
+exit(0);
