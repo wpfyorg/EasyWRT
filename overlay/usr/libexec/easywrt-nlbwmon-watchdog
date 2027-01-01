@@ -11,7 +11,9 @@ NLBWMON_INIT="$ROOT/etc/init.d/nlbwmon"
 RCD="$ROOT/etc/rc.d"
 STATE="$ROOT/var/run/easywrt-nlbwmon-watchdog"
 LOCK="$STATE/recovery.flock"
-HELPER_LOCK="$ROOT/etc/easywrt"
+HELPER_LOCK="$ROOT/var/run/easywrt-traffic.lock"
+HELPER_STATE_FILE="$ROOT/etc/easywrt/.traffic-persist-state"
+HELPER_BIN="$ROOT/usr/libexec/easywrt-traffic-persist"
 COOLDOWN_FILE="$STATE/cooldown"
 TAG=easywrt-nlbwmon-watchdog
 
@@ -21,6 +23,7 @@ GRACE=${EASYWRT_NLBW_GRACE:-90}
 FAILURES=${EASYWRT_NLBW_FAILURES:-3}
 COOLDOWN=${EASYWRT_NLBW_COOLDOWN:-900}
 RESTART_TIMEOUT=${EASYWRT_NLBW_RESTART_TIMEOUT:-15}
+RECOVER_TIMEOUT=${EASYWRT_NLBW_RECOVER_TIMEOUT:-60}
 VERIFY_TRIES=${EASYWRT_NLBW_VERIFY_TRIES:-5}
 VERIFY_DELAY=${EASYWRT_NLBW_VERIFY_DELAY:-2}
 
@@ -204,16 +207,27 @@ release_lock() {
 }
 
 acquire_helper_lock() {
-    if [ -e "$HELPER_LOCK" ] || [ -L "$HELPER_LOCK" ]; then
-        [ -d "$HELPER_LOCK" ] && [ ! -L "$HELPER_LOCK" ] || return 1
-        command -v flock >/dev/null 2>&1 || return 1
-        exec 8<"$HELPER_LOCK" || return 1
-        if ! flock -n 8 2>/dev/null; then
-            exec 8>&-
-            return 1
-        fi
-        HELPER_LOCK_HELD=1
+    local parent
+    parent=${HELPER_LOCK%/*}
+    if [ ! -e "$parent" ] && [ ! -L "$parent" ]; then
+        mkdir -p "$parent" 9>&- 2>/dev/null || return 1
     fi
+    [ -d "$parent" ] || return 1
+    if [ -e "$HELPER_LOCK" ] || [ -L "$HELPER_LOCK" ]; then
+        [ -f "$HELPER_LOCK" ] && [ ! -L "$HELPER_LOCK" ] || return 1
+    else
+        (umask 077; set -C; : > "$HELPER_LOCK") 9>&- 2>/dev/null || {
+            [ -f "$HELPER_LOCK" ] && [ ! -L "$HELPER_LOCK" ] || return 1
+        }
+    fi
+    chmod 600 "$HELPER_LOCK" 9>&- 2>/dev/null || return 1
+    command -v flock >/dev/null 2>&1 || return 1
+    exec 8<"$HELPER_LOCK" || return 1
+    if ! flock -n 8 2>/dev/null; then
+        exec 8>&-
+        return 1
+    fi
+    HELPER_LOCK_HELD=1
     return 0
 }
 
@@ -384,6 +398,24 @@ restart_service() {
     return 0
 }
 
+helper_state_pending() {
+    [ -e "$HELPER_STATE_FILE" ] || [ -L "$HELPER_STATE_FILE" ]
+}
+
+traffic_recovery() {
+    [ -x "$HELPER_BIN" ] || return 1
+    bounded_run "$RECOVER_TIMEOUT" env EASYWRT_TRAFFIC_LOCKED=1 "$HELPER_BIN" recover
+    if [ "$BOUNDED_TIMED_OUT" = 1 ]; then
+        log_msg 'traffic history recovery timed out'
+        return 1
+    fi
+    if [ "$BOUNDED_RC" != 0 ]; then
+        log_msg "traffic history recovery failed ($BOUNDED_RC)"
+        return 1
+    fi
+    return 0
+}
+
 verify_recovery() {
     local old_pid pid i
     old_pid=$1
@@ -461,6 +493,16 @@ recover() {
 
 watchdog_cycle() {
     local now pid
+    if helper_state_pending; then
+        if ! acquire_helper_lock; then return 0; fi
+        if helper_state_pending; then
+            traffic_recovery || :
+            release_helper_lock
+            return 0
+        fi
+        release_helper_lock
+        return 0
+    fi
     now=$(now_epoch) || return 0
     if cooldown_active "$now"; then
         TIMEOUT_COUNT=0

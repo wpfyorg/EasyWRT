@@ -1,6 +1,7 @@
 import gzip
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -63,7 +64,9 @@ exec /bin/mv "$@"''',
             path.write_text('#!/bin/sh\n' + script + '\n')
             path.chmod(0o755)
         self.script = (HELPER.read_text().replace('/etc/init.d/nlbwmon', './service')
-                       .replace('/usr/sbin/nlbw', './nlbw').replace('/etc/', str(self.root / 'etc') + '/')
+                       .replace('/usr/sbin/nlbw', './nlbw')
+                       .replace('/var/run/easywrt-traffic.lock', str(self.root / 'var/run/easywrt-traffic.lock'))
+                       .replace('/etc/', str(self.root / 'etc') + '/')
                        .replace('src=/var/', f'src={self.root}/var/').replace('= /tmp/lib/', f'= {self.root}/tmp/lib/')
                        .replace('"${old:-$src}" = "$src"', '"${old:-/var/lib/nlbwmon}" = /var/lib/nlbwmon'))
 
@@ -447,7 +450,8 @@ except OSError:
                 proc.kill()
                 self.fail('helper did not stop nlbwmon')
             __import__('time').sleep(0.05)
-        lock_fd = os.open(self.dest.parent, os.O_RDONLY)
+        lock_path = self.root / 'var/run/easywrt-traffic.lock'
+        lock_fd = os.open(lock_path, os.O_RDONLY)
         try:
             with self.assertRaises(OSError):
                 __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_EX | __import__('fcntl').LOCK_NB)
@@ -456,7 +460,8 @@ except OSError:
         __import__('os').killpg(proc.pid, __import__('signal').SIGKILL)
         proc.wait(timeout=5)
         self.assertFalse((self.root / 'running').exists())
-        lock_fd = os.open(self.dest.parent, os.O_RDONLY)
+        self.assertTrue((self.dest.parent / '.traffic-persist-state').exists())
+        lock_fd = os.open(lock_path, os.O_RDONLY)
         try:
             __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_EX | __import__('fcntl').LOCK_NB)
             __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_UN)
@@ -464,13 +469,177 @@ except OSError:
             os.close(lock_fd)
         self.assertEqual((self.dest / self.file).read_bytes(), saved)
         self.assertEqual((self.src / self.file).read_bytes(), ram)
-        start = subprocess.run([str(self.root / 'service'), 'start'], cwd=self.root,
-                               env=dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}'),
-                               capture_output=True, text=True, timeout=5)
-        self.assertEqual(start.returncode, 0)
+        recovered = self.run_helper('recover')
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertFalse((self.dest.parent / '.traffic-persist-state').exists())
         self.assertTrue((self.root / 'running').exists())
         self.assertEqual((self.dest / self.file).read_bytes(), saved)
         self.assertEqual((self.src / self.file).read_bytes(), ram)
+
+    def step_wrappers(self):
+        tmp = tempfile.TemporaryDirectory(prefix='traffic-steps-')
+        self.addCleanup(tmp.cleanup)
+        steps = Path(tmp.name)
+        script = steps / '_wrap'
+        script.write_text('''#!/bin/sh
+name=${0##*/}
+n=0
+if [ -n "${STEP_FILE:-}" ]; then
+  printf '%s\\n' "$name" >> "$STEP_FILE"
+  n=0
+  while IFS= read -r _; do n=$((n + 1)); done < "$STEP_FILE"
+  [ -z "${TRACE_FILE:-}" ] || printf '%s %s\\n' "$n" "$name" >> "$TRACE_FILE"
+fi
+real=$(PATH=$STEP_PATH command -v "$name") || exit 127
+"$real" "$@"
+rc=$?
+if [ -n "${KILL_AT:-}" ] && [ "${KILL_AT:-0}" != 0 ] && [ "${n:-0}" -ge "${KILL_AT:-0}" ]; then
+  kill -KILL 0 2>/dev/null || :
+fi
+exit "$rc"
+''')
+        script.chmod(0o755)
+        for name in ('uci', 'service', 'nlbw', 'flock', 'sleep', 'mv', 'cp',
+                     'rm', 'chmod', 'mkdir', 'rmdir', 'mktemp', 'sync', 'gzip',
+                     'cmp', 'du', 'df', 'awk', 'readlink', 'dirname', 'cat',
+                     'touch', 'tr', 'head', 'grep', 'sed', 'ls', 'date', 'stat',
+                     'find', 'sort', 'wc', 'cut'):
+            (steps / name).symlink_to('_wrap')
+        return steps
+
+    def run_stepped(self, action, steps, step_file, kill_at, **env):
+        script = self.script.replace('./service', str(steps / 'service')) \
+                            .replace('./nlbw', str(steps / 'nlbw'))
+        path = f'{steps}:{self.root}:{os.environ["PATH"]}'
+        return subprocess.run(
+            ['/bin/sh', '-c', script, 'test', action], cwd=self.root,
+            env=dict(env, PATH=path, STEP_PATH=f'{self.root}:{os.environ["PATH"]}',
+                     STEP_FILE=str(step_file), KILL_AT=str(kill_at),
+                     TRACE_FILE=str(steps / 'trace')),
+            capture_output=True, text=True, timeout=10, start_new_session=True)
+
+    def snapshot_root(self):
+        tmp = tempfile.TemporaryDirectory(prefix='traffic-baseline-')
+        self.addCleanup(tmp.cleanup)
+        backup = Path(tmp.name) / 'root'
+        shutil.copytree(self.root, backup, symlinks=True)
+        return backup
+
+    def restore_root(self, backup):
+        shutil.rmtree(self.root)
+        shutil.copytree(backup, self.root, symlinks=True)
+
+    def test_sigkill_after_every_step_then_recover_preserves_history(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        ram = gzip.compress(b'recorded after restart')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        continuation = self.root / 'tmp/lib/.easywrt-nlbwmon-continued'
+        if continuation.exists():
+            continuation.unlink()
+        baseline = self.snapshot_root()
+        steps = self.step_wrappers()
+        step_file = steps / 'step-count'
+        state = self.dest.parent / '.traffic-persist-state'
+        active = b''
+        for action in ('enable', 'disable'):
+            self.restore_root(baseline)
+            if action == 'disable':
+                prepared = self.enable(keep_commit='1')
+                self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            prepare = self.snapshot_root()
+            active = (self.dest / self.file).read_bytes()
+            self.restore_root(prepare)
+            step_file.write_text('')
+            measured = self.run_stepped(action, steps, step_file, 0, keep_commit='1')
+            self.assertEqual(measured.returncode, 0, measured.stderr)
+            total = len(step_file.read_text().splitlines())
+            self.assertGreater(total, 5)
+            for kill_at in range(1, total + 1):
+                self.restore_root(prepare)
+                step_file.write_text('')
+                trace_path = steps / 'trace'
+                if trace_path.exists():
+                    trace_path.unlink()
+                result = self.run_stepped(action, steps, step_file, kill_at, keep_commit='1')
+                trace = (steps / 'trace').read_text() if (steps / 'trace').exists() else ''
+                self.assertEqual(result.returncode, -9,
+                                 f'{action} step {kill_at}: {result.stderr} {trace[-300:]}')
+                if state.exists():
+                    recovered = self.run_helper('recover')
+                    self.assertEqual(recovered.returncode, 0,
+                                     f'{action} step {kill_at}: {recovered.stderr}')
+                    self.assertFalse(state.exists(), f'{action} step {kill_at}')
+                    self.assertIn('Interrupted traffic history change was rolled back',
+                                  recovered.stderr)
+                self.assertTrue((self.root / 'running').exists(), f'{action} step {kill_at}')
+                self.assertIn((self.root / 'db').read_text(), ('', str(self.dest)))
+                if action == 'enable':
+                    self.assertEqual((self.dest / self.file).read_bytes(), saved,
+                                     f'{action} step {kill_at}')
+                    self.assertEqual((self.src / self.file).read_bytes(), ram,
+                                     f'{action} step {kill_at}')
+                else:
+                    self.assertEqual((self.dest / self.file).read_bytes(), active,
+                                     f'{action} step {kill_at}')
+                    if (self.root / 'db').read_text() == '':
+                        self.assertEqual((self.src / self.file).read_bytes(), active,
+                                         f'{action} step {kill_at}')
+            self.restore_root(prepare)
+
+    def test_failed_recovery_keeps_marker_and_retries(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        ram = gzip.compress(b'recorded after restart')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        continuation = self.root / 'tmp/lib/.easywrt-nlbwmon-continued'
+        if continuation.exists():
+            continuation.unlink()
+        parent = self.dest.parent
+        stage = parent / '.nlbwmon.AAAAAA'
+        stage.mkdir()
+        backup = parent / '.nlbwmon.old.BBBBBB'
+        backup.mkdir()
+        previous = backup / 'previous'
+        self.dest.rename(previous)
+        state = parent / '.traffic-persist-state'
+        state.write_text('\n'.join([
+            'action=enable', f'stage={stage}', f'backup={backup}',
+            'aside_stage=-', 'aside_old=-', 'continued=0', 'aside_before=0', '']))
+        state.chmod(0o600)
+        service_file = self.root / 'service'
+        service_text = service_file.read_text()
+        service_file.write_text('#!/bin/sh\nexit 1\n')
+        service_file.chmod(0o755)
+        failed = self.run_helper('recover')
+        self.assertNotEqual(failed.returncode, 0, failed.stderr)
+        self.assertTrue(state.exists())
+        self.assertTrue((self.dest / self.file).exists(), failed.stderr)
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        service_file.write_text(service_text)
+        service_file.chmod(0o755)
+        retried = self.run_helper('recover')
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertFalse(state.exists())
+        self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertTrue((self.root / 'running').exists())
+
+    def test_rejects_symlinked_traffic_lock(self):
+        outside = self.root / 'outside'
+        outside.write_text('keep')
+        lock = self.root / 'var/run/easywrt-traffic.lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.symlink_to(outside)
+        result = self.enable()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unsafe traffic lock file', result.stderr)
+        self.assertTrue(lock.is_symlink())
+        self.assertEqual(outside.read_text(), 'keep')
 
     def test_disable_failed_ram_start_restores_saved_configuration(self):
         self.assertEqual(self.enable().returncode, 0)

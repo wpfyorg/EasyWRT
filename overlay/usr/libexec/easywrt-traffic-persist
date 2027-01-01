@@ -2,7 +2,7 @@
 # Keeps nlbwmon history on router storage, or returns it to RAM. Never run by a package hook.
 set -eu
 umask 077
-[ "$#" = 1 ] && { [ "$1" = enable ] || [ "$1" = disable ]; } || { echo 'Usage: easywrt-traffic-persist enable|disable' >&2; exit 1; }
+[ "$#" = 1 ] && { [ "$1" = enable ] || [ "$1" = disable ] || [ "$1" = recover ]; } || { echo 'Usage: easywrt-traffic-persist enable|disable|recover' >&2; exit 1; }
 action=$1
 init=/etc/init.d/nlbwmon
 src=/var/lib/nlbwmon
@@ -10,6 +10,11 @@ parent=/etc/easywrt
 dest=$parent/nlbwmon
 previous=$dest.previous
 section='nlbwmon.@nlbwmon[0]'
+lock_file=/var/run/easywrt-traffic.lock
+ram_parent=$(dirname "$src")
+marker=$ram_parent/.easywrt-nlbwmon-continued
+aside=$parent/nlbwmon.ram
+state_file=$parent/.traffic-persist-state
 fail() { echo "Traffic history: $*" >&2; exit 1; }
 
 # BusyBox on the target does not include timeout.
@@ -33,19 +38,197 @@ healthy() {
     return 1
 }
 
-[ "$action" != enable ] || [ -e "$parent" ] || mkdir "$parent"
+aside_entry_safe() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 1
+    case "${1##*/}" in
+        ????????.db.gz) gzip -t "$1" >/dev/null 2>&1 || return 1 ;;
+        ????????.db) ;;
+        *) return 1 ;;
+    esac
+}
+
+dir_complete() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    n=0
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        aside_entry_safe "$entry" || return 1
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ]
+}
+
+dir_nonempty() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        return 0
+    done
+    return 1
+}
+
+valid_temp_path() {
+    [ -n "$2" ] && [ "$2" != - ] || return 1
+    [ "${2%/*}" = "$1" ] || return 1
+    tail=${2##*/}
+    case "$tail" in "$3"??????) ;; *) return 1 ;; esac
+    tail=${tail#"$3"}
+    [ "${#tail}" -eq 6 ] || return 1
+    case "$tail" in *[!A-Za-z0-9]*) return 1 ;; esac
+    return 0
+}
+
+load_state() {
+    [ -e "$state_file" ] || [ -L "$state_file" ] || return 1
+    [ -f "$state_file" ] && [ ! -L "$state_file" ] || fail 'Unsafe traffic recovery state'
+    st_action= st_old= st_stage= st_backup=- st_aside_stage=- st_aside_old=-
+    st_continued=0 st_aside_before=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in *=*) ;; *) fail 'Bad traffic recovery state' ;; esac
+        key=${line%%=*}
+        val=${line#*=}
+        case "$key" in
+            action) st_action=$val ;;
+            old) st_old=$val ;;
+            stage) st_stage=$val ;;
+            backup) st_backup=$val ;;
+            aside_stage) st_aside_stage=$val ;;
+            aside_old) st_aside_old=$val ;;
+            continued) st_continued=$val ;;
+            aside_before) st_aside_before=$val ;;
+            *) fail 'Bad traffic recovery state' ;;
+        esac
+    done < "$state_file"
+    case "$st_action" in enable|disable) ;; *) fail 'Bad traffic recovery state' ;; esac
+    case "$st_continued" in 0|1) ;; *) fail 'Bad traffic recovery state' ;; esac
+    case "$st_aside_before" in 0|1) ;; *) fail 'Bad traffic recovery state' ;; esac
+    case "$st_old" in *[!A-Za-z0-9./_-]*) fail 'Bad traffic recovery state' ;; esac
+    if [ "$st_action" = enable ]; then
+        valid_temp_path "$parent" "$st_stage" '.nlbwmon.' || fail 'Bad traffic recovery state'
+    else
+        valid_temp_path "$ram_parent" "$st_stage" '.nlbwmon.' || fail 'Bad traffic recovery state'
+    fi
+    if [ "$st_backup" != - ]; then
+        valid_temp_path "$parent" "$st_backup" '.nlbwmon.old.' || fail 'Bad traffic recovery state'
+    fi
+    if [ "$st_aside_stage" != - ]; then
+        valid_temp_path "$parent" "$st_aside_stage" '.nlbwmon.ram.' || fail 'Bad traffic recovery state'
+    fi
+    if [ "$st_aside_old" != - ]; then
+        valid_temp_path "$parent" "$st_aside_old" '.nlbwmon.ramold.' || fail 'Bad traffic recovery state'
+    fi
+    return 0
+}
+
+restore_continuation() {
+    cont=$ram_parent/.easywrt-nlbwmon-continued
+    if [ "$st_continued" = 1 ]; then
+        if [ -e "$cont" ] || [ -L "$cont" ]; then
+            [ ! -d "$cont" ] || fail 'Could not restore RAM continuation state'
+            rm -f "$cont" || fail 'Could not restore RAM continuation state'
+        fi
+        if [ -d "$ram_parent" ] && [ ! -L "$ram_parent" ]; then
+            (umask 077; printf '1\n' > "$cont") || fail 'Could not restore RAM continuation state'
+        fi
+    else
+        [ ! -d "$cont" ] || fail 'Could not restore RAM continuation state'
+        rm -f "$cont" || fail 'Could not restore RAM continuation state'
+    fi
+}
+
+recover_state() {
+    "$init" stop 9<&- >/dev/null 2>&1 || :
+    if [ "$st_action" = enable ]; then
+        if [ "$st_backup" != - ] && { [ -e "$st_backup/previous" ] || [ -L "$st_backup/previous" ]; }; then
+            if ! dir_complete "$dest"; then
+                if [ -e "$dest" ] || [ -L "$dest" ]; then
+                    bad=$st_backup/incomplete
+                    [ ! -e "$bad" ] && [ ! -L "$bad" ] || fail 'Recovery could not preserve incomplete history'
+                    mv "$dest" "$bad" || fail 'Recovery could not set incomplete history aside'
+                fi
+                mv "$st_backup/previous" "$dest" || fail 'Recovery could not restore saved history'
+            fi
+        fi
+        if [ "$st_backup" != - ] && { [ -e "$st_backup/old" ] || [ -L "$st_backup/old" ]; }; then
+            if [ -e "$previous" ] || [ -L "$previous" ]; then
+                [ ! -e "$st_backup/replaced-previous" ] && [ ! -L "$st_backup/replaced-previous" ] || fail 'Recovery could not preserve earlier saved copy'
+                mv "$previous" "$st_backup/replaced-previous" || fail 'Recovery could not preserve earlier saved copy'
+            fi
+            mv "$st_backup/old" "$previous" || fail 'Recovery could not restore earlier saved copy'
+        fi
+        if [ "$st_aside_before" = 1 ] && [ "$st_aside_old" != - ] && dir_nonempty "$st_aside_old"; then
+            if [ -e "$aside" ] || [ -L "$aside" ]; then
+                [ -d "$aside" ] && [ ! -L "$aside" ] || fail 'Recovery could not restore earlier RAM copy'
+                [ ! -e "$st_aside_stage" ] && [ ! -L "$st_aside_stage" ] || fail 'Recovery could not restore earlier RAM copy'
+                mv "$aside" "$st_aside_stage" || fail 'Recovery could not restore earlier RAM copy'
+            fi
+            mv "$st_aside_old" "$aside" || fail 'Recovery could not restore earlier RAM copy'
+        elif [ "$st_aside_before" = 0 ] && [ "$st_aside_stage" != - ] && [ "$st_aside_old" = - ] && [ -d "$aside" ] && [ ! -L "$aside" ]; then
+            rm -rf "$aside" || fail 'Recovery could not restore RAM history'
+        fi
+    fi
+    if [ -n "$st_old" ]; then
+        uci set "$section.database_directory=$st_old" || fail 'Check nlbwmon configuration; both copies retained'
+    else
+        uci -q delete "$section.database_directory" || fail 'Check nlbwmon configuration; both copies retained'
+    fi
+    uci commit nlbwmon || fail 'Check nlbwmon configuration; both copies retained'
+    restore_continuation
+    start_failed=0
+    "$init" start 9<&- || start_failed=1
+    if ! healthy || [ "$start_failed" = 1 ]; then
+        fail 'Check nlbwmon; automatic recovery failed'
+    fi
+    rm -f "$state_file" || fail 'Could not clear traffic recovery state'
+    sync
+    if [ "$st_backup" != - ] && [ -d "$st_backup" ] && [ ! -L "$st_backup" ]; then
+        if [ -e "$st_backup/incomplete" ] || [ -L "$st_backup/incomplete" ]; then
+            echo "Traffic history: incomplete copy kept at $st_backup/incomplete" >&2
+        else
+            rm -rf "$st_backup" || :
+        fi
+    fi
+    [ "$st_stage" = - ] || rm -rf "$st_stage" || :
+    [ "$st_aside_stage" = - ] || rm -rf "$st_aside_stage" || :
+    if [ "$st_aside_old" != - ] && [ -d "$st_aside_old" ] && [ ! -L "$st_aside_old" ]; then
+        rm -rf "$st_aside_old" || :
+    fi
+    sync
+    echo 'Interrupted traffic history change was rolled back' >&2
+}
+
+if [ "$action" = enable ] && [ ! -e "$parent" ] && [ ! -L "$parent" ]; then
+    mkdir "$parent" || fail 'Missing or unsafe EasyWRT directory'
+fi
+if [ "$action" = recover ] && [ ! -e "$parent" ] && [ ! -L "$parent" ]; then exit 0; fi
 [ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
-exec 9<"$parent"
-flock -n 9 || fail 'Another migration is running'
+lock_parent=${lock_file%/*}
+if [ ! -e "$lock_parent" ] && [ ! -L "$lock_parent" ]; then
+    mkdir -p "$lock_parent" || fail 'Cannot create runtime directory'
+fi
+[ -d "$lock_parent" ] || fail 'Missing runtime directory'
+if [ -e "$lock_file" ] || [ -L "$lock_file" ]; then
+    [ -f "$lock_file" ] && [ ! -L "$lock_file" ] || fail 'Unsafe traffic lock file'
+else
+    (umask 077; set -C; : > "$lock_file") 2>/dev/null || :
+fi
+[ -f "$lock_file" ] && [ ! -L "$lock_file" ] || fail 'Unsafe traffic lock file'
+chmod 600 "$lock_file" 2>/dev/null || fail 'Unsafe traffic lock file'
+exec 9<"$lock_file"
+if [ "${EASYWRT_TRAFFIC_LOCKED:-0}" != 1 ]; then
+    flock -n 9 || fail 'Another migration is running'
+fi
 [ -f /etc/config/nlbwmon ] && [ ! -L /etc/config/nlbwmon ] || fail 'Unsafe configuration'
-changes=$(uci changes nlbwmon) || fail 'Cannot read pending changes'
-[ -z "$changes" ] || fail 'Save or discard pending nlbwmon changes first'
 [ "$(uci -q get "$section")" = nlbwmon ] || fail 'Missing nlbwmon section'
 if uci -q get 'nlbwmon.@nlbwmon[1]' >/dev/null; then fail 'Multiple nlbwmon sections'; fi
+if [ -e "$state_file" ] || [ -L "$state_file" ]; then
+    load_state || :
+    recover_state
+fi
+if [ "$action" = recover ]; then exit 0; fi
+changes=$(uci changes nlbwmon) || fail 'Cannot read pending changes'
+[ -z "$changes" ] || fail 'Save or discard pending nlbwmon changes first'
 old=$(uci -q get "$section.database_directory" || :)
-ram_parent=$(dirname "$src")
-marker=$ram_parent/.easywrt-nlbwmon-continued
-aside=
 if [ "$action" = enable ]; then
     [ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
     [ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
@@ -84,9 +267,11 @@ backup=
 aside_stage=
 aside_old=
 aside_new=0
+aside_before=0
 dest_new=0
 continued=0
 notice=0
+state_tmp=
 saved_periods=
 if [ -f "$marker" ] && [ ! -L "$marker" ]; then continued=1; fi
 check_entry() {
@@ -101,14 +286,6 @@ copy_entry() {
     name=${1##*/}
     cp "$1" "$stage/$name" && chmod 600 "$stage/$name" && cmp -s "$1" "$stage/$name" || fail 'Database copy failed'
     have=1
-}
-aside_entry_safe() {
-    [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 1
-    case "${1##*/}" in
-        ????????.db.gz) gzip -t "$1" >/dev/null 2>&1 || return 1 ;;
-        ????????.db) ;;
-        *) return 1 ;;
-    esac
 }
 aside_safe=1
 if [ -e "$aside" ] || [ -L "$aside" ]; then
@@ -140,10 +317,16 @@ restore_saved() {
 rollback() {
     trap - EXIT HUP INT TERM
     rm -rf "$stage"
+    [ -z "$state_tmp" ] || rm -f "$state_tmp"
     [ -z "$aside_stage" ] || rm -rf "$aside_stage"
     if [ "$stopped" = 0 ]; then
-        restore_saved || :
+        restore_saved || fail 'Check retained history copies before retrying'
         [ "$marker_written" = 0 ] || rm -f "$marker"
+        if [ -n "$aside_old" ] && [ -d "$aside_old" ] && [ ! -L "$aside_old" ]; then
+            rmdir "$aside_old" 2>/dev/null || :
+        fi
+        rm -f "$state_file" || fail 'Could not clear traffic recovery state'
+        sync
         return 0
     fi
     commit_failed=0
@@ -184,6 +367,11 @@ rollback() {
     if [ "$commit_failed" = 1 ]; then
         fail 'Check nlbwmon configuration; both copies retained'
     fi
+    if [ -n "$aside_old" ] && [ -d "$aside_old" ] && [ ! -L "$aside_old" ]; then
+        rmdir "$aside_old" 2>/dev/null || :
+    fi
+    rm -f "$state_file" || fail 'Could not clear traffic recovery state'
+    sync
     echo 'Previous traffic history setting restored; check retained history before retrying' >&2
 }
 trap rollback EXIT
@@ -201,8 +389,41 @@ for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
     case " $source_periods " in *" $period "*) fail 'Multiple database files for one period' ;; esac
     source_periods="$source_periods $period"
 done
+if [ "$action" = enable ] && [ "$aside_safe" = 1 ] && [ -d "$aside" ] && [ ! -L "$aside" ]; then
+    aside_before=1
+fi
+if [ "$action" = enable ] && [ -n "$saved" ]; then
+    backup=$(mktemp -d "$parent/.nlbwmon.old.XXXXXX") || fail 'Cannot stage earlier history'
+    if [ "$aside_safe" = 1 ]; then
+        aside_stage=$(mktemp -d "$target_fs/.nlbwmon.ram.XXXXXX") || fail 'Cannot stage RAM history'
+        if [ "$aside_before" = 1 ]; then
+            aside_old=$(mktemp -d "$parent/.nlbwmon.ramold.XXXXXX") || fail 'Cannot stage earlier RAM copy'
+        fi
+    fi
+fi
+[ ! -e "$state_file" ] && [ ! -L "$state_file" ] || fail 'Traffic recovery state already exists'
+state_tmp=$state_file.$$
+[ ! -e "$state_tmp" ] && [ ! -L "$state_tmp" ] || fail 'Unsafe traffic recovery state'
+backup_value=${backup:--}
+aside_stage_value=${aside_stage:--}
+aside_old_value=${aside_old:--}
+(umask 077; set -C; {
+    printf 'action=%s\n' "$action"
+    printf 'old=%s\n' "$old"
+    printf 'stage=%s\n' "$stage"
+    printf 'backup=%s\n' "$backup_value"
+    printf 'aside_stage=%s\n' "$aside_stage_value"
+    printf 'aside_old=%s\n' "$aside_old_value"
+    printf 'continued=%s\n' "$continued"
+    printf 'aside_before=%s\n' "$aside_before"
+} > "$state_tmp") || fail 'Cannot record traffic recovery state'
+sync
+[ -f "$state_tmp" ] && [ ! -L "$state_tmp" ] || fail 'Unsafe traffic recovery state'
+mv "$state_tmp" "$state_file" || fail 'Cannot record traffic recovery state'
+state_tmp=
+sync
 stopped=1
-"$init" stop || fail 'Could not stop nlbwmon'
+"$init" stop 9<&- || fail 'Could not stop nlbwmon'
 if "$init" running; then fail 'nlbwmon is still running'; fi
 free=$(df -Pk "$target_fs" | awk 'END {print $4}')
 set -- "$source_dir"
@@ -234,9 +455,7 @@ if [ -n "$saved" ]; then
             cmp -s "$file" "$existing" && continue
             notice=1
             if [ "$aside_safe" = 1 ]; then
-                if [ -z "$aside_stage" ]; then
-                    aside_stage=$(mktemp -d "$target_fs/.nlbwmon.ram.XXXXXX") || fail 'Cannot stage RAM history'
-                fi
+                [ -n "$aside_stage" ] || fail 'Cannot stage RAM history'
                 aside_name=${existing##*/}
                 cp "$existing" "$aside_stage/$aside_name" && chmod 600 "$aside_stage/$aside_name" && cmp -s "$existing" "$aside_stage/$aside_name" || fail 'RAM history copy failed'
             fi
@@ -250,7 +469,7 @@ fi
 if [ "$action" = enable ]; then
     [ "$have" = 1 ] || fail 'No history to migrate'
     if [ -n "$saved" ]; then
-        backup=$(mktemp -d "$parent/.nlbwmon.old.XXXXXX") || fail 'Cannot stage earlier history'
+        [ -n "$backup" ] || fail 'Cannot stage earlier history'
         mv "$dest" "$backup/previous" || fail 'Could not set the earlier copy aside'
     fi
     [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Destination changed'
@@ -260,10 +479,10 @@ if [ "$action" = enable ]; then
     uci set "$section.database_directory=$dest" || fail 'Could not save nlbwmon configuration'
     changed=1
     uci commit nlbwmon || fail 'Could not save nlbwmon configuration'
-    "$init" start && healthy || fail 'Persistent database did not start'
-    if [ -n "$aside_stage" ]; then
+    "$init" start 9<&- && healthy || fail 'Persistent database did not start'
+    if [ -n "$aside_stage" ] && dir_nonempty "$aside_stage"; then
         if [ -e "$aside" ] || [ -L "$aside" ]; then
-            aside_old=$(mktemp -d "$parent/.nlbwmon.ramold.XXXXXX") || fail 'Cannot stage earlier RAM copy'
+            [ -n "$aside_old" ] || fail 'Cannot stage earlier RAM copy'
             rmdir "$aside_old" || fail 'Cannot stage earlier RAM copy'
             mv "$aside" "$aside_old" || fail 'Could not set the earlier RAM copy aside'
         fi
@@ -277,16 +496,24 @@ if [ "$action" = enable ]; then
             mv "$previous" "$backup/old" || fail 'Could not set the earlier copy aside'
         fi
         mv "$backup/previous" "$previous" || fail 'Could not keep the earlier copy'
-        rm -rf "$backup" || :
-        backup=
     fi
     stopped=0
     trap - EXIT HUP INT TERM
+    rm -f "$marker" 2>/dev/null || :
+    rm -f "$state_file" || fail 'Could not clear traffic recovery state'
+    sync
     if [ -n "$aside_old" ]; then
         rm -rf "$aside_old" || :
         aside_old=
     fi
-    rm -f "$marker" 2>/dev/null || :
+    if [ -n "$aside_stage" ] && [ -d "$aside_stage" ]; then
+        rmdir "$aside_stage" 2>/dev/null || :
+    fi
+    if [ -n "$backup" ]; then
+        rm -rf "$backup" || :
+        backup=
+    fi
+    sync
     if [ "$notice" = 1 ]; then
         if [ "$aside_safe" = 1 ]; then
             echo "Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at $aside)"
@@ -309,10 +536,13 @@ else
     uci -q delete "$section.database_directory" || fail 'Could not save nlbwmon configuration'
     changed=1
     uci commit nlbwmon || fail 'Could not save nlbwmon configuration'
-    "$init" start && healthy || fail 'RAM database did not start'
+    "$init" start 9<&- && healthy || fail 'RAM database did not start'
     marker_written=1
+    [ ! -L "$marker" ] && [ ! -d "$marker" ] || fail 'Unsafe RAM continuation marker'
     printf '1\n' > "$marker" || fail 'Could not record RAM continuation'
     stopped=0
     trap - EXIT HUP INT TERM
+    rm -f "$state_file" || fail 'Could not clear traffic recovery state'
+    sync
     echo "Traffic history is now kept in RAM; saved copy kept at $dest"
 fi
