@@ -1177,7 +1177,20 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0, traffic_busy = false;
+let traffic_period = null, traffic_last = 0, traffic_busy = false, traffic_timers = [];
+
+function stop_traffic_timers() {
+	for (let t in traffic_timers) {
+		try { t.cancel(); } catch (e) {}
+	}
+	traffic_timers = [];
+}
+
+function signal_traffic(pid, sig) {
+	if (!pid)
+		return;
+	uloop.process('/bin/sh', [ '-c', `kill -${sig} ${pid}` ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, () => {});
+}
 
 function sample_traffic(period) {
 	if (traffic_busy)
@@ -1185,9 +1198,11 @@ function sample_traffic(period) {
 
 	traffic_busy = true;
 	const tmp = RATES + '.sample';
-	const cmd = `${NLBW} -c json -g mac > ${tmp} 2>/dev/null & p=$!; (sleep 5; kill $p 2>/dev/null) & k=$!; wait $p; rc=$?; kill $k 2>/dev/null; exit $rc`;
+	const cmd = `exec ${NLBW} -c json -g mac > ${tmp} 2>/dev/null`;
+	const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' };
 
-	const proc = uloop.process('/bin/sh', [ '-c', cmd ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
+	const proc = uloop.process('/bin/sh', [ '-c', cmd ], env, (code) => {
+		stop_traffic_timers();
 		traffic_busy = false;
 		const txt = code == 0 ? fs.readfile(tmp) : null;
 
@@ -1224,9 +1239,18 @@ function sample_traffic(period) {
 	});
 
 	if (!proc) {
+		stop_traffic_timers();
 		traffic_busy = false;
+		fs.unlink(tmp);
 		return false;
 	}
+
+	const pid = proc.pid();
+
+	traffic_timers = [ uloop.timer(5000, () => {
+		signal_traffic(pid, 'TERM');
+		traffic_timers.push(uloop.timer(1000, () => signal_traffic(pid, 'KILL')));
+	}) ];
 
 	return true;
 }

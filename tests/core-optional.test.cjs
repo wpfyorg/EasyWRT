@@ -502,7 +502,8 @@ test('data reconnects a client when live evidence returns', async () => {
 test('data keeps clientid enrichment and traffic counters when those modules are present', async () => {
   const { copy, cleanup } = copyResources();
   try {
-    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true);
+    const opts = { ident: { running: true, clients: { 'AA:BB:CC:DD:EE:FF': { name: 'Alias', alias: { name: 'Work' }, class: 'laptop' } } } };
+    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
     const snap = await data.load();
     assert.equal(snap.clients.length, 1);
     assert.equal(snap.clients[0].ident.name, 'Alias');
@@ -512,6 +513,29 @@ test('data keeps clientid enrichment and traffic counters when those modules are
     assert.equal(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'), false);
     assert.equal(snap.nlbwState.map, null);
     assert.equal(snap.nlbwState.state, 'unavailable');
+  } finally { cleanup(); }
+});
+
+test('data paints without waiting for a stalled nlbw fallback and does not pile it up', async () => {
+  const { copy, cleanup } = copyResources();
+  try {
+    let release, execs = 0;
+    const opts = { exec: () => { execs++; return new Promise(r => { release = r; }); } };
+    const { data, calls } = dataModule(copy, { 'cortex.nlbw': { periods() {} } }, true, undefined, opts);
+    const started = Date.now();
+    const snap = await data.load();
+    assert.ok(Date.now() - started < 1000, 'page load is not blocked by nlbw');
+    assert.equal(snap.nlbwState.state, 'unavailable');
+    assert.equal(snap.nlbwState.map, null);
+    assert.equal(execs, 1);
+    await data.load();
+    assert.equal(execs, 1, 'only one nlbw process at a time');
+    release({ code: 0, stdout: JSON.stringify({ columns: [ 'mac', 'rx_bytes', 'tx_bytes', 'conns' ], data: [ [ 'AA:BB:CC:DD:EE:FF', 1000, 500, 1 ] ] }) });
+    await new Promise(r => setTimeout(r, 20));
+    const snap2 = await data.load();
+    assert.equal(snap2.nlbwState.state, 'ok');
+    assert.equal(snap2.nlbwState.map['AA:BB:CC:DD:EE:FF'].rx, 1000);
+    assert.ok(calls.some(c => c[0] === 'file' && c[1] === 'exec' && c[2] === '/usr/sbin/nlbw'));
   } finally { cleanup(); }
 });
 
@@ -530,9 +554,11 @@ test('data reports traffic rates once the collector has them without running nlb
 test('data.loadOpt loads only configs that exist and may be read', async () => {
   const source = fs.readFileSync(path.join(resources, 'cortex/data.js'), 'utf8');
   const calls = [];
+  let flakyCalls = 0;
   const rpc = { declare: ({ object, method }) => async (...args) => {
     if (object === 'uci' && method === 'get') {
       calls.push(`get ${args[0]}`);
+      if (args[0] === 'flaky') return ++flakyCalls === 1 ? 5 : { main: {} };
       return { network: { main: {} }, firewall: 6, wireless: 4, missing: 4 }[args[0]];
     }
     throw new Error(`unexpected ${object}.${method}`);

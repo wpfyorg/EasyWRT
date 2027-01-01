@@ -138,7 +138,9 @@ test('stalled nlbw reads time out as unavailable instead of hanging', async () =
 	assert.equal(state.absent, false);
 	assert.match(state.error, /timed out/i);
 	assert.equal(await loaded.mod.run(['download'], 25), null);
+	assert.equal(loaded.calls.filter(c => c.method === 'exec').length, 1, 'timeout is cached instead of starting another helper');
 	assert.equal((await loaded.mod.periodsState(25)).timeout, true);
+	assert.equal(loaded.calls.filter(c => c.method === 'exec').length, 2);
 
 	const names = await loaded.mod.namesState(25);
 	assert.equal(names.state, 'unavailable');

@@ -75,7 +75,11 @@ test('clientid samples traffic asynchronously with one bounded child process', (
   const body = source.slice(start, end);
   assert.match(body, /traffic_busy/);
   assert.match(body, /uloop\.process\('\/bin\/sh'/);
-  assert.match(body, /sleep 5; kill \$p/);
+  assert.match(body, /uloop\.timer\(5000/);
+  assert.match(body, /signal_traffic\(pid, 'TERM'\)/);
+  assert.match(body, /signal_traffic\(pid, 'KILL'\)/);
+  assert.match(body, /stop_traffic_timers\(\)/);
+  assert.doesNotMatch(body, /sleep\s+5/);
   assert.doesNotMatch(body, /fs\.popen/);
 });
 

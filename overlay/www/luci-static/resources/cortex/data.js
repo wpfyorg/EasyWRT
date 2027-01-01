@@ -267,6 +267,72 @@ const ART_MARK = {
 const WIDE_MARK = /^(samsung|honor|oppo|vivo|sony|asus|acer|lenovo|lg|dell|epson|netgear|roku|sonos|garmin|nokia|tplink|bose|jbl|tcl|motorola)$/;
 
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
+const fallbackPrev = {};
+const NLBW_FALLBACK_TTL = 15000;
+const NLBW_FALLBACK_TIMEOUT = 5000;
+let fallbackResult = null, fallbackAt = 0, fallbackPending = null;
+
+function startNlbwFallback() {
+	if (fallbackPending) return;
+
+	const finish = (res) => {
+		fallbackResult = res;
+		fallbackAt = Date.now();
+		fallbackPending = null;
+	};
+	const timer = setTimeout(() => {
+		fallbackResult = { map: null, state: 'unavailable', error: 'timeout' };
+		fallbackAt = Date.now();
+	}, NLBW_FALLBACK_TIMEOUT);
+
+	fallbackPending = Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
+		clearTimeout(timer);
+		if (!res || res.code != 0) {
+			const error = String(res?.stderr || res?.error || '');
+			finish({ map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error });
+			return;
+		}
+		let j = null;
+
+		try { j = JSON.parse(res.stdout); }
+		catch { j = null; }
+
+		if (!j || !Array.isArray(j.columns)) {
+			finish({ map: null, state: 'unavailable', error: 'invalid' });
+			return;
+		}
+
+		const col = {}, out = {}, now = Date.now();
+
+		j.columns.forEach((c, i) => col[c] = i);
+		(j.data || []).forEach((r) => {
+			const mac = upper(r[col.mac]);
+			const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
+			const p = fallbackPrev[mac];
+
+			if (!p || p.rx != e.rx || p.tx != e.tx) {
+				if (p && now > p.t)
+					p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
+
+				fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
+			}
+
+			const q = fallbackPrev[mac];
+
+			if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
+			else if (p) { e.down = 0; e.up = 0; }
+
+			out[mac] = e;
+		});
+
+		Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
+		finish({ map: out, state: 'ok', error: '' });
+	}, (error) => {
+		clearTimeout(timer);
+		finish({ map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable',
+			error: String(error?.message ?? error ?? '') });
+	});
+}
 
 const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
@@ -1017,9 +1083,9 @@ return baseclass.extend({
 	 * nlbwmon per-MAC counters for the current accounting period and the
 	 * live rate per MAC: { conns, rx, tx, down, up } (bytes, bit/s). The
 	 * client collector samples nlbwmon and serves the rates in the identity
-	 * snapshot (cortex.clientid list -> rates). This page never runs nlbw.
-	 * Without rates it reports unavailable so the page paints and the next
-	 * poll fills the numbers in once the collector has them.
+	 * snapshot (cortex.clientid list -> rates). Without collector rates it
+	 * reports unavailable so the page paints; when the collector is absent or
+	 * stopped, one bounded background nlbw read fills the numbers in later.
 	 */
 	loadNlbwState(ident, collectorOnly = false) {
 		const rates = ident?.rates;
@@ -1033,9 +1099,16 @@ return baseclass.extend({
 		}
 
 		if (collectorOnly) return Promise.resolve(null);
-		return hasModule('cortex.nlbw').then((ok) => ok
-			? { map: null, state: 'unavailable', error: '' }
-			: { map: null, state: 'absent', error: '' });
+		return hasModule('cortex.nlbw').then((ok) => {
+			if (!ok) return { map: null, state: 'absent', error: '' };
+			if (ident && ident.running === true)
+				return { map: null, state: 'unavailable', error: '' };
+
+			if (!fallbackPending && (!fallbackResult || Date.now() - fallbackAt >= NLBW_FALLBACK_TTL))
+				startNlbwFallback();
+
+			return fallbackResult || { map: null, state: 'unavailable', error: '' };
+		});
 	},
 
 	loadNlbw(ident) {

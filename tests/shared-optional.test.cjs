@@ -187,7 +187,7 @@ test('Insights traffic present and history absent/present follow module presence
   };
   const absentHistory = await build({ 'cortex.nlbw': nlbwMod });
   assert.equal(absentHistory.view.traffic, true);
-  assert.deepEqual(absentHistory.calls.nlbw, ['periods', 'names', 'dependencies', 'runState']);
+  assert.deepEqual([...absentHistory.calls.nlbw].sort(), ['dependencies', 'names', 'periods', 'runState']);
   assert.equal(absentHistory.calls.rrd, 0);
   assert.equal(absentHistory.calls.toggle, 0);
   assert.equal(absentHistory.root.textContent.includes('Stats'), false);
