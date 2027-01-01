@@ -1736,8 +1736,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         parsed_new = self.fx.run('parse_config', self.fx.people_path.read_text())
         self.assertNotIn("option schema '2'", v1)
         self.assertEqual(parsed_new.get('schema'), 2)
-        old_source = subprocess.check_output(
-            ['git', 'show', 'origin/main:overlay/usr/share/ucode/cortex/parental.uc'], cwd=ROOT, text=True)
+        old_source = (ROOT / 'tests/fixtures/parental-1.1.0-r37.uc').read_text()
         module = self.fx.mod / 'parental.uc'
         current_source = module.read_text()
         times = [1767648600, 1767627000, 1767475800, 1767553800, 1767685200, 1767661200]
