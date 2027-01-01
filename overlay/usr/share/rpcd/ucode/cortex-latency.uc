@@ -23,7 +23,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, stat, writefile, mkdir, access } from 'fs';
+import { readfile, stat, writefile, mkdir, access, lstat, chmod, unlink, open } from 'fs';
 import { cursor } from 'uci';
 import * as lat from 'cortex.latency';
 
@@ -72,9 +72,29 @@ function config(c) {
 	};
 }
 
+function private_dir(path) {
+	let st = lstat(path);
+
+	if (!st) {
+		mkdir(path, 0o700);
+		st = lstat(path);
+	}
+
+	if (st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) != 0)
+		chmod(path, 0o700);
+
+	st = lstat(path);
+	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
+}
+
+function run_ok() {
+	const st = lstat(RUN);
+	return !!st && st.type == 'directory' && st.uid == 0;
+}
+
 function icon_state(id, host) {
 	const m = readjson(`${ICONS}/${id}.json`);
-	const pend = stat(`${RUN}/pending/${id}`);
+	const pend = run_ok() ? stat(`${RUN}/pending/${id}`) : null;
 
 	/* a pending marker older than two minutes belongs to a killed fetch */
 	if (pend && time() - pend.mtime < 120)
@@ -94,11 +114,21 @@ function background(cmd) {
 }
 
 function mark_pending(ids) {
-	mkdir(RUN);
-	mkdir(`${RUN}/pending`);
+	if (!private_dir(RUN) || !private_dir(`${RUN}/pending`))
+		return false;
 
-	for (let id in ids)
-		writefile(`${RUN}/pending/${id}`, '');
+	for (let id in ids) {
+		const path = `${RUN}/pending/${id}`;
+		unlink(path);
+		const f = open(path, 'wx', 0o600);
+
+		if (!f)
+			return false;
+		f.write('');
+		f.close();
+	}
+
+	return true;
 }
 
 const methods = {
@@ -106,7 +136,7 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			const cfg = config(c);
-			let st = readjson(`${RUN}/status.json`);
+			let st = run_ok() ? readjson(`${RUN}/status.json`) : null;
 
 			if (!st || type(st) != 'object')
 				st = {};
@@ -165,7 +195,7 @@ const methods = {
 			if (range == '24h' && hit?.host == host && time() - hit.at < 300 && time() >= hit.at)
 				return hit.value;
 
-			const recs = lat.hist_read(`${RUN}/hist/${id}`, host, time() - span);
+			const recs = run_ok() ? lat.hist_read(`${RUN}/hist/${id}`, host, time() - span) : [];
 			const step = range == '1h' ? 0 : 300;
 			const value = { target: id, range, step: step || 60, points: lat.series(recs, step), stats: lat.stats(recs) };
 
@@ -270,7 +300,8 @@ const methods = {
 			if (!access(BIN, 'x'))
 				return { ok: false, error: 'the latency helper is unavailable' };
 
-			mark_pending([ id ]);
+			if (!mark_pending([ id ]))
+				return { ok: false, error: 'storage' };
 			background(`${BIN} icons --no-http --force ${id} --quiet 1`);
 
 			return { ok: true, pending: true };

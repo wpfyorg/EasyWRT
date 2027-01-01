@@ -18,8 +18,9 @@ INIT = OVERLAY / 'etc/init.d/cortex-latency'
 CONFIG = OVERLAY / 'etc/config/cortex-latency'
 ACL = USR / 'share/rpcd/acl.d/cortex-latency.json'
 BINS = [p for p in (ROOT / '.work').glob('ctest*/ucode') if p.is_file()]
-if shutil.which('ucode'):
-    BINS.append(Path(shutil.which('ucode')))
+UCODE = shutil.which('ucode')
+if UCODE:
+    BINS.append(Path(UCODE))
 
 LATENCY_FILES = (
     'etc/config/cortex-latency',
@@ -305,6 +306,7 @@ print('ok');
         source = source.replace("const RUN = lat.RUN_DIR;", f"const RUN = '{run}';")
         source = source.replace("const ICONS = lat.ICON_DIR;", f"const ICONS = '{icons}';")
         source = source.replace("const BIN = '/usr/sbin/cortex-latency';", f"const BIN = '{binpath}';")
+        source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
         source = source.replace(
             "function background(cmd) {\n\tsystem(`(${cmd}) >/dev/null 2>&1 </dev/null &`);\n}",
             "function background(cmd) {}")

@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.test_latency import FAKE_UCI, INITIAL_CONFIG
+
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'overlay'
 SHARE = OVERLAY / 'usr/share'
@@ -86,6 +88,60 @@ class IspCacheTest(unittest.TestCase):
             self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
             self.assertTrue((cache / 'isp.running').exists())
             self.assertTrue((cache / 'isp.attempt').exists())
+
+
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class LatencyCacheTest(unittest.TestCase):
+    def test_refresh_icon_refuses_attacker_owned_run_dir(self):
+        ucode = BIN
+        assert ucode is not None
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            root = tmp / 'root'
+            root.mkdir()
+            (root / 'uci.uc').write_text(FAKE_UCI)
+            (root / 'config').write_text(INITIAL_CONFIG)
+            run = root / 'run'
+            target = root / 'target'
+            target.mkdir()
+            run.symlink_to(target, target_is_directory=True)
+            icons = root / 'icons'
+            helper = root / 'cortex-latency'
+            helper.write_text('#!/bin/sh\nexit 0\n')
+            helper.chmod(0o755)
+            source = (RPCD / 'cortex-latency.uc').read_text()
+            source = source.replace("const RUN = lat.RUN_DIR;", f"const RUN = '{run}';")
+            source = source.replace("const ICONS = lat.ICON_DIR;", f"const ICONS = '{icons}';")
+            source = source.replace("const BIN = '/usr/sbin/cortex-latency';", f"const BIN = '{helper}';")
+            source = source.replace(
+                "function background(cmd) {\n\tsystem(`(${cmd}) >/dev/null 2>&1 </dev/null &`);\n}",
+                "function background(cmd) {}")
+            source = patch_uid(source)
+            source = source.replace("return { 'cortex.latency': methods };",
+                                    "print(sprintf('%J', methods[ARGV[0]].call({ args: json(ARGV[1] ?? '{}') })));")
+            script = tmp / 'latency.uc'
+            script.write_text(source)
+            env = dict(os.environ, LAT_UCI_FILE=str(root / 'config'))
+            proc = subprocess.run([str(ucode), '-L', str(ucode.parent / '*.so'), '-L', str(root / '*.uc'),
+                                   '-L', str(SHARE / 'ucode/*.uc'), str(script),
+                                   'refresh_icon', json.dumps({'target': 'google'})],
+                                  capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertFalse(out['ok'])
+            self.assertEqual(list(target.iterdir()), [])
+
+            run.unlink()
+            run.mkdir(mode=0o777)
+            proc = subprocess.run([str(ucode), '-L', str(ucode.parent / '*.so'), '-L', str(root / '*.uc'),
+                                   '-L', str(SHARE / 'ucode/*.uc'), str(script),
+                                   'refresh_icon', json.dumps({'target': 'google'})],
+                                  capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertTrue(out['ok'])
+            self.assertEqual(run.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((run / 'pending/google').exists())
 
 
 if __name__ == '__main__':
