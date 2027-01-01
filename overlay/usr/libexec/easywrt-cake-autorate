@@ -15,12 +15,88 @@ TC=/sbin/tc
 STOP=0
 SLEEP_PID=
 TICK=0
+STOP_DEADLINE=
+IFUP_WAIT=15
 trap 'STOP=1' TERM INT HUP
 
 mkdir -p "$RUN_DIR" 2>/dev/null
 
+now_sec() {
+	local up
+	if read -r up _ < /proc/uptime 2>/dev/null; then
+		echo "${up%%.*}"
+	else
+		date +%s
+	fi
+}
+
+nap() {
+	sleep 0.1 2>/dev/null || sleep 1
+}
+
+valid_pid() {
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$1" -gt 0 ]
+}
+
+proc_running() {
+	valid_pid "$1" || return 1
+	if [ -r "/proc/$1/stat" ]; then
+		local st
+		st=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $1}')
+		[ -n "$st" ] || return 1
+		[ "$st" != Z ] && [ "$st" != X ]
+		return $?
+	fi
+	kill -0 "$1" 2>/dev/null
+}
+
+pgid_leader() {
+	valid_pid "$1" || return 1
+	[ -r "/proc/$1/stat" ] || return 1
+	local pgrp
+	pgrp=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $3}')
+	[ "$pgrp" = "$1" ]
+}
+
 restore_fixed() {
-	[ -x "$SQM_INIT" ] && "$SQM_INIT" restart >/dev/null 2>&1
+	[ -x "$SQM_INIT" ] || return 0
+	local rp end reap
+	end=$(( $(now_sec) + 6 ))
+	if command -v setsid >/dev/null 2>&1; then
+		setsid "$SQM_INIT" restart >/dev/null 2>&1 &
+	else
+		"$SQM_INIT" restart >/dev/null 2>&1 &
+	fi
+	rp=$!
+	while proc_running "$rp" && [ "$(now_sec)" -lt "$end" ]; do
+		nap
+	done
+	if proc_running "$rp"; then
+		if pgid_leader "$rp"; then
+			kill -TERM -"$rp" 2>/dev/null || kill -TERM "$rp" 2>/dev/null
+		else
+			kill -TERM "$rp" 2>/dev/null
+		fi
+		reap=$(( $(now_sec) + 1 ))
+		while proc_running "$rp" && [ "$(now_sec)" -lt "$reap" ]; do
+			nap
+		done
+		if proc_running "$rp"; then
+			if pgid_leader "$rp"; then
+				kill -KILL -"$rp" 2>/dev/null || kill -KILL "$rp" 2>/dev/null
+			else
+				kill -KILL "$rp" 2>/dev/null
+			fi
+		fi
+	fi
+	reap=$(( $(now_sec) + 1 ))
+	while proc_running "$rp" && [ "$(now_sec)" -lt "$reap" ]; do
+		nap
+	done
+	if ! proc_running "$rp"; then
+		wait "$rp" 2>/dev/null
+	fi
 }
 
 write_state() {
@@ -53,7 +129,7 @@ read_config() {
 }
 
 wan_ready() {
-	ip link show dev "$1" 2>/dev/null | grep -q 'UP'
+	ip -o addr show dev "$1" scope global 2>/dev/null | grep -Eq ' (inet|inet6) '
 }
 
 cake_ready() {
@@ -75,9 +151,26 @@ start_instance() {
 		return 1
 	fi
 	if ! wan_ready "$ul_if"; then
+		eval "WAN_SINCE_$inst="
 		write_state "$inst" waiting
 		write_error "$inst" "Waiting for the Internet connection on $ul_if."
 		return 1
+	fi
+	if [ ! -f "$RUN_DIR/ifup-${inst#ew_}" ]; then
+		eval "since=\${WAN_SINCE_$inst:-}"
+		if [ -z "$since" ]; then
+			eval "WAN_SINCE_$inst=$(now_sec)"
+			write_state "$inst" waiting
+			write_error "$inst" "Waiting for the Internet connection on $ul_if."
+			return 1
+		fi
+		if [ $(( $(now_sec) - since )) -lt "$IFUP_WAIT" ]; then
+			write_state "$inst" waiting
+			write_error "$inst" "Waiting for the Internet connection on $ul_if."
+			return 1
+		fi
+	else
+		eval "WAN_SINCE_$inst="
 	fi
 	if ! cake_ready "$ul_if" "$dl_if"; then
 		write_state "$inst" waiting
@@ -95,11 +188,46 @@ start_instance() {
 }
 
 stop_instance() {
-	local inst="$1" pid="$2"
-	if [ -n "$pid" ]; then
-		kill -TERM -"$pid" 2>/dev/null || kill "$pid" 2>/dev/null
+	local inst="$1" pid="$2" now limit reap
+	valid_pid "$pid" || {
+		rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
+		write_state "$inst" stopped
+		clear_error "$inst"
+		return 0
+	}
+	now=$(now_sec)
+	limit=$((now + 2))
+	[ -n "$STOP_DEADLINE" ] && [ "$limit" -gt "$STOP_DEADLINE" ] && limit=$STOP_DEADLINE
+	[ "$limit" -lt "$now" ] && limit=$now
+	if pgid_leader "$pid"; then
+		kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+	else
+		kill -TERM "$pid" 2>/dev/null
+	fi
+	while proc_running "$pid" && [ "$(now_sec)" -lt "$limit" ]; do
+		nap
+	done
+	if proc_running "$pid"; then
+		if pgid_leader "$pid"; then
+			kill -KILL -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+		else
+			kill -KILL "$pid" 2>/dev/null
+		fi
+	fi
+	reap=$(( $(now_sec) + 1 ))
+	[ -n "$STOP_DEADLINE" ] && [ "$reap" -gt "$STOP_DEADLINE" ] && reap=$STOP_DEADLINE
+	[ "$reap" -lt "$(now_sec)" ] && reap=$(now_sec)
+	while proc_running "$pid" && [ "$(now_sec)" -lt "$reap" ]; do
+		nap
+	done
+	if proc_running "$pid"; then
+		if pgid_leader "$pid"; then
+			kill -KILL -"$pid" 2>/dev/null
+		else
+			kill -KILL "$pid" 2>/dev/null
+		fi
+	else
 		wait "$pid" 2>/dev/null
-		kill -KILL -"$pid" 2>/dev/null
 	fi
 	rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
 	write_state "$inst" stopped
@@ -110,7 +238,7 @@ adopt_existing() {
 	local inst="$1" oldpid cmd
 	[ -f "$RUN_DIR/$inst.pid" ] || return 1
 	read -r oldpid < "$RUN_DIR/$inst.pid" 2>/dev/null
-	if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+	if valid_pid "$oldpid" && proc_running "$oldpid" && pgid_leader "$oldpid"; then
 		cmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
 		case "$cmd" in
 			*cake-autorate.sh*)
@@ -125,17 +253,58 @@ adopt_existing() {
 	return 1
 }
 
+orphan_pid() {
+	local inst="$1" pid="$2" oldpid cmd
+	eval "pid=\${PID_$inst:-}"
+	if valid_pid "$pid"; then
+		echo "$pid"
+		return 0
+	fi
+	[ -f "$RUN_DIR/$inst.pid" ] || return 1
+	read -r oldpid < "$RUN_DIR/$inst.pid" 2>/dev/null
+	if valid_pid "$oldpid" && proc_running "$oldpid" && pgid_leader "$oldpid"; then
+		cmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
+		case "$cmd" in
+			*cake-autorate.sh*)
+				echo "$oldpid"
+				return 0
+				;;
+		esac
+	fi
+	return 1
+}
+
 cleanup_all() {
-	local conf inst pid any=
+	local f base inst pid any= seen=" "
+	trap '' TERM INT HUP
+	STOP=1
+	STOP_DEADLINE=$(( $(now_sec) + 5 ))
 	[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null
-	for conf in "$CONF_DIR"/config.ew_*.sh; do
-		[ -f "$conf" ] || continue
-		inst=${conf##*/}
-		inst=${inst#config.}
-		inst=${inst%.sh}
-		eval "pid=\${PID_$inst:-}"
-		[ -n "$pid" ] && any=1
+	for f in "$CONF_DIR"/config.ew_*.sh "$RUN_DIR"/*.state "$RUN_DIR"/*.pid; do
+		[ -f "$f" ] || continue
+		case "$f" in
+			"$CONF_DIR"/config.*.sh)
+				base=${f##*/}; inst=${base#config.}; inst=${inst%.sh}
+				;;
+			"$RUN_DIR"/*.state)
+				base=${f##*/}; inst=${base%.state}
+				;;
+			"$RUN_DIR"/*.pid)
+				base=${f##*/}; inst=${base%.pid}
+				;;
+			*) continue ;;
+		esac
+		[ -n "$inst" ] || continue
+		case "$seen" in *" $inst "*) continue ;; esac
+		seen="$seen$inst "
+		any=1
+		pid=
+		if eval "pid=\${PID_$inst:-}" && ! valid_pid "$pid"; then pid=; fi
+		if [ -z "$pid" ]; then
+			pid=$(orphan_pid "$inst" "") || pid=
+		fi
 		stop_instance "$inst" "$pid"
+		eval "PID_$inst="
 	done
 	[ -n "$any" ] && restore_fixed
 	exit 0
@@ -150,29 +319,31 @@ while [ "$STOP" = 0 ]; do
 		inst=${inst#config.}
 		inst=${inst%.sh}
 		if [ -f "$RUN_DIR/$inst.stamp" ] && [ "$conf" -nt "$RUN_DIR/$inst.stamp" ]; then
-			eval "FAIL_$inst=0; RESTORED_$inst=0; NEXT_$inst=0; STOPPED_$inst=0; START_$inst=$TICK"
+			eval "FAIL_$inst=0; NEXT_$inst=0; STOPPED_$inst=0; START_$inst=$TICK"
 			clear_error "$inst"
 		fi
 		eval "pid=\${PID_$inst:-}"
 		if [ -n "$pid" ]; then
-			if ! kill -0 "$pid" 2>/dev/null; then
+			if ! proc_running "$pid"; then
+				if [ -e "/proc/$pid/stat" ]; then
+					if pgid_leader "$pid"; then
+						kill -TERM -"$pid" 2>/dev/null
+						kill -KILL -"$pid" 2>/dev/null
+					else
+						kill -KILL "$pid" 2>/dev/null
+					fi
+				fi
 				wait "$pid" 2>/dev/null
 				rc=$?
-				kill -TERM -"$pid" 2>/dev/null
-				kill -KILL -"$pid" 2>/dev/null
 				eval "PID_$inst="
 				rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
-				eval "fail=\${FAIL_$inst:-0}; restored=\${RESTORED_$inst:-0}; start=\${START_$inst:-0}"
+				eval "fail=\${FAIL_$inst:-0}; start=\${START_$inst:-0}"
 				if [ $((TICK - start)) -ge 120 ]; then
 					fail=0
-					restored=0
 				fi
-				if [ "$restored" = 0 ]; then
-					restore_fixed
-					restored=1
-				fi
+				restore_fixed
 				fail=$((fail + 1))
-				eval "FAIL_$inst=$fail; RESTORED_$inst=$restored"
+				eval "FAIL_$inst=$fail"
 				if [ "$fail" -ge 5 ]; then
 					eval "NEXT_$inst=0; STOPPED_$inst=1"
 					write_state "$inst" error
@@ -191,7 +362,7 @@ while [ "$STOP" = 0 ]; do
 			else
 				eval "start=\${START_$inst:-$TICK}"
 				if [ $((TICK - start)) -ge 120 ]; then
-					eval "FAIL_$inst=0; RESTORED_$inst=0"
+					eval "FAIL_$inst=0"
 				fi
 			fi
 		else
@@ -209,23 +380,21 @@ while [ "$STOP" = 0 ]; do
 		fi
 	done
 	# stop instances whose generated config was removed
-	for statefile in "$RUN_DIR"/*.state; do
-		[ -f "$statefile" ] || continue
-		inst=${statefile##*/}
-		inst=${inst%.state}
+	for f in "$RUN_DIR"/*.state "$RUN_DIR"/*.pid; do
+		[ -f "$f" ] || continue
+		case "$f" in
+			"$RUN_DIR"/*.state)
+				base=${f##*/}; inst=${base%.state}
+				;;
+			"$RUN_DIR"/*.pid)
+				base=${f##*/}; inst=${base%.pid}
+				;;
+			*) continue ;;
+		esac
+		[ -n "$inst" ] || continue
 		[ -f "$CONF_DIR/config.$inst.sh" ] && continue
-		eval "pid=\${PID_$inst:-}"
-		if [ -z "$pid" ] && [ -f "$RUN_DIR/$inst.pid" ]; then
-			oldpid=
-			read -r oldpid < "$RUN_DIR/$inst.pid" 2>/dev/null
-			if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
-				cmd=$(tr '\0' ' ' < "/proc/$oldpid/cmdline" 2>/dev/null)
-				case "$cmd" in
-					*cake-autorate.sh*) pid=$oldpid ;;
-				esac
-			fi
-		fi
-		if [ -n "$pid" ]; then
+		pid=$(orphan_pid "$inst" "") || pid=
+		if valid_pid "$pid"; then
 			stop_instance "$inst" "$pid"
 			eval "PID_$inst="
 			restore_fixed
@@ -234,7 +403,7 @@ while [ "$STOP" = 0 ]; do
 		fi
 	done
 	[ "$STOP" = 0 ] || break
-	TICK=$((TICK + 1))
+	TICK=$((TICK + 5))
 	sleep 5 &
 	SLEEP_PID=$!
 	wait "$SLEEP_PID" 2>/dev/null

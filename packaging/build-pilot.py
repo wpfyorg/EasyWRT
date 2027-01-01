@@ -179,7 +179,9 @@ SQM = frozenset({
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
     'usr/share/ucode/cortex/sqm.uc',
     'etc/init.d/easywrt-cake-autorate',
+    'etc/hotplug.d/iface/99-easywrt-cake-autorate',
     'usr/libexec/easywrt-cake-autorate',
+    'usr/libexec/easywrt-autorate-rpc',
     'usr/lib/easywrt-cake-autorate/LICENCE.md',
     'usr/lib/easywrt-cake-autorate/README.easywrt.md',
     'usr/lib/easywrt-cake-autorate/cake-autorate.sh',
@@ -189,6 +191,7 @@ SQM = frozenset({
     'usr/share/rpcd/ucode/easywrt-autorate.uc',
     'usr/share/ucode/cortex/autorate_scan.uc',
     'usr/share/ucode/cortex/sqm_autorate.uc',
+    'usr/share/ucode/cortex/sqm_job.uc',
 })
 PARENTAL = frozenset({
     'etc/init.d/easywrt-parental',

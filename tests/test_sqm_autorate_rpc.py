@@ -276,6 +276,127 @@ class SqmAutorateTest(unittest.TestCase):
         cfg = self.fx.autorate_config.read_text()
         self.assertIn("option enabled '0'", cfg)
 
+    def test_enable_requires_both_sqm_directions_shaped(self):
+        for dl, ul in (('0', '18'), ('90', '0')):
+            r = self.fx.run('review', 'update', {'wan': 'wan', 'download': dl, 'upload': ul})
+            self.assertTrue(r['can_apply'], r)
+            a = self.fx.run('apply', 'update', {'wan': 'wan', 'download': dl, 'upload': ul,
+                                                'base': r['base'], 'confirm': True})
+            self.assertTrue(a['ok'], a)
+            r = self.review('enable', opts())
+            self.assertFalse(r['can_apply'], r)
+            self.assertTrue(any('download and upload' in b for b in r['blockers']), r)
+
+    def test_restore_restarts_sqm_before_automatic_speed_workers(self):
+        import sys
+        self.enable()
+        self.fx.our_init.write_text(
+            f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+            f"running = Path({str(self.fx.our_init_running)!r})\n"
+            "action = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + action + '\\n')\n"
+            "if action == 'stop':\n    running.unlink(missing_ok=True)\n"
+            "elif action == 'restart':\n    running.write_text('1')\n    sys.exit(1)\n"
+            "elif action == 'running':\n    sys.exit(0 if running.exists() else 1)\n"
+            "sys.exit(0)\n")
+        self.fx.our_init.chmod(0o755)
+        self.fx.init_log.write_text('')
+        r = self.review('update', opts(dl=('30', '80', '100'), ul=('6', '16', '25')))
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('apply', 'update', dict(
+            opts(dl=('30', '80', '100'), ul=('6', '16', '25')), base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        lines = self.fx.init_log.read_text().splitlines()
+        self.assertIn('restart', lines)
+        self.assertLess(lines.index('restart'), lines.index('easywrt-cake-autorate restart', lines.index('restart')))
+
+    def test_disable_reports_sqm_restart_failure(self):
+        self.enable()
+        text = self.fx.sqm_init.read_text()
+        self.assertIn('sys.exit(0)', text)
+        self.fx.sqm_init.write_text(
+            text.replace('sys.exit(0)', "sys.exit(1 if action == 'restart' else 0)"))
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('disable', dict({'wan': 'wan'}, base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
+
+    def test_sqm_apply_disable_turns_off_managed_autorate(self):
+        self.enable()
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        a = self.fx.run('apply', 'disable', {'wan': 'wan', 'base': sr['base'], 'confirm': True})
+        self.assertTrue(a['ok'], a)
+        self.assertFalse((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+        st = self.fx.run_autorate('status')
+        self.assertFalse(st['enabled'])
+        self.assertFalse(st['running'])
+
+    def test_invalid_sqm_disable_does_not_touch_automatic_speed(self):
+        self.enable()
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        for options in ({'wan': 'wan', 'confirm': True},
+                        {'wan': 'wan', 'confirm': True, 'base': 'stale'}):
+            a = self.fx.run('apply', 'disable', options)
+            self.assertFalse(a['ok'], a)
+            st = self.fx.run_autorate('status')
+            self.assertTrue(st['enabled'], a)
+            self.assertTrue(st['running'], a)
+            self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+
+    def test_failed_sqm_disable_restores_automatic_speed(self):
+        import sys
+        self.enable()
+        count = self.fx.root / 'sqm-restarts'
+        self.fx.sqm_init.write_text(
+            f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+            f"n = int(Path({str(count)!r}).read_text()) + 1 if Path({str(count)!r}).exists() else 1\n"
+            f"Path({str(count)!r}).write_text(str(n))\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'restart' and n == 2:\n    sys.exit(1)\n"
+            "sys.exit(0)\n")
+        self.fx.sqm_init.chmod(0o755)
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        a = self.fx.run('disable', {'wan': 'wan', 'base': sr['base'], 'confirm': True})
+        self.assertFalse(a['ok'], a)
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], a)
+        self.assertTrue(st['running'], a)
+        self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+        self.assertIn("option enabled '1'", self.fx.autorate_config.read_text())
+
+    def test_external_running_other_interface_blocks_enable_disable_and_recover(self):
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(
+            instance='primary',
+            content="dl_if='ifb4eth1'\nul_if='eth1'\n"
+                    "min_dl_shaper_rate_kbps=10000\nbase_dl_shaper_rate_kbps=50000\n"
+                    "max_dl_shaper_rate_kbps=100000\nmin_ul_shaper_rate_kbps=2000\n"
+                    "base_ul_shaper_rate_kbps=10000\nmax_ul_shaper_rate_kbps=20000\n")
+        self.fx.make_autorate_run_dir('primary')
+        r = self.review('enable', opts())
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('cake-autorate is already running' in b for b in r['blockers']), r)
+        self.assertFalse(self.fx.our_conf_dir.exists())
+        self.fx.autorate_init.unlink()
+        self.fx.autorate_root_dir.joinpath('config.primary.sh').unlink()
+        self.enable()
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(
+            instance='primary',
+            content="dl_if='ifb4eth1'\nul_if='eth1'\n")
+        self.fx.make_autorate_run_dir('primary')
+        d = self.review('disable', {'wan': 'wan'})
+        self.assertFalse(d['can_apply'], d)
+        self.assertTrue(any('cake-autorate is already running' in b for b in d['blockers']), d)
+        rec = self.fx.run_autorate('recover', {'confirm': True})
+        self.assertFalse(rec['ok'], rec)
+        self.assertEqual(rec['error'], 'conflict')
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], rec)
+
     def test_turn_off_when_crashed_and_status_not_running(self):
         self.enable()
         self.fx.our_init_running.unlink()
@@ -387,7 +508,10 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn('SQM_INIT=/etc/init.d/sqm', sup)
         self.assertIn('"$SQM_INIT" restart', sup)
         self.assertIn("trap 'cleanup_all' TERM INT HUP", sup)
-        self.assertIn('ip link show dev', sup)
+        self.assertIn("ip -o addr show dev", sup)
+        self.assertIn("grep -Eq ' (inet|inet6) '", sup)
+        self.assertIn('ifup-${inst#ew_}', sup)
+        self.assertIn('IFUP_WAIT=15', sup)
         self.assertIn('qdisc show dev', sup)
         # generated config removed -> supervisor stops instance and restores fixed
         self.assertIn('stop_instance', sup)
@@ -432,6 +556,101 @@ class SqmAutorateTest(unittest.TestCase):
         # recover requires confirm
         rec = self.fx.run_autorate('recover', {})
         self.assertFalse(rec['ok'])
+
+    def test_linebreak_names_rejected_and_generated_config_quoted(self):
+        for bad in ('wan\n', 'wan\r', 'wan\noption enabled 1', 'wan\r\n'):
+            r = self.review('enable', opts(wan=bad))
+            self.assertFalse(r['can_apply'], (bad, r))
+            self.assertTrue(r['blockers'], (bad, r))
+        # interface/device linebreak must be rejected too
+        self.fx.network_config.write_text(
+            "config interface 'wan'\n\toption proto 'dhcp'\n"
+            "\toption device 'eth0\rul_if=evil'\n")
+        r = self.review('enable', opts())
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(r['blockers'], r)
+        # normal values are quoted in the generated shell file
+        self.fx.write_network()
+        self.enable()
+        gen = (self.fx.our_conf_dir / 'config.ew_wan.sh').read_text()
+        self.assertIn("dl_if='ifb4eth0'", gen)
+        self.assertIn("ul_if='eth0'", gen)
+        self.assertNotIn('ul_if=eth0', gen)
+
+    def test_supervisor_tick_and_bounded_stop_contract(self):
+        sup = SUPERVISOR.read_text()
+        self.assertIn('TICK=$((TICK + 5))', sup)
+        self.assertNotIn('TICK=$((TICK + 1))', sup)
+        self.assertIn('STOP_DEADLINE=$(( $(now_sec) + 5 ))', sup)
+        self.assertIn('limit=$((now + 2))', sup)
+        self.assertIn('kill -KILL', sup)
+        self.assertIn('wait "$pid"', sup)
+        self.assertIn('pgid_leader', sup)
+        self.assertIn('restore_fixed', sup)
+
+    def test_sqm_disable_checks_before_switching_autorate_off(self):
+        self.enable()
+        # missing confirmation must not turn Automatic speed off
+        r = self.fx.run('disable', {'wan': 'wan'})
+        self.assertFalse(r['ok'], r)
+        self.assertTrue(self.fx.run_autorate('status')['enabled'])
+        # stale base must not turn Automatic speed off
+        r = self.fx.run('disable', {'wan': 'wan', 'base': '0' * 64, 'confirm': True})
+        self.assertFalse(r['ok'], r)
+        self.assertTrue(self.fx.run_autorate('status')['enabled'])
+        self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+
+    def test_rpcd_defers_slow_autorate_operations(self):
+        src = RPCD.read_text()
+        self.assertIn('launch_job', src)
+        self.assertNotIn('defer(', src)
+        self.assertNotIn("import { apply", src)
+        acl = json.loads(ACL.read_text())['easywrt-autorate']
+        self.assertNotIn('file', acl.get('write', {}))
+        self.assertTrue((OVERLAY / 'usr/libexec/easywrt-autorate-rpc').is_file())
+        self.assertFalse((OVERLAY / 'etc/init.d/easywrt-autorate-job').exists())
+        helper = (OVERLAY / 'usr/libexec/easywrt-autorate-rpc').read_text()
+        self.assertIn('__job', helper)
+        self.assertIn('job_claim', helper)
+        self.assertIn('__boot', INIT.read_text())
+
+    def test_helper_rejects_invalid_or_oversized_payload(self):
+        import subprocess
+        for payload in ('{bad', '[]', 'null', '"x"', '[' + '0,' * 40000 + '0]'):
+            p = subprocess.run([str(self.fx.job_helper), 'apply', payload],
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            r = json.loads(p.stdout.strip().splitlines()[-1])
+            self.assertFalse(r.get('ok'), (payload[:40], r))
+            self.assertEqual(r.get('error'), 'payload')
+        self.assertFalse((self.fx.job_dir / 'job.json').exists())
+
+
+    def test_disable_restarts_sqm_and_reports_when_fixed_rates_not_restored(self):
+        self.enable()
+        self.fx.init_log.write_text('')
+        (self.fx.root / 'fail-tc').write_text('1')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('disable', dict({'wan': 'wan'}, base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
+        self.assertIn('restart', self.fx.init_log.read_text().splitlines())
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], a)
+        self.assertTrue(st['running'], a)
+
+    def test_disable_removed_wan_still_checks_external_running(self):
+        self.enable()
+        self.fx.network_config.write_text('')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(instance='primary', content="dl_if='ifb4eth1'\nul_if='eth1'\n")
+        self.fx.make_autorate_run_dir('primary')
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('cake-autorate is already running' in b for b in r['blockers']), r)
 
 
 if __name__ == '__main__':
