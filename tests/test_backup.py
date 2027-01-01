@@ -598,6 +598,7 @@ return backup.create(DATA.args, o);
     def test_inspect_and_restore_apply_fresh_backup_and_reboot(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
+                self.argv_log.unlink(missing_ok=True)
                 bdir = self.base / f'restore-ok-{exe.parent.name}'
                 sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
                 opts = self.restore_opts(sysup, reboot, bdir)
