@@ -133,7 +133,9 @@ class PackageInventoryCacheTest(unittest.TestCase):
                 pkg = {p['id']: p for p in invs[0]['packages']}['speedtest']
                 self.assertFalse(pkg['installed'])
                 spawns = self.spawns()
-                self.assertEqual(spawns.count('pmc list-installed'), 4, spawns)
+                # One read per content, and one more when the last write and the repeated
+                # read fall into the same second.
+                self.assertIn(spawns.count('pmc list-installed'), (3, 4), spawns)
                 self.assertEqual(sum(1 for s in spawns if s.startswith('usign ')), 1, spawns)
                 self.assertFalse(any(s.startswith(('info ', 'list -I ', 'status ')) for s in spawns), spawns)
 
