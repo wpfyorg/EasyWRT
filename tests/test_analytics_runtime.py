@@ -93,6 +93,11 @@ class Sandbox:
             f'printf called > {shlex.quote(str(self.called))}\n'
             f'cat {shlex.quote(str(self.log_fixture))}\n')
         self.logread.chmod(0o700)
+        # The real sync flushes the whole machine and can outlast a test timeout.
+        self.bin = self.base / 'bin'
+        self.bin.mkdir()
+        (self.bin / 'sync').write_text('#!/bin/sh\n')
+        (self.bin / 'sync').chmod(0o700)
         for name in ('nf_conntrack', 'ip_conntrack', 'fib_trie', 'if_inet6'):
             (self.proc / name).write_text('')
 
@@ -113,6 +118,7 @@ class Sandbox:
     def env(self):
         env = os.environ.copy()
         env['TZ'] = 'UTC'
+        env['PATH'] = f"{self.bin}{os.pathsep}{env['PATH']}"
         return env
 
     def cmd(self, *args):
