@@ -1124,7 +1124,7 @@ return { locked, res };
 """, {'args': {'id': snap['id']}, 'opts': opts})
                 self.assertTrue(busy['locked'])
                 self.assertEqual(busy['res'], {'ok': False, 'error': 'busy'})
-                self.assertNotIn('enable', log.read_text().splitlines())
+                self.assertFalse(log.exists())
 
                 bdir2 = self.base / f'hook-before-snapshot-{exe.parent.name}'
                 sysup2, reboot2, _, _ = self.make_restore_tools(fail_backup=True)

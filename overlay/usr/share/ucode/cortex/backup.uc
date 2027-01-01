@@ -1479,7 +1479,6 @@ export function restore(args, opts) {
 	let lock = fs.open(dir, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
-		if (!marker_blocks(read_marker(dir, uid))) disable_recovery(opts);
 		cleanup();
 		return { ok: false, error: 'busy' };
 	}
