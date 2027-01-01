@@ -149,6 +149,7 @@ test('a failed server list is retried when Advanced is opened again', async () =
   const t = load(() => ({ ...base }), () => {
     asked++;
     if (asked == 1) throw new Error('offline');
+    if (asked == 2) return { servers: [] };
     return { servers: [ { id: '15525', name: 'Bhubaneswar', sponsor: 'Jio', distance: 2 } ] };
   });
   t.mod.settings(t.set, { ...base }, [], () => {});
@@ -158,5 +159,12 @@ test('a failed server list is retried when Advanced is opened again', async () =
   t.form().foldButton.click();
   await flush(); await flush();
   assert.equal(asked, 2);
+  assert.match(t.form().node.textContent, /server list could not be loaded/);
+  t.form().foldButton.click();
+  await flush(); await flush();
+  assert.equal(asked, 3);
+  t.form().foldButton.click();
+  await flush();
+  assert.equal(asked, 3);
   assert.ok([...t.form().ctls.server.options].some((o) => o.value === '15525'));
 });

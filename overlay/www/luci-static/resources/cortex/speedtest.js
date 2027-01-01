@@ -342,8 +342,10 @@ return baseclass.extend({
 			srvLoading = true;
 			callServers().then((list) => {
 				srvLoading = false;
-				srvLoaded = true;
-				showServers(Array.isArray(list) ? list : [], false);
+				const found = Array.isArray(list) ? list : [];
+				/* the router answers an empty list when it could not reach the internet */
+				srvLoaded = found.length > 0;
+				showServers(found, false);
 			}, () => {
 				srvLoading = false;
 				showServers([], true);
