@@ -981,6 +981,22 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(states[0]['profile'], 'kids')
         self.assertIn('manual', states[0]['reasons'])
 
+    def test_resume_profile_clears_migrated_person_pause(self):
+        draft = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids',
+                                        'days': ['mon'], 'start': '22:00', 'end': '07:00', 'enabled': True}])
+        draft['profiles'][0]['scope'] = 'devices'
+        draft['profiles'][0]['macs'] = ['02:00:00:00:00:ab']
+        self.assertTrue(self.fx.apply_draft(draft)['ok'])
+        r = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('option target "person:p_kids"', self.fx.people_path.read_text())
+        self.assertEqual(r['paused'], ['kids'])
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['paused'], [])
+        self.assertFalse(r['still_paused'])
+        self.assertNotIn('br-lan.20', self.fx.table_text())
+
     def test_rules_with_different_targets_and_same_name_both_apply(self):
         model = {'schema': 2, 'enabled': True, 'people': [], 'lists': [], 'rules': [
             {'id': 'r_a', 'who': 'network', 'network': 'lan', 'what': 'internet',

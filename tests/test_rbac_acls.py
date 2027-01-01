@@ -240,7 +240,7 @@ class RbacAclTest(unittest.TestCase):
         self.assertEqual(set(parental['read']['ubus']['luci-rpc']), {'getDHCPLeases'})
         self.assertEqual(
             set(parental['write']['ubus']['easywrt.parental']),
-            {'apply', 'pause', 'resume', 'disable', 'recover'},
+            {'apply', 'pause', 'resume', 'allow', 'disable', 'recover'},
         )
 
     def test_wifi_acl_grants_safe_wireless_status_for_data_helper(self):

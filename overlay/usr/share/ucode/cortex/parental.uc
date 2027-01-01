@@ -3158,6 +3158,8 @@ function override(args, mode) {
 					macs: rule.who == 'devices' ? (rule.macs ?? []) : (p?.macs ?? []) };
 			} else if (lp) {
 				key = raw; addKey(raw); pseudo = lp;
+				let mp = filter(config.people ?? [], (x) => x.legacy_profile == lp.id || x.id == lp.id || x.id == 'p_' + lp.id)[0];
+				if (mp) { addKey(mp.id); addKey('person:' + mp.id); addKey(mp.legacy_profile); addKey('person:' + mp.legacy_profile); }
 			} else return { ok: false, error: 'not_found' };
 		} else {
 			let profile = filter(config.profiles ?? [], (p) => p.id == raw)[0];
