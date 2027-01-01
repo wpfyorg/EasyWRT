@@ -1177,7 +1177,7 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0, traffic_busy = false, traffic_timers = [];
+let traffic_period = null, traffic_last = 0, traffic_busy = false, traffic_timers = [], traffic_child = null;
 
 function stop_traffic_timers() {
 	for (let t in traffic_timers) {
@@ -1188,8 +1188,31 @@ function stop_traffic_timers() {
 
 function signal_traffic(pid, sig) {
 	if (!pid)
+		return false;
+	let p = null;
+	try { p = fs.popen(`kill -${sig} ${int(pid)} >/dev/null 2>&1`, 'r'); } catch (e) { p = null; }
+	if (!p)
+		return false;
+	return p.close() == 0;
+}
+
+function traffic_signal(handle, pid, sig) {
+	if (!traffic_child || traffic_child !== handle)
 		return;
-	uloop.process('/bin/sh', [ '-c', `kill -${sig} ${pid}` ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, () => {});
+	if (!signal_traffic(pid, sig))
+		traffic_timers.push(uloop.timer(1000, () => traffic_signal(handle, pid, sig)));
+}
+
+function stop_traffic() {
+	stop_traffic_timers();
+	const child = traffic_child;
+	traffic_child = null;
+	traffic_busy = false;
+	if (child && child.pid) {
+		signal_traffic(child.pid, 'TERM');
+		signal_traffic(child.pid, 'KILL');
+	}
+	fs.unlink(RATES + '.sample');
 }
 
 function sample_traffic(period) {
@@ -1201,7 +1224,10 @@ function sample_traffic(period) {
 	const cmd = `exec ${NLBW} -c json -g mac > ${tmp} 2>/dev/null`;
 	const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' };
 
+	const handle = { pid: 0 };
 	const proc = uloop.process('/bin/sh', [ '-c', cmd ], env, (code) => {
+		if (traffic_child === handle)
+			traffic_child = null;
 		stop_traffic_timers();
 		traffic_busy = false;
 		const txt = code == 0 ? fs.readfile(tmp) : null;
@@ -1247,10 +1273,19 @@ function sample_traffic(period) {
 
 	const pid = proc.pid();
 
-	traffic_timers = [ uloop.timer(5000, () => {
-		signal_traffic(pid, 'TERM');
-		traffic_timers.push(uloop.timer(1000, () => signal_traffic(pid, 'KILL')));
-	}) ];
+	if (!pid) {
+		stop_traffic_timers();
+		traffic_busy = false;
+		fs.unlink(tmp);
+		return false;
+	}
+
+	handle.pid = pid;
+	traffic_child = handle;
+	traffic_timers = [
+		uloop.timer(5000, () => traffic_signal(handle, pid, 'TERM')),
+		uloop.timer(6000, () => traffic_signal(handle, pid, 'KILL'))
+	];
 
 	return true;
 }
@@ -1503,6 +1538,7 @@ uloop.interval(30000, fp_step);
 uloop.timer(3000, () => { mdns_round(true); tick(); });
 
 const stop = () => {
+	stop_traffic();
 	write_out();
 	persist(true);
 	uloop.end();

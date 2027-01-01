@@ -76,11 +76,29 @@ test('clientid samples traffic asynchronously with one bounded child process', (
   assert.match(body, /traffic_busy/);
   assert.match(body, /uloop\.process\('\/bin\/sh'/);
   assert.match(body, /uloop\.timer\(5000/);
-  assert.match(body, /signal_traffic\(pid, 'TERM'\)/);
-  assert.match(body, /signal_traffic\(pid, 'KILL'\)/);
+  assert.match(body, /traffic_signal\(handle, pid, 'TERM'\)/);
+  assert.match(body, /traffic_signal\(handle, pid, 'KILL'\)/);
+  assert.match(source, /uloop\.timer\(1000, \(\) => traffic_signal\(handle, pid, sig\)\)/);
+  assert.match(body, /traffic_child === handle/);
+  assert.match(body, /traffic_child = null/);
   assert.match(body, /stop_traffic_timers\(\)/);
   assert.doesNotMatch(body, /sleep\s+5/);
-  assert.doesNotMatch(body, /fs\.popen/);
+  assert.doesNotMatch(body, /fs\.popen\('\/usr\/sbin\/nlbw/);
+});
+
+test('clientid stops a running sampler and removes its temp file on shutdown', () => {
+  const source = read('usr/sbin/cortex-clientid');
+  const stop = source.indexOf('const stop = () =>');
+  const end = source.indexOf('uloop.signal', stop);
+  assert.ok(stop > 0 && end > stop, 'shutdown handler is present');
+  const body = source.slice(stop, end);
+  assert.match(body, /stop_traffic\(\)/);
+  assert.ok(body.indexOf('stop_traffic()') < body.indexOf('uloop.end()'));
+  const helper = source.slice(source.indexOf('function stop_traffic'), source.indexOf('function sample_traffic'));
+  assert.match(helper, /signal_traffic\(child\.pid, 'TERM'\)/);
+  assert.match(helper, /signal_traffic\(child\.pid, 'KILL'\)/);
+  assert.match(helper, /stop_traffic_timers\(\)/);
+  assert.match(helper, /fs\.unlink\(RATES \+ '\.sample'\)/);
 });
 
 test('clientid backend never accesses network or cloud', () => {

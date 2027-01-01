@@ -270,22 +270,45 @@ const WIDE_MARK = /^(samsung|honor|oppo|vivo|sony|asus|acer|lenovo|lg|dell|epson
 const fallbackPrev = {};
 const NLBW_FALLBACK_TTL = 15000;
 const NLBW_FALLBACK_TIMEOUT = 5000;
-let fallbackResult = null, fallbackAt = 0, fallbackPending = null;
+const NLBW_FALLBACK_LOCK = 7000;
+const NLBW_FALLBACK_KEY = 'cortex.nlbwFallback';
+let fallbackResult = null, fallbackAt = 0, fallbackPending = null, fallbackStart = null;
+
+function fallbackLocked() {
+	try {
+		return Number(localStorage?.getItem(NLBW_FALLBACK_KEY) || 0) > Date.now();
+	} catch { return false; }
+}
+
+function fallbackLock(until) {
+	try {
+		if (until) localStorage?.setItem(NLBW_FALLBACK_KEY, String(until));
+		else localStorage?.removeItem(NLBW_FALLBACK_KEY);
+	} catch {}
+}
 
 function startNlbwFallback() {
-	if (fallbackPending) return;
+	if (fallbackPending || fallbackLocked()) return;
 
+	const lockUntil = Date.now() + NLBW_FALLBACK_LOCK;
+
+	fallbackLock(lockUntil);
 	const finish = (res) => {
 		fallbackResult = res;
 		fallbackAt = Date.now();
 		fallbackPending = null;
+		try {
+			if (Number(localStorage?.getItem(NLBW_FALLBACK_KEY) || 0) === lockUntil)
+				fallbackLock(0);
+		} catch {}
 	};
 	const timer = setTimeout(() => {
 		fallbackResult = { map: null, state: 'unavailable', error: 'timeout' };
 		fallbackAt = Date.now();
 	}, NLBW_FALLBACK_TIMEOUT);
+	const cmd = `/usr/sbin/nlbw -c json -g mac > /tmp/cortex-nlbw-fallback.$$ 2>/dev/null & p=$!; i=0; while kill -0 $p 2>/dev/null && [ $i -lt 5 ]; do sleep 1; i=$((i+1)); done; kill -KILL $p 2>/dev/null; wait $p; rc=$?; cat /tmp/cortex-nlbw-fallback.$$ 2>/dev/null; rm -f /tmp/cortex-nlbw-fallback.$$; exit $rc`;
 
-	fallbackPending = Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
+	fallbackPending = Promise.resolve().then(() => callExec('/bin/sh', [ '-c', cmd ])).then((res) => {
 		clearTimeout(timer);
 		if (!res || res.code != 0) {
 			const error = String(res?.stderr || res?.error || '');
@@ -1110,8 +1133,14 @@ return baseclass.extend({
 			if (ident && ident.running === true)
 				return { map: null, state: 'unavailable', error: '' };
 
-			if (!fallbackPending && (!fallbackResult || Date.now() - fallbackAt >= NLBW_FALLBACK_TTL))
-				startNlbwFallback();
+			if (!fallbackPending && !fallbackStart && !fallbackLocked()
+				&& (!fallbackResult || Date.now() - fallbackAt >= NLBW_FALLBACK_TTL))
+				fallbackStart = setTimeout(() => {
+					fallbackStart = null;
+					if (!fallbackPending && !fallbackLocked()
+						&& (!fallbackResult || Date.now() - fallbackAt >= NLBW_FALLBACK_TTL))
+						startNlbwFallback();
+				}, 0);
 
 			return fallbackResult || { map: null, state: 'unavailable', error: '' };
 		});
