@@ -56,7 +56,9 @@ function active() {
 }
 if (!active()) exit(0);
 fs.mkdir(dir, 0o700);
-if (fs.lstat(dir)?.type != 'directory' || fs.stat(dir).uid != fs.stat(marker).uid || !fs.chmod(dir, 0o700))
+let mstat = fs.lstat(marker);
+if (!mstat || mstat.type != 'file') exit(0);
+if (fs.lstat(dir)?.type != 'directory' || fs.stat(dir).uid != mstat.uid || !fs.chmod(dir, 0o700))
 	exit(1);
 
 const storage = '/usr/libexec/easywrt-storage.uc';

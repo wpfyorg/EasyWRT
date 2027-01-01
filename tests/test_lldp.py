@@ -12,6 +12,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 LLDP_MOD = ROOT / 'overlay/usr/share/ucode/cortex/lldp.uc'
 NETDEV_MOD = ROOT / 'overlay/usr/share/ucode/cortex/netdev.uc'
+COMMON_MOD = ROOT / 'overlay/usr/share/ucode/cortex/common.uc'
 PLUGIN = ROOT / 'overlay/usr/share/rpcd/ucode/cortex-hw.uc'
 ACL = ROOT / 'overlay/usr/share/rpcd/acl.d/luci-app-cortex.json'
 
@@ -41,6 +42,7 @@ def make_mod_dir(tmp):
     mod = Path(tmp) / 'mod'
     (mod / 'cortex').mkdir(parents=True, exist_ok=True)
     (mod / 'cortex/netdev.uc').write_text(NETDEV_MOD.read_text())
+    (mod / 'cortex/common.uc').write_text(COMMON_MOD.read_text())
     (mod / 'cortex/lldp.uc').write_text(LLDP_MOD.read_text())
     return mod
 
