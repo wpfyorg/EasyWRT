@@ -824,7 +824,8 @@ return view.extend({
 				for (let p = j; p >= 0; p--) {
 					const q = this.recent[p];
 					if (q.t <= b.t - AVG) break;
-					const w = q.seconds || 0;
+					/* only the part of the sample inside the window counts */
+					const w = Math.min(q.seconds || 0, (q.t - b.t + AVG) / 1000);
 					if (w > 0) {
 						sum += q[key][k] * w;
 						weight += w;

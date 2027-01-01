@@ -344,7 +344,7 @@ const Chart = baseclass.extend({
 				this.scaleKey = sc.key;
 				this.scale = null;
 			}
-			this.scale = holdTop(this.scale, unitTop(max, 4, sc.min, sc.unit), Date.now(), sc.hold ?? 30000);
+			this.scale = holdTop(this.scale, unitTop(max, 4, sc.min, sc.unit), performance.now(), sc.hold ?? 30000);
 			top = this.scale.top;
 		}
 		else {

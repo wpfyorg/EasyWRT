@@ -81,6 +81,14 @@ function liveFrame(d) {
   return frame;
 }
 
+test('live graph counts only the part of a sample inside the 8 seconds', () => {
+  const d = liveMock({ chart: { labels: () => [] } });
+  d.recordLive(d.dev, [3000, 100, 1], 4);
+  d.recordLive(d.dev, [9000, 0, 1], 6);
+  /* the window holds 2 s at 100 and 6 s at 0 */
+  assert.equal(liveFrame(d).plot[0].at(-1), 25);
+});
+
 test('live graph averages the last 8 seconds by time and keeps gaps and old points', () => {
   const d = liveMock({ chart: { labels: () => [] } });
   d.recordLive(d.dev, [1000, 10, 1], 2);
