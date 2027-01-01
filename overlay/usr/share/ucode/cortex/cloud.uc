@@ -1476,6 +1476,10 @@ export function cloud(action, args) {
 		// The random minute stays, so routers set to the same hour do not all upload at once.
 		let next = { ...o, backup_hour: args.hour };
 		if (!cron_backup(next)) return { error: 'storage' };
+		if (!cron_start()) {
+			cron_backup(o);
+			return { error: 'storage' };
+		}
 		if (!save_private(OPTIONS, sprintf('%J', next))) {
 			cron_backup(o);
 			return { error: 'storage' };
