@@ -522,11 +522,16 @@ test('successful removal after the row is gone closes the review and focuses a r
 	assert.ok(root.contains(document.activeElement));
 });
 
+test('add-on rows never hand a nested list to LuCI, which would print it as text', () => {
+	assert.match(source, /\.\.\.\(p\.installed && p\.missing\.length \? \[/);
+});
+
 test('mobile heading clears the settings menu button without changing desktop layout', async () => {
 	const { document } = await mount({}, fixture(packages()));
 	const style = document.getElementById('ew-addons-mobile-style');
 	assert.ok(style);
-	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \} \}/);
+	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \} /);
+	assert.match(style.textContent, /\.ew-addons \.btn \{[^}]*white-space: normal;/, 'long button labels wrap on phones');
 });
 
 
