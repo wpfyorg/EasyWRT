@@ -333,7 +333,9 @@ return view.extend({
 					: x.configuredEnabled ? _('On') : _('Off');
 				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
 					E('span', {}, [ state ]),
-					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ x.configured ? _('Edit') : _('Set up') ]) : ''
+					E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [
+						this.writable ? (x.configured ? _('Edit') : _('Set up')) : _('View')
+					])
 				]);
 			}
 			if (this.sqmMissing)
@@ -475,15 +477,13 @@ return view.extend({
 			const speed = this.speedForWan(s);
 			const body = E('div');
 			let current = null, gone = false;
-			const mount = () => {
-				current?.stopAutorate?.();
-				const f = wanform.sqm.direct(s, n, speed, !this.writable, () => {
-					Promise.resolve(wanform.sqm.refreshStatus()).then(() => { if (!gone) mount(); }).catch(() => {});
-				});
-				current = f;
-				body.replaceChildren(f.node, f.autoNode || '');
-			};
-			mount();
+			const f = wanform.sqm.direct(s, n, speed, !this.writable, () => {
+				Promise.resolve(wanform.sqm.refreshStatus()).then(() => {
+					if (!gone && current === f) current.rebuildSqm?.();
+				}).catch(() => {});
+			});
+			current = f;
+			body.replaceChildren(f.node, f.autoNode || '');
 			cui.drawer(title, () => body, () => { gone = true; current?.stopAutorate?.(); this.list(); });
 			return;
 		}

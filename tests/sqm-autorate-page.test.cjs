@@ -22,7 +22,7 @@ function makeDom() {
   const { window } = dom;
   const { document } = window;
   window.matchMedia = () => ({ matches: true, addEventListener() {} });
-  window.requestAnimationFrame = () => 0;
+  window.requestAnimationFrame = (fn) => { if (typeof fn === 'function') fn(); return 0; };
   window.String.prototype.format = format;
   function E(tag, attrs, children = []) {
     const el = document.createElement(tag);
@@ -164,6 +164,7 @@ function inputByLabel(root, label) {
 function makeContext({ status, handlers = {}, featureOk = true } = {}) {
   const { window, document, E } = makeDom();
   const calls = { rpc: [], modal: null, install: [], titles: [] };
+  let modalNode = null;
   const state = { status };
   const timers = new Map();
   let nextTimer = 1;
@@ -176,8 +177,13 @@ function makeContext({ status, handlers = {}, featureOk = true } = {}) {
   };
   const data = { icon: () => E('span'), splitList: () => [] };
   const ui = {
-    showModal(title, content) { calls.titles.push(title); calls.modal = { title, content: [].concat(content) }; },
-    hideModal() { calls.modal = null; }
+    showModal(title, content) {
+      calls.titles.push(title);
+      calls.modal = { title, content: [].concat(content) };
+      modalNode = E('div', { 'class': 'modal' }, calls.modal.content);
+      document.body.appendChild(modalNode);
+    },
+    hideModal() { calls.modal = null; if (modalNode) { modalNode.remove(); modalNode = null; } }
   };
   const featureinstall = {
     reviewInstall(feature, label) { calls.install.push([ feature, label ]); return Promise.resolve({ ok: featureOk }); }
@@ -432,7 +438,7 @@ test('stopped state says why and offers Try again and Turn off', async () => {
   assert.match(text, /Stopped/);
   assert.match(text, /stopped after repeated failures/);
   assert.match(text, /324 \/ 30\.8 Mbit\/s/);
-  assert.match(text, /Last error: ping check failed five times/);
+  assert.doesNotMatch(text, /Last error: ping check failed five times/);
   assert.ok(buttonByText(auto, 'Try again'));
   assert.ok(buttonByText(auto, 'Turn off'));
   buttonByText(auto, 'Try again').click();
@@ -508,5 +514,390 @@ test('read-only users see Automatic speed state and cannot change it', async () 
   const buttons = findAll(runView.auto, (el) => el.tagName === 'BUTTON');
   assert.ok(buttons.length >= 2);
   assert.equal(buttons.every((b) => b.disabled), true);
-  assert.equal(running.timers.size, 0);
+  assert.equal(running.timers.size, 1);
+});
+
+
+test('stopped state shows a specific last error but hides the generic ping failure', async () => {
+  const specific = makeContext({
+    status: autoStatus({
+      state: 'stopped', enabled: true, options: autoOptions(),
+      rates: { download_kbps: 324000, upload_kbps: 30800 },
+      last_error: "ping: bad address 'dns.example'"
+    })
+  });
+  const view = specific.open();
+  await specific.refresh();
+  assert.match(view.auto.textContent, /Stopped/);
+  assert.match(view.auto.textContent, /Last error: ping: bad address 'dns\.example'/);
+});
+
+test('read-only polling still updates live speeds', async () => {
+  const running = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  const ctx = makeContext({ status: running });
+  const { auto } = ctx.open(true);
+  await ctx.refresh();
+  assert.equal(ctx.timers.size, 1);
+  running.wans[0].rates = { download_kbps: 120000, upload_kbps: 35000 };
+  const [ id, poll ] = [ ...ctx.timers.entries() ][0];
+  ctx.timers.delete(id);
+  poll.fn();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Download now: 120 Mbit\/s/);
+  assert.match(auto.textContent, /Upload now: 35 Mbit\/s/);
+  assert.equal(ctx.timers.size, 1);
+  assert.ok([ ...ctx.timers.values() ][0].ms >= 3000);
+});
+
+test('managed Smart Queues field points to Automatic speed instead of fixed rates', () => {
+  const ctx = makeContext({ status: autoStatus() });
+  const seen = [];
+  const f = { text(label, node) { seen.push([ label, node.textContent ]); } };
+  ctx.mod.status = { ok: true };
+  ctx.mod.fields(f, { autorate: { managed: true } }, null, { direct: true, n: 'wan', s: ctx.s });
+  assert.deepEqual(seen, [[ 'Smart Queues', 'Speeds are set by Automatic speed below.' ]]);
+});
+
+test('exact suggested and saved option fields are used', async () => {
+  const suggested = autoStatus();
+  suggested.wans[0].suggested = {
+    download: { lowest: '11.111', normal: '22.222', highest: '33.333' },
+    upload: { lowest: '4.444', normal: '5.555', highest: '6.666' }
+  };
+  const ctx = makeContext({ status: suggested });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '11.111');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '22.222');
+  assert.equal(inputByLabel(auto, 'Highest download (Mbit/s)').value, '33.333');
+  assert.equal(inputByLabel(auto, 'Lowest upload (Mbit/s)').value, '4.444');
+  assert.equal(inputByLabel(auto, 'Normal upload (Mbit/s)').value, '5.555');
+  assert.equal(inputByLabel(auto, 'Highest upload (Mbit/s)').value, '6.666');
+
+  const saved = makeContext({
+    status: autoStatus({
+      state: 'running', enabled: true,
+      options: autoOptions({ min: '12.345', base: '23.456', max: '34.567' }, { min: '4.567', base: '5.678', max: '6.789' }),
+      rates: { download_kbps: 20000, upload_kbps: 5000 }
+    })
+  });
+  const savedView = saved.open();
+  await saved.refresh();
+  buttonByText(savedView.auto, 'Change limits').click();
+  await saved.refresh(1);
+  assert.equal(inputByLabel(savedView.auto, 'Lowest download (Mbit/s)').value, '12.345');
+  assert.equal(inputByLabel(savedView.auto, 'Normal download (Mbit/s)').value, '23.456');
+  assert.equal(inputByLabel(savedView.auto, 'Highest download (Mbit/s)').value, '34.567');
+  assert.equal(inputByLabel(savedView.auto, 'Lowest upload (Mbit/s)').value, '4.567');
+  assert.equal(inputByLabel(savedView.auto, 'Normal upload (Mbit/s)').value, '5.678');
+  assert.equal(inputByLabel(savedView.auto, 'Highest upload (Mbit/s)').value, '6.789');
+  assert.equal(savedView.auto.querySelector('input[type="checkbox"]'), null);
+});
+
+test('one missing package uses singular wording', async () => {
+  const missing = autoStatus({}, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'bash', 'sqm-scripts', 'kmod-sched-cake' ], missing: [ 'fping' ] } });
+  const ctx = makeContext({ status: missing });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  assert.match(auto.textContent, /needs 1 small package: fping\./);
+});
+
+test('packages installed but status still failing offers Retry without losing the state', async () => {
+  const missing = autoStatus({}, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'sqm-scripts' ], missing: [ 'bash', 'fping' ] } });
+  let installed = false, ready = false;
+  const ctx = makeContext({
+    status: missing,
+    handlers: {
+      'easywrt.autorate.status': async () => ready ? autoStatus() : (installed ? {} : missing)
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  installed = true;
+  buttonByText(auto, 'Install and continue').click();
+  await ctx.refresh(3);
+  for (let i = 0; i < 6 && ctx.timers.size; i++) {
+    const [ id, timer ] = [ ...ctx.timers.entries() ][0];
+    ctx.timers.delete(id);
+    timer.fn();
+    await ctx.refresh(2);
+  }
+  assert.match(auto.textContent, /The packages are installed\. Retry to check again\./);
+  const retry = buttonByText(auto, 'Retry');
+  assert.ok(retry);
+  ready = true;
+  retry.click();
+  await ctx.refresh(6);
+  assert.ok(inputByLabel(auto, 'Lowest download (Mbit/s)'));
+});
+
+test('a needed package removed while running still offers Install missing packages', async () => {
+  const missing = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  }, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'bash', 'sqm-scripts', 'kmod-sched-cake' ], missing: [ 'fping' ] } });
+  const ready = autoStatus({
+    state: 'running', enabled: true, options: autoOptions(),
+    rates: { download_kbps: 97000, upload_kbps: 31000 }
+  });
+  let installed = false;
+  const ctx = makeContext({
+    status: missing,
+    handlers: {
+      'easywrt.autorate.status': async () => installed ? ready : missing
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  assert.match(auto.textContent, /needs 1 small package: fping\./);
+  const install = buttonByText(auto, 'Install missing packages');
+  assert.ok(install);
+  installed = true;
+  install.click();
+  await ctx.refresh(6);
+  assert.deepEqual(ctx.calls.install[0], [ 'autorate', 'Automatic speed' ]);
+  assert.doesNotMatch(auto.textContent, /needs 1 small package/);
+  assert.match(auto.textContent, /Running/);
+});
+
+test('cancel and Escape clean up the review busy guard and restore the button', async () => {
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      })
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  const review = buttonByText(auto, 'Review and turn on');
+  review.click();
+  await ctx.refresh(2);
+  assert.ok(ctx.calls.modal);
+  const cancel = buttonByText(ctx.calls.modal.content, 'Cancel');
+  assert.ok(cancel);
+  assert.equal(ctx.document.activeElement, cancel);
+  ctx.document.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await ctx.refresh(1);
+  assert.equal(ctx.calls.modal, null);
+  assert.equal(review.disabled, false);
+
+  review.click();
+  await ctx.refresh(2);
+  assert.ok(ctx.calls.modal);
+  buttonByText(ctx.calls.modal.content, 'Cancel').click();
+  await ctx.refresh(1);
+  assert.equal(review.disabled, false);
+  review.click();
+  await ctx.refresh(2);
+  assert.ok(ctx.calls.modal);
+});
+
+test('double-clicking confirm applies only once', async () => {
+  let resolveApply;
+  let applyCalls = 0;
+  const running = autoStatus({ state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } });
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => {
+        applyCalls++;
+        return new Promise((resolve) => { resolveApply = resolve; });
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  const confirm = buttonByText(ctx.calls.modal.content, 'Turn on');
+  confirm.click();
+  confirm.click();
+  assert.equal(applyCalls, 1);
+  resolveApply({ ok: true, status: running });
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Running/);
+});
+
+test('partial apply failure keeps its error text and re-reads status', async () => {
+  const running = autoStatus({ state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } });
+  let applied = false;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.status': async () => applied ? running : autoStatus(),
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => {
+        applied = true;
+        return { ok: false, blockers: [ 'Could not restart the service.' ] };
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /Could not restart the service\./);
+  assert.match(auto.textContent, /Running/);
+});
+
+test('rejected apply and disable re-read status and keep the error', async () => {
+  const running = autoStatus({ state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } });
+  let applied = false;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.status': async () => applied ? running : autoStatus(),
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => {
+        applied = true;
+        throw new Error('The request timed out.');
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(6);
+  assert.match(auto.textContent, /The request timed out\./);
+  assert.match(auto.textContent, /Running/);
+
+  let off = false;
+  const disableCtx = makeContext({
+    status: running,
+    handlers: {
+      'easywrt.autorate.status': async () => off ? autoStatus() : running,
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', steps: [], warnings: []
+      }),
+      'easywrt.autorate.disable': async () => {
+        off = true;
+        throw new Error('The router did not answer.');
+      }
+    }
+  });
+  const view = disableCtx.open();
+  await disableCtx.refresh();
+  buttonByText(view.auto, 'Turn off').click();
+  await disableCtx.refresh(2);
+  buttonByText(disableCtx.calls.modal.content, 'Turn off').click();
+  await disableCtx.refresh(6);
+  assert.match(view.auto.textContent, /The router did not answer\./);
+  assert.match(view.auto.textContent, /Follows your line when its speed changes/);
+});
+
+test('apply and disable follow status until the new state is settled', async () => {
+  const running = autoStatus({ state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } });
+  let statusCalls = 0, phase = 'off';
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.status': async () => {
+        if (phase === 'off') return autoStatus();
+        statusCalls++;
+        return statusCalls < 3 ? null : running;
+      },
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => { phase = 'apply'; return { ok: true }; }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Turn on').click();
+  await ctx.refresh(3);
+  assert.match(auto.textContent, /Applying/);
+  for (let i = 0; i < 4 && ctx.timers.size; i++) {
+    const [ id, timer ] = [ ...ctx.timers.entries() ][0];
+    ctx.timers.delete(id);
+    timer.fn();
+    await ctx.refresh(4);
+  }
+  assert.match(auto.textContent, /Running/);
+});
+
+test('a refused review keeps the review error visible on the page', async () => {
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async () => ({ ok: false, can_apply: false, blockers: [ 'The router is busy.' ] })
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(3);
+  assert.match(auto.textContent, /The router is busy\./);
+});
+
+test('a null review response shows a fallback error', async () => {
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.review': async () => null
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  buttonByText(auto, 'Review and turn on').click();
+  await ctx.refresh(3);
+  assert.match(auto.textContent, /The change could not be reviewed\./);
 });

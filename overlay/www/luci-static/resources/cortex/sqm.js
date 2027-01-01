@@ -39,12 +39,20 @@ const toList = (x) => Array.isArray(x) ? x : (x ? [ x ] : []);
 const vRate = (v) => typeof v == 'string' && RATE.test(v) && +v <= MAX_MBIT ? null : _('Enter a rate in Mbit/s, up to 10000.');
 const vAutoRate = (v) => typeof v == 'string' && RATE.test(v) && +v >= 1 && +v <= MAX_MBIT ? null : _('Enter a speed from 1 to 10000 Mbit/s.');
 const autoOptionsFrom = (r) => ({
-	download_min: r?.download?.min ?? r?.download?.lowest ?? '',
-	download_base: r?.download?.base ?? r?.download?.normal ?? '',
-	download_max: r?.download?.max ?? r?.download?.highest ?? '',
-	upload_min: r?.upload?.min ?? r?.upload?.lowest ?? '',
-	upload_base: r?.upload?.base ?? r?.upload?.normal ?? '',
-	upload_max: r?.upload?.max ?? r?.upload?.highest ?? ''
+	download_min: r?.download?.min ?? '',
+	download_base: r?.download?.base ?? '',
+	download_max: r?.download?.max ?? '',
+	upload_min: r?.upload?.min ?? '',
+	upload_base: r?.upload?.base ?? '',
+	upload_max: r?.upload?.max ?? ''
+});
+const autoSuggestedFrom = (r) => ({
+	download_min: r?.download?.lowest ?? '',
+	download_base: r?.download?.normal ?? '',
+	download_max: r?.download?.highest ?? '',
+	upload_min: r?.upload?.lowest ?? '',
+	upload_base: r?.upload?.normal ?? '',
+	upload_max: r?.upload?.highest ?? ''
 });
 const autoBoundsError = (v) => {
 	const bad = (a, b, c, label) => RATE.test(String(a)) && RATE.test(String(b)) && RATE.test(String(c)) &&
@@ -53,13 +61,26 @@ const autoBoundsError = (v) => {
 		bad(v.upload_min, v.upload_base, v.upload_max, _('Upload'));
 };
 const autoLimits = (entry) => {
-	const o = entry?.options || entry?.suggested;
+	const o = entry?.options;
 	if (!o) return '';
-	const d = o.download || {}, u = o.upload || {};
-	const dl = (d.min ?? d.lowest) != null && (d.max ?? d.highest) != null ? `${d.min ?? d.lowest} to ${d.max ?? d.highest}` : null;
-	const ul = (u.min ?? u.lowest) != null && (u.max ?? u.highest) != null ? `${u.min ?? u.lowest} to ${u.max ?? u.highest}` : null;
+	const range = (x) => x && x.min != null && x.max != null ? _('%s to %s').format(x.min, x.max) : null;
+	const dl = range(o.download), ul = range(o.upload);
 	return [ dl ? _('%s Mbit/s down').format(dl) : null, ul ? _('%s Mbit/s up').format(ul) : null ].filter(Boolean).join(' · ');
 };
+const tr = (s) => typeof s == 'string' ? _(s) : s;
+const requirementText = (s) => {
+	const known = {
+		'Turn on Smart Queues for this connection with CAKE first.': _('Turn on Smart Queues for this connection with CAKE first.'),
+		"Smart Queues on this connection are managed outside EasyWRT. Use LuCI's SQM page first.": _("Smart Queues on this connection are managed outside EasyWRT. Use LuCI's SQM page first."),
+		'Smart Queue settings changed outside EasyWRT. Review them in native LuCI first.': _('Smart Queue settings changed outside EasyWRT. Review them in native LuCI first.'),
+		'Turn on Smart Queues for this connection first.': _('Turn on Smart Queues for this connection first.'),
+		'Smart Queue must use CAKE.': _('Smart Queue must use CAKE.'),
+		'The Smart Queue on this connection uses another interface.': _('The Smart Queue on this connection uses another interface.'),
+		'Choose an existing Internet connection with a supported protocol.': _('Choose an existing Internet connection with a supported protocol.')
+	};
+	return known[s] || tr(s);
+};
+let autoDescSeq = 0;
 const kbitToMbit = (k) => {
 	if (!INT.test(String(k ?? ''))) return '';
 	const n = +k;
@@ -218,6 +239,10 @@ return baseclass.extend({
 
 		if (x.autorate) {
 			const ar = x.autorate;
+			if (ar.managed === true) {
+				f.text(_('Smart Queues'), E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ _('Speeds are set by Automatic speed below.') ]) ]), { show: man });
+				return;
+			}
 			const shown = x.interface || iface;
 			const rows = [
 				E('div', {}, [ ar.running
@@ -330,43 +355,89 @@ return baseclass.extend({
 		const desc = _('Follows your line when its speed changes, for example 4G, 5G or satellite. Fibre rarely needs it.');
 		const note = _('Filled in from your fixed speeds. Change them if you know your line better.');
 		const pingNote = _('While you use the internet, the router sends about 20 small pings a second to public DNS servers such as Cloudflare, Google and Quad9.');
-		let stopped = false, timer = null, current = null, wantedOn = false, editing = false, loading = true;
-		let live = null;
+		let stopped = false, timer = null, retryTimer = null, current = null, wantedOn = false, editing = false, loading = true;
+		let live = null, busy = false, cardError = '', installedWaiting = false, installedWasEnabled = false, modalCleanup = null;
+		let statusSeq = 0, statusChain = Promise.resolve();
 
 		const box = (title, body) => typeof set.box == 'function' ? set.box(title, 'activity', body) : E('section', {}, [ title ? E('div', {}, [ title ]) : '', ...[].concat(body) ]);
 		const entry = () => (current?.wans || []).find((w) => w.wan === n) || null;
 		const clearTimer = () => {
 			if (timer != null) { window.clearTimeout(timer); timer = null; }
+			if (retryTimer != null) { window.clearTimeout(retryTimer); retryTimer = null; }
 		};
 		const visible = () => typeof document === 'undefined' || !document || document.visibilityState !== 'hidden';
+		const focusLater = (el) => {
+			const go = () => { try { el?.focus(); } catch {} };
+			if (typeof window != 'undefined' && typeof window.requestAnimationFrame == 'function') window.requestAnimationFrame(go);
+			else if (typeof requestAnimationFrame == 'function') requestAnimationFrame(go);
+			else if (typeof window != 'undefined') window.setTimeout(go, 0);
+			else go();
+		};
+
+		const fetchStatus = () => {
+			const seq = ++statusSeq;
+			const run = statusChain.catch(() => {}).then(() => callAutoStatus());
+			statusChain = run.catch(() => {});
+			return run.then((st) => seq === statusSeq ? st : null);
+		};
 
 		const disableReadonly = (card) => {
 			if (!readonly) return;
 			card.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
 		};
 
+		const setMsg = (msg, text, error) => {
+			msg.textContent = text || '';
+			msg.setAttribute('role', error ? 'alert' : 'status');
+		};
+		const errText = (res, fallback) => {
+			const blockers = Array.isArray(res?.blockers) ? res.blockers : [];
+			return (blockers.length ? blockers : [ res?.reason || fallback ]).map(tr).join(' ');
+		};
+		const actionBar = (msg, nodes) => E('div', { 'class': 'u-ebar' }, [ ...nodes.filter(Boolean), msg ]);
+		const missingText = (missing) => {
+			const names = missing.length > 1
+				? missing.slice(0, -1).join(', ') + ' ' + _('and') + ' ' + missing[missing.length - 1]
+				: missing[0];
+			return missing.length == 1
+				? _('Automatic speed needs 1 small package: %s. It comes from the official OpenWrt feed.').format(names)
+				: _('Automatic speed needs %s small packages: %s. They come from the official OpenWrt feed.').format(missing.length, names);
+		};
+		const withError = (body) => {
+			const list = [].concat(body);
+			if (cardError) list.unshift(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ cardError ]));
+			return list;
+		};
+
 		const toggleForm = (checked, text) => {
 			const af = new set.Form();
 			const row = af.check('on', _('Automatic speed'), checked, text, { toggle: true });
 			const input = row.ctl.querySelector('input');
-			if (input) input.addEventListener('change', () => {
-				if (readonly) { input.checked = checked; return; }
-				wantedOn = input.checked;
-				if (!wantedOn) editing = false;
-				render();
-			});
+			if (input) {
+				const descEl = row.ctl.querySelector('span');
+				if (descEl) {
+					const id = `auto-desc-${++autoDescSeq}`;
+					descEl.id = id;
+					input.setAttribute('aria-describedby', id);
+				}
+				input.setAttribute('aria-label', _('Automatic speed'));
+				input.addEventListener('change', () => {
+					if (readonly) { input.checked = checked; return; }
+					cardError = '';
+					wantedOn = input.checked;
+					if (!wantedOn) { editing = false; installedWaiting = false; }
+					render();
+				});
+			}
 			return { af, row, input };
 		};
 
-		const rateValues = (e, action) => {
-			const src = action == 'update' ? (e?.options || e?.suggested) : e?.suggested;
-			return autoOptionsFrom(src);
-		};
+		const rateValues = (e, action) => action == 'update' ? autoOptionsFrom(e?.options) : autoSuggestedFrom(e?.suggested);
 
 		const rateForm = (e, action) => {
 			const values = rateValues(e, action);
-			const t = toggleForm(true, desc);
-			const af = t.af;
+			const t = action == 'update' ? null : toggleForm(true, desc);
+			const af = t ? t.af : new set.Form();
 			const spec = [
 				[ 'download_min', _('Lowest download (Mbit/s)'), _('Never goes below this speed.') ],
 				[ 'download_base', _('Normal download (Mbit/s)'), _('Used when the line is idle.') ],
@@ -378,71 +449,105 @@ return baseclass.extend({
 			spec.forEach(([ key, label, help ]) => {
 				af.input(key, label, values[key] || '', { validate: vAutoRate, help });
 			});
-			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 			const primary = E('button', { 'type': 'button', 'class': 'btn primary' }, [
 				action == 'update' ? _('Review and save changes') : _('Review and turn on')
 			]);
 			const cancel = action == 'update' ? E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
 				if (readonly) return;
+				cardError = '';
 				editing = false;
 				render();
 			} }, [ _('Cancel') ]) : '';
 			const body = [
+				...(t ? [ t.af.node ] : []),
 				af.node,
 				E('div', { 'class': 'u-muted' }, [ note ]),
 				E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ pingNote ]) ]),
-				E('div', { 'class': 'u-sqmact' }, [ primary, cancel ? ' ' : '', cancel, ' ', msg ])
+				actionBar(msg, [ primary, cancel ])
 			];
 			primary.addEventListener('click', () => {
 				if (readonly) return;
-				msg.textContent = '';
-				const ok = typeof af.validate === 'function' ? af.validate() : true;
+				setMsg(msg, '', false);
+				const ok = typeof af.validate == 'function' ? af.validate() : true;
 				const v = af.values();
 				const bad = [ 'download_min', 'download_base', 'download_max', 'upload_min', 'upload_base', 'upload_max' ]
 					.map((k) => vAutoRate(v[k])).find(Boolean);
 				if (!ok || bad) {
-					msg.textContent = bad || _('Check the speeds above.');
+					setMsg(msg, bad || _('Check the speeds above.'), true);
 					return;
 				}
 				const bounds = autoBoundsError(v);
-				if (bounds) { msg.textContent = bounds; return; }
+				if (bounds) { setMsg(msg, bounds, true); return; }
 				const options = Object.assign({ wan: n }, v);
 				doReview(action, options, msg, primary);
 			});
-			const card = box(null, body);
+			const card = box(null, withError(body));
 			disableReadonly(card);
 			return card;
 		};
 
+		const installPackages = (btn, msg, wantOn) => {
+			if (readonly) return;
+			cardError = '';
+			busy = true;
+			btn.disabled = true;
+			setMsg(msg, _('Installing…'), false);
+			Promise.resolve(featureinstall.reviewInstall('autorate', _('Automatic speed'))).then((res) => {
+				if (stopped) return;
+				if (!res?.ok) {
+					busy = false;
+					btn.disabled = false;
+					setMsg(msg, '', false);
+					schedulePoll();
+					return;
+				}
+				installedWasEnabled = !wantOn;
+				if (wantOn) wantedOn = true;
+				setMsg(msg, '', false);
+				return load({ afterInstall: true, tries: 4 });
+			}).catch((err) => {
+				if (stopped) return;
+				busy = false;
+				cardError = err?.message || _('The router did not install the packages.');
+				render();
+			});
+		};
+
 		const missingCard = (missing) => {
 			const t = toggleForm(true, desc);
-			const names = missing.length > 1 ? missing.slice(0, -1).join(', ') + ' ' + _('and') + ' ' + missing[missing.length - 1] : missing[0];
-			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 			const btn = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Install and continue') ]);
-			btn.addEventListener('click', () => {
-				if (readonly) return;
-				btn.disabled = true;
-				msg.textContent = _('Installing…');
-				Promise.resolve(featureinstall.reviewInstall('autorate', _('Automatic speed'))).then((res) => {
-					if (stopped) return;
-					if (!res?.ok) { btn.disabled = false; msg.textContent = ''; return; }
-					wantedOn = true;
-					msg.textContent = '';
-					return load();
-				}).catch((err) => {
-					btn.disabled = false;
-					msg.textContent = err?.message || _('The router did not install the packages.');
-				});
-			});
+			btn.addEventListener('click', () => installPackages(btn, msg, true));
 			const body = [
 				t.af.node,
-				E('div', { 'class': 'u-sinfo warn' }, [
-					E('span', {}, [ _('Automatic speed needs %s small packages: %s. They come from the official OpenWrt feed.').format(missing.length, names) ])
-				]),
-				E('div', { 'class': 'u-sqmact' }, [ btn, ' ', msg ]),
+				E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ missingText(missing) ]) ]),
+				actionBar(msg, [ btn ]),
 				E('div', { 'class': 'u-muted' }, [ _('Nothing changes on your connection until you review and confirm.') ])
 			];
-			const card = box(null, body);
+			const card = box(null, withError(body));
+			disableReadonly(card);
+			return card;
+		};
+
+		const retryCard = () => {
+			const t = installedWasEnabled ? null : toggleForm(true, desc);
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+			const btn = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Retry') ]);
+			btn.addEventListener('click', () => {
+				if (readonly) return;
+				cardError = '';
+				busy = true;
+				btn.disabled = true;
+				setMsg(msg, _('Checking…'), false);
+				load({ afterInstall: true, tries: 4 });
+			});
+			const body = [
+				...(t ? [ t.af.node ] : []),
+				E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ E('span', {}, [ _('The packages are installed. Retry to check again.') ]) ]),
+				actionBar(msg, [ btn ])
+			];
+			const card = box(_('Automatic speed'), withError(body));
 			disableReadonly(card);
 			return card;
 		};
@@ -451,25 +556,28 @@ return baseclass.extend({
 			const t = toggleForm(false, desc);
 			const body = [ t.af.node ];
 			if (e?.requirement) {
-				body.push(E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ e.requirement ]) ]));
+				body.push(E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ requirementText(e.requirement) ]) ]));
 				if (t.input) t.input.disabled = true;
 			}
-			const card = box(null, body);
+			const card = box(null, withError(body));
 			disableReadonly(card);
 			return card;
 		};
 
-		const runningCard = (e) => {
+		const runningCard = (e, missing) => {
 			const dl = kbitToMbit(e?.rates?.download_kbps) || '-';
 			const ul = kbitToMbit(e?.rates?.upload_kbps) || '-';
 			const dlVal = E('span', {}, [ dl ]);
 			const ulVal = E('span', {}, [ ul ]);
 			live = { dlVal, ulVal };
 			const limits = autoLimits(e);
-			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+			const installBtn = missing.length ? E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Install missing packages') ]) : null;
+			if (installBtn) installBtn.addEventListener('click', () => installPackages(installBtn, msg, false));
 			const change = E('button', { 'type': 'button', 'class': 'u-link' }, [ _('Change limits') ]);
 			change.addEventListener('click', () => {
 				if (readonly) return;
+				cardError = '';
 				editing = true;
 				render();
 			});
@@ -479,6 +587,7 @@ return baseclass.extend({
 				doReview('disable', { wan: n }, msg, off);
 			});
 			const body = [
+				...(missing.length ? [ E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ missingText(missing) ]) ]) ] : []),
 				E('div', { 'class': 'u-sinfo u-laser' }, [ E('strong', {}, [ _('Running') ]) ]),
 				E('div', { 'class': 'u-sinfo' }, [
 					E('div', {}, [
@@ -487,24 +596,29 @@ return baseclass.extend({
 					])
 				]),
 				limits ? E('div', {}, [ _('Limits: %s').format(limits) ]) : '',
-				E('div', { 'class': 'u-sqmact' }, [ change, ' ', off, ' ', msg ])
+				actionBar(msg, [ installBtn, change, off ])
 			];
-			const card = box(_('Automatic speed'), body);
+			const card = box(_('Automatic speed'), withError(body));
 			disableReadonly(card);
 			return card;
 		};
 
-		const stoppedCard = (e) => {
+		const stoppedCard = (e, missing) => {
 			const dl = kbitToMbit(e?.rates?.download_kbps);
 			const ul = kbitToMbit(e?.rates?.upload_kbps);
 			const why = dl && ul
 				? _('Automatic speed stopped after repeated failures. Your fixed speeds, %s / %s Mbit/s, are in use, so the internet keeps working.').format(dl, ul)
 				: _('Automatic speed stopped after repeated failures. Your fixed speeds are in use, so the internet keeps working.');
-			const msg = E('span', { 'class': 'u-muted', 'role': 'status' });
+			const rawError = typeof e?.last_error == 'string' ? e.last_error.trim() : '';
+			const genericError = /^(ping check failed( five| 5) times|.*stopped after (repeated|5) failures.*)$/i.test(rawError);
+			const lastError = rawError && !genericError && !why.includes(rawError) ? rawError : '';
+			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
+			const installBtn = missing.length ? E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Install missing packages') ]) : null;
+			if (installBtn) installBtn.addEventListener('click', () => installPackages(installBtn, msg, false));
 			const retry = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Try again') ]);
 			retry.addEventListener('click', () => {
 				if (readonly) return;
-				const opts = Object.assign({ wan: n }, autoOptionsFrom(e?.options || e?.suggested));
+				const opts = Object.assign({ wan: n }, autoOptionsFrom(e?.options));
 				doReview('update', opts, msg, retry);
 			});
 			const off = E('button', { 'type': 'button', 'class': 'btn' }, [ _('Turn off') ]);
@@ -513,16 +627,17 @@ return baseclass.extend({
 				doReview('disable', { wan: n }, msg, off);
 			});
 			const body = [
-				E('div', { 'class': 'u-sinfo warn' }, [
+				...(missing.length ? [ E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ missingText(missing) ]) ]) ] : []),
+				E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [
 					E('div', {}, [
 						E('div', {}, [ E('strong', {}, [ _('Stopped') ]) ]),
 						E('div', {}, [ why ]),
-						e?.last_error ? E('div', {}, [ _('Last error: %s').format(e.last_error) ]) : ''
+						lastError ? E('div', {}, [ _('Last error: %s').format(tr(lastError)) ]) : ''
 					])
 				]),
-				E('div', { 'class': 'u-sqmact' }, [ retry, ' ', off, ' ', msg ])
+				actionBar(msg, [ installBtn, retry, off ])
 			];
-			const card = box(_('Automatic speed'), body);
+			const card = box(_('Automatic speed'), withError(body));
 			disableReadonly(card);
 			return card;
 		};
@@ -541,7 +656,7 @@ return baseclass.extend({
 
 		const schedulePoll = () => {
 			clearTimer();
-			if (stopped || editing || readonly || !visible()) return;
+			if (stopped || editing || busy || !visible()) return;
 			const e = entry();
 			if (!e || e.state !== 'running') return;
 			timer = window.setTimeout(poll, 3000);
@@ -549,13 +664,16 @@ return baseclass.extend({
 
 		const poll = () => {
 			timer = null;
-			if (stopped || editing || !visible()) return;
-			Promise.resolve(callAutoStatus()).then((st) => {
-				if (stopped || editing) return;
+			if (stopped || editing || busy || !visible()) return;
+			fetchStatus().then((st) => {
+				if (stopped || editing || busy) return;
 				if (st?.ok) {
+					const prev = current;
 					current = st;
 					const e = entry();
-					if (e?.state === 'running') refreshLive(e);
+					const missing = st.packages?.missing || [];
+					const prevMissing = prev?.packages?.missing || [];
+					if (e?.state === 'running' && !missing.length && !prevMissing.length && live && JSON.stringify(missing) === JSON.stringify(prevMissing)) refreshLive(e);
 					else render();
 				}
 			}).catch(() => {}).finally(() => {
@@ -569,8 +687,13 @@ return baseclass.extend({
 		};
 
 		function render() {
+			if (stopped) return;
 			clearTimer();
 			live = null;
+			if (installedWaiting) {
+				host.replaceChildren(retryCard());
+				return;
+			}
 			if (loading && !current) {
 				host.replaceChildren(box(_('Automatic speed'), [ E('div', { 'class': 'u-muted' }, [ _('Loading…') ]) ]));
 				return;
@@ -585,8 +708,14 @@ return baseclass.extend({
 				return;
 			}
 			if (e.state === 'external') {
+				wantedOn = false;
+				editing = false;
 				host.replaceChildren(unavailableCard(_('Automatic speed is managed outside EasyWRT on this connection. It is read-only here.')));
 				return;
+			}
+			if (!e.enabled && e.requirement && wantedOn) {
+				wantedOn = false;
+				editing = false;
 			}
 			const missing = current.packages?.missing || [];
 			if (!e.enabled) {
@@ -599,23 +728,51 @@ return baseclass.extend({
 			if (e.state === 'running') {
 				if (editing) host.replaceChildren(rateForm(e, 'update'));
 				else {
-					host.replaceChildren(runningCard(e));
+					host.replaceChildren(runningCard(e, missing));
 					schedulePoll();
 				}
 				return;
 			}
-			host.replaceChildren(stoppedCard(e));
+			host.replaceChildren(stoppedCard(e, missing));
 		}
+
+		const settle = (action, st) => {
+			if (!st?.ok) return false;
+			const e = (st.wans || []).find((w) => w.wan === n);
+			if (!e) return false;
+			if (action == 'disable') return !e.enabled;
+			return e.enabled && e.state != 'off';
+		};
+
+		const followStatus = (action, initial, tries) => {
+			if (initial?.ok && settle(action, initial)) return Promise.resolve(initial);
+			if (tries <= 0) return Promise.resolve(initial?.ok ? initial : null);
+			return new Promise((resolve) => {
+				retryTimer = window.setTimeout(() => {
+					retryTimer = null;
+					if (stopped) return resolve(null);
+					fetchStatus().then((st) => {
+						if (stopped) return resolve(null);
+						if (st?.ok && settle(action, st)) return resolve(st);
+						resolve(followStatus(action, st?.ok ? st : initial, tries - 1));
+					}).catch(() => resolve(followStatus(action, initial, tries - 1)));
+				}, 1000);
+			});
+		};
 
 		const doReview = (action, options, msg, btn) => {
 			if (readonly) return;
-			msg.textContent = '';
+			cardError = '';
+			busy = true;
 			btn.disabled = true;
-			msg.textContent = _('Reviewing…');
+			setMsg(msg, _('Reviewing…'), false);
 			Promise.resolve(callAutoReview(action, options)).then((r) => {
+				if (stopped) return;
 				if (!r?.can_apply) {
-					msg.textContent = (Array.isArray(r?.blockers) && r.blockers.length ? r.blockers : [ r?.reason || _('The change could not be reviewed.') ]).join(' ');
+					busy = false;
+					setMsg(msg, errText(r, _('The change could not be reviewed.')), true);
 					btn.disabled = false;
+					schedulePoll();
 					return;
 				}
 				const lines = [];
@@ -625,66 +782,156 @@ return baseclass.extend({
 					lines.push(E('p', {}, [ _('Download: %s to %s Mbit/s, normal %s. Upload: %s to %s Mbit/s, normal %s.').format(
 						kbitToMbit(r.after.download_min), kbitToMbit(r.after.download_max), kbitToMbit(r.after.download_base),
 						kbitToMbit(r.after.upload_min), kbitToMbit(r.after.upload_max), kbitToMbit(r.after.upload_base)) ]));
-				(r.steps || []).forEach((step) => lines.push(E('p', {}, [ step ])));
-				(r.warnings || []).forEach((w) => lines.push(E('p', { 'class': 'u-warn' }, [ w ])));
+				(r.steps || []).forEach((step) => lines.push(E('p', {}, [ tr(step) ])));
+				(r.warnings || []).forEach((w) => lines.push(E('p', { 'class': 'u-warn' }, [ tr(w) ])));
+				setMsg(msg, '', false);
+				let modalOpen = true, confirming = false;
+				const onKey = (ev) => {
+					if (ev.key === 'Escape') { ui.hideModal(); cleanupModal(); }
+				};
+				const cleanupModal = () => {
+					if (!modalOpen) return;
+					modalOpen = false;
+					if (typeof document != 'undefined' && document && document.removeEventListener)
+						document.removeEventListener('keydown', onKey, true);
+					modalCleanup = null;
+					busy = false;
+					if (!stopped) { btn.disabled = false; schedulePoll(); }
+				};
+				modalCleanup = cleanupModal;
+				const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); cleanupModal(); } }, [ _('Cancel') ]);
+				const confirm = E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => {
+					if (confirming || stopped) return;
+					confirming = true;
+					confirm.disabled = true;
+					cancel.disabled = true;
+					ui.hideModal();
+					modalOpen = false;
+					if (typeof document != 'undefined' && document && document.removeEventListener)
+						document.removeEventListener('keydown', onKey, true);
+					modalCleanup = null;
+					busy = true;
+					setMsg(msg, _('Applying…'), false);
+					const opts = Object.assign({}, options, { base: r.base, confirm: true });
+					const call = action == 'disable' ? callAutoDisable(opts) : callAutoApply(action, opts);
+					Promise.resolve(call).then((res) => {
+						if (stopped) return;
+						if (!res?.ok) {
+							cardError = errText(res, _('The change could not be applied.'));
+							const next = res?.status?.ok ? Promise.resolve(res.status) : fetchStatus();
+							return Promise.resolve(next).then((st) => {
+								if (stopped) return;
+								if (st?.ok) current = st;
+								busy = false;
+								render();
+							}).catch(() => {
+								if (stopped) return;
+								busy = false;
+								render();
+							});
+						}
+						cardError = '';
+						const initial = res.status?.ok ? res.status : null;
+						return followStatus(action, initial, 4).then((st) => {
+							if (stopped) return;
+							if (st?.ok) current = st;
+							else cardError = _('The change was applied, but the new state could not be read.');
+							busy = false;
+							if (action == 'update') editing = false;
+							else { wantedOn = false; editing = false; }
+							render();
+							Promise.resolve(onChange?.()).catch(() => {});
+						}).catch(() => {
+							if (stopped) return;
+							cardError = _('The change was applied, but the new state could not be read.');
+							busy = false;
+							render();
+						});
+					}).catch((err) => {
+						if (stopped) return;
+						cardError = err?.message || _('The change could not be applied.');
+						fetchStatus().then((st) => {
+							if (stopped) return;
+							if (st?.ok) current = st;
+							busy = false;
+							render();
+						}).catch(() => {
+							if (stopped) return;
+							busy = false;
+							render();
+						});
+					});
+				} }, [ action == 'disable' ? _('Turn off') : (action == 'update' ? _('Save changes') : _('Turn on')) ]);
 				ui.showModal(action == 'disable' ? _('Turn off Automatic speed?') : (action == 'update' ? _('Save Automatic speed changes?') : _('Turn on Automatic speed?')), [
 					...lines,
-					E('div', { 'class': 'right' }, [
-						E('button', { 'type': 'button', 'class': 'btn', 'click': () => { ui.hideModal(); btn.disabled = false; } }, [ _('Cancel') ]), ' ',
-						E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => {
-							ui.hideModal();
-							msg.textContent = _('Applying…');
-							const opts = Object.assign({}, options, { base: r.base, confirm: true });
-							const call = action == 'disable' ? callAutoDisable(opts) : callAutoApply(action, opts);
-							Promise.resolve(call).then((res) => {
-								if (!res?.ok) {
-									msg.textContent = (Array.isArray(res?.blockers) && res.blockers.length ? res.blockers : [ res?.reason || _('The change could not be applied.') ]).join(' ');
-									if (res?.partial && res?.status?.ok) { current = res.status; render(); }
-									else btn.disabled = false;
-									return;
-								}
-								const next = res.status?.ok ? Promise.resolve(res.status) : Promise.resolve(callAutoStatus());
-								return next.then((st) => {
-									if (stopped) return;
-									if (st?.ok) current = st;
-									wantedOn = false;
-									editing = false;
-									btn.disabled = false;
-									render();
-									Promise.resolve(onChange?.()).catch(() => {});
-								}).catch(() => {
-									if (stopped) return;
-									wantedOn = false;
-									editing = false;
-									render();
-								});
-							}).catch((err) => {
-								msg.textContent = err?.message || _('The change could not be applied.');
-								btn.disabled = false;
-							});
-						} }, [ action == 'disable' ? _('Turn off') : (action == 'update' ? _('Save changes') : _('Turn on')) ])
-					])
+					E('div', { 'class': 'right' }, [ cancel, ' ', confirm ])
 				]);
+				if (typeof document != 'undefined' && document && document.addEventListener)
+					document.addEventListener('keydown', onKey, true);
+				focusLater(cancel);
 			}).catch((err) => {
-				msg.textContent = err?.message || _('The change could not be reviewed.');
+				if (stopped) return;
+				busy = false;
+				setMsg(msg, err?.message || _('The change could not be reviewed.'), true);
 				btn.disabled = false;
+				schedulePoll();
 			}).finally(() => {
-				if (msg.textContent === _('Reviewing…')) msg.textContent = '';
+				if (msg.textContent === _('Reviewing…')) setMsg(msg, '', false);
 			});
 		};
 
-		const load = () => Promise.resolve(callAutoStatus()).then((st) => {
-			if (stopped) return;
-			loading = false;
-			if (st?.ok) current = st;
-			render();
-		}).catch(() => {
-			if (stopped) return;
-			loading = false;
-			render();
-		});
+		const load = (opts = {}) => {
+			const afterInstall = opts.afterInstall === true;
+			const tries = opts.tries != null ? opts.tries : (afterInstall ? 4 : 0);
+			return fetchStatus().then((st) => {
+				if (stopped) return;
+				if (st?.ok) {
+					const missing = st.packages?.missing || [];
+					if (afterInstall && missing.length) {
+						if (tries > 0) {
+							retryTimer = window.setTimeout(() => {
+								retryTimer = null;
+								if (!stopped) load({ afterInstall: true, tries: tries - 1 });
+							}, 1000);
+							return;
+						}
+						current = st;
+						loading = false;
+						installedWaiting = true;
+						busy = false;
+						render();
+						return;
+					}
+					current = st;
+					loading = false;
+					installedWaiting = false;
+					busy = false;
+					render();
+					return;
+				}
+				throw new Error('status unavailable');
+			}).catch(() => {
+				if (stopped) return;
+				if (afterInstall && tries > 0) {
+					retryTimer = window.setTimeout(() => {
+						retryTimer = null;
+						if (!stopped) load({ afterInstall: true, tries: tries - 1 });
+					}, 1000);
+					return;
+				}
+				loading = false;
+				busy = false;
+				if (afterInstall) {
+					installedWaiting = true;
+					cardError = '';
+					render();
+				} else {
+					render();
+				}
+			});
+		};
 
-		if (typeof document !== 'undefined' && document && document.addEventListener)
+		if (typeof document != 'undefined' && document && document.addEventListener)
 			document.addEventListener('visibilitychange', onVisibility);
 		render();
 		load();
@@ -695,8 +942,12 @@ return baseclass.extend({
 			stop() {
 				stopped = true;
 				clearTimer();
-				if (typeof document !== 'undefined' && document && document.removeEventListener)
+				if (typeof document != 'undefined' && document && document.removeEventListener)
 					document.removeEventListener('visibilitychange', onVisibility);
+				if (modalCleanup) {
+					modalCleanup();
+					ui.hideModal();
+				}
 			}
 		};
 	},
@@ -713,12 +964,38 @@ return baseclass.extend({
 	direct(s, n, speed, readonly, onChange) {
 		const f = new set.Form();
 		const x = this.extras(s, n);
-		x.connection = null;
-		this.fields(f, x, speed, { s, n, connection: null, direct: true, readonly: readonly === true });
-		f.refresh();
-		if (readonly === true) {
-			f.node.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
-		}
+		const ctx = { s, n, connection: null, direct: true, readonly: readonly === true };
+		const build = () => {
+			this.fields(f, x, speed, ctx);
+			f.refresh();
+			if (readonly === true) {
+				f.node.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
+			}
+		};
+		build();
+		f.rebuildSqm = () => {
+			const draft = {};
+			for (const row of f.rows) {
+				if (!row.key || !row.get) continue;
+				if (JSON.stringify(row.get()) !== row.init) draft[row.key] = row.get();
+			}
+			Object.assign(x, this.extras(s, n));
+			f.rows = [];
+			f.node.replaceChildren();
+			build();
+			for (const row of f.rows) {
+				if (!row.key || !(row.key in draft)) continue;
+				if (row.set) row.set(draft[row.key]);
+				else if (row.key === 'sqm') {
+					const input = row.ctl.querySelector('input');
+					if (input) input.checked = !!draft[row.key];
+				}
+			}
+			f.refresh();
+			if (readonly === true) {
+				f.node.querySelectorAll('input,button,select').forEach((el) => { el.disabled = true; });
+			}
+		};
 		const auto = this.autorateCard(s, n, readonly === true, onChange);
 		f.autoNode = auto.node;
 		f.reloadAutorate = auto.reload;
