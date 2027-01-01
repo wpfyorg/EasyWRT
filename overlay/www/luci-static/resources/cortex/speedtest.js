@@ -324,8 +324,9 @@ return baseclass.extend({
 		const srvChoices = [ [ '', _('Automatic') ] ];
 		if (sched.server) srvChoices.push([ sched.server, _('Saved server') ]);
 		const srv = f.select('server', _('Server'), sched.server || '', srvChoices, { adv: true, help: srvHelp });
+		let srvLoaded = false, srvLoading = false;
 		const showServers = (list, failed) => {
-			const cur = sched.server || '';
+			const cur = srv.ctl.value || '';
 			const opts = [ [ '', _('Automatic') ] ];
 			list.forEach((s) => opts.push([ String(s.id), serverChoice(s) ]));
 			const missing = cur && !list.some((s) => String(s.id) == cur);
@@ -336,7 +337,18 @@ return baseclass.extend({
 				missing ? _('The saved server is not in the current list. Tests use Automatic instead.') : '');
 		};
 		/* the list comes from the internet: ask for it only when Advanced is opened */
-		f.foldButton.addEventListener('click', () => callServers().then((list) => showServers(Array.isArray(list) ? list : [], false), () => showServers([], true)), { once: true });
+		f.foldButton.addEventListener('click', () => {
+			if (srvLoaded || srvLoading) return;
+			srvLoading = true;
+			callServers().then((list) => {
+				srvLoading = false;
+				srvLoaded = true;
+				showServers(Array.isArray(list) ? list : [], false);
+			}, () => {
+				srvLoading = false;
+				showServers([], true);
+			});
+		});
 
 		const init = JSON.stringify(f.values());
 
