@@ -128,7 +128,7 @@ test('wired rows name APs sharing the router port without claiming direct attach
 	assert.equal(view.table.cols.find(c => c.key === 'uplink').value(wired), 'Router LAN 3 · Shared with Office');
 	assert.equal(wired.ap, undefined);
 	assert.equal(phone.sharedWith, undefined);
-	assert.deepEqual(observations, [['D', 'Home · 5 GHz', 'lan3']]);
+	assert.deepEqual(observations, [['D', 'Home · 5 GHz', 'lan3', true]]);
 });
 
 test('quick filters count the listed clients and narrow the table', async () => {

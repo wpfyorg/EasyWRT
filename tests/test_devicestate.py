@@ -401,6 +401,56 @@ print(sprintf('%J', r));
         past = self.fx.state(t0 + 100)
         self.assertEqual(past['clients'][0]['ip'], '192.168.3.101')
 
+    def test_changes_kind_filter_version_and_recording_flag(self):
+        self.fx.marker(False)
+        off = self.fx.changes(0, 10)
+        self.assertEqual(off['recording'], False)
+        self.assertEqual(off['items'], [])
+
+        self.fx.marker()
+        t0 = 1767261600
+        self.fx.write_clients({MAC: {'name': 'Phone', 'ipaddr': '192.168.2.1', 'last_seen': t0}})
+        self.assertTrue(self.fx.capture(t0))
+        self.fx.write_clients({MAC: {'name': 'Phone', 'ipaddr': '192.168.2.1', 'last_seen': 0}})
+        self.assertTrue(self.fx.capture(t0 + 1))
+        code = f'''
+import * as fs from 'fs';
+import * as d from 'cortex.devicestate';
+let p = '{self.fx.clientid}/clients.json';
+for (let i = 2; i <= 552; i++) {{
+  let t = {t0} + i;
+  fs.writefile(p, sprintf('%J', {{ clients: {{ '{MAC}': {{
+    name: 'Phone', ipaddr: '192.168.3.' + ((i % 200) + 1), last_seen: t
+  }} }} }}));
+  d.capture(t);
+}}
+let all = d.changes({{ from: {t0}, to: {t0 + 552} }});
+let roams = d.changes({{ from: {t0}, to: {t0 + 552}, kind: 'roamed' }});
+let offline = d.changes({{ from: {t0}, to: {t0 + 552}, kind: 'offline', version: '' }});
+let cached = d.changes({{ from: {t0}, to: {t0 + 552}, kind: 'offline', version: offline.version }});
+let other = d.changes({{ from: {t0}, to: {t0 + 552}, kind: 'roamed', version: offline.version }});
+let open = d.changes({{ from: 0, to: 0, kind: 'roamed', version: '' }});
+let openCached = d.changes({{ from: 0, to: 0, kind: 'roamed', version: open.version }});
+print(sprintf('%J', {{
+  all: all.items, roams: roams.items, offline: offline.items,
+  cached: cached, other: other.items, version: offline.version,
+  versionNoKind: d.changes({{ from: {t0}, to: {t0 + 552}, version: '' }}).version,
+  openVersion: open.version, openCached: openCached
+}}));
+'''
+        res = self.fx.run_expr(code)
+        self.assertEqual(len(res['all']), 500)
+        self.assertTrue(all(i['kind'] != 'offline' for i in res['all']))
+        self.assertEqual(res['roams'], [])
+        self.assertEqual([i['kind'] for i in res['offline']], ['offline'])
+        self.assertEqual(res['offline'][0]['time'], t0 + 1)
+        self.assertEqual(res['cached'], {'same': True, 'version': res['version']})
+        self.assertEqual(res['other'], [])
+        self.assertNotEqual(res['version'], res['versionNoKind'])
+        # Open-ended queries keep a stable version between store changes.
+        self.assertTrue(res['openVersion'].endswith('|0|0|||roamed'))
+        self.assertEqual(res['openCached'], {'same': True, 'version': res['openVersion']})
+
     def test_size_cap_pruning_drops_oldest(self):
         self.fx.marker()
         t0 = 1000
@@ -477,7 +527,7 @@ print(sprintf('%J', {{
         self.assertEqual(st['clients'], [])
         self.assertEqual(st['aps'], [])
         ch = self.fx.changes(t0, t0 + 10)
-        self.assertEqual(ch, {'first': None, 'last': None, 'items': []})
+        self.assertEqual(ch, {'first': None, 'last': None, 'items': [], 'recording': False})
         self.assertFalse(self.fx.capture(t0))
         self.assertFalse((self.fx.ram_dir / 'states.json').exists())
 
