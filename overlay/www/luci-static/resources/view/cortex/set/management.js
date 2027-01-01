@@ -1019,9 +1019,11 @@ return view.extend({
 		try {
 			const res = await callBackupRestore(id);
 			if (res && res.ok === true) {
-				this.snap.status = address
-					? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
-					: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
+				this.snap.status = res.reboot === false
+					? _('Settings restored. Restart the router to apply them.')
+					: address
+						? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
+						: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
 			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
 				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
 			} else if (res?.error === 'restore_failed') {

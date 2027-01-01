@@ -895,8 +895,10 @@ function restore_path(opts, name) {
 };
 
 function schedule_reboot(opts) {
+	let target = restore_target(opts);
+	if (!fs.access(target, 'x')) return false;
 	let delay = type(opts?.reboot_delay) == 'int' && opts.reboot_delay >= 0 ? opts.reboot_delay : 2;
-	let cmd = '(sleep ' + delay + '; ' + shell_quote(restore_target(opts)) + ') >/dev/null 2>&1 &';
+	let cmd = '(sleep ' + delay + '; ' + shell_quote(target) + ') >/dev/null 2>&1 &';
 	return system([ '/bin/sh', '-c', cmd ], cmd_timeout(opts, 5000)) === 0;
 };
 
@@ -1022,6 +1024,6 @@ export function restore(args, opts) {
 	}
 	cleanup();
 	lock.close();
-	schedule_reboot(opts);
-	return { ok: true, reboot: true, backup_id: fresh.snapshot.id };
+	let reboot_scheduled = schedule_reboot(opts);
+	return { ok: true, reboot: reboot_scheduled, backup_id: fresh.snapshot.id };
 };

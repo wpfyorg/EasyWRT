@@ -504,6 +504,23 @@ test('Restore inspects first, shows details and warnings, and requires confirmat
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\. Open http:\/\/192\.168\.8\.1 in a minute and sign in\./);
 });
 
+test('Restore says to restart when the router restart was not scheduled', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Manual' } ],
+		handlers: { restore: () => ({ ok: true, reboot: false, backup_id: '20261228-210500' }) }
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+	await flush();
+	const status = sec.querySelector('[role="status"]').textContent;
+	assert.match(status, /Settings restored\. Restart the router to apply them\./);
+	assert.doesNotMatch(status, /restarting/);
+});
+
 test('Restore never guesses the router address when the snapshot has none', async () => {
 	const h = setup({
 		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'No address' } ],

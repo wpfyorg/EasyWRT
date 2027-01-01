@@ -779,6 +779,39 @@ return backup.create(DATA.args, o);
                 self.assertFalse((root / 'etc/config/oldservice').exists())
                 self.assertEqual(len(restore_log.read_text().splitlines()), 2)
 
+    def test_restore_reports_when_reboot_cannot_be_scheduled(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-noreboot-{exe.parent.name}'
+                work = self.base / f'restore-noreboot-tools-{exe.parent.name}'
+                work.mkdir()
+                fixture = work / 'fixture.tar.gz'
+                fixture.write_bytes(self.good_archive())
+                reboot = work / 'reboot'
+                reboot.write_text('#!/bin/sh\nexit 0\n')
+                reboot.chmod(0o755)
+                sysup = work / 'sysupgrade'
+                sysup.write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = "-b" ]; then\n'
+                    f'  cp "{fixture}" "$2" && chmod 600 "$2" || exit 1\n'
+                    '  exit 0\n'
+                    'fi\n'
+                    'if [ "$1" = "-r" ]; then\n'
+                    f'  rm -f "{reboot}"\n'
+                    '  exit 0\n'
+                    'fi\n'
+                    'exit 1\n'
+                )
+                sysup.chmod(0o755)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertFalse(res['reboot'], res)
+                self.assertEqual(res['backup_id'], res['backup_id'])
+
     def test_restore_stops_before_apply_when_fresh_snapshot_fails(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
