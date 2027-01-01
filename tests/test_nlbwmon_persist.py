@@ -499,7 +499,9 @@ fi
 exit "$rc"
 ''')
         script.chmod(0o755)
-        for name in ('uci', 'service', 'nlbw', 'flock', 'sleep', 'mv', 'cp',
+        # The query timer starts `sleep 6` in the background after the helper
+        # already killed or waited it, so sleep is not a reliable step.
+        for name in ('uci', 'service', 'nlbw', 'flock', 'mv', 'cp',
                      'rm', 'chmod', 'mkdir', 'rmdir', 'mktemp', 'sync', 'gzip',
                      'cmp', 'du', 'df', 'awk', 'readlink', 'dirname', 'cat',
                      'touch', 'tr', 'head', 'grep', 'sed', 'ls', 'date', 'stat',

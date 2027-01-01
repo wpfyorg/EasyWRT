@@ -360,6 +360,7 @@ function view_of(s, owned_map) {
 		owned: owned,
 		drifted: owned && owned_map[sid] != digest,
 		external: !owned,
+		kept: !owned && scalar(s.easywrt_kept) == '1',
 		digest: digest
 	};
 }
@@ -608,7 +609,7 @@ export const status = function() {
 	let drifted = [], orphans = [], foreign = [];
 	for (let v in all_views) {
 		if (v.owned && v.drifted) push(drifted, v.id);
-		if (v.external) push(foreign, v.id);
+		if (v.external && !v.kept) push(foreign, v.id);
 	}
 	for (let sid in keys(entry.wans)) {
 		let found = false;
@@ -652,6 +653,7 @@ export const status = function() {
 			} : null,
 			rates: shaped_rates(iface, tc),
 			options: options_from_view(view),
+			kept: !!(view && view.kept),
 			suggested: elig.ok ? suggested_rates(elig.queue) : null,
 			last_error: state == 'external' ? null : last_error(inst),
 			requirement: state == 'external' ? null : requirement
@@ -720,7 +722,6 @@ export const review = function(action, options) {
 	if (fs.lstat(CONFIG_PATH) && (config_mode() == null || !cursor(CONFIG_DIR).load(CONFIG_NAME)))
 		add_blocker(blockers, 'The existing Automatic speed configuration is not readable.');
 	if (staged()) add_blocker(blockers, 'Apply or revert pending network, firewall, Smart Queue or Automatic speed settings first.');
-	if (length(all_views) >= MAX_INSTANCES && action == 'enable') add_blocker(blockers, 'Too many Automatic speed connections to manage here.');
 	let wanName = options.wan;
 	let net = network_wan(wanName);
 	if (net.error && action != 'disable') add_blocker(blockers, 'Choose an existing Internet connection with a supported protocol.');
@@ -730,7 +731,7 @@ export const review = function(action, options) {
 	let drifted = [], foreign = [], orphans = [];
 	for (let v in all_views) {
 		if (v.owned && v.drifted) push(drifted, v.id);
-		if (v.external) push(foreign, v.id);
+		if (v.external && !v.kept) push(foreign, v.id);
 	}
 	for (let sid in keys(entry.wans)) {
 		let found = false;
@@ -745,7 +746,9 @@ export const review = function(action, options) {
 	let ext = external_instances();
 	let active = [];
 	for (let v in all_views) if (v.enabled && v.owned) push(active, v);
-	if (sid) for (let v in all_views) if (v.id == sid && v.owned) before = v;
+	if (sid) for (let v in all_views) if (v.id == sid && (v.owned || v.kept)) before = v;
+	if (action == 'enable' && !before && length(all_views) >= MAX_INSTANCES)
+		add_blocker(blockers, 'Too many Automatic speed connections to manage here.');
 	if (action == 'disable') {
 		if (before?.enabled && external_running())
 			add_blocker(blockers, 'Another cake-autorate is already running. Turn it off before changing Smart Queue speeds.');

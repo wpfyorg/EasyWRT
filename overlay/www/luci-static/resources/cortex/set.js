@@ -26,6 +26,9 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
+const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from', 'sid', 'configs' ] });
+const callRollbackConfirm = rpc.declare({ object: 'cortex.wan', method: 'rollback_confirm' });
+const callUciApply = rpc.declare({ object: 'uci', method: 'apply', params: [ 'timeout', 'rollback' ] });
 
 /* the address helpers are data.js's */
 const IP4 = data.IP4;
@@ -371,6 +374,47 @@ const Form = baseclass.extend({
 	}
 });
 
+async function restoreWait(here, oldRoot, newRoot, secs, go, wait, open) {
+	const back = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Waiting for %s …').format(oldRoot) ]);
+	const button = E('button', { 'class': 'btn cbi-button-positive important', 'type': 'button', 'click': () => go(here) }, [ _('Open %s').format(oldRoot) ]);
+	const actions = E('div', { 'class': 'right', 'hidden': '' }, [ button ]);
+	open(_('Putting the old settings back'), E('div', {}, [
+		E('p', {}, [ _('The router did not answer at %s within %d seconds, so it is bringing the old settings back by itself.').format(newRoot, secs) ]),
+		back, actions
+	]));
+
+	/* Give the router a moment to restore the network, then wait until the
+	   address this page was opened on answers again. */
+	await wait(2000);
+	const proto = String(location.protocol || 'http:').replace(/:$/, '');
+	let up = false;
+	for (let i = 0; i < 30 && !up; i++) {
+		up = typeof ui.pingDevice == 'function' ? await ui.pingDevice(proto, here).then(() => true, () => false) : true;
+		if (!up)
+			await wait(2000);
+	}
+	/* The old settings are back; refresh the header's change count. */
+	if (ui.changes && typeof ui.changes.init == 'function') {
+		try { await ui.changes.init(); } catch { await wait(1000); try { await ui.changes.init(); } catch {} }
+	}
+	if (!up) {
+		open(_('Still trying to reach the old address'), E('div', {}, [
+			E('p', {}, [ _('The router did not answer at %s within %d seconds. The old settings should be back, but this page has not reached them yet.').format(newRoot, secs) ]),
+			E('p', {}, [ _('Try again in a moment. If the page still does not open, connect to the router at %s or reset it.').format(oldRoot) ]),
+			actions
+		]));
+		actions.removeAttribute('hidden');
+		return false;
+	}
+	open(_('Old settings restored'), E('div', {}, [
+		E('p', {}, [ _('The router did not answer at %s within %d seconds, so the old settings are back.').format(newRoot, secs) ]),
+		E('p', {}, [ _('This page is at %s again.').format(oldRoot) ]),
+		actions
+	]));
+	actions.removeAttribute('hidden');
+	return false;
+}
+
 return baseclass.extend({
 	Form: Form,
 	IP4: IP4,
@@ -608,8 +652,12 @@ return baseclass.extend({
 				if (ready && !applyNow)
 					ui.addNotification(null, E('p', {}, [ _('Saved for later. Open Unsaved Changes when you are ready to apply.') ]), 'info');
 				leave?.();
-				if (ready && applyNow)
-					ui.changes.apply(true);
+				if (ready && applyNow) {
+					if (o.apply)
+						await o.apply();
+					else
+						ui.changes.apply(true);
+				}
 			});
 		};
 		const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': o.back }, [ o.flat ? _('Reset') : _('Cancel') ]);
@@ -898,7 +946,7 @@ return baseclass.extend({
 			const segs = Array.isArray(path) ? path : String(path || '').split('/').filter(Boolean);
 			const node = segs.reduce((n, k) => n?.children?.[k], tree);
 			return !!node && node.satisfied !== false && node.readonly !== true;
-		} catch (e) {
+		} catch {
 			return false;
 		}
 	},
@@ -914,17 +962,115 @@ return baseclass.extend({
 	},
 
 	/*
-	 * Apply the saved changes without LuCI's rollback, for a change of the
-	 * LAN address: the browser could not confirm the apply from the old
-	 * address, so it would roll back. -> Promise; rejects with a plain
-	 * message when the router refuses. Then follow the router with
-	 * ui.awaitReconnect(newAddress).
+	 * Apply the saved changes with LuCI's rollback and confirm them.
+	 * Same address: confirm from this page, as before.
+	 * Another address: tell the user the new address, open it, and keep or
+	 * undo the change on that page. Without a confirmation the router brings
+	 * the old settings back by itself, even when this page is closed or the
+	 * router restarts. -> Promise<boolean>: true once the change was kept,
+	 * false when the old settings came back.
 	 */
-	applyUnchecked() {
-		return L.Request.request(L.url('admin/uci/apply_unchecked'), { method: 'post', query: { sid: L.env.sessionid, token: L.env.token } }).catch((e) => e).then((r) => {
-			if (r?.status != 204 && r?.status != 200)
-				throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
-		});
+	async applyRollback(to, configs) {
+		const env = (typeof L !== 'undefined' && L.env) || {};
+		const here = location.host;
+		const port = location.port ? `:${location.port}` : '';
+		const target = to ? (/:\d+$/.test(to) ? to : `${to}${port}`) : here;
+		const proto = String(location.protocol || 'http:').replace(/:$/, '');
+		const origin = (h) => `${proto}://${h}`;
+		const urlAt = (h) => new URL(`${location.pathname || '/'}${location.search || ''}${location.hash || ''}`, origin(h)).href;
+		const go = (h) => {
+			if (!/^[A-Za-z0-9.-]+(:\d+)?$/.test(h))
+				return;
+			location.assign(urlAt(h));
+		};
+		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
+		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
+		const move = target != here;
+		/* rpcd's uci apply timer owns the rollback; the saved copy is only
+		   the restart safety net and falls back after that timer ends. */
+		const secs = +env.apply_rollback || 90;
+		const armSecs = secs + 5;
+		const touched = configs || [ 'network', 'dhcp', 'firewall' ];
+		const armed = await callArmRollback(armSecs, move ? here : '', env.sessionid, touched).catch((err) => ({ ok: false, error: err?.message }));
+		if (!armed || armed.ok !== true)
+			throw new Error(armed?.error || _('Could not save the current settings. Nothing was changed.'));
+
+		/* Apply through rpcd's uci object, with its rollback timer. On a new
+		   address the response can be lost, but the request has reached rpcd
+		   and the timer still starts on the router. */
+		const applying = callUciApply(secs, true);
+		if (!move) {
+			const res = await applying.catch((err) => err);
+			if (res !== 0)
+				throw new Error(_('The router did not accept the changes (%s).').format(res?.message ?? res ?? '?'));
+		} else {
+			applying.catch(() => {});
+			await wait(500);
+		}
+
+		if (!move) {
+			const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('The router is applying the new settings. This page is confirming them.') ]);
+			const left = E('p', { 'class': 'u-muted' });
+			open(_('Applying changes'), E('div', {}, [
+				status,
+				left,
+				E('p', { 'class': 'u-muted' }, [ _('If the change is not confirmed within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
+			]));
+
+			const end = Date.now() + secs * 1000;
+			let ok = false;
+			while (Date.now() < end) {
+				dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+				const res = await callRollbackConfirm().catch(() => null);
+				if (res && res.ok === true) {
+					ok = true;
+					break;
+				}
+				await wait(1000);
+			}
+			if (ok) {
+				dom.content(status, _('Confirmed. Opening %s …').format(`${origin(target)}/`));
+				dom.content(left, '');
+				await wait(1200);
+				go(target);
+				return true;
+			}
+			return await restoreWait(here, `${origin(here)}/`, `${origin(target)}/`, secs, go, wait, open);
+		}
+
+		const newUrl = urlAt(target);
+		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Trying to open %s …').format(newUrl) ]);
+		const left = E('p', { 'class': 'u-muted' });
+		const link = E('a', { href: newUrl }, [ newUrl ]);
+		open(_('Moving to the new address'), E('div', {}, [
+			E('p', {}, [ _('The router is changing its address to the link below. This page is trying to open it there.') ]),
+			E('p', {}, [ link ]),
+			status,
+			left,
+			E('p', { 'class': 'u-muted' }, [ _('If you do not keep the change within %d seconds, the old settings come back by themselves. This also happens if you close this page or the router restarts.').format(secs) ])
+		]));
+
+		const end = Date.now() + secs * 1000;
+		let reached = false;
+		if (typeof ui.pingDevice != 'function') {
+			reached = true;
+		} else {
+			while (Date.now() < end) {
+				dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
+				reached = await ui.pingDevice(proto, target).then(() => true, () => false);
+				if (reached)
+					break;
+				await wait(1000);
+			}
+		}
+		if (reached) {
+			dom.content(status, _('Opening %s …').format(newUrl));
+			dom.content(left, '');
+			await wait(1200);
+			go(target);
+			return true;
+		}
+		return await restoreWait(here, `${origin(here)}/`, `${origin(target)}/`, secs, go, wait, open);
 	},
 
 	/* Pending UCI changes for these configs, as a count. */

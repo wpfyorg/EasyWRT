@@ -413,7 +413,9 @@ return baseclass.extend({
 	autorateCard(s, n, readonly, onChange, jobs) {
 		const host = E('div');
 		const desc = _('Follows your line when its speed changes, for example 4G, 5G or satellite. Fibre rarely needs it.');
-		const note = _('Filled in from your fixed speeds. Change them if you know your line better.');
+		const note = (e) => e?.kept
+			? _('Filled in from your saved Automatic speed limits. Change them if you know your line better.')
+			: _('Filled in from your fixed speeds. Change them if you know your line better.');
 		const pingNote = _('While you use the internet, the router sends about 20 small pings a second to public DNS servers such as Cloudflare, Google and Quad9.');
 		let stopped = false, timer = null, retryTimer = null, current = null, wantedOn = false, editing = false, loading = true;
 		let live = null, busy = false, cardError = '', installedWaiting = false, installedWasEnabled = false, modalCleanup = null, activeWait = null;
@@ -507,7 +509,7 @@ return baseclass.extend({
 			return { af, row, input };
 		};
 
-		const rateValues = (e, action) => action == 'update' ? autoOptionsFrom(e?.options) : autoSuggestedFrom(e?.suggested);
+		const rateValues = (e, action) => (action == 'update' || e?.kept) ? autoOptionsFrom(e?.options) : autoSuggestedFrom(e?.suggested);
 
 		const restoreButton = (msg) => {
 			if (!canRestore()) return null;
@@ -546,7 +548,7 @@ return baseclass.extend({
 			const body = [
 				...(t ? [ t.af.node ] : []),
 				af.node,
-				E('div', { 'class': 'u-muted' }, [ note ]),
+				E('div', { 'class': 'u-muted' }, [ note(e) ]),
 				E('div', { 'class': 'u-sinfo' }, [ E('span', {}, [ pingNote ]) ]),
 				actionBar(msg, [ primary, restore, cancel ])
 			];

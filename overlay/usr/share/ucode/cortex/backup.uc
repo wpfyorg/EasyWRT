@@ -1591,7 +1591,17 @@ export function restore(args, opts) {
 		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
 	}
 	cleanup();
-	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
+	// The snapshot restore has been applied and has its own safety copy.
+	// Now, and only now, drop any older lockout copy so the next boot
+	// cannot put that over this restore.
+	let lockout_ok =
+		system([ '/bin/rm', '-f', '/etc/cortex-rollback/config.tar.gz', '/etc/cortex-rollback/config.tar.gz.tmp',
+			'/etc/cortex-rollback/pending', '/etc/cortex-rollback/pending.tmp', '/etc/cortex-rollback/confirmed',
+			'/etc/cortex-rollback/conflict', '/etc/cortex-rollback/applied.sha', '/etc/cortex-rollback/attempts',
+			'/etc/cortex-rollback/applied.sha.tmp', '/etc/cortex-rollback/attempts.tmp' ], cmd_timeout(opts, 5000)) === 0;
+	lockout_ok = lockout_ok &&
+		system([ '/bin/rm', '-rf', '/etc/cortex-rollback/restore.tmp' ], cmd_timeout(opts, 5000)) === 0;
+	if (!lockout_ok || system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		lock.close();
 		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id };
 	}

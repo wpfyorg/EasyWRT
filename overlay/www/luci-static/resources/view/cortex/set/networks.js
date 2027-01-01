@@ -646,6 +646,8 @@ return view.extend({
 		const net = vm?.nets.filter((x) => x.name == n)[0];
 		const vidNow = net && !net.def ? net.vid : null;
 		const sess = this.sessNet();
+		const moves = !!(n && (n == sess || n == 'lan'));
+		const oldIp = n ? (set.cidr(uci.get('network', n)) || '').split('/')[0] : null;
 		const used = vm ? vm.managed.concat(vm.unmanaged).filter((x) => x != vidNow) : [];
 		const allow = vm ? vm.bridge.ports.filter((p) => vm.ports[p].mode == 'all').map((p) => data.portLabel(p)) : [];
 		const vVlan = (v, all) => {
@@ -833,7 +835,14 @@ return view.extend({
 				saved: () => { close(); this.list(); },
 				applyLabel: n ? null : _('Create'),
 				save: (v) => this.save(n, v, bwBefore),
-				note: n && n == sess ? _('This browser reaches the router through this network.') : null,
+				apply: () => {
+					const m = /^([\d.]+)\//.exec(f.values().cidr || '');
+					const ip = m ? m[1] : null;
+					if (moves && ip && ip != oldIp)
+						return set.applyRollback(ip);
+					return ui.changes.apply(true);
+				},
+				note: moves ? _('This browser reaches the router through this network. If its address changes, this page follows the new address and confirms it there; without confirmation the old settings come back by themselves.') : null,
 				remove: n && n != 'lan' && n != sess ? () => { gone = true; return this.remove(n); } : null,
 				removeLabel: _('Remove Network'),
 				removeText: _('Remove the network %s, its DHCP server and its firewall zone membership?').format(n)
