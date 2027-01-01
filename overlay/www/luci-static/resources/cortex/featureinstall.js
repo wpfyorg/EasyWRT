@@ -15,15 +15,16 @@ const callJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_statu
 
 function waitJob(id) {
 	return new Promise((resolve) => {
-		let n = 0;
+		let n = 0, failed = 0;
 		const poll = () => {
 			callJobStatus(id).then((raw) => {
 				const job = raw && raw.job ? raw.job : raw;
 				if (job?.done === true) return resolve(job);
+				failed = 0;
 				if (++n >= 150) return resolve({ done: true, ok: false, reason: _('The change is still running. Refresh the page to check the result.') });
 				window.setTimeout(poll, 600);
 			}).catch(() => {
-				if (++n >= 5) return resolve({ done: true, ok: false, reason: _('Could not check whether the change finished. Refresh the page before trying again.') });
+				if (++failed >= 5) return resolve({ done: true, ok: false, reason: _('Could not check whether the change finished. Refresh the page before trying again.') });
 				window.setTimeout(poll, 600);
 			});
 		};

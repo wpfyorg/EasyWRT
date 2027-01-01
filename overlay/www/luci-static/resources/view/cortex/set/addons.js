@@ -25,7 +25,7 @@ const callFeatureApply = rpc.declare({ object: 'easywrt.addons', method: 'featur
 const FEATURE_BY_ADDON = {
 	traffic: 'activity', history: 'history', latency: 'measurements', clientid: 'clients',
 	chanai: 'channels', speedtest: 'measurements', adguard: 'protection', wifi: 'wifi_qr',
-	sqm: 'sqm'
+	sqm: 'sqm', cloud: 'cloud', vpn: 'vpn'
 };
 
 const JOB_POLL_MS = 800;

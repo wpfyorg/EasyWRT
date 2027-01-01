@@ -51,6 +51,7 @@ function fakeForm(E) {
     row: E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-fhelp' }) ]),
     err: E('div', { 'class': 'u-ferr' })
   });
+  Form.prototype.refresh = function () {};
   Form.prototype.input = function (key, label, val, o) { const f = field(key, label, val, o); f.set = (v) => { f.val = v; }; f.get = () => f.val; this.rows.push(f); return f; };
   Form.prototype.check = function (key, label, val, text, o) {
     const f = field(key, label, val, o);

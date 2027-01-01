@@ -1705,8 +1705,10 @@ function build_inventory(cat) {
 		let missing_packages = [];
 		let fdef = FEATURES[feature_for_addon(def.id)];
 		if (installed && fdef)
-			for (let p in fdef.packages)
-				if (!package_state(mgr, p).installed) push(missing_packages, p);
+			for (let p in fdef.packages) {
+				let ps = package_state(mgr, p);
+				if (!ps.installed && !ps.unknown) push(missing_packages, p);
+			}
 		push(packages, {
 			id: def.id,
 			name: def.name,
@@ -2079,7 +2081,16 @@ function review(args) {
 	}
 	if (op.value != 'remove' && cat_ok && mgr && length(common)) {
 		if (op.value == 'install') {
-			plan = package_plan(mgr, common[0].def.id, []);
+			plan = { missing: [], packages: [], optional: [] };
+			for (let c in common) {
+				let one = package_plan(mgr, c.def.id, []);
+				for (let p in one.packages)
+					if (index(plan.missing, p.name) < 0) {
+						push(plan.missing, p.name);
+						push(plan.packages, p);
+					}
+				for (let o in one.optional) push(plan.optional, o);
+			}
 			for (let b in package_preflight(mgr, plan)) add_blocker(blockers, b);
 		}
 		for (let b in space_blockers(cat, common, mgr, package_need_kb(plan))) add_blocker(blockers, b);
@@ -2373,7 +2384,7 @@ function apply_preflight_locked(cat, id, operation, selected) {
 	if (operation == 'install') {
 		planned[def.pkg] = true;
 		for (let pkg in addon_required_packages(id)) planned[pkg] = true;
-		for (let pkg in (selected ?? [])) planned[pkg] = true;
+		for (let pkg in (plan?.missing ?? [])) planned[pkg] = true;
 	}
 	let pre = preflight_common(cat, def, entry, operation, { own_lock: true, planned: planned });
 	if (!mgr) add_blocker(pre.blockers, NO_MANAGER_REASON);

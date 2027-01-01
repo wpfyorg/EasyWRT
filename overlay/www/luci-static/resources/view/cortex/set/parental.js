@@ -458,7 +458,7 @@ return view.extend({
 				: _('Resumed %s.').format(p.name));
 		};
 
-		const edit = (p, prefillMac, addMac) => {
+		const edit = (p, prefillMac, addMac, from) => {
 			if (state.readOnly || !state.status) return;
 			const s = state.status;
 			const creating = !p;
@@ -523,16 +523,19 @@ return view.extend({
 				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
 			});
 			const selected = new Set(initialMacs);
-			const offerPeople = (p && addMac) ? (s.config?.profiles || []).filter((x) => x.scope === 'person'
-				&& x.id !== p.id && !(x.macs || []).some((m) => text(m).toLowerCase() === text(addMac).toLowerCase())) : [];
-			if (p && addMac && offerPeople.length) {
+			const people = p && addMac && !from ? (s.config?.profiles || []).filter((x) => x.scope === 'person' && x.id !== p.id) : [];
+			if (from || people.length) {
+				/* a device belongs to one profile, and a device profile cannot be empty */
+				const only = !from && savedMacs.length === 1;
 				f.add({
 					key: 'offer', label: '', ctl: E('div', {}, [
 						E('p', { class: 'u-muted' }, [ data.icon('info'), ' ',
-							_('This device is already in %s. To add it to an existing person instead:').format(p.name) ]),
-						E('div', { class: 'u-acts-row' }, offerPeople.map((person) => E('button', {
-							type: 'button', class: 'btn', click: () => edit(person, null, addMac)
-						}, [ data.icon('user'), _('Add to %s').format(person.name) ])))
+							from ? _('Saving moves this device from %s to %s.').format(from.name, p.name)
+								: only ? _('This is the only device in %s. To give it to someone else, add another device here or remove %s first.').format(p.name, p.name)
+									: _('This device is in %s. To move it to a person instead:').format(p.name) ]),
+						from || only ? '' : E('div', { class: 'u-acts-row' }, people.map((person) => E('button', {
+							type: 'button', class: 'btn', click: () => edit(person, null, addMac, p)
+						}, [ data.icon('user'), _('Move to %s').format(person.name) ])))
 					]),
 					get: () => '', validate: () => null
 				});
@@ -731,6 +734,9 @@ return view.extend({
 					id: w.id || '', profile: id, days: (w.days || []).slice(),
 					start: text(w.start), end: text(w.end), enabled: w.enabled !== false
 				}));
+				if (from && profile.macs.includes(text(addMac).toLowerCase()))
+					base.profiles = base.profiles.map((x) => x.id !== from.id ? x
+						: { ...x, macs: x.macs.filter((m) => text(m).toLowerCase() !== text(addMac).toLowerCase()) });
 				if (p) {
 					base.profiles = base.profiles.map((x) => x.id === p.id ? profile : x);
 					base.windows = base.windows.filter((w) => w.profile !== p.id).concat(windows);

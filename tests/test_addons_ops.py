@@ -2945,6 +2945,8 @@ class AddonsOpsTest(unittest.TestCase):
         self.assertEqual([p['name'] for p in r['packages']], ['sqm-scripts'])
         self.assertTrue(all(p['size_kb'] == 512 for p in r['packages']), (r['packages'], fx.calls.read_text()))
         self.assertEqual(r['optional'], [])
+        r = fx.run(self.exe, 'review', ids=['clientid', 'sqm'])
+        self.assertEqual([p['name'] for p in r['packages']], ['sqm-scripts'])
         a = fx.run(self.exe, 'apply', ids=['sqm'], confirm=True)
         self.assertTrue(a['ok'], a)
         packages = fx.packages()

@@ -302,6 +302,7 @@ return baseclass.extend({
 		const x = this.extras(s, n);
 		x.connection = null;
 		this.fields(f, x, speed, { s, n, connection: null, direct: true });
+		f.refresh();
 		return f;
 	},
 

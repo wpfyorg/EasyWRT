@@ -471,7 +471,7 @@ return view.extend({
 		const title = data.netLabel(n) + ' · ' + _('Smart Queues');
 		if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
 			const f = wanform.sqm.direct(s, n, this.speedForWan(s));
-			cui.drawer(title, () => f.node);
+			cui.drawer(title, () => f.node, () => this.list());
 			return;
 		}
 		if (this.sqmMissing) {

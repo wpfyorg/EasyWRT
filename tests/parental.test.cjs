@@ -649,9 +649,9 @@ test('device enrolment via #device= opens a person profile with the device ticke
   assert.equal(apply[4], 'f'.repeat(64));
 });
 
-test('device already in a profile opens that profile and offers adding it to an existing person', async () => {
+test('device already in a profile opens that profile and moves it to an existing person', async () => {
   const status = baseStatus({ config: { profiles: [
-    { id: 'tablet', name: 'Tablet rules', network: 'lan', scope: 'devices', macs: ['02:00:00:00:00:06'] },
+    { id: 'tablet', name: 'Tablet rules', network: 'lan', scope: 'devices', macs: ['02:00:00:00:00:06', '02:00:00:00:00:07'] },
     { id: 'alice', name: 'Alice', network: '', scope: 'person', macs: ['02:00:00:00:00:02'] }
   ], windows: [] } });
   const c = setup({ status });
@@ -659,12 +659,13 @@ test('device already in a profile opens that profile and offers adding it to an 
   await c.mount();
   assert.equal(c.drawerState.open, true);
   assert.equal(c.drawerState.title, 'Tablet rules');
-  assert.match(c.drawer.textContent, /This device is already in Tablet rules/);
-  const offer = c.buttons(c.drawer).find((b) => b.textContent.includes('Add to Alice'));
+  assert.match(c.drawer.textContent, /This device is in Tablet rules/);
+  const offer = c.buttons(c.drawer).find((b) => b.textContent.includes('Move to Alice'));
   assert.ok(offer);
   offer.click();
   await tick();
   assert.equal(c.drawerState.title, 'Alice');
+  assert.match(c.drawer.textContent, /Saving moves this device from Tablet rules to Alice/);
   assert.equal(c.drawer.querySelector('input[type=radio][value="person"]').checked, true);
   const group = c.drawer.querySelector('[role=group][aria-label="Their devices"]');
   const tablet = [ ...group.querySelectorAll('label') ].find((l) => /Kids tablet/.test(l.textContent));
@@ -673,6 +674,18 @@ test('device already in a profile opens that profile and offers adding it to an 
   const config = c.calls.find((x) => x[0] === 'review')[1];
   assert.equal(config.profiles.length, 2);
   assert.deepEqual(config.profiles.find((p) => p.id === 'alice').macs, ['02:00:00:00:00:06', '02:00:00:00:00:02']);
+  assert.deepEqual(config.profiles.find((p) => p.id === 'tablet').macs, ['02:00:00:00:00:07']);
+});
+
+test('the only device of a profile is not offered for a move that would empty the profile', async () => {
+  const c = setup({ status: baseStatus({ config: { profiles: [
+    { id: 'tablet', name: 'Tablet rules', network: 'lan', scope: 'devices', macs: ['02:00:00:00:00:06'] },
+    { id: 'alice', name: 'Alice', network: '', scope: 'person', macs: ['02:00:00:00:00:02'] }
+  ], windows: [] } }) });
+  c.document.defaultView.location.hash = '#device=02%3A00%3A00%3A00%3A00%3A06';
+  await c.mount();
+  assert.match(c.drawer.textContent, /This is the only device in Tablet rules/);
+  assert.equal(c.buttons(c.drawer).some((b) => b.textContent.includes('Move to')), false);
 });
 
 test('person profile hides network, picks known devices, allows typed MACs and warns on private addresses', async () => {
