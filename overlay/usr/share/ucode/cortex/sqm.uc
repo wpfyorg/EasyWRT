@@ -375,6 +375,8 @@ export const status = function() {
 	return {
 		ok: true,
 		available: fs.lstat(SQM_CONFIG) != null || !!fs.access(SQM_INIT, 'x'),
+		/* the settings file stays behind when the package is removed */
+		installed: !!fs.access(SQM_INIT, 'x'),
 		service_enabled: service_enabled(),
 		autorate: ar,
 		configured: {

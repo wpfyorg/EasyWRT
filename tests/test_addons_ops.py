@@ -249,6 +249,7 @@ control_flag() {{
 if [ "$KIND" = "apk" ]; then
   if [ "$1" = "info" ]; then
     log_call "$@"
+    if [ "$2" = "-s" ]; then printf 'installed size:\n512 KiB\n'; exit 0; fi
     if [ "$#" -lt 3 ] || {{ [ "$2" != "-e" ] && [ "$2" != "-v" ]; }}; then exit 2; fi
     pkg=$3
     ver=$(version_of "$pkg") || exit 1
@@ -389,6 +390,9 @@ class Fixture:
         self.missing = self.bin / 'missing'
         self.usign.symlink_to(_SHARED_TOOL)
         self.etc = tmp / 'etc'
+        self.feed_apk = self.etc / 'apk/repositories'
+        self.feed_apk_dir = self.etc / 'apk/repositories.d'
+        self.feed_opkg = self.etc / 'opkg/distfeeds.conf'
         self.usr_share = tmp / 'usr/share'
         self.usr_libexec = tmp / 'usr/libexec'
         self.sbin = tmp / 'usr/sbin'
@@ -614,6 +618,10 @@ class Fixture:
         self._write_manager(self.apk, 'apk')
         self._write_manager(self.opkg, 'opkg')
         self._write_df(100000, 100000)
+        for d in (self.feed_apk.parent, self.feed_opkg.parent):
+            d.mkdir(parents=True, exist_ok=True)
+        self.feed_apk.write_text('https://downloads.openwrt.org/releases/25.12.6/packages/x86_64/base\n')
+        self.feed_opkg.write_text('src/gz base https://downloads.openwrt.org/releases/24.10.5/packages/x86_64/base\n')
         self.set_packages({'luci-theme-easywrt': '1.1.0-r19'})
 
     def _write_manager(self, path, kind):
@@ -644,6 +652,15 @@ def mutate(args):
 args = sys.argv[1:]
 log(args)
 state = load_state()
+
+if args[:1] == ['update']:
+    sys.exit(0)
+
+if KIND == 'apk' and args[:1] == ['info'] and len(args) >= 2 and args[1] == '-s':
+    pkg = args[2] if len(args) > 2 else ''
+    print((pkg + '-1 installed size:') if pkg else 'installed size:')
+    print('512 KiB')
+    sys.exit(0)
 
 if KIND == 'apk' and args[:1] == ['info']:
     if len(args) < 3 or args[1] not in ('-e', '-v'):
@@ -676,6 +693,12 @@ if KIND == 'opkg' and args[:1] == ['status'] and len(args) == 2:
     else:
         print('Package: ' + pkg)
         print('Status: deinstall ok config-files')
+    sys.exit(0)
+
+if (KIND == 'apk' and args[:1] == ['--simulate']) or (KIND == 'opkg' and args[:1] == ['--noaction']):
+    if control().get('simulate') == 'fail':
+        sys.exit(1)
+    print(control().get('simulate_output', ''))
     sys.exit(0)
 
 if KIND == 'apk' and 'add' in args:
@@ -719,7 +742,18 @@ if action in ('install', 'repair'):
         target = args[-1]
         m = re.search(r'(easywrt-(?:addon-[a-z0-9-]+|wifi|multiap))[-_]([0-9]+\\.[0-9]+\\.[0-9]+-r[0-9]+)', target)
         if not m:
-            sys.exit(2)
+            start = args.index('add') + 1 if KIND == 'apk' else args.index('install') + 1
+            names = [a for a in args[start:] if not a.startswith('-')]
+            if not names:
+                sys.exit(2)
+            for name in names:
+                if fail_pkg == name:
+                    sys.exit(1)
+                if mode != 'noop':
+                    state[name] = '1.0.0-r1'
+            if mode != 'noop':
+                save_state(state)
+            sys.exit(0)
         pkg = m.group(1)
         version = m.group(2)
     if fail_pkg == pkg:
@@ -939,6 +973,9 @@ sys.exit(0)
             ("'/lib/apk/db/lock'", q(self.apk_lock)),
             ("'/lib/apk/db/installed'", q(self.apk_db)),
             ("'/usr/lib/opkg/status'", q(self.opkg_db)),
+            ("'/etc/apk/repositories'", q(self.feed_apk)),
+            ("'/etc/apk/repositories.d'", q(self.feed_apk_dir)),
+            ("'/etc/opkg/distfeeds.conf'", q(self.feed_opkg)),
             ("'/usr/libexec/package-manager-call'", q(self.pmc)),
             ("'/var/lock'", q(self.lock_parent)),
             ("'/tmp/easywrt-update/job.json'", q(self.update_job)),
@@ -1576,7 +1613,19 @@ class AddonsOpsTest(unittest.TestCase):
         return fx
 
     def base_packages(self, addon=None):
-        pkgs = {'luci-theme-easywrt': '1.1.0-r19'}
+        pkgs = {
+            'luci-theme-easywrt': '1.1.0-r19',
+            'ucode-mod-uloop': '1.0.0-r1', 'ucode-mod-socket': '1.0.0-r1',
+            'ucode-mod-rtnl': '1.0.0-r1', 'ucode-mod-digest': '1.0.0-r1',
+            'ucode-mod-nl80211': '1.0.0-r1', 'nlbwmon': '1.0.0-r1',
+            'luci-app-nlbwmon': '1.0.0-r1', 'sqm-scripts': '1.0.0-r1',
+            'luci-app-statistics': '1.0.0-r1', 'rrdtool1': '1.0.0-r1',
+            'collectd-mod-interface': '1.0.0-r1', 'collectd-mod-rrdtool': '1.0.0-r1',
+            'curl': '1.0.0-r1', 'firewall4': '1.0.0-r1', 'nftables': '1.0.0-r1',
+            'luci-proto-wireguard': '1.0.0-r1', 'wireguard-tools': '1.0.0-r1',
+            'luci-lib-uqr': '1.0.0-r1', 'python3-light': '1.0.0-r1',
+            'python3-bcrypt': '1.0.0-r1', 'coreutils-stat': '1.0.0-r1'
+        }
         if addon == 'usteer':
             pkgs['easywrt-wifi'] = '1.1.0-r19'
         return pkgs
@@ -1792,7 +1841,7 @@ class AddonsOpsTest(unittest.TestCase):
         self.assertTrue(combined_usteer['ok'], combined_usteer['blockers'])
         self.assertTrue(combined_usteer['can_apply'])
         self.assert_fx_clean(fx)
-        self.assertEqual(fx.packages(), {'luci-theme-easywrt': '1.1.0-r19'})
+        self.assertEqual(fx.packages(), self.base_packages())
 
     def test_usteer_requires_wifi_and_refuses_dawn_conflict(self):
         fx = self.new_fixture(self.base_packages(), catalog_ids=('speedtest', 'adguard', 'usteer'))
@@ -2887,6 +2936,50 @@ class AddonsOpsTest(unittest.TestCase):
 
 
 
+    def test_addon_install_bundles_required_and_selected_optional_packages(self):
+        pkgs = self.base_packages()
+        pkgs.pop('sqm-scripts')
+        fx = self.new_fixture(pkgs, catalog_ids=('sqm', 'clientid'))
+        r = fx.run(self.exe, 'review', ids=['sqm'])
+        self.assertTrue(r['ok'], r)
+        self.assertEqual([p['name'] for p in r['packages']], ['sqm-scripts'])
+        self.assertTrue(all(p['size_kb'] == 512 for p in r['packages']), (r['packages'], fx.calls.read_text()))
+        self.assertEqual(r['optional'], [])
+        r = fx.run(self.exe, 'review', ids=['clientid', 'sqm'])
+        self.assertEqual([p['name'] for p in r['packages']], ['sqm-scripts'])
+        a = fx.run(self.exe, 'apply', ids=['sqm'], confirm=True)
+        self.assertTrue(a['ok'], a)
+        packages = fx.packages()
+        self.assertIn('sqm-scripts', packages)
+        self.assertIn('easywrt-addon-sqm', packages)
+        calls = fx.mutation_calls()
+        self.assertLess(calls.index('add sqm-scripts'), next(i for i, c in enumerate(calls) if 'easywrt-addon-sqm' in c))
+
+        # A dry-run that would upgrade existing packages stops the install.
+        pkgs = self.base_packages()
+        pkgs.pop('sqm-scripts')
+        fx2 = self.new_fixture(pkgs, catalog_ids=('sqm',))
+        fx2.control.write_text(json.dumps({'simulate_output': '(1/2) Upgrading libc (1.0 -> 2.0)'}))
+        a = fx2.run(self.exe, 'apply', ids=['sqm'], confirm=True)
+        self.assertFalse(a['ok'])
+        self.assertIn('would also change packages', a['reason'])
+        self.assertEqual(fx2.mutation_calls(), [])
+
+        # Optional packages stay unticked unless the caller selects them.
+        fx3 = self.new_fixture(self.base_packages(), catalog_ids=('clientid',))
+        r = fx3.run(self.exe, 'review', ids=['clientid'])
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['packages'], [])
+        self.assertEqual([(o['name'], o['label'], o['selected']) for o in r['optional']], [('etherwake', 'Wake-on-LAN', False)])
+        a = fx3.run(self.exe, 'apply', ids=['clientid'], confirm=True)
+        self.assertTrue(a['ok'], a)
+        self.assertNotIn('etherwake', fx3.packages())
+
+        fx4 = self.new_fixture(self.base_packages(), catalog_ids=('clientid',))
+        a = fx4.run(self.exe, 'apply', ids=['clientid'], confirm=True, optional=['etherwake'])
+        self.assertTrue(a['ok'], a)
+        self.assertIn('etherwake', fx4.packages())
+
 class FeatureFixture(Fixture):
     # Add-on fixture with local feeds and a controllable rpcd init script.
 
@@ -2923,10 +3016,16 @@ with CALLS.open('a') as f: f.write(' '.join(args) + '\\n')
 state = json.loads(STATE.read_text()) if STATE.exists() else {{}}
 if args[:1] == ['update']:
     sys.exit(0)
+if args[:1] == ['info'] and len(args) > 1 and args[1] == '-s':
+    print('installed size:')
+    print('256 KiB')
+    sys.exit(0)
 if args[:1] == ['info']:
     pkg = args[2]
     if pkg not in state: sys.exit(1)
     print(pkg if args[1] == '-e' else pkg + '-' + state[pkg])
+    sys.exit(0)
+if args[:1] == ['--simulate']:
     sys.exit(0)
 if args[:1] == ['add']:
     with MUTATED.open('a') as f: f.write(' '.join(args) + '\\n')
