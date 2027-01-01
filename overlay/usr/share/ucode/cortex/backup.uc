@@ -421,6 +421,12 @@ function read_marker(dir, uid) {
 	return type(obj) == 'object' ? obj : null;
 };
 
+function marker_blocks(m) {
+	if (!m) return false;
+	let attempts = type(m.attempts) == 'int' && m.attempts >= 0 ? m.attempts : 0;
+	return attempts < 2;
+};
+
 export function list(opts) {
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
@@ -732,17 +738,10 @@ export function remove(args, opts) {
 		lock.close();
 		return { ok: false, error: 'invalid_file' };
 	}
-	let mp = dir + '/.restore-pending';
-	let markst = fs.lstat(mp);
-	if (markst && markst.type == 'file' && markst.uid == uid && markst.nlink == 1 && (markst.mode & 0o077) == 0 &&
-	    markst.size > 0 && markst.size <= 4096) {
-		let body = fs.readfile(mp, 4096);
-		let obj = null;
-		try { obj = json(body); } catch (e) { obj = null; }
-		if (type(obj) == 'object' && obj.fresh == id) {
-			lock.close();
-			return { ok: false, error: 'recovery_needed' };
-		}
+	let marker = read_marker(dir, uid);
+	if (marker && marker_blocks(marker) && marker.fresh == id) {
+		lock.close();
+		return { ok: false, error: 'recovery_needed' };
 	}
 	if (!fs.unlink(path)) {
 		lock.close();
@@ -1039,7 +1038,7 @@ export function inspect(args, opts) {
 	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 	let dir = opts.dir ?? DEFAULT_DIR;
 	let uid = expected_uid(opts);
-	if (read_marker(dir, uid)) return { ok: false, error: 'recovery_needed' };
+	if (marker_blocks(read_marker(dir, uid))) return { ok: false, error: 'recovery_needed' };
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, id, uid, max_bytes);
@@ -1427,7 +1426,7 @@ export function restore(args, opts) {
 	if (!valid_id(id)) return { ok: false, error: 'invalid_id' };
 	let dir = opts.dir ?? DEFAULT_DIR;
 	let uid = expected_uid(opts);
-	if (read_marker(dir, uid)) return { ok: false, error: 'recovery_needed' };
+	if (marker_blocks(read_marker(dir, uid))) return { ok: false, error: 'recovery_needed' };
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, id, uid, max_bytes);
@@ -1477,17 +1476,14 @@ export function restore(args, opts) {
 	let reboot = restore_target(opts);
 	if (!fs.access(reboot, 'x')) { cleanup(); return { ok: false, error: 'reboot_missing' }; }
 
-	if (!ensure_recovery_enabled(opts)) {
-		cleanup();
-		return { ok: false, error: 'recovery_unavailable' };
-	}
 	let lock = fs.open(dir, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
+		if (!marker_blocks(read_marker(dir, uid))) disable_recovery(opts);
 		cleanup();
 		return { ok: false, error: 'busy' };
 	}
-	if (read_marker(dir, uid)) {
+	if (marker_blocks(read_marker(dir, uid))) {
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'recovery_needed' };
@@ -1497,6 +1493,7 @@ export function restore(args, opts) {
 	copt.defer_prune = true;
 	let fresh = create_locked({ note: 'Before restore', keep_id: id }, copt);
 	if (!fresh || fresh.ok !== true || !fresh.snapshot?.id) {
+		disable_recovery(opts);
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
@@ -1536,6 +1533,12 @@ export function restore(args, opts) {
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
+	}
+	if (!ensure_recovery_enabled(opts)) {
+		drop_fresh();
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'recovery_unavailable' };
 	}
 	let progress = (patch) => {
 		if (type(opts.on_progress) == 'function') {

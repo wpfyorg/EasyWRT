@@ -2,6 +2,10 @@
 START=09
 
 boot() {
+	if [ ! -e /etc/easywrt-backups/.restore-pending ]; then
+		/etc/init.d/easywrt-backup-recover disable >/dev/null 2>&1
+		return 0
+	fi
 	mkdir -p /var/lock
 	started=$(date +%s)
 	resfile=/etc/easywrt-backups/.recovery-result

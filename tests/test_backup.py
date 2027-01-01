@@ -68,6 +68,10 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
         self.assertIn('\nSTART=09\n', init)
         self.assertIn('mkdir -p /var/lock', init)
         self.assertIn('/etc/easywrt-backups/.recovery-result', init)
+        no_marker = init.index('[ ! -e /etc/easywrt-backups/.restore-pending ]')
+        self.assertLess(no_marker, init.index('mkdir -p /var/lock'))
+        self.assertLess(no_marker, init.index('/etc/easywrt-backups/.recovery-result'))
+        self.assertIn('disable >/dev/null 2>&1', init)
         deactivate = (ROOT / 'packaging/deactivate.sh').read_text()
         self.assertIn('.restore-pending', deactivate)
         self.assertIn('EASYWRT_PACKAGE_UPGRADE', deactivate)
@@ -1098,6 +1102,44 @@ return backup.create(DATA.args, o);
                     self.assertTrue(res['ok'], res)
                     self.assertEqual(res['snapshot']['address'], expected, name)
 
+    def test_restore_keeps_recovery_hook_off_before_marker(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'hook-before-busy-{exe.parent.name}'
+                sysup, reboot, _, _ = self.make_restore_tools()
+                init = self.base / f'hook-busy-init-{exe.parent.name}'
+                log = self.base / f'hook-busy-init-{exe.parent.name}.log'
+                init.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 0\n')
+                init.chmod(0o755)
+                opts = self.restore_opts(sysup, reboot, bdir, recovery_init=str(init))
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                busy = self.run_uc(exe, """
+let fs = require('fs');
+let hold = fs.open(DATA.opts.dir, 're');
+let locked = hold.lock('xn');
+let o = { ...DATA.opts };
+let res = backup.restore(DATA.args, o);
+hold.close();
+return { locked, res };
+""", {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(busy['locked'])
+                self.assertEqual(busy['res'], {'ok': False, 'error': 'busy'})
+                self.assertNotIn('enable', log.read_text().splitlines())
+
+                bdir2 = self.base / f'hook-before-snapshot-{exe.parent.name}'
+                sysup2, reboot2, _, _ = self.make_restore_tools(fail_backup=True)
+                init2 = self.base / f'hook-snapshot-init-{exe.parent.name}'
+                log2 = self.base / f'hook-snapshot-init-{exe.parent.name}.log'
+                init2.write_text(f'#!/bin/sh\necho "$@" >> "{log2}"\nexit 0\n')
+                init2.chmod(0o755)
+                opts2 = self.restore_opts(sysup2, reboot2, bdir2, recovery_init=str(init2))
+                snap2 = self.create_for_restore(exe, self.good_archive(), opts2)
+                res2 = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap2['id']}, 'opts': opts2})
+                self.assertEqual(res2['error'], 'snapshot_failed')
+                self.assertNotIn('enable', log2.read_text().splitlines())
+                self.assertFalse((bdir2 / '.restore-pending').exists())
+
     def test_restore_refuses_when_pending_marker_exists(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
@@ -1111,6 +1153,9 @@ return backup.create(DATA.args, o);
                                               'version': 'OpenWrt 24.10.5', 'attempts': 0}))
                 marker.chmod(0o600)
                 before = sorted(p.name for p in bdir.glob('*.tar.gz'))
+                inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                        {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(inspected, {'ok': False, 'error': 'recovery_needed'})
                 res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
                                   {'args': {'id': snap['id']}, 'opts': opts})
                 self.assertEqual(res, {'ok': False, 'error': 'recovery_needed'})
@@ -1118,6 +1163,35 @@ return backup.create(DATA.args, o);
                 self.assertEqual(sorted(p.name for p in bdir.glob('*.tar.gz')), before)
                 self.assertFalse(restore_log.exists())
                 self.assertFalse(reboot_log.exists())
+
+    def test_restore_allows_and_replaces_exhausted_marker(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'restore-exhausted-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts, now=1798480000)
+                safety = self.create_for_restore(exe, self.good_archive(), opts, now=1798480001)
+                marker = bdir / '.restore-pending'
+                marker.write_text(json.dumps({'id': safety['id'], 'fresh': safety['id'],
+                                              'started': int(time.time()),
+                                              'version': 'OpenWrt 24.10.5', 'attempts': 2}))
+                marker.chmod(0o600)
+                inspected = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                        {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(inspected['ok'], inspected)
+                removed = self.run_uc(exe, 'return backup.remove(DATA.args, DATA.opts);',
+                                      {'args': {'id': safety['id']}, 'opts': opts})
+                self.assertEqual(removed, {'ok': True})
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertTrue(res['ok'], res)
+                self.assertFalse(marker.exists())
+                self.assertTrue(restore_log.exists())
+                deadline = time.time() + 5
+                while time.time() < deadline and not reboot_log.exists():
+                    time.sleep(0.05)
+                self.assertTrue(reboot_log.exists(), 'reboot was not scheduled')
 
     def test_restore_preparation_failure_keeps_saved_snapshots(self):
         for exe in BUILDS:
@@ -2205,11 +2279,18 @@ return { locked, c, r };
 
                 log.write_text('')
                 (bdir / f"{snap['id']}.tar.gz").unlink()
+                marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'],
+                                              'started': int(time.time()),
+                                              'version': 'OpenWrt 24.10.5', 'attempts': 0}))
+                marker.chmod(0o600)
                 missing = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
                 self.assertFalse(missing['ok'])
+                self.assertEqual(missing.get('attempts'), 1)
+                self.assertFalse(missing.get('exhausted'))
                 self.assertTrue(marker.exists())
+                self.assertEqual(json.loads(marker.read_text())['attempts'], 1)
                 self.assertFalse(restore_log.exists())
-                self.assertIn('disable', log.read_text().splitlines())
+                self.assertNotIn('disable', log.read_text().splitlines())
 
                 marker.write_text(json.dumps({'id': snap['id'], 'fresh': snap['id'],
                                               'started': int(time.time()) - 25 * 3600,

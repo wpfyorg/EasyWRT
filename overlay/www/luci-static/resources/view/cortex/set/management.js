@@ -723,7 +723,9 @@ return view.extend({
 			sysupgrade_missing: _('Restore tool is not available on this router.'),
 			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
 			recovery_unavailable: _('The router could not prepare recovery, so nothing was changed.'),
-			recovery_needed: _('An interrupted restore still needs to be recovered. Restart the router to finish it before restoring another snapshot.'),
+			recovery_needed: this.snap?.recovery?.failed
+				? _('Automatic repair stopped after two attempts. Settings may be incomplete. Restore a snapshot below to replace the recovery marker.')
+				: _('Restart the router to finish the repair.'),
 			low_space: _('Not enough free space on router flash to restore this snapshot safely, so nothing was restored.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
@@ -820,7 +822,7 @@ return view.extend({
 		if (this.snap.recovery)
 			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [
 				data.icon('triangle-alert'),
-				E('span', {}, [ _('The router stopped trying to put back the safety snapshot %s after two attempts. Settings may be incomplete. Restore that snapshot from the LuCI flash page or with sysupgrade.').format(cleanText(this.snap.recovery.backup_id)) ])
+				E('span', {}, [ _('The router stopped trying to put back the safety snapshot %s after two attempts. Settings may be incomplete. Restore a snapshot below to replace the recovery marker.').format(cleanText(this.snap.recovery.backup_id)) ])
 			]));
 		if (this.snap.error)
 			nodes.push(E('div', { class: 'u-sinfo warn', role: 'alert' }, [

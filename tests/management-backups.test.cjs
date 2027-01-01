@@ -540,7 +540,8 @@ test('Restore reports inspection errors without opening the dialog or restoring'
 		[ 'model_mismatch', /different router model/ ],
 		[ 'invalid_archive', /not a readable configuration snapshot/ ],
 		[ 'too_large', /too large to restore safely/ ],
-		[ 'not_found', /no longer on the router/ ]
+		[ 'not_found', /no longer on the router/ ],
+		[ 'recovery_needed', /Restart the router to finish the repair\./ ]
 	]) {
 		const h = setup({
 			snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Bad' } ],
@@ -567,6 +568,7 @@ test('Restore failures explain rollback, unrecoverable state, and lost connectio
 		[ { ok: false, error: 'reboot_failed', restored: true }, /could not restart automatically/ ],
 		[ { ok: false, error: 'marker_failed', restored: true, backup_id: '20261228-210500' }, /new settings were written.*recovery marker could not be cleared.*20261228-210500/ ],
 		[ { ok: false, error: 'recovery_unavailable' }, /nothing was changed/ ],
+		[ { ok: false, error: 'recovery_needed' }, /Restart the router to finish the repair\./ ],
 		[ { ok: false, error: 'timeout' }, /still running/ ],
 		[ { ok: false, error: 'snapshot_failed' }, /Could not save a snapshot of the current settings, so nothing was restored/ ],
 		[ { ok: false, error: 'busy' }, /Another snapshot operation is already in progress/ ],
@@ -586,6 +588,20 @@ test('Restore failures explain rollback, unrecoverable state, and lost connectio
 		assert.match(sec.querySelector('[role="alert"]').textContent, pattern);
 		assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, false);
 	}
+});
+
+test('Exhausted recovery warns that restoring a snapshot replaces the marker', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ],
+		handlers: { list: () => ({ ok: true, snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ], recovery: { backup_id: '20261228-210500', attempts: 2, failed: true } }) }
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	const alert = sec.querySelector('[role="alert"]');
+	assert.match(alert.textContent, /stopped trying to put back the safety snapshot 20261228-210500 after two attempts/);
+	assert.match(alert.textContent, /Restore a snapshot below to replace the recovery marker/);
+	assert.match(h.view.restoreError('recovery_needed'), /Restore a snapshot below to replace the recovery marker/);
+	assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, false);
 });
 
 test('Restore polls the detached job and reports its result', async () => {
