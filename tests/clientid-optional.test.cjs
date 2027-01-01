@@ -189,3 +189,11 @@ test('local devicelist.json builds fp.idx and picker for the daemon', t => {
     assert.match(daemon, /src\.mtime > st\.mtime/);
   } finally { cleanup(); }
 });
+
+test('the picture switch is offered before the index exists', () => {
+  // The daemon builds fp.idx only while pictures are on, so the switch must not wait for it.
+  const plugin = read('usr/share/rpcd/ucode/cortex-clientid.uc');
+  const ready = plugin.match(/function fp_ready\(\) \{[\s\S]*?\n\}/)[0];
+  assert.match(ready, /fp\.DEVICE_LIST/);
+  assert.match(plugin.match(/function change_token\(\) \{[\s\S]*?\n\}/)[0], /fp\.DEVICE_LIST/);
+});

@@ -1682,6 +1682,18 @@ print('/dev/root 1000000 1000 ' + avail + ' 1% /overlay')
         (self.base / 'opkg.lock').mkdir()
         self.assertEqual(self.uc('backup_install'), {'error': 'busy'})
         (self.base / 'opkg.lock').rmdir()
+        # a fresh add-on lock refuses, one left by a dead process does not
+        addon_lock = self.base / 'addon.lock'
+        addon_lock.mkdir()
+        self.assertEqual(self.uc('backup_install'), {'error': 'busy'})
+        os.utime(addon_lock, (1, 1))
+        started = self.uc('backup_install')
+        self.assertTrue(started.get('ok'), started)
+        self.uc('backup_install_run', id=started['job']['id'])
+        self.assertNotEqual(self.uc('backup_install_status')['job']['error'], 'busy')
+        self.assertFalse(addon_lock.exists())
+        missing.unlink(missing_ok=True)
+        (self.base / 'installed').unlink(missing_ok=True)
         # installed package is still too old
         old = self.base / 'old-openssl'
         old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1w 11 Sep 2023"; exit 0; fi\nexec '

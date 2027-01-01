@@ -84,7 +84,8 @@ const FEATURES = {
 	protection: { name: 'DNS protection', packages: [ 'ucode-mod-socket' ] },
 	protection_pairing: { name: 'Protection account pairing', packages: [ 'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl' ] },
 	vpn: { name: 'VPN server', packages: [ 'luci-proto-wireguard', 'wireguard-tools' ] },
-	wifi_qr: { name: 'WiFi QR codes', packages: [ 'luci-lib-uqr' ] }
+	wifi_qr: { name: 'WiFi QR codes', packages: [ 'luci-lib-uqr' ] },
+	wol: { name: 'Wake-on-LAN', packages: [ 'etherwake' ] }
 };
 const FEATURE_FOR_ADDON = {
 	traffic: 'activity', latency: 'measurements', speedtest: 'measurements',

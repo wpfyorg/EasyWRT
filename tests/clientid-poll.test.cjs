@@ -48,7 +48,7 @@ test('clientid list lite poll returns rates and a token, full reply keeps client
     fs.mkdirSync(run);
     fs.mkdirSync(path.join(tmp, 'stub'));
     fs.writeFileSync(path.join(tmp, 'stub/ubus.uc'), 'export function connect() { return null; };\n');
-    fs.writeFileSync(path.join(tmp, 'stub/uci.uc'), 'export function cursor() { return { load: function() {}, foreach: function() {}, commit: function() { return true; } }; };\n');
+    fs.writeFileSync(path.join(tmp, 'stub/uci.uc'), 'export function cursor() { return { load: function() {}, foreach: function() {}, get: function() { return null; }, commit: function() { return true; } }; };\n');
     const lib = path.join(tmp, 'lib/cortex/clientid');
     fs.cpSync(path.join(overlay, 'usr/share/ucode/cortex/clientid'), lib, { recursive: true });
     const stateFile = path.join(lib, 'state.uc');
