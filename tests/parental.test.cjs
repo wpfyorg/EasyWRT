@@ -277,6 +277,7 @@ test('first visit shows a short empty state and adding a person saves it', async
   const h = setup({ status: baseStatus({ enabled: false, model: emptyModel() }) });
   await h.mount();
   assert.match(h.text(), /No one is set up yet/);
+  assert.match(h.text(), /Off — add a person to begin\./);
   assert.equal(h.buttons().filter((b) => b.getAttribute('role') === 'tab').length, 0);
   await h.click('Add a person');
   assert.equal(h.drawerState.title, 'Add a person');

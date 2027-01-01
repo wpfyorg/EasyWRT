@@ -352,7 +352,7 @@ return view.extend({
 		function topStatus() {
 			const s = state.status;
 			if (!s) return _('Could not load the settings.');
-			if (!people().length && !rules().length) return _('Off — add a person to begin.');
+			if (!people().length && !rules().length) return s.enabled ? _('On — add a person to begin.') : _('Off — add a person to begin.');
 			if (!s.enabled) return _('Off — nothing is blocked.');
 			const t = now();
 			for (let i = 0; i < people().length; i++) {
