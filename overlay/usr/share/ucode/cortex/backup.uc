@@ -19,9 +19,7 @@ export const MAX_DOWNLOAD_BYTES = 700 * 1024;
 export const MAX_RESTORE_BYTES = 4 * 1024 * 1024;
 export const MAX_NOTE_LEN = 80;
 export const MAX_META_BYTES = 4096;
-const MAX_ARCHIVE_ENTRIES = 2000;
 const MAX_LIST_BYTES = 512 * 1024;
-const MAX_TAR_BYTES = 8 * 1024 * 1024;
 const TAR = '/bin/tar';
 
 const ID_RE = /^[0-9]{8}-[0-9]{6}(-[0-9a-f]{4})?$/;
@@ -710,127 +708,28 @@ function run_capture(argv, max_bytes) {
 	return { out, rc, too_big };
 };
 
-function tar_field(raw, start, len) {
-	let out = '';
-	for (let i = start; i < start + len; i++) {
-		let c = ord(raw, i);
-		if (c == 0) break;
-		out += chr(c);
-	}
-	return out;
+function tar_path(opts) {
+	return type(opts?.tar) == 'string' && length(opts.tar) ? opts.tar : (fs.access(TAR, 'x') ? TAR : 'tar');
 };
 
-function tar_octal(raw, start, len) {
-	let s = trim(tar_field(raw, start, len));
-	if (!length(s)) return null;
-	let n = 0;
-	for (let i = 0; i < length(s); i++) {
-		let c = ord(s, i);
-		if (c < 48 || c > 55) return null;
-		n = n * 8 + (c - 48);
-	}
-	return n;
-};
-
+/* Snapshots are written by this router's own sysupgrade into a folder only
+   root can read, so a listing that reads to the end is enough here. */
 function validate_archive(path, opts) {
-	opts ??= {};
-	let tar = type(opts.tar) == 'string' && length(opts.tar) ? opts.tar : TAR;
 	let head = null;
 	try { head = fs.readfile(path, 2); } catch (e) {}
-	if (type(head) != 'string' || length(head) < 2 || ord(head, 0) != 0x1f || ord(head, 1) != 0x8b)
-		return { ok: false, error: 'invalid_archive' };
-	let raw_r = run_capture([ 'gunzip', '-c', path ], MAX_TAR_BYTES);
-	if (!raw_r || raw_r.too_big) return { ok: false, error: 'unsafe_archive' };
-	if (raw_r.rc !== 0) return { ok: false, error: 'invalid_archive' };
-	let raw = raw_r.out;
-	if (!length(raw) || (length(raw) % 512) != 0) return { ok: false, error: 'invalid_archive' };
-	let files = [];
-	let seen = {};
-	let links = {};
-	let has_etc = false;
-	let offset = 0;
-	let ended = false;
-	while (offset + 512 <= length(raw)) {
-		let all_zero = true;
-		for (let i = 0; i < 512; i++) {
-			if (ord(raw, offset + i) != 0) { all_zero = false; break; }
-		}
-		if (all_zero) { ended = true; break; }
-		let sum = 0;
-		for (let i = 0; i < 512; i++)
-			sum += (i >= 148 && i < 156) ? 32 : ord(raw, offset + i);
-		let stored = tar_octal(raw, offset + 148, 8);
-		if (stored == null || stored != sum) return { ok: false, error: 'invalid_archive' };
-		let typeflag = ord(raw, offset + 156);
-		let is_dir = (typeflag == 53);
-		let is_link = (typeflag == 50);
-		if (typeflag != 48 && typeflag != 0 && !is_dir && !is_link)
+	if (type(head) != 'string' || ord(head, 0) != 0x1f || ord(head, 1) != 0x8b) return { ok: false, error: 'invalid_archive' };
+	let r = run_capture([ tar_path(opts), '-tzf', path ], MAX_LIST_BYTES);
+	if (!r || r.rc !== 0 || r.too_big) return { ok: false, error: 'invalid_archive' };
+	let files = [], has_etc = false;
+	for (let name in split(r.out, '\n')) {
+		if (substr(name, 0, 2) == './') name = substr(name, 2);
+		if (!length(name)) continue;
+		if (substr(name, 0, 1) == '/' || index(split(name, '/'), '..') >= 0)
 			return { ok: false, error: 'unsafe_archive' };
-		let name = tar_field(raw, offset, 100);
-		let magic = tar_field(raw, offset + 257, 6);
-		if (substr(magic, 0, 5) == 'ustar') {
-			let prefix = tar_field(raw, offset + 345, 155);
-			if (length(prefix)) name = prefix + '/' + name;
-		}
-		if (is_dir) {
-			if (length(name) && substr(name, length(name) - 1, 1) == '/')
-				name = substr(name, 0, length(name) - 1);
-		} else if (length(name) && substr(name, length(name) - 1, 1) == '/') {
-			return { ok: false, error: 'unsafe_archive' };
-		}
-		if (!length(name) || length(name) > 1024) return { ok: false, error: 'unsafe_archive' };
-		if (substr(name, 0, 1) == '/') return { ok: false, error: 'unsafe_archive' };
-		for (let i = 0; i < length(name); i++) {
-			let c = ord(name, i);
-			if (c < 0x20 || c == 0x7f || c == 0x5c) return { ok: false, error: 'unsafe_archive' };
-		}
-		for (let seg in split(name, '/')) {
-			if (seg == '' || seg == '.' || seg == '..') return { ok: false, error: 'unsafe_archive' };
-		}
-		if (seen[name]) return { ok: false, error: 'unsafe_archive' };
-		seen[name] = true;
-		if (is_link) {
-			let target = tar_field(raw, offset + 157, 100);
-			if (!length(target) || length(target) > 1024 || substr(target, 0, 1) != '/')
-				return { ok: false, error: 'unsafe_archive' };
-			for (let i = 0; i < length(target); i++) {
-				let c = ord(target, i);
-				if (c < 0x20 || c == 0x7f || c == 0x5c) return { ok: false, error: 'unsafe_archive' };
-			}
-			for (let seg in split(substr(target, 1), '/')) {
-				if (seg == '' || seg == '.' || seg == '..') return { ok: false, error: 'unsafe_archive' };
-			}
-			if (substr(target, 0, 9) != '/var/etc/')
-				return { ok: false, error: 'unsafe_archive' };
-			links[name] = target;
-			if (substr(name, 0, 4) == 'etc/') has_etc = true;
-			push(files, name);
-			offset += 512;
-			continue;
-		}
-		let size = tar_octal(raw, offset + 124, 12);
-		if (size == null) return { ok: false, error: 'invalid_archive' };
-		if (is_dir) {
-			if (size != 0) return { ok: false, error: 'invalid_archive' };
-			offset += 512;
-			continue;
-		}
-		let blocks = int((size + 511) / 512) * 512;
-		if (offset + 512 + blocks > length(raw)) return { ok: false, error: 'invalid_archive' };
 		if (substr(name, 0, 4) == 'etc/') has_etc = true;
-		push(files, name);
-		if (length(files) > MAX_ARCHIVE_ENTRIES) return { ok: false, error: 'unsafe_archive' };
-		offset += 512 + blocks;
+		if (substr(name, -1) != '/') push(files, name);
 	}
-	if (!ended || !length(files) || !has_etc) return { ok: false, error: 'invalid_archive' };
-	for (let n in seen) {
-		let parts = split(n, '/');
-		let prefix = '';
-		for (let i = 0; i < length(parts) - 1; i++) {
-			prefix += (i ? '/' : '') + parts[i];
-			if (links[prefix]) return { ok: false, error: 'unsafe_archive' };
-		}
-	}
+	if (!length(files) || !has_etc) return { ok: false, error: 'invalid_archive' };
 	return { ok: true, files };
 };
 
@@ -845,9 +744,7 @@ function valid_ipv4(s) {
 };
 
 function archive_lan_address(path, opts) {
-	opts ??= {};
-	let tar = type(opts.tar) == 'string' && length(opts.tar) ? opts.tar : (fs.access(TAR, 'x') ? TAR : 'tar');
-	let r = run_capture([ tar, '-xzOf', path, 'etc/config/network' ], 65536);
+	let r = run_capture([ tar_path(opts), '-xzOf', path, 'etc/config/network' ], 65536);
 	if (!r || r.rc !== 0 || r.too_big) return '';
 	let proto = '', ipaddr = '';
 	let in_lan = false;

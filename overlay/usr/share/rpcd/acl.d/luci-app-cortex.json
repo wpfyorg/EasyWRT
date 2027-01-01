@@ -162,9 +162,7 @@
 		},
 		"write": {
 			"file": {
-				"/usr/libexec/easywrt-backup": [
-					"exec"
-				]
+				"/usr/libexec/easywrt-backup": [ "exec" ]
 			},
 			"ubus": {
 				"easywrt.update": [
