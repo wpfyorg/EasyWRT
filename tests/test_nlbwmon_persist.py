@@ -36,7 +36,7 @@ class TrafficPersistTest(unittest.TestCase):
     *) exit 1;; esac;;
  'set '*) printf %s "${2#*=}" > db;;
  '-q delete') [ -z "${delete_fail:-}" ] || exit 1; : > db;;
- 'commit nlbwmon') if [ -n "$rollback_commit_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then exit 1; fi;;
+ 'commit nlbwmon') [ -z "${recovery_commit_fail:-}" ] || exit 1; if [ -n "$rollback_commit_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then exit 1; fi;;
  *) exit 1;; esac''',
             'service': '''case "$1" in
  enabled) test -z "$disabled";;
@@ -626,6 +626,39 @@ exit "$rc"
         self.assertEqual(retried.returncode, 0, retried.stderr)
         self.assertFalse(state.exists())
         self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertTrue((self.root / 'running').exists())
+
+    def test_failed_recovery_commit_restarts_nlbwmon_and_keeps_marker(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        ram = gzip.compress(b'recorded after restart')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        continuation = self.root / 'tmp/lib/.easywrt-nlbwmon-continued'
+        if continuation.exists():
+            continuation.unlink()
+        parent = self.dest.parent
+        stage = parent / '.nlbwmon.AAAAAA'
+        stage.mkdir()
+        backup = parent / '.nlbwmon.old.BBBBBB'
+        backup.mkdir()
+        previous = backup / 'previous'
+        self.dest.rename(previous)
+        state = parent / '.traffic-persist-state'
+        state.write_text('\n'.join([
+            'action=enable', f'stage={stage}', f'backup={backup}',
+            'aside_stage=-', 'aside_old=-', 'continued=0', 'aside_before=0', '']))
+        state.chmod(0o600)
+        failed = self.run_helper('recover', recovery_commit_fail='1')
+        self.assertNotEqual(failed.returncode, 0, failed.stderr)
+        self.assertTrue(state.exists())
+        self.assertTrue((self.root / 'running').exists(), failed.stderr)
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        retried = self.run_helper('recover')
+        self.assertEqual(retried.returncode, 0, retried.stderr)
+        self.assertFalse(state.exists())
         self.assertEqual((self.dest / self.file).read_bytes(), saved)
         self.assertTrue((self.root / 'running').exists())
 

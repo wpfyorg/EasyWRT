@@ -630,15 +630,20 @@ class WatchdogBehaviorTest(unittest.TestCase):
         state = self.fx.root / 'etc/easywrt/.traffic-persist-state'
         state.write_text('action=enable\n')
         (self.fx.root / 'recover-mode').write_text('fail\n')
-        self.assertEqual(self.fx.cycles(2).returncode, 0)
+        self.assertEqual(self.fx.cycles(3).returncode, 0)
         self.assertTrue(state.exists())
         self.assertEqual(self.fx.init_calls(), '')
         self.assertEqual(sum(1 for line in self.fx.event_lines()
-                             if line.startswith('helper recover')), 2)
-        self.assertIn('traffic history recovery failed (1)', self.fx.logs())
+                             if line.startswith('helper recover')), 1)
+        self.assertEqual(self.fx.logs().count('traffic history recovery failed (1)'), 1)
+        cooldown = self.fx.root / 'var/run/easywrt-nlbwmon-watchdog/cooldown'
+        self.assertTrue(cooldown.exists())
+        self.assertGreaterEqual(int(cooldown.read_text().strip()), 900)
         (self.fx.root / 'recover-mode').write_text('ok\n')
+        cooldown.unlink()
         self.assertEqual(self.fx.cycles(1).returncode, 0)
         self.assertFalse(state.exists())
+        self.assertEqual(self.fx.logs().count('traffic history recovery completed'), 1)
 
     def test_hung_traffic_recovery_is_bounded_and_keeps_marker(self):
         state = self.fx.root / 'etc/easywrt/.traffic-persist-state'

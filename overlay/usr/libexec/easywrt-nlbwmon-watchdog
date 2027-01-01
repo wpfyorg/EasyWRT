@@ -413,6 +413,7 @@ traffic_recovery() {
         log_msg "traffic history recovery failed ($BOUNDED_RC)"
         return 1
     fi
+    log_msg 'traffic history recovery completed'
     return 0
 }
 
@@ -494,9 +495,19 @@ recover() {
 watchdog_cycle() {
     local now pid
     if helper_state_pending; then
+        now=$(now_epoch) || return 0
+        cooldown_active "$now" && return 0
+        package_busy && return 0
         if ! acquire_helper_lock; then return 0; fi
         if helper_state_pending; then
-            traffic_recovery || :
+            now=$(now_epoch) || { release_helper_lock; return 0; }
+            if cooldown_active "$now" || package_busy; then
+                release_helper_lock
+                return 0
+            fi
+            if ! traffic_recovery; then
+                set_cooldown "$now" || :
+            fi
             release_helper_lock
             return 0
         fi

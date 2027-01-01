@@ -136,7 +136,16 @@ restore_continuation() {
     fi
 }
 
+ensure_recovery_service() {
+    "$init" start 9<&- >/dev/null 2>&1 || {
+        "$init" stop 9<&- >/dev/null 2>&1 || :
+        "$init" start 9<&- >/dev/null 2>&1 || :
+    }
+    return 0
+}
+
 recover_state() {
+    trap 'ensure_recovery_service; exit 1' EXIT
     "$init" stop 9<&- >/dev/null 2>&1 || :
     if [ "$st_action" = enable ]; then
         if [ "$st_backup" != - ] && { [ -e "$st_backup/previous" ] || [ -L "$st_backup/previous" ]; }; then
@@ -194,6 +203,7 @@ recover_state() {
         rm -rf "$st_aside_old" || :
     fi
     sync
+    trap - EXIT
     echo 'Interrupted traffic history change was rolled back' >&2
 }
 
@@ -331,7 +341,7 @@ rollback() {
     fi
     commit_failed=0
     if [ "$changed" = 1 ]; then
-        "$init" stop || :
+        "$init" stop 9<&- || :
     fi
     restore_failed=0
     restore_saved || restore_failed=1
@@ -356,7 +366,7 @@ rollback() {
     [ "$ram_created" = 0 ] || rm -rf "$src"
     [ "$marker_written" = 0 ] || rm -f "$marker"
     start_failed=0
-    "$init" start || start_failed=1
+    "$init" start 9<&- || start_failed=1
     if ! healthy || [ "$start_failed" = 1 ]; then
         [ "$commit_failed" = 0 ] || echo 'Traffic history: rollback configuration was not saved; both copies retained' >&2
         fail 'Check nlbwmon; automatic recovery failed'
