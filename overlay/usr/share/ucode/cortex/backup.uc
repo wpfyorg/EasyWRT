@@ -437,6 +437,22 @@ function prune_locked(dir, uid, keep_ids, max_snapshots) {
 	}
 };
 
+function marker_path(dir) {
+	return dir + '/.restore-pending';
+};
+
+function read_marker(dir, uid) {
+	let path = marker_path(dir);
+	let st = fs.lstat(path);
+	if (!st || st.type != 'file' || st.uid != uid || st.nlink != 1 || (st.mode & 0o077) != 0) return null;
+	if (st.size <= 0 || st.size > 4096) return null;
+	let body = fs.readfile(path, 4096);
+	if (type(body) != 'string' || length(body) != st.size) return null;
+	let obj = null;
+	try { obj = json(body); } catch (e) { obj = null; }
+	return type(obj) == 'object' ? obj : null;
+};
+
 function create_locked(args, opts) {
 	args ??= {};
 	opts ??= {};
@@ -590,6 +606,8 @@ function create_locked(args, opts) {
 	if (!opts.defer_prune) {
 		let keep_ids = [ id ];
 		if (keep_id && keep_id != id) push(keep_ids, keep_id);
+		let marker = read_marker(dir, uid);
+		if (marker && valid_id(marker.fresh)) push(keep_ids, marker.fresh);
 		prune_locked(dir, uid, keep_ids, max_snapshots);
 	}
 
@@ -983,16 +1001,6 @@ function restore_target(opts) {
 	return opts?.reboot ?? '/sbin/reboot';
 };
 
-function restore_root(opts) {
-	let root = type(opts?.restore_root) == 'string' ? opts.restore_root : '';
-	while (length(root) > 1 && substr(root, -1) == '/') root = substr(root, 0, -1);
-	return root == '/' ? '' : root;
-};
-
-function restore_path(opts, name) {
-	return restore_root(opts) + '/' + name;
-};
-
 function schedule_reboot(opts) {
 	let target = restore_target(opts);
 	if (!fs.access(target, 'x')) return false;
@@ -1147,25 +1155,36 @@ function addon_lock_busy(opts) {
 
 function restore_lock_acquire(opts) {
 	let path = addon_lock_path(opts);
-	if (!fs.mkdir(path, 0o700)) return false;
-	let token = 'addon:' + (current_pid() ?? 0) + ':restore';
-	let n = fs.writefile(path + '/owner', token);
-	if (n == null || n != length(token)) {
-		fs.unlink(path + '/owner');
-		fs.rmdir(path);
-		return false;
+	let guard = fs.open(path + '.guard', 'a', 0o600);
+	if (!guard) return false;
+	if (!guard.lock('x')) { guard.close(); return false; }
+	let ok = false;
+	if (!addon_lock_busy(opts) && fs.mkdir(path, 0o700)) {
+		let token = 'addon:' + (current_pid() ?? 0) + ':backup_restore';
+		let n = fs.writefile(path + '/owner', token);
+		if (n == null || n != length(token)) {
+			fs.unlink(path + '/owner');
+			fs.rmdir(path);
+		} else {
+			ok = true;
+		}
 	}
-	return true;
+	guard.close();
+	return ok;
 };
 
 function restore_lock_release(opts) {
 	let path = addon_lock_path(opts);
+	let guard = fs.open(path + '.guard', 'a', 0o600);
+	if (!guard) return;
+	if (!guard.lock('x')) { guard.close(); return; }
 	let owner = '';
 	try { owner = trim(fs.readfile(path + '/owner') ?? ''); } catch (e) {}
-	if (match(owner, /:restore$/)) {
+	if (owner == 'addon:' + (current_pid() ?? 0) + ':backup_restore') {
 		fs.unlink(path + '/owner');
 		fs.rmdir(path);
 	}
+	guard.close();
 };
 
 function start_lock_path(opts) {
@@ -1238,10 +1257,6 @@ function disable_recovery(opts) {
 	return a && b;
 };
 
-function marker_path(dir) {
-	return dir + '/.restore-pending';
-};
-
 function write_marker(dir, uid, obj) {
 	let path = marker_path(dir);
 	let tmp = path + '.tmp';
@@ -1276,18 +1291,6 @@ function clear_marker(dir, uid) {
 	return !!fs.unlink(path);
 };
 
-function read_marker(dir, uid) {
-	let path = marker_path(dir);
-	let st = fs.lstat(path);
-	if (!st || st.type != 'file' || st.uid != uid || st.nlink != 1 || (st.mode & 0o077) != 0) return null;
-	if (st.size <= 0 || st.size > 4096) return null;
-	let body = fs.readfile(path, 4096);
-	if (type(body) != 'string' || length(body) != st.size) return null;
-	let obj = null;
-	try { obj = json(body); } catch (e) { obj = null; }
-	return type(obj) == 'object' ? obj : null;
-};
-
 export function recover_pending(opts) {
 	opts ??= {};
 	let dir = opts.dir ?? DEFAULT_DIR;
@@ -1299,33 +1302,41 @@ export function recover_pending(opts) {
 		disable_recovery(opts);
 		return { ok: true, none: true };
 	}
-	if (!valid_id(m.fresh) || (m.id != null && !valid_id(m.id)) || type(m.started) != 'int' || m.started <= 0)
+	if (!valid_id(m.fresh) || (m.id != null && !valid_id(m.id)) || type(m.started) != 'int' || m.started <= 0) {
+		disable_recovery(opts);
 		return { ok: false, error: 'recover_failed' };
+	}
 	let current_version = router_version(opts);
-	if (type(m.version) == 'string' && length(m.version) && length(current_version) && m.version != current_version) {
-		if (clear_marker(dir, uid)) system([ 'sync' ], cmd_timeout(opts, 5000));
+	let stale_version = type(m.version) == 'string' && length(m.version) && length(current_version) && m.version != current_version;
+	if (stale_version || time() - m.started > 24 * 3600) {
+		if (!clear_marker(dir, uid) || system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
+			return { ok: false, error: 'recover_failed' };
 		disable_recovery(opts);
 		return { ok: true, none: true, stale: true };
 	}
 	let max_bytes = type(opts.max_restore_bytes) == 'int' && opts.max_restore_bytes > 0
 		? opts.max_restore_bytes : MAX_RESTORE_BYTES;
 	let snap = read_snapshot(dir, m.fresh, uid, max_bytes);
-	if (!snap.ok) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (!snap.ok) { disable_recovery(opts); return { ok: false, error: 'recover_failed', backup_id: m.fresh }; }
 	let check = validate_archive(snap.path, opts);
-	if (!check.ok) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (!check.ok) { disable_recovery(opts); return { ok: false, error: 'recover_failed', backup_id: m.fresh }; }
 	let model = router_model(opts);
-	if (!length(model.id) || !length(snap.meta.model) || snap.meta.model != model.id)
+	if (!length(model.id) || !length(snap.meta.model) || snap.meta.model != model.id) {
+		disable_recovery(opts);
 		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	}
 	let argv = build_restore_argv(opts, snap.path);
-	if (!argv || !fs.access(argv[0], 'x')) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	if (!argv || !fs.access(argv[0], 'x')) {
+		disable_recovery(opts);
+		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	}
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
 		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	if (!clear_marker(dir, uid)) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
 		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
 	if (run_argv_timeout(argv, timeout) !== 0) return { ok: false, error: 'recover_failed', backup_id: m.fresh };
-	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0)
-		return { ok: false, error: 'recover_failed', backup_id: m.fresh };
+	system([ 'sync' ], cmd_timeout(opts, 5000));
 	disable_recovery(opts);
 	return { ok: true, recovered: true, backup_id: m.fresh, id: m.id ?? null };
 };
@@ -1440,10 +1451,6 @@ export function restore(args, opts) {
 	progress({ phase: 'restoring', backup_id: fresh.snapshot.id, changed: true });
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
-	let extra_files = [];
-	for (let name in check.files) {
-		if (!fs.lstat(restore_path(opts, name))) push(extra_files, name);
-	}
 	let rc = run_argv_timeout(argv, timeout);
 	if (rc !== 0) {
 		cleanup();
@@ -1457,22 +1464,22 @@ export function restore(args, opts) {
 			disable_recovery(opts);
 			if (!synced) {
 				lock.close();
-				return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, extra_files, marker_cleared: false };
+				return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, marker_cleared: false };
 			}
 		}
 		lock.close();
-		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, extra_files };
+		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
 	}
 	cleanup();
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		lock.close();
-		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id, extra_files };
+		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id };
 	}
 	let cleared = clear_marker(dir, uid);
 	let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
 	if (!synced) {
 		lock.close();
-		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id, extra_files };
+		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id };
 	}
 	let disabled = disable_recovery(opts);
 	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
@@ -1527,7 +1534,7 @@ export function run_restore_job(token, id, opts) {
 		let hold = delay + 3 > 5 ? delay + 3 : 5;
 		if (result.reboot === true) system([ 'sleep', '' + hold ], (hold + 1) * 1000);
 	} else {
-		let changed = cur.changed === true;
+		let changed = cur.changed === true || result?.error === 'restore_failed' || result?.restored === true;
 		let rolled = result?.rolled_back;
 		update({
 			done: true, ok: false,

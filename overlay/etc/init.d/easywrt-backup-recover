@@ -2,8 +2,13 @@
 START=15
 
 boot() {
-	if /usr/bin/ucode /usr/libexec/easywrt-backup recover >/dev/null 2>&1; then
+	result=$(/usr/bin/ucode /usr/libexec/easywrt-backup recover 2>/dev/null)
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		logger -t easywrt-backup "restored the safety snapshot after an interrupted restore; rebooting"
 		reboot
+	elif [ "$rc" -ne 2 ]; then
+		logger -t easywrt-backup "could not restore the safety snapshot after an interrupted restore: $result"
 	fi
 	return 0
 }

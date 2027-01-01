@@ -2,6 +2,7 @@
 [ -z "${IPKG_INSTROOT:-}" ] || exit 0
 [ -x /sbin/uci ] || exit 0
 [ ! -x /usr/libexec/easywrt-services ] || /usr/libexec/easywrt-services stop
+[ ! -x /etc/init.d/easywrt-backup-recover ] || /etc/init.d/easywrt-backup-recover disable
 if [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ]; then
     previous=$(uci -q get luci.main.easywrt_previous)
     theme=${previous##*/}

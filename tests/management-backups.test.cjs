@@ -556,6 +556,8 @@ test('Restore failures explain rollback, unrecoverable state, and lost connectio
 		[ { ok: false, error: 'job_stopped', changed: true, rolled_back: true }, /previous settings were put back/ ],
 		[ { ok: false, error: 'job_stopped', changed: true, rolled_back: null, backup_id: '20261228-210500' }, /may not have been put back automatically.*20261228-210500/ ],
 		[ { ok: false, error: 'reboot_failed', restored: true }, /could not restart automatically/ ],
+		[ { ok: false, error: 'marker_failed', restored: true, backup_id: '20261228-210500' }, /new settings were written.*recovery marker could not be cleared.*20261228-210500/ ],
+		[ { ok: false, error: 'recovery_unavailable' }, /nothing was changed/ ],
 		[ { ok: false, error: 'timeout' }, /still running/ ],
 		[ { ok: false, error: 'snapshot_failed' }, /Could not save a snapshot of the current settings, so nothing was restored/ ],
 		[ { ok: false, error: 'busy' }, /Another snapshot operation is already in progress/ ],
@@ -603,6 +605,24 @@ test('Restore polls the detached job and reports its result', async () => {
 	assert.equal(h.calls.restore.length, 1);
 	assert.ok(polls >= 2);
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\./);
+});
+
+test('Restore treats a vanished job after reboot as complete', async () => {
+	let polls = 0;
+	const h = setup({
+		handlers: {
+			list: () => {
+				polls++;
+				return { ok: true, snapshots: [], restore: polls <= 2 ? { token: 'tok', done: false, ok: null, phase: 'rebooting' } : null };
+			}
+		}
+	});
+	h.view.jobPollMs = 5;
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	await new Promise((r) => setTimeout(r, 40));
+	assert.equal(polls, 4);
+	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router has restarted\./);
 });
 
 test('Restore resumes a running job after the page reloads', async () => {

@@ -722,6 +722,7 @@ return view.extend({
 			inspect_failed: _('Could not check the snapshot on the router.'),
 			sysupgrade_missing: _('Restore tool is not available on this router.'),
 			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
+			recovery_unavailable: _('The router could not prepare recovery, so nothing was changed.'),
 			busy: _('Another snapshot operation is already in progress.')
 		};
 		return text[code] || _('Could not restore the snapshot.');
@@ -1017,6 +1018,7 @@ return view.extend({
 		const deadline = Date.now() + 10 * 60 * 1000;
 		let failures = 0;
 		let hadFailure = false;
+		let seen = false;
 		for (;;) {
 			let listed;
 			try {
@@ -1034,10 +1036,11 @@ return view.extend({
 			}
 			const job = listed?.restore;
 			if (job && job.token === token) {
+				seen = true;
 				if (job.done === true) return job;
 			} else if (job && job.token !== token) {
 				return { ok: false, error: 'busy' };
-			} else if (hadFailure) {
+			} else if (hadFailure || seen) {
 				return { ok: true, rebooted: true };
 			}
 			if (Date.now() >= deadline) return { ok: false, error: 'timeout' };
@@ -1088,11 +1091,15 @@ return view.extend({
 				: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
 			return;
 		}
-		if ((res?.error === 'reboot_failed' || res?.error === 'marker_failed' || res?.error === 'recovery_unavailable') && res.restored === true) {
+		const backup = cleanText(res?.backup_id) || _('made just before');
+		if (res?.error === 'marker_failed' && res.restored === true) {
+			this.snap.error = _('The new settings were written, but the recovery marker could not be cleared. Restarting may put back snapshot %s.').format(backup);
+			return;
+		}
+		if ((res?.error === 'reboot_failed' || res?.error === 'recovery_unavailable') && res.restored === true) {
 			this.snap.error = _('Settings restored, but the router could not restart automatically. Restart it manually.');
 			return;
 		}
-		const backup = cleanText(res?.backup_id) || _('made just before');
 		if (res?.error === 'restore_failed' || res?.error === 'job_stopped') {
 			if (res.changed === false) {
 				this.snap.error = _('The restore stopped before changing any settings. Nothing was changed.');
