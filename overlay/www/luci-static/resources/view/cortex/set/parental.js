@@ -352,8 +352,8 @@ return view.extend({
 			const pv = pauseOf(p);
 			if (pv && pv > t) return statusChip(_('Paused until %s').format(untilLabel(pv, s)), 'warn', 'pause');
 			const av = allowOf(p);
-			if (av && av > t) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
-			const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
+			const allowed = av && av > t;
+			const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
 			const r = active.find((x) => !ruleNeedsAdguard(x) || dns().available === true);
 			if (r) {
 				const rem = ruleRemaining(r);
@@ -362,6 +362,7 @@ return view.extend({
 				return statusChip(_('Blocked until %s').format(clockLabel(endAt)), 'bad', 'lock');
 			}
 			if (active.length) return statusChip(_('Not working: needs AdGuard Home'), 'warn', 'triangle-alert');
+			if (allowed) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
 			const next = rules().find((x) => x.enabled !== false && x.who === 'person' && x.person === p.id && !x.always);
 			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
 			return statusChip(_('Free'), 'off');
@@ -375,8 +376,9 @@ return view.extend({
 			const t = now();
 			const pause = (s.pauses || {})['rule:' + r.id];
 			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
-			const allow = (s.allows || {})['rule:' + r.id];
-			if (allow && allow > t) return statusChip(_('Allowed until %s').format(untilLabel(allow, s)), 'ok', 'play');
+			let allow = (s.allows || {})['rule:' + r.id];
+			if (!allow && r.who === 'person' && !r.always) allow = (s.allows || {})['person:' + r.person];
+			if (!r.always && allow && allow > t) return statusChip(_('Allowed until %s').format(untilLabel(allow, s)), 'ok', 'play');
 			if (ruleActive(r)) {
 				const rem = ruleRemaining(r);
 				if (rem == null) return statusChip(_('Blocking now'), 'bad', 'lock');
@@ -398,9 +400,8 @@ return view.extend({
 			}
 			let failing = '';
 			for (let i = 0; i < people().length; i++) {
-				const p = people()[i], av = allowOf(p);
-				if (av && av > t) continue;
-				const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
+				const p = people()[i], av = allowOf(p), allowed = av && av > t;
+				const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
 				const working = active.find((r) => !ruleNeedsAdguard(r) || dns().available === true);
 				if (working) return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
 				if (active.length && !failing) failing = p.name;

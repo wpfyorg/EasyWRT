@@ -491,6 +491,24 @@ test('rules that need AdGuard Home never claim a block when it is missing', asyn
   assert.ok(chip.classList.contains('warn'));
 });
 
+test('Allow skips schedules but keeps always-on list rules blocking', async () => {
+  const model = sampleModel({
+    people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ sampleModel().rules[1] ]
+  });
+  const h = setup({ status: baseStatus({ model, allows: { 'person:sita': 1767655800 } }) });
+  await h.mount();
+  assert.match(h.text(), /Sita is blocked by a rule\./);
+  assert.doesNotMatch(h.text(), /Everything is allowed right now/);
+  let chip = [ ...h.find('tbody').querySelectorAll('.u-chip') ].find((c) => c.textContent.includes('Blocked now'));
+  assert.ok(chip);
+  await h.click('Rules');
+  const row = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes("Sita can't use Games after school"));
+  assert.ok(row);
+  assert.match(row.textContent, /Blocking now/);
+  assert.doesNotMatch(row.textContent, /Allowed until/);
+});
+
 test('imported DNS levels say what filter is used', async () => {
   const cases = [
     [ 'kids', 'Ram uses the family-safe filter (kids level).' ],
