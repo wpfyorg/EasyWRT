@@ -503,29 +503,49 @@ function key(e) {
 
 let logCache = null;
 
-function read_log_full() {
-	const out = [], offsets = [];
+function boundaryKey(b) {
+	return b ? (b.v || 0) + '|' + (b.count || 0) + '|' + (b.anchor || '') : '';
+}
+
+function logCut(b, matches, total) {
+	if (!b || !(b.v >= 2) || !b.anchor) return 0;
+	if (!length(matches)) return 0;
+	let limit = b.count > 0 ? b.count - 1 : total - 1;
+	if (limit > total - 1) limit = total - 1;
+	let pick = null;
+	for (let i in matches) if (matches[i] <= limit) pick = matches[i];
+	if (pick == null) return 0;
+	return pick + 1;
+}
+
+function read_log_full(boundary) {
+	const out = [], offsets = [], lines = [];
 	let truncated = false, p = null, bytes = 0, count = 0;
 	let first = null, firstStart = 0, anchor = null, anchorStart = 0, ok = true;
+	let matches = [], want = boundary && boundary.v >= 2 && boundary.anchor ? boundary.anchor : '';
 	try {
 		p = fs.popen(LOGREAD, 'r');
-		if (!p) { logCache = null; return { events: out, truncated }; }
+		if (!p) { logCache = null; return { events: out, truncated, lines: lines, cut: 0 }; }
 		let line;
 		while ((line = p.read('line')) != null) {
 			const start = bytes;
 			bytes += length(line);
 			if (count == 0) { first = line; firstStart = start; }
+			if (want && substr(replace(line, /[\r\n]+$/, ''), 0, length(want)) == want)
+				push(matches, count);
 			anchor = line;
 			anchorStart = start;
-			count++;
+			const idx = count++;
 			if (length(line) > MAX_LINE) continue;
 			const e = parse(replace(line, /[\r\n]+$/, ''));
 			if (!e) continue;
 			push(out, e);
 			push(offsets, start);
+			push(lines, idx);
 			if (length(out) > MAX_EVENTS) {
 				shift(out);
 				shift(offsets);
+				shift(lines);
 				truncated = true;
 			}
 		}
@@ -536,16 +556,19 @@ function read_log_full() {
 	while (length(offsets) && offsets[0] < cutoff) {
 		shift(out);
 		shift(offsets);
+		shift(lines);
 	}
-	const res = { events: out, truncated: truncated || cutoff > 0 };
+	const cut = logCut(boundary, matches, count);
+	const res = { events: out, truncated: truncated || cutoff > 0, lines: lines, cut: cut };
 	if (ok) logCache = { count, first, firstStart, anchor, anchorStart,
-		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+		events: slice(out, 0), offsets: slice(offsets, 0), lines: slice(lines, 0),
+		truncated: res.truncated, cut: cut, boundaryKey: boundaryKey(boundary) };
 	else logCache = null;
 	return res;
 };
 
-function read_log_incremental(prev) {
-	const out = [], offsets = [];
+function read_log_incremental(prev, boundary) {
+	const out = [], offsets = [], lines = [];
 	let truncated = prev.truncated, p = null, bytes = 0, i = 0, reused = false, valid = true;
 	let first = prev.first, firstStart = prev.firstStart, anchor = null, anchorStart = 0;
 	try {
@@ -555,6 +578,7 @@ function read_log_incremental(prev) {
 		while ((line = p.read('line')) != null) {
 			const start = bytes;
 			bytes += length(line);
+			const idx = i;
 			if (i == 0) { first = line; firstStart = start; }
 			if (i < prev.count) {
 				if ((i == 0 && (line !== prev.first || start !== prev.firstStart)) ||
@@ -566,6 +590,7 @@ function read_log_incremental(prev) {
 				if (!reused) {
 					for (let e in prev.events) push(out, e);
 					for (let o in prev.offsets) push(offsets, o);
+					for (let l in prev.lines) push(lines, l);
 					reused = true;
 				}
 				if (length(line) <= MAX_LINE) {
@@ -573,9 +598,11 @@ function read_log_incremental(prev) {
 					if (e) {
 						push(out, e);
 						push(offsets, start);
+						push(lines, idx);
 						if (length(out) > MAX_EVENTS) {
 							shift(out);
 							shift(offsets);
+							shift(lines);
 							truncated = true;
 						}
 					}
@@ -591,25 +618,28 @@ function read_log_incremental(prev) {
 	if (!reused) {
 		for (let e in prev.events) push(out, e);
 		for (let o in prev.offsets) push(offsets, o);
+		for (let l in prev.lines) push(lines, l);
 	}
 	let cutoff = bytes - 4 * 1024 * 1024;
 	while (length(offsets) && offsets[0] < cutoff) {
 		shift(out);
 		shift(offsets);
+		shift(lines);
 	}
-	const res = { events: out, truncated: truncated || cutoff > 0 };
+	const res = { events: out, truncated: truncated || cutoff > 0, lines: lines, cut: prev.cut || 0 };
 	logCache = { count: i, first, firstStart, anchor: i ? anchor : null, anchorStart: i ? anchorStart : 0,
-		events: slice(out, 0), offsets: slice(offsets, 0), truncated: res.truncated };
+		events: slice(out, 0), offsets: slice(offsets, 0), lines: slice(lines, 0),
+		truncated: res.truncated, cut: res.cut, boundaryKey: boundaryKey(boundary) };
 	return res;
 };
 
-function read_log() {
-	if (logCache) {
-		const r = read_log_incremental(logCache);
+function read_log(boundary) {
+	if (logCache && logCache.boundaryKey == boundaryKey(boundary)) {
+		const r = read_log_incremental(logCache, boundary);
 		if (r) return r;
 		logCache = null;
 	}
-	return read_log_full();
+	return read_log_full(boundary);
 };
 
 function installed() {
@@ -731,19 +761,31 @@ function enrich_events(events) {
 
 function clear_boundary() {
 	const mod = store_module();
-	if (!mod || type(mod.clearBoundary) != 'function') return 0;
-	try { return int(mod.clearBoundary()) || 0; } catch (e) { return 0; }
+	if (!mod) return null;
+	try {
+		if (type(mod.clearBoundaryInfo) == 'function') {
+			let info = mod.clearBoundaryInfo();
+			if (type(info) == 'object' && info) return info;
+		}
+		if (type(mod.clearBoundary) == 'function') {
+			let t = int(mod.clearBoundary()) || 0;
+			return t ? { t: t, boot: '', anchor: '', count: 0 } : null;
+		}
+	} catch (e) {}
+	return null;
 };
 
 function collect(from, to, include_admins) {
-	const log = read_log();
+	const boundary = clear_boundary();
+	const log = read_log(boundary);
 	const module = installed();
 	const persistent = module && marker();
-	const boundary = clear_boundary();
+	const boundaryT = boundary ? int(boundary.t) || 0 : 0;
+	const legacy = boundary && !(boundary.v >= 2);
 	let all = [];
 	const seen = {};
-	const add = (e) => {
-		if (boundary && e.time <= boundary) return;
+	const add = (e, checkTime) => {
+		if (checkTime && boundary && legacy && boundaryT && e.time <= boundaryT) return;
 		if (from != null && (e.time < from || e.time > to)) return;
 		if (!include_admins && e.source == 'easywrt-admins') return;
 		const k = key(e);
@@ -751,12 +793,18 @@ function collect(from, to, include_admins) {
 		seen[k] = true;
 		push(all, e);
 	};
-	for (let e in log.events) add(e);
+	for (let i, e in log.events) {
+		if (boundary) {
+			if (legacy) { if (boundaryT && e.time <= boundaryT) continue; }
+			else if (log.cut > 0 && log.lines[i] < log.cut) continue;
+		}
+		add(e, false);
+	}
 	let history_truncated = false;
 	if (module) {
 		const history = read_history(from, to, include_admins);
 		history_truncated = history.truncated;
-		for (let e in history.events) add(e);
+		for (let e in history.events) add(e, true);
 	}
 	sort(all, (a, b) => b.time - a.time ||
 		(a.category < b.category ? -1 : a.category > b.category ? 1 : 0) ||
@@ -799,11 +847,19 @@ export function range(from, to, opts) {
 };
 
 export function recent() {
-	let list = read_log().events;
 	let boundary = clear_boundary();
+	let log = read_log(boundary);
+	let list = log.events;
 	if (!boundary) return list;
+	let boundaryT = int(boundary.t) || 0;
+	let legacy = !(boundary.v >= 2);
 	let out = [];
-	for (let e in list) if (e.time > boundary) push(out, e);
+	for (let i, e in list) {
+		if (legacy) {
+			if (boundaryT && e.time <= boundaryT) continue;
+		} else if (log.cut > 0 && log.lines[i] < log.cut) continue;
+		push(out, e);
+	}
 	return out;
 };
 

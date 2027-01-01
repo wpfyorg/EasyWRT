@@ -452,7 +452,7 @@ print(sprintf('%J', {
         now = int(time.time())
         day = now // 86400 * 86400
         old = old_event(now - 3600, 'WAN up')
-        new = old_event(now + 1, 'Connected')
+        new = old_event(now, 'Connected')
         seed_events(self.fx.ram_dir / 'events.json', [old])
         seed_events(self.fx.etc_dir / 'events.json', [old])
         self.fx.log_fixture.write_text('')
@@ -523,6 +523,105 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         self.assertTrue(out['wrote'])
         self.assertNotIn(old_mac, out['clients'])
         self.assertIn(new_mac, out['clients'])
+
+    def test_running_recorder_clear_drops_cached_history_and_keeps_new_events(self):
+        fast_service(self.fx)
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker_path = self.fx.etc_dir / 'events.enabled'
+        marker(marker_path)
+        now = int(time.time())
+        old = old_event(now - 3600, 'WAN up')
+        seed_events(self.fx.ram_dir / 'events.json', [old])
+        seed_events(self.fx.etc_dir / 'events.json', [old])
+        self.fx.log_fixture.write_text('')
+        ram = self.fx.ram_dir / 'events.json'
+        flash = self.fx.etc_dir / 'events.json'
+
+        def stored():
+            if not ram.exists():
+                return []
+            try:
+                return json.loads(ram.read_text())
+            except ValueError:
+                return []
+
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: any(e['action'] == 'WAN up' for e in stored()))
+            cleared = self.fx.run_expr(
+                "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+            self.assertEqual(cleared, {'ok': True})
+            self.fx.wait_for(lambda: not any(e['action'] == 'WAN up' for e in stored()), timeout=10)
+            stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(int(time.time())))
+            self.fx.log_fixture.write_text(
+                stamp + ' daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm\n')
+            self.fx.wait_for(lambda: any(e['action'] == 'Connected' for e in stored()), timeout=10)
+            self.assertFalse(any(e['action'] == 'WAN up' for e in stored()))
+            time.sleep(2.5)
+            self.assertFalse(any(e['action'] == 'WAN up' for e in stored()))
+            self.assertTrue(any(e['action'] == 'Connected' for e in stored()))
+            self.fx.stop_service(proc, marker_path)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        final = json.loads(flash.read_text())
+        self.assertFalse(any(e['action'] == 'WAN up' for e in final))
+        self.assertTrue(any(e['action'] == 'Connected' for e in final))
+
+    def test_running_recorder_days_change_drops_cached_history_and_keeps_new_events(self):
+        fast_service(self.fx)
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker_path = self.fx.etc_dir / 'events.enabled'
+        marker(marker_path)
+        now = int(time.time())
+        old = old_event(now - 20 * 86400, 'WAN up')
+        seed_events(self.fx.ram_dir / 'events.json', [old])
+        seed_events(self.fx.etc_dir / 'events.json', [old])
+        self.fx.log_fixture.write_text('')
+        ram = self.fx.ram_dir / 'events.json'
+        flash = self.fx.etc_dir / 'events.json'
+
+        def stored():
+            if not ram.exists():
+                return []
+            try:
+                return json.loads(ram.read_text())
+            except ValueError:
+                return []
+
+        proc = self.fx.start_service()
+        try:
+            self.fx.wait_for(lambda: any(e['action'] == 'WAN up' for e in stored()))
+            lowered = self.fx.run_expr("""
+import * as s from 'cortex.analyticsstore';
+import * as h from 'cortex.eventhistory';
+import * as r from 'cortex.regional';
+import * as d from 'cortex.devicestate';
+let set = s.setRetention(7);
+let pruned = h.prune() && r.prune() && d.pruneHistory();
+print(sprintf('%J', { set: set, pruned: pruned }));
+""")
+            self.assertEqual(lowered, {'set': True, 'pruned': True})
+            self.fx.wait_for(lambda: not any(e['action'] == 'WAN up' for e in stored()), timeout=10)
+            stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(int(time.time())))
+            self.fx.log_fixture.write_text(
+                stamp + ' daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm\n')
+            self.fx.wait_for(lambda: any(e['action'] == 'Connected' for e in stored()), timeout=10)
+            self.assertFalse(any(e['action'] == 'WAN up' for e in stored()))
+            time.sleep(2.5)
+            self.assertFalse(any(e['action'] == 'WAN up' for e in stored()))
+            self.assertTrue(any(e['action'] == 'Connected' for e in stored()))
+            self.fx.stop_service(proc, marker_path)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+        final = json.loads(flash.read_text())
+        self.assertFalse(any(e['action'] == 'WAN up' for e in final))
+        self.assertTrue(any(e['action'] == 'Connected' for e in final))
 
     def test_idle_events_not_rewritten_and_same_second_line_captured(self):
         fast_service(self.fx)
@@ -1306,23 +1405,28 @@ print(sprintf('%J', [ store.switchCheck(), store.restore({{ events: history.merg
         self.fx.ram_dir.mkdir(mode=0o700)
         marker(self.fx.etc_dir / 'events.enabled')
         now = int(time.time())
-        old_t, new_t = now - 100, now + 100
+        old_t = now - 100
         def line(t, action):
             stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(t))
             if action == 'Connected':
                 return f'{stamp} daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm'
             return f"{stamp} daemon.notice netifd: Interface 'wan' is up"
-        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(new_t, 'WAN up') + '\n')
-        out = self.fx.run_expr("""
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n')
+        before = self.fx.run_expr("""
 import * as s from 'cortex.analyticsstore';
 import * as t from 'cortex.timeline';
 let before = map(t.recent(), e => e.action);
 let cleared = s.clear(false);
-let after = map(t.recent(), e => e.action);
-print(sprintf('%J', { before: before, cleared: cleared, after: after }));
+print(sprintf('%J', { before: before, cleared: cleared }));
 """)
-        self.assertIn('Connected', out['before'])
-        self.assertEqual(out['cleared'], {'ok': True})
+        self.assertIn('Connected', before['before'])
+        self.assertEqual(before['cleared'], {'ok': True})
+        # New log lines appear after the clear, even if the wall clock moved back.
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(old_t, 'WAN up') + '\n')
+        out = self.fx.run_expr("""
+import * as t from 'cortex.timeline';
+print(sprintf('%J', { after: map(t.recent(), e => e.action) }));
+""")
         self.assertNotIn('Connected', out['after'])
         self.assertIn('WAN up', out['after'])
 

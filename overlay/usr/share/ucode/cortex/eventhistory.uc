@@ -122,13 +122,23 @@ function combine(saved, live) {
 	const now = time();
 	let trusted = true;
 	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
-	let cleared = 0;
-	try { if (type(store.clearBoundary) == 'function') cleared = int(store.clearBoundary()) || 0; } catch (e) { cleared = 0; }
+	let cleared = 0, boundaryTrusted = true, boundaryV2 = false;
+	try {
+		if (type(store.clearBoundaryInfo) == 'function') {
+			let info = store.clearBoundaryInfo();
+			if (type(info) == 'object' && info) {
+				cleared = int(info.t) || 0;
+				boundaryTrusted = info.trusted !== false;
+				boundaryV2 = int(info.v) >= 2;
+			}
+		} else if (type(store.clearBoundary) == 'function')
+			cleared = int(store.clearBoundary()) || 0;
+	} catch (e) { cleared = 0; }
 	const dayCutoff = trusted && days < 90 ? now - days * 86400 : 0;
 	const cutoff = now - 86400;
 	const kept = [];
 	for (let ev in out) {
-		if (cleared && ev.time <= cleared) continue;
+		if (cleared && !boundaryV2 && boundaryTrusted && trusted && ev.time <= cleared) continue;
 		if (dayCutoff && ev.time < dayCutoff) continue;
 		if (!trusted || ev.time >= cutoff || index(OLD_DETAIL, ev.action) < 0) push(kept, ev);
 	}

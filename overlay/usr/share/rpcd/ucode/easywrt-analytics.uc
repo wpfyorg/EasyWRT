@@ -335,8 +335,21 @@ function configureLocked(args) {
 			sampler = acquireSamplerLock();
 			if (!sampler) return rollback('service', stopped);
 		}
-		// Check a new storage target before changing markers or writing to it.
-		if (switching) {
+		// Bring unsaved router copies back into RAM before comparing storage.
+		if (switching || lowering) {
+			let loaded = null;
+			try {
+				loaded = storeMod && type(storeMod.loadUnsaved) == 'function' ?
+					storeMod.loadUnsaved() : { ok: true };
+			} catch (e) { loaded = null; }
+			if (!loaded || loaded.ok !== true) {
+				let code = loaded && loaded.error == 'usb' ? 'usb' : 'storage';
+				return rollback(code, stopped);
+			}
+		}
+		// Check the storage target before changing markers or writing to it.
+		// Lowering the limit also saves to the target, so it needs the same check.
+		if (switching || lowering) {
 			let chk = null;
 			try {
 				chk = storeMod && type(storeMod.switchCheck) == 'function' ?

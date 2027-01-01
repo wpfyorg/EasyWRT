@@ -769,10 +769,14 @@ function storeGeneration() {
 	try { return type(store.generation) == 'function' ? store.generation() : 0; } catch (e) { return 0; }
 }
 
+function clockTrust() {
+	try { return type(store.clockOk) == 'function' && store.clockOk() === true ? '1' : '0'; } catch (e) { return '0'; }
+}
+
 function stateKey(now) {
 	let stamp = fileStamp('regions');
 	if (!stamp) return null;
-	return stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + int(now / HOUR) + ':' + int(now / DAY);
+	return stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + clockTrust() + ':' + int(now / HOUR) + ':' + int(now / DAY);
 }
 
 function cacheable(raw, state, now) {
@@ -796,7 +800,7 @@ function loadCleaned(now) {
 
 function remember(state, now) {
 	let stamp = fileStamp('regions');
-	cached = stamp ? { key: stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + int(now / HOUR) + ':' + int(now / DAY),
+	cached = stamp ? { key: stamp + ':' + historyDays() + ':' + storeGeneration() + ':' + clockTrust() + ':' + int(now / HOUR) + ':' + int(now / DAY),
 		state: state, dropped: false, at: now } : null;
 }
 
