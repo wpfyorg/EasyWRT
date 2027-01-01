@@ -128,7 +128,7 @@ read_config() {
 }
 
 wan_ready() {
-	ip link show dev "$1" 2>/dev/null | grep -q 'UP'
+	ip -o addr show dev "$1" scope global 2>/dev/null | grep -q ' inet'
 }
 
 cake_ready() {

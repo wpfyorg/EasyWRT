@@ -13,7 +13,7 @@ SUPERVISOR = ROOT / 'overlay/usr/libexec/easywrt-cake-autorate'
 
 
 class SupervisorTest(unittest.TestCase):
-    def make_supervisor(self, child_body):
+    def make_supervisor(self, child_body, wan_ready=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -31,7 +31,13 @@ class SupervisorTest(unittest.TestCase):
         tc.write_text("#!/bin/sh\necho 'qdisc cake 8001:'\n")
         tc.chmod(0o755)
         ip = bin_dir / 'ip'
-        ip.write_text("#!/bin/sh\necho 'state UP'\n")
+        if wan_ready:
+            ip.write_text("#!/bin/sh\necho '2: eth0 inet 192.0.2.1/24 scope global eth0'\n")
+        else:
+            ip.write_text(
+                "#!/bin/sh\n"
+                f"if [ -e '{base}/wan-up' ]; then echo '2: eth0 inet 192.0.2.1/24 scope global eth0'; "
+                "else echo 'state UP'; fi\n")
         ip.chmod(0o755)
         child_log = base / 'child.log'
         child = lib / 'cake-autorate.sh'
@@ -91,6 +97,16 @@ class SupervisorTest(unittest.TestCase):
 
     def lines(self, path):
         return path.read_text().splitlines() if path.exists() else []
+
+    def test_waits_for_wan_address_before_starting_child(self):
+        proc, base, conf, run, init_log, child_log = self.make_supervisor(
+            'while :; do sleep 1; done', wan_ready=False)
+        time.sleep(0.3)
+        self.assertFalse((run / 'ew_wan.state').exists(), 'started without a WAN address')
+        self.assertEqual(self.lines(child_log), [])
+        (base / 'wan-up').touch()
+        self.assertTrue(self.wait_for(
+            lambda: (run / 'ew_wan.state').exists()), 'child did not start after WAN address appeared')
 
     def test_stop_does_not_wait_forever_for_stuck_child(self):
         proc, base, conf, run, init_log, child_log = self.make_supervisor(
