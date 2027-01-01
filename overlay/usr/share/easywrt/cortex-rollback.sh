@@ -15,8 +15,22 @@ STATE=/var/run/rpcd/snapshot-files
 RUNTIME=/var/run/rpcd
 RELOAD=/sbin/reload_config
 
+clear_staged() {
+	# rpcd may restore the staged delta along with the old config on rollback.
+	# Clear it so the page does not show a leftover unsaved change.
+	sid=$(sed -n '5p' "$PENDING" 2>/dev/null)
+	[ -n "$sid" ] || return 0
+	for f in "$RUNTIME"/uci-*/*; do
+		[ -s "$f" ] || continue
+		ubus call uci revert "{\"ubus_rpc_session\":\"$sid\",\"config\":\"${f##*/}\"}" >/dev/null 2>&1
+	done
+}
+
 cleanup() {
-	rm -f "$ARCHIVE" "$PENDING" "$ARCHIVE.tmp" "$PENDING.tmp"
+	cur=$(sed -n '1p' "$PENDING" 2>/dev/null)
+	if [ ! -f "$PENDING" ] || [ "$cur" = "$TOKEN" ]; then
+		rm -f "$ARCHIVE" "$PENDING" "$ARCHIVE.tmp" "$PENDING.tmp"
+	fi
 	rm -rf "$DIR/restore.tmp"
 }
 
@@ -42,6 +56,7 @@ started=0
 applied_pid=""
 lost=0
 while [ "$stopping" = 0 ] && [ "$(date +%s)" -lt "$P_END" ]; do
+	[ "$(sed -n '1p' "$PENDING" 2>/dev/null)" = "$TOKEN" ] || exit 0
 	pid=$(rpcd_pid)
 	if [ "$started" = 0 ] && [ -d "$STATE" ] && [ -n "$pid" ]; then
 		started=1
@@ -54,6 +69,7 @@ while [ "$stopping" = 0 ] && [ "$(date +%s)" -lt "$P_END" ]; do
 		# rpcd removed its apply state while the same rpcd process stayed
 		# alive: it confirmed the change or rolled it back itself.
 		if [ "$lost" = 0 ] && [ ! -d "$STATE" ] && [ -d "$RUNTIME" ]; then
+			clear_staged
 			cleanup
 			exit 0
 		fi
@@ -84,6 +100,7 @@ restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp"
 rc=$?
 if [ "$rc" = 0 ]; then
 	[ -x "$RELOAD" ] && "$RELOAD" >/dev/null 2>&1
+	clear_staged
 	logger -t easywrt-lockout "restored the old settings after rpcd lost the rollback state"
 	cleanup
 elif [ "$rc" = 2 ]; then

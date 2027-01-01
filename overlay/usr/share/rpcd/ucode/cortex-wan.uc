@@ -6,7 +6,6 @@
 import { readfile, popen, access, stat, mkdir, writefile, rename, unlink, chmod } from 'fs';
 import { cursor } from 'uci';
 import { valid_netdev } from 'cortex.netdev';
-import { connect } from 'ubus';
 
 const IFACE = /^[A-Za-z0-9_.-]{1,32}$/;
 
@@ -24,16 +23,6 @@ const RB_BOOT_ID = '/proc/sys/kernel/random/boot_id';
 const RB_START = '/usr/share/easywrt/cortex-rollback.sh';
 const RB_ROOT = '00000000000000000000000000000000';
 
-let rb_bus = null;
-
-function rb_call(obj, method, args) {
-	try { rb_bus ??= connect(); } catch (e) { return { ok: false, result: null }; }
-	rb_bus.error();
-	const result = rb_bus.call(obj, method, args);
-	const err = rb_bus.error(true);
-	return { ok: !err, result: result };
-}
-
 function clean_host(h) {
 	h = trim(h ?? '');
 	if (!match(h, /^[A-Za-z0-9.-]+(:\d+)?$/)) return '';
@@ -48,8 +37,10 @@ function read_pending() {
 	const boot = trim(lines[1] ?? '');
 	const end = int(trim(lines[2] ?? ''));
 	const from = clean_host(lines[3] ?? '');
+	const old_sid = trim(lines[5] ?? '');
+	const sid = trim(lines[4] ?? '');
 	if (!match(token, /^[0-9a-f-]+$/) || !match(boot, /^[0-9a-f-]+$/) || !end) return null;
-	return { token: token, boot: boot, end: end, from: from };
+	return { token: token, boot: boot, end: end, from: from, sid: match(old_sid, /^[0-9a-fA-F]{16,64}$/) ? old_sid : sid };
 }
 
 function pending_active() {
@@ -58,14 +49,6 @@ function pending_active() {
 	const boot = trim(readfile(RB_BOOT_ID) ?? '');
 	if (!boot || p.boot != boot || p.end <= time()) return null;
 	return p;
-}
-
-function root_rollback() {
-	const r = rb_call('session', 'get', { ubus_rpc_session: RB_ROOT, keys: [ 'rollback' ] });
-	const d = r.ok ? r.result?.values?.rollback : null;
-	if (type(d?.token) != 'string' || type(d?.session) != 'string' || type(d?.timeout) != 'int' || d.timeout <= time())
-		return null;
-	return d;
 }
 
 function new_token() {
@@ -133,8 +116,11 @@ const methods = {
 	},
 
 	rollback_arm: {
-		args: { timeout: 90, from: '' },
+		args: { timeout: 90, from: '', sid: '' },
 		call: function(req) {
+			const sid = trim(req.args?.sid ?? '');
+			if (!match(sid, /^[0-9a-fA-F]{16,64}$/))
+				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
 			const boot = trim(readfile(RB_BOOT_ID) ?? '');
 			if (!match(boot, /^[0-9a-f-]+$/))
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
@@ -165,7 +151,7 @@ const methods = {
 			const token = new_token();
 			const from = clean_host(req.args?.from);
 			const ptmp = RB_PENDING + '.tmp';
-			if (writefile(ptmp, token + '\n' + boot + '\n' + (now + timeout) + '\n' + from + '\n') == null || !chmod(ptmp, 0o600) ||
+			if (writefile(ptmp, token + '\n' + boot + '\n' + (now + timeout) + '\n' + from + '\n' + sid + '\n') == null || !chmod(ptmp, 0o600) ||
 			    system('sync') != 0 || !rename(ptmp, RB_PENDING)) {
 				unlink(ptmp); unlink(RB_ARCHIVE); unlink(RB_PENDING);
 				return { ok: false, error: 'Could not save the current settings. Nothing was changed.' };
@@ -180,46 +166,32 @@ const methods = {
 		}
 	},
 
-	rollback_apply: {
-		args: { sid: '', timeout: 180 },
-		call: function(req) {
-			const sid = req.args?.sid ?? '';
-			if (!match(sid, /^[0-9a-fA-F]{16,64}$/))
-				return { ok: false, error: 'The session is not valid. Nothing was changed.' };
-			const p = pending_active();
-			if (!p || !p.from)
-				return { ok: false, error: 'The safety copy is missing. Nothing was changed.' };
-			let timeout = int(req.args?.timeout ?? 180);
-			if (timeout < 90) timeout = 90;
-			if (timeout > 600) timeout = 600;
-			const r = rb_call('uci', 'apply', { ubus_rpc_session: sid, timeout: timeout, rollback: true });
-			if (!r.ok) {
-				unlink(RB_PENDING); unlink(RB_ARCHIVE);
-				return { ok: false, error: 'The router did not accept the changes.' };
-			}
-			const token = new_token();
-			const saved = rb_call('session', 'set', {
-				ubus_rpc_session: RB_ROOT,
-				values: { rollback: { token: token, session: sid, timeout: time() + timeout } }
-			});
-			if (!saved.ok)
-				return { ok: false, error: 'Could not prepare confirmation. The old settings will return by themselves.' };
-			return { ok: true };
-		}
-	},
-
 	rollback_status: {
 		args: {},
 		call: function(req) {
 			const p = pending_active();
-			const rb = root_rollback();
-			if (!p || !p.from || !rb)
+			if (!p || !p.from || !match(p.sid, /^[0-9a-fA-F]{16,64}$/))
 				return { ok: true, active: false };
-			const end = p.end < rb.timeout ? p.end : rb.timeout;
-			const remaining = end - time();
+			const remaining = p.end - time();
 			if (remaining <= 0)
 				return { ok: true, active: false };
-			return { ok: true, active: true, from: p.from, remaining: remaining, token: rb.token };
+			return { ok: true, active: true, from: p.from, remaining: remaining };
+		}
+	},
+
+	rollback_confirm: {
+		args: {},
+		call: function(req) {
+			const p = pending_active();
+			/* Also confirmed from the same address by the page that applied it. */
+			if (!p || !match(p.sid, /^[0-9a-fA-F]{16,64}$/))
+				return { ok: false, error: 'There is nothing to keep. The old settings have already come back or are about to.' };
+			const confirm = { ubus_rpc_session: p.sid };
+			const script = 'ubus call uci confirm ' + q(sprintf('%J', confirm)) + ' >/dev/null 2>&1 && rm -f ' + RB_PENDING + ' ' + RB_ARCHIVE;
+			const cmd = '/usr/bin/setsid /bin/sh -c ' + q(script) + ' </dev/null >/dev/null 2>&1 &';
+			if (system(cmd) != 0)
+				return { ok: false, error: 'Could not keep the change. Try again, or undo to go back to the old address.' };
+			return { ok: true };
 		}
 	},
 
@@ -227,13 +199,14 @@ const methods = {
 		args: {},
 		call: function(req) {
 			const p = pending_active();
-			const rb = root_rollback();
-			if (!p || !p.from || !rb)
+			if (!p || !p.from || !match(p.sid, /^[0-9a-fA-F]{16,64}$/))
 				return { ok: false, error: 'There is nothing to undo.' };
-			const r = rb_call('uci', 'rollback', { ubus_rpc_session: rb.session });
-			if (!r.ok)
+			const rollback = { ubus_rpc_session: p.sid };
+			const clear = { ubus_rpc_session: RB_ROOT, values: { rollback: {} } };
+			const script = 'sleep 1; ubus call uci rollback ' + q(sprintf('%J', rollback)) + ' >/dev/null 2>&1; ubus call session set ' + q(sprintf('%J', clear)) + ' >/dev/null 2>&1';
+			const cmd = '/usr/bin/setsid /bin/sh -c ' + q(script) + ' </dev/null >/dev/null 2>&1 &';
+			if (system(cmd) != 0)
 				return { ok: false, error: 'Could not put the old settings back. They will return when the time runs out.' };
-			rb_call('session', 'set', { ubus_rpc_session: RB_ROOT, values: { rollback: {} } });
 			return { ok: true, from: p.from };
 		}
 	},

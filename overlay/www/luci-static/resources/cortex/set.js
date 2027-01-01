@@ -26,8 +26,9 @@ const callTimezones = rpc.declare({ object: 'luci', method: 'getTimezones', expe
 const callCountries = rpc.declare({ object: 'iwinfo', method: 'countrylist', params: [ 'device' ], expect: { results: [] } });
 const callSetPassword = rpc.declare({ object: 'luci', method: 'setPassword', params: [ 'username', 'password' ], expect: { result: false } });
 const callReboot = rpc.declare({ object: 'system', method: 'reboot', expect: { result: 0 } });
-const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from' ], expect: { ok: false } });
-const callRollbackApply = rpc.declare({ object: 'cortex.wan', method: 'rollback_apply', params: [ 'sid', 'timeout' ], expect: { ok: false } });
+const callArmRollback = rpc.declare({ object: 'cortex.wan', method: 'rollback_arm', params: [ 'timeout', 'from', 'sid' ] });
+const callRollbackConfirm = rpc.declare({ object: 'cortex.wan', method: 'rollback_confirm' });
+const callUciApply = rpc.declare({ object: 'uci', method: 'apply', params: [ 'timeout', 'rollback' ] });
 
 /* the address helpers are data.js's */
 const IP4 = data.IP4;
@@ -961,7 +962,7 @@ return baseclass.extend({
 	 * false when the old settings came back.
 	 */
 	async applyRollback(to) {
-		const env = (typeof L != 'undefined' && L.env) || {};
+		const env = (typeof L !== 'undefined' && L.env) || {};
 		const here = location.host;
 		const port = location.port ? `:${location.port}` : '';
 		const target = to ? (/:\d+$/.test(to) ? to : `${to}${port}`) : here;
@@ -976,24 +977,28 @@ return baseclass.extend({
 		const wait = (ms) => new Promise((ok) => window.setTimeout(ok, ms));
 		const open = (title, children) => typeof ui.showModal == 'function' ? ui.showModal(title, children) : null;
 		const move = target != here;
-		/* An address change needs time to sign in again and decide there. */
-		const secs = move ? 180 : (+env.apply_rollback || 90);
-		/* Let rpcd's own timer end before our copy falls back, so it never
-		   restores twice. */
-		const armSecs = move ? secs + 5 : secs;
-		const armed = await callArmRollback(armSecs, move ? here : '').catch((err) => ({ ok: false, error: err?.message }));
+		/* rpcd's uci apply timer owns the rollback; the saved copy is only
+		   the restart safety net and falls back after that timer ends. */
+		const secs = +env.apply_rollback || 90;
+		const armSecs = secs + 5;
+		const armed = await callArmRollback(armSecs, move ? here : '', env.sessionid).catch((err) => ({ ok: false, error: err?.message }));
 		if (!armed || armed.ok !== true)
 			throw new Error(armed?.error || _('Could not save the current settings. Nothing was changed.'));
 
+		/* Apply through rpcd's uci object, with its rollback timer. On a new
+		   address the response can be lost, but the request has reached rpcd
+		   and the timer still starts on the router. */
+		const applying = callUciApply(secs, true);
 		if (!move) {
-			const r = await L.Request.request(L.url('admin/uci/apply_rollback'), { method: 'post', query: { sid: env.sessionid, token: env.token, persist: 1 } }).catch((err) => err);
-			if (r?.status == 204)
-				throw new Error(_('There are no changes to apply.'));
-			let token = null;
-			try { token = r?.json?.().token || null; } catch {}
-			if (r?.status != 200 || !token)
-				throw new Error(_('The router did not accept the changes (%s).').format(r?.status ?? r?.message ?? '?'));
+			const res = await applying.catch((err) => err);
+			if (res !== 0)
+				throw new Error(_('The router did not accept the changes (%s).').format(res?.message ?? res ?? '?'));
+		} else {
+			applying.catch(() => {});
+			await wait(500);
+		}
 
+		if (!move) {
 			const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('The router is applying the new settings. This page is confirming them.') ]);
 			const left = E('p', { 'class': 'u-muted' });
 			open(_('Applying changes'), E('div', {}, [
@@ -1006,10 +1011,11 @@ return baseclass.extend({
 			let ok = false;
 			while (Date.now() < end) {
 				dom.content(left, _('%d seconds left').format(Math.max(1, Math.ceil((end - Date.now()) / 1000))));
-				ok = await L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token } })
-					.then((x) => !!x && x.status == 200, () => false);
-				if (ok)
+				const res = await callRollbackConfirm().catch(() => null);
+				if (res && res.ok === true) {
+					ok = true;
 					break;
+				}
 				await wait(1000);
 			}
 			if (ok) {
@@ -1021,10 +1027,6 @@ return baseclass.extend({
 			}
 			return await restoreWait(here, `${origin(here)}/`, `${origin(target)}/`, secs, go, wait, open);
 		}
-
-		const applied = await callRollbackApply(env.sessionid, secs).catch((err) => ({ ok: false, error: err?.message }));
-		if (!applied || applied.ok !== true)
-			throw new Error(applied?.error || _('The router did not accept the changes.'));
 
 		const newUrl = urlAt(target);
 		const status = E('p', { 'class': 'spinning', 'role': 'status' }, [ _('Trying to open %s …').format(newUrl) ]);

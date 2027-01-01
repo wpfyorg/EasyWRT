@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 'require rpc';
 'require ui';
 'require dom';
@@ -9,8 +10,9 @@
  * page, so it also appears after signing in again on the new address.
  */
 
-const callStatus = rpc.declare({ object: 'cortex.wan', method: 'rollback_status', expect: { ok: false } });
-const callUndo = rpc.declare({ object: 'cortex.wan', method: 'rollback_undo', expect: { ok: false } });
+const callStatus = rpc.declare({ object: 'cortex.wan', method: 'rollback_status' });
+const callUndo = rpc.declare({ object: 'cortex.wan', method: 'rollback_undo' });
+const callConfirm = rpc.declare({ object: 'cortex.wan', method: 'rollback_confirm' });
 
 const HOST_RE = /^[A-Za-z0-9.-]+(:\d+)?$/;
 
@@ -78,17 +80,23 @@ function buildState() {
 		if (buttons)
 			buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; });
 		dom.content(left, _('Saving this address…'));
-		const r = await L.Request.request(L.url('admin/uci/confirm'), { method: 'post', query: { token: state.token } })
-			.catch(() => null);
-		if (r && r.status == 200) {
-			finish(_('New address kept.'));
-			return;
+		const r = await callConfirm().catch((err) => ({ ok: false, error: err?.message }));
+		if (r && r.ok === true) {
+			let active = true;
+			for (let i = 0; i < 8; i++) {
+				await wait(300);
+				const st = await callStatus().catch(() => null);
+				if (!st || st.ok !== true || st.active !== true) {
+					active = false;
+					break;
+				}
+			}
+			if (!active) {
+				finish(_('New address kept.'));
+				return;
+			}
 		}
-		if (r && r.status == 204) {
-			showError(_('The old settings have already come back. Open the old address.'));
-			return;
-		}
-		showError(_('Could not keep the change. Try again, or undo to go back to the old address.'));
+		showError(r?.error || _('Could not keep the change. Try again, or undo to go back to the old address.'));
 	};
 
 	const openOld = async (oldHost) => {
@@ -129,14 +137,33 @@ function buildState() {
 			showError(_('The old settings are back, but this page could not reach %s. Open it there.').format(origin(oldHost) + '/'));
 	};
 
+	const back = async () => {
+		clearTimer();
+		if (buttons)
+			buttons.hidden = true;
+		const oldHost = state.from;
+		dom.content(left, _('Time is up. The old address is coming back. Waiting for %s …').format(urlAt(oldHost)));
+		const proto = String(location.protocol || 'http:').replace(/:$/, '');
+		for (let i = 0; i < 30; i++) {
+			const up = typeof ui.pingDevice == 'function'
+				? await ui.pingDevice(proto, oldHost).then(() => true, () => false)
+				: true;
+			if (up) {
+				location.assign(urlAt(oldHost));
+				return;
+			}
+			await wait(2000);
+		}
+		dom.content(left, _('The old settings are back. Open %s in the browser.').format(urlAt(oldHost)));
+	};
+
 	const tick = () => {
 		if (!wrap)
 			return;
 		const n = Math.max(0, Math.ceil((state.deadline - Date.now()) / 1000));
 		dom.content(left, _('%d seconds left').format(n));
 		if (n <= 0) {
-			clearTimer();
-			window.setTimeout(check, 1200);
+			back();
 			return;
 		}
 		timer = window.setTimeout(tick, 1000);
@@ -144,7 +171,7 @@ function buildState() {
 
 	const start = (data) => {
 		const from = data?.from;
-		if (!data || data.ok !== true || data.active !== true || !data.token || !from || !HOST_RE.test(from))
+		if (!data || data.ok !== true || data.active !== true || !from || !HOST_RE.test(from))
 			return;
 		if (from.toLowerCase() == location.host.toLowerCase())
 			return;
@@ -206,6 +233,9 @@ function buildState() {
 
 const pending = buildState();
 
+if (typeof window !== 'undefined' && window.addEventListener)
+	window.addEventListener('pagehide', () => { pending.clearTimer(); });
+
 if (typeof document !== 'undefined') {
 	if (document.readyState == 'loading')
 		document.addEventListener('DOMContentLoaded', () => { pending.check(); });
@@ -213,4 +243,8 @@ if (typeof document !== 'undefined') {
 		pending.check();
 }
 
-return pending;
+const Pending = baseclass.extend({});
+Pending.check = pending.check;
+Pending.removeBar = pending.removeBar;
+Pending.clearTimer = pending.clearTimer;
+return Pending;

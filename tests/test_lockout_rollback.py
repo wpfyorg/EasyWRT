@@ -150,6 +150,9 @@ class WatcherTest(unittest.TestCase):
         logger = bindir / 'logger'
         logger.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$LOGFILE"\n')
         logger.chmod(0o755)
+        ubus = bindir / 'ubus'
+        ubus.write_text('#!/bin/sh\nprintf "ubus %s\\n" "$*" >> "$LOGFILE"\n')
+        ubus.chmod(0o755)
         self.reload = self.tmp / 'reload'
         self.reload.write_text('#!/bin/sh\necho reload >> "$LOGFILE"\n')
         self.reload.chmod(0o755)
@@ -197,6 +200,28 @@ class WatcherTest(unittest.TestCase):
         self.assertFalse((self.dir / 'config.tar.gz').exists())
         self.assertFalse((self.dir / 'pending').exists())
         self.assertEqual((self.etc / 'config' / 'network').read_text(), 'current\n')
+
+    def test_clears_staged_changes_when_apply_state_ends(self):
+        self.pidfile.write_text('4242\n')
+        sid = '0123456789abcdef0123456789abcdef'
+        (self.dir / 'pending').write_text(
+            f'tok\nold-boot\n{int(time.time() + 60)}\n192.168.78.1\n{sid}\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        delta = self.runtime / 'uci-test' / 'network'
+        delta.parent.mkdir()
+        delta.write_text("network.lan.ipaddr='192.168.78.1'\n")
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), 'tok', '10'], env=self.env)
+        try:
+            time.sleep(1.2)
+            shutil.rmtree(self.state)
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertIn(f'ubus call uci revert {{"ubus_rpc_session":"{sid}","config":"network"}}',
+                      self.log.read_text())
+        self.assertFalse((self.dir / 'pending').exists())
 
     def test_rpcd_restart_restores_old_settings_at_limit(self):
         self.pidfile.write_text('4242\n')
@@ -248,38 +273,75 @@ class ServerRollbackTest(unittest.TestCase):
         start = self.plugin.index(name + ': {')
         return self.plugin[start:self.plugin.index(end, start)]
 
-    def test_apply_uses_stock_uci_rollback_and_saves_confirm_session(self):
-        apply = self.block('rollback_apply', 'rollback_status')
-        self.assertIn("rb_call('uci', 'apply', { ubus_rpc_session: sid, timeout: timeout, rollback: true })", apply)
-        self.assertIn('values: { rollback: { token: token, session: sid, timeout: time() + timeout } }', apply)
-        self.assertIn('ubus_rpc_session: RB_ROOT', apply)
+    def test_arm_saves_detached_rollback_copy_and_watcher(self):
+        arm = self.block('rollback_arm', 'rollback_status')
+        self.assertIn("const sid = trim(req.args?.sid ?? '')", arm)
+        self.assertIn('/^[0-9a-fA-F]{16,64}$/', arm)
+        self.assertIn("'/bin/tar', '-czf', tmp, '-C', '/', 'etc/config'", arm)
+        self.assertIn('rename(tmp, RB_ARCHIVE)', arm)
+        self.assertIn('rename(ptmp, RB_PENDING)', arm)
+        self.assertIn("token + '\\n' + boot", arm)
+        self.assertIn("+ sid + '\\n'", arm)
+        self.assertIn('/usr/bin/setsid /bin/sh ', arm)
+        self.assertIn('RB_START', arm)
+        self.assertIn('</dev/null >/dev/null 2>&1 &', arm)
+        self.assertNotIn('rb_call(', arm)
+        self.assertNotIn('cron', arm)
 
-    def test_status_needs_both_live_copies_and_returns_stock_confirm_token(self):
+    def test_confirm_uses_stock_uci_confirm_from_rpcd_without_from(self):
+        confirm = self.block('rollback_confirm', 'rollback_undo')
+        self.assertIn('const p = pending_active();', confirm)
+        self.assertIn('const confirm = { ubus_rpc_session: p.sid };', confirm)
+        self.assertIn("ubus call uci confirm ", confirm)
+        self.assertIn("const cmd = '/usr/bin/setsid /bin/sh -c '", confirm)
+        self.assertIn("sprintf('%J', confirm)", confirm)
+        self.assertNotIn('json(confirm)', confirm)
+        self.assertIn('&& rm -f ', confirm)
+        self.assertNotIn('p.from', confirm)
+        self.assertNotIn('rb_call(', confirm)
+
+    def test_status_reads_pending_without_ubus(self):
         status = self.block('rollback_status', 'rollback_undo')
         self.assertIn('const p = pending_active();', status)
-        self.assertIn('const rb = root_rollback();', status)
-        self.assertIn('if (!p || !p.from || !rb)', status)
-        self.assertIn('const end = p.end < rb.timeout ? p.end : rb.timeout;', status)
-        self.assertIn('from: p.from, remaining: remaining, token: rb.token', status)
+        self.assertIn('return { ok: true, active: true, from: p.from, remaining: remaining };', status)
+        self.assertNotIn('token', status)
+        self.assertNotIn('rb_call', status)
+        self.assertNotIn('root_rollback', status)
 
-    def test_undo_uses_stock_rollback_and_clears_root_session(self):
+    def test_undo_uses_detached_stock_rollback_and_clears_root_session(self):
         undo = self.block('rollback_undo', 'certs')
-        self.assertIn("rb_call('uci', 'rollback', { ubus_rpc_session: rb.session })", undo)
-        self.assertIn("rb_call('session', 'set', { ubus_rpc_session: RB_ROOT, values: { rollback: {} } })", undo)
+        self.assertIn('ubus call uci rollback', undo)
+        self.assertIn('ubus call session set', undo)
+        self.assertIn("sprintf('%J', rollback)", undo)
+        self.assertIn("sprintf('%J', clear)", undo)
+        self.assertIn("'/usr/bin/setsid /bin/sh -c ' + q(script)", undo)
+        self.assertNotIn('/bin/sh -c "', undo)
+        self.assertNotIn('rm -f', undo)
+        self.assertNotIn('rb_call(', undo)
         self.assertNotIn('tar', undo)
         self.assertNotIn('restore_config_archive', undo)
 
-    def test_panel_does_not_override_stock_controller(self):
+    def test_panel_does_not_override_stock_controller_and_uses_stock_rpc(self):
         self.assertFalse((ROOT / 'overlay/usr/share/ucode/luci/controller/admin/uci.uc').exists())
-        self.assertIn("L.url('admin/uci/confirm')", (ROOT / 'overlay/www/luci-static/resources/cortex/pending.js').read_text())
+        pending = (ROOT / 'overlay/www/luci-static/resources/cortex/pending.js').read_text()
+        self.assertNotIn('admin/uci/confirm', pending)
+        self.assertIn("method: 'rollback_confirm'", pending)
+        self.assertIn('callConfirm()', pending)
+        setjs = (ROOT / 'overlay/www/luci-static/resources/cortex/set.js').read_text()
+        self.assertIn("object: 'uci', method: 'apply', params: [ 'timeout', 'rollback' ]", setjs)
+        self.assertIn("method: 'rollback_confirm'", setjs)
+        self.assertNotIn('admin/uci/apply_rollback', setjs)
+        self.assertNotIn('admin/uci/confirm', setjs)
 
     def test_only_administrators_can_use_the_bar_calls(self):
         import json
         for name in ('easywrt-network.json', 'luci-app-cortex.json'):
             acl = json.loads((ROOT / 'overlay/usr/share/rpcd/acl.d' / name).read_text())
             group = next(iter(acl.values()))
-            self.assertTrue({'rollback_arm', 'rollback_apply', 'rollback_status', 'rollback_undo'}
+            self.assertTrue({'rollback_arm', 'rollback_confirm', 'rollback_status', 'rollback_undo'}
                             <= set(group['write']['ubus']['cortex.wan']), name)
+            self.assertNotIn('rollback_remember', group['write']['ubus']['cortex.wan'], name)
+            self.assertTrue({'apply', 'confirm'} <= set(group['write']['ubus']['uci']), name)
             self.assertEqual(group['read']['ubus']['cortex.wan'], ['certs'], name)
 
 

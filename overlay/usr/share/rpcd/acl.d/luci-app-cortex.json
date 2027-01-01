@@ -186,7 +186,7 @@
 				"cortex.wan": [
 					"mtu_probe",
 					"rollback_arm",
-					"rollback_apply",
+					"rollback_confirm",
 					"rollback_status",
 					"rollback_undo"
 				],
