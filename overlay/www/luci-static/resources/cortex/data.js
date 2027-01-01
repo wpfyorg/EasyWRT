@@ -37,6 +37,8 @@ const shared = (key, fn) => {
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
 let identCache = null, identEpoch = 0, identChecked = false;
+const identFetchEpoch = new WeakMap();
+const identCurrent = (r) => r != null && identFetchEpoch.get(r) === identEpoch;
 
 function invalidateIdent() {
 	identEpoch++;
@@ -49,6 +51,8 @@ function fetchIdent() {
 	identChecked = true;
 
 	return quiet(shared('ident:' + epoch, callIdent), null).then((r) => {
+		if (r && typeof r === 'object')
+			identFetchEpoch.set(r, epoch);
 		if (r && r.clients && epoch == identEpoch)
 			identCache = { token: r.token, data: r };
 
@@ -66,7 +70,10 @@ function loadIdent(polling) {
 		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache)
 			return fetchIdent();
 
-		return { ...cache.data, rates: lite.rates, now: lite.now };
+		const data = { ...cache.data, rates: lite.rates, now: lite.now };
+		const epoch = identFetchEpoch.get(cache.data);
+		if (epoch != null) identFetchEpoch.set(data, epoch);
+		return data;
 	});
 }
 
@@ -1218,7 +1225,7 @@ return baseclass.extend({
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
 			identP
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
-			if (ident && typeof ident === 'object' && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
+			if (identCurrent(ident) && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
 				devIcons = ident.device_icons === true;
 				devIconsReady = ident.fp_ok === true;
 			}
@@ -1681,7 +1688,7 @@ return baseclass.extend({
 			if (identChecked) return null;
 			return fetchIdent();
 		}).then((r) => {
-			if (r && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
+			if (identCurrent(r) && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
 				devIcons = r.device_icons === true;
 				devIconsReady = r.fp_ok === true;
 			}

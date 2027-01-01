@@ -212,3 +212,32 @@ test('chart cards poll through data.poll and stop through its handle', () => {
   assert.match(src, /handle\?\.stop\(\)/);
   assert.doesNotMatch(src, /poll\.add\(/);
 });
+
+test('stale identity answers do not change device picture settings after a save', async () => {
+  for (const viaLoad of [false, true]) {
+    let release, listCalls = 0;
+    const h = loadData({
+      'session.access': { access: true },
+      'cortex.clientid.list': () => {
+        listCalls++;
+        if (listCalls === 1) return new Promise((r) => { release = r; });
+        return { clients: {}, rates: {}, now: 0, token: 't2', device_icons: false, fp_ok: false };
+      }
+    });
+    const pending = viaLoad
+      ? h.data.load(true, { bandwidth: false })
+      : h.data.deviceIconsInfo();
+    while (listCalls === 0) await new Promise((r) => setImmediate(r));
+    await h.data.setIconOverride('AA:BB:CC:DD:EE:01', {});
+    release({ clients: {}, rates: {}, now: 0, token: 't1', device_icons: true, fp_ok: true });
+    if (viaLoad) await pending;
+    else {
+      const info = await pending;
+      assert.equal(info.on, false, 'stale answer left pictures off');
+      assert.equal(info.ready, false, 'stale answer left picture index not ready');
+    }
+    const after = await h.data.deviceIconsInfo();
+    assert.equal(after.on, false, 'stale answer did not turn pictures on');
+    assert.equal(after.ready, false, 'stale answer did not mark pictures ready');
+  }
+});
