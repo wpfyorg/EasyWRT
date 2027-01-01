@@ -596,8 +596,8 @@ export function scan() {{"""
             env = self.make_env(base, enabled=None)
             store = base / 'store.uc'
             store.write_text(store.read_text() +
-                '\nexport function testOtherHistory(p) { return otherHistory(p); }\n'
-                'export function testUnsavedDrive() { return unsavedDrive(); }\n')
+                '\nexport function testOtherHistory(p) { return otherHistory(p); };\n'
+                'export function testUnsavedDrive() { return unsavedDrive(); };\n')
 
             def check(expr):
                 out = subprocess.check_output(
