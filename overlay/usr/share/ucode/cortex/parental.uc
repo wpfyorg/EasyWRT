@@ -111,12 +111,6 @@ export function normalize_mac(raw) {
 	return s;
 };
 
-export function is_private_mac(raw) {
-	let m = normalize_mac(raw);
-	if (!m) return false;
-	return (hex(substr(m, 0, 2)) & 0x02) != 0;
-};
-
 export function router_macs(sys_net_dir) {
 	let dir = sys_net_dir ?? '/sys/class/net';
 	let entries = null;
@@ -535,14 +529,13 @@ function clean_days(raw) {
 	return days;
 };
 
-function legacy_to_model(legacy, opts) {
-	opts = opts ?? {};
+function legacy_to_model(legacy) {
 	let out = {
 		schema: 2, enabled: legacy?.enabled === true,
 		people: [], lists: [], rules: [], pauses: {}, allows: {}, pause_set: {},
 		pause_boot: {}, pause_uptime: {}
 	};
-	let ruleIds = {}, profileRules = {};
+	let ruleIds = {};
 	let profiles = legacy?.profiles ?? [];
 	let profileKind = {}, personIds = {}, seenMac = {};
 	for (let p in profiles) {
@@ -568,11 +561,6 @@ function legacy_to_model(legacy, opts) {
 			network: kind == 'network' ? (p.network ?? '') : (kind == 'devices' && scope == 'devices' ? (p.network ?? '') : '')
 		};
 	};
-	let addRule = function(pid, rule) {
-		push(out.rules, rule);
-		if (!profileRules[pid]) profileRules[pid] = [];
-		push(profileRules[pid], 'rule:' + rule.id);
-	};
 	for (let p in profiles) {
 		let id = clean_model_id(p.id);
 		let name = type(p.name) == 'string' ? trim(p.name) : '';
@@ -585,7 +573,7 @@ function legacy_to_model(legacy, opts) {
 			let rid = unique_id(fit_id('r_', id, '_all'), ruleIds);
 			ruleIds[rid] = true;
 			let rf = ruleFields(kind, scope, p, macs);
-			addRule(id, { id: rid, name: name, who: rf.who, person: rf.person, macs: rf.macs,
+			push(out.rules, { id: rid, name: name, who: rf.who, person: rf.person, macs: rf.macs,
 				network: rf.network, what: 'lists', lists: [ lid ],
 				always: true, days: [], start: '', end: '', enabled: true });
 		}
@@ -599,52 +587,10 @@ function legacy_to_model(legacy, opts) {
 		let rf = ruleFields(kind, scope, p, macs);
 		let rid = unique_id(fit_id('r_', clean_model_id(w.id), ''), ruleIds);
 		ruleIds[rid] = true;
-		addRule(pid, { id: rid, name: p.name ?? '', who: rf.who, person: rf.person, macs: rf.macs,
+		push(out.rules, { id: rid, name: p.name ?? '', who: rf.who, person: rf.person, macs: rf.macs,
 			network: rf.network, what: 'internet', lists: [],
 			always: false, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
 			enabled: w.enabled !== false });
-	}
-	/* A profile that is not a person carries pauses and allows on a disabled rule of its own scope. */
-	let synth = {};
-	for (let p in profiles) {
-		let id = clean_model_id(p.id);
-		let kind = profileKind[id];
-		if (kind == 'person') continue;
-		let scope = p.scope ?? 'network';
-		let macs = clean_mac_list(p.macs ?? p.mac);
-		let rf = ruleFields(kind, scope, p, macs);
-		let rid = unique_id(fit_id('r_', id, '_pause'), ruleIds);
-		ruleIds[rid] = true;
-		synth[id] = rid;
-		addRule(id, { id: rid, name: p.name ?? '', who: rf.who, person: '', macs: rf.macs,
-			network: rf.network, what: 'internet', lists: [],
-			always: true, days: [], start: '', end: '', enabled: false });
-	}
-	let now = opts.now ?? 0;
-	let pauses = opts.pauses ?? {}, allows = opts.allows ?? {};
-	let byPid = {};
-	for (let p in profiles) byPid[clean_model_id(p.id)] = p;
-	for (let k, v in pauses) {
-		if (type(v) != 'int' || v <= now) continue;
-		if (!byPid[k]) continue;
-		let kind = profileKind[k] ?? 'network';
-		let target = kind == 'person' ? 'person:' + personIds[k] : 'rule:' + synth[k];
-		if (out.pauses[target] == null || v > out.pauses[target]) out.pauses[target] = v;
-		out.pause_set[target] = now;
-		let up = clock(true)[0];
-		if (type(up) == 'int' && up >= 0) out.pause_uptime[target] = up;
-		let braw = read_regular('/proc/sys/kernel/random/boot_id', 128);
-		if (type(braw) == 'string') {
-			let bv = trim(braw);
-			if (length(bv) && !common.has_linebreak(bv)) out.pause_boot[target] = bv;
-		}
-	}
-	for (let k, v in allows) {
-		if (type(v) != 'int' || v <= now) continue;
-		if (!byPid[k]) continue;
-		let kind = profileKind[k] ?? 'network';
-		let targets = kind == 'person' ? [ 'person:' + personIds[k] ] : (profileRules[k] ?? []);
-		for (let t in targets) out.allows[t] = v;
 	}
 	return out;
 };
@@ -1412,35 +1358,7 @@ export function parse_config_text(text) {
 	return out;
 };
 
-function legacy_runtime_overrides(now) {
-	let out = { pauses: {}, allows: {} };
-	let raw = read_private(RUNTIME_PATH, 8192);
-	if (raw == null) return out;
-	let doc;
-	try { doc = json(raw); } catch (e) { return out; }
-	if (type(doc) != 'object' || doc.schema != SCHEMA || type(doc.pauses) != 'object') return out;
-	let mono = clock(true)[0];
-	let elapsed = mono - (doc.monotonic ?? 0);
-	if (elapsed < 0 || type(doc.saved) != 'int') return out;
-	for (let kind in [ 'pauses', 'allows' ]) {
-		let mapObj = doc[kind];
-		if (type(mapObj) != 'object' || mapObj == null) continue;
-		for (let k, v in mapObj) {
-			let left = type(v) == 'int' ? v - doc.saved - elapsed : 0;
-			if (valid_target(k) && left > 0 && left <= MAX_PAUSE_MINUTES * 60)
-				out[kind][k] = now + left;
-		}
-	}
-	return out;
-};
-function migrate_legacy_preview(parsed, opts) {
-	opts = opts ?? {};
-	let legacyRt = legacy_runtime_overrides(opts.now ?? time());
-	let pauses = {}, allows = {};
-	for (let k, v in legacyRt.pauses) pauses[k] = v;
-	for (let k, v in (opts.pauses ?? {})) pauses[k] = v;
-	for (let k, v in legacyRt.allows) allows[k] = v;
-	for (let k, v in (opts.allows ?? {})) allows[k] = v;
+function migrate_legacy_preview(parsed) {
 	let notes = [];
 	let windows = [];
 	for (let w in (parsed?.windows ?? [])) {
@@ -1490,7 +1408,7 @@ function migrate_legacy_preview(parsed, opts) {
 	for (let m in shared)
 		push(notes, { code: 'shared_device', mac: m,
 			message: 'A device was in more than one profile; it stays blocked by all of them.' });
-	let model = legacy_to_model(val.config, { now: opts.now, pauses: pauses, allows: allows });
+	let model = legacy_to_model(val.config);
 	let mv = validate_model(model, [], { active: false }, val.config.enabled, true);
 	if (!mv.ok) return { ok: false, blockers: mv.blockers, notes: notes };
 	return { ok: true, model: mv.config, blockers: [], notes: notes };
@@ -1909,7 +1827,7 @@ export function dns_profiles(config) {
 			id = 'person:' + p.id;
 		} else if (r.who == 'devices') macs = r.macs ?? [];
 		else continue;
-		let key = join(sort(clone_doc(macs)), ',');
+		let key = join(',', sort(clone_doc(macs)));
 		let existing = filter(out, (x) => x.key == key)[0];
 		if (existing) {
 			if (index(DNS_LEVELS, level) > index(DNS_LEVELS, existing.dns)) existing.dns = level;
@@ -2249,7 +2167,7 @@ export function status() {
 	let now = time();
 	let migration = null;
 	if (ctx.mode == 'legacy') {
-		let mp = migrate_legacy_preview(parsed, { now: now, pauses: {} });
+		let mp = migrate_legacy_preview(parsed);
 		migration = { needed: true, ok: mp.ok, blockers: mp.blockers, notes: mp.notes };
 		if (!mp.ok) migration.error = mp.blockers[0]?.code ?? 'invalid';
 	}
@@ -2538,7 +2456,7 @@ function import_legacy(ctx, opts) {
 	let parsed = ctx.parsed;
 	if (!parsed || parsed.schema == 2) return { ok: false, error: 'invalid' };
 	let now = time();
-	let mp = migrate_legacy_preview(parsed, { now: now, pauses: {} });
+	let mp = migrate_legacy_preview(parsed);
 	if (!mp.ok) {
 		let code = mp.blockers[0]?.code ?? 'invalid';
 		let rt = read_runtime();
