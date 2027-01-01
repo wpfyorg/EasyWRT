@@ -273,8 +273,12 @@ export function remember(h, now, rates, max) {
 			continue;
 
 		let r = h.live[mac];
+		const busy = e.up != 0 || e.down != 0;
 
 		if (!r) {
+			if (!busy)
+				continue;
+
 			if (length(h.live) >= h.max) {
 				let old = null;
 
@@ -294,7 +298,8 @@ export function remember(h, now, rates, max) {
 		if (length(r.samples) > max)
 			shift(r.samples);
 
-		r.active = now;
+		if (busy)
+			r.active = now;
 	}
 };
 
