@@ -16,6 +16,11 @@
 
 import * as fs from 'fs';
 
+/* true when a value contains a line break (line-based files and shell safety) */
+export function has_linebreak(v) {
+	return type(v) == 'string' && (index(v, '\n') >= 0 || index(v, '\r') >= 0);
+};
+
 /* the per-router seed: the first MAC that is set and not all zeros, or null */
 export function router_seed(netdir) {
 	for (let d in [ 'eth0', 'br-lan', 'lan1' ]) {

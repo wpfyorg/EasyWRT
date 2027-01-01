@@ -55,7 +55,10 @@ function makeDom(url = 'https://router.test/admin/settings/profiles') {
 }
 
 function menuTree(settings = {}) {
-  return { children: { admin: { children: { settings: { children: settings } } } } };
+  const { wifi, chanai, ...rest } = settings;
+  const admin = { settings: { children: rest } };
+  if (wifi) admin.wifi = { ...wifi, children: chanai ? { chanai } : [] };
+  return { children: { admin: { children: admin } } };
 }
 
 function makeLoader(modules = {}) {
@@ -110,7 +113,7 @@ test('uSteer files are self-contained and core has no top-level uSteer imports o
 });
 
 function chanaiEnv({ steeringRoute = false } = {}) {
-  const { window, document, E } = makeDom('https://router.test/admin/settings/wifi/chanai');
+  const { window, document, E } = makeDom('https://router.test/admin/wifi/chanai');
   const L = makeLoader({});
   const chanai = {
     fmt: { ago: s => s, when: s => s, full: s => s, pct: s => String(s), dbm: s => String(s), score: s => String(s), sentence: s => String(s) },

@@ -74,7 +74,7 @@ test('addons UI polls detached jobs, handles legacy immediate responses and repo
 	assert.match(addons, /The change is still running\. Refresh the add-ons list to check the result\./);
 	assert.match(addons, /Could not check whether the change finished\./);
 	assert.match(addons, /did not return a job to follow/);
-	assert.match(addons, /callApply\(ids, operation, true\)/);
+	assert.match(addons, /callApply\(ids\.length === 1 \? ids : \[ one \], operation, true\)/);
 	assert.doesNotMatch(addons, /console\./);
 });
 

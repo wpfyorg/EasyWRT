@@ -135,7 +135,7 @@ test('a stalled stock wireless scan offers Retry and Back to WiFi without starti
   assert.ok([...alert.querySelectorAll('a')].some(b => b.textContent === 'Retry'));
   const back = [...alert.querySelectorAll('a')].find(a => a.textContent !== 'Retry');
   assert.equal(back.textContent, 'Back to WiFi');
-  assert.ok(back.getAttribute('href').endsWith('/admin/settings/wifi'));
+  assert.ok(back.getAttribute('href').endsWith('/admin/wifi'));
 });
 
 test('responsive CSS keeps tap targets, table scrolling and focus outlines', () => {

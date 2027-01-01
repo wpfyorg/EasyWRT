@@ -79,6 +79,10 @@ if args[:1] == ['update'] and len(args) == 1:
         sys.exit(1)
     Path(str(CONTROL) + '.updated').write_text('ok')
     sys.exit(0)
+if KIND == 'apk' and args[:1] == ['info'] and len(args) >= 2 and args[1] == '-s':
+    print('installed size:')
+    print('256 KiB')
+    sys.exit(0)
 if KIND == 'apk' and args[:1] == ['info']:
     if len(args) < 3 or args[1] not in ('-e', '-v'):
         mutate(args); sys.exit(2)
@@ -95,6 +99,10 @@ if KIND == 'apk' and args[:2] == ['list', '-I'] and len(args) == 3:
     if pkg in state:
         print(pkg + '-' + state[pkg] + ' noarch {{' + pkg + '}} [installed]')
     sys.exit(0)
+if KIND == 'opkg' and args[:1] == ['info'] and len(args) == 2:
+    print('Package: ' + args[1])
+    print('Installed-Size: 256')
+    sys.exit(0)
 if KIND == 'opkg' and args[:1] == ['status'] and len(args) == 2:
     pkg = args[1]
     if pkg in state:
@@ -104,6 +112,11 @@ if KIND == 'opkg' and args[:1] == ['status'] and len(args) == 2:
     else:
         print('Package: ' + pkg)
         print('Status: deinstall ok config-files')
+    sys.exit(0)
+if (KIND == 'apk' and args[:1] == ['--simulate']) or (KIND == 'opkg' and args[:1] == ['--noaction']):
+    if control().get('simulate') == 'fail':
+        sys.exit(1)
+    print(control().get('simulate_output', ''))
     sys.exit(0)
 if KIND == 'apk' and args[:1] == ['add'] and len(args) >= 2:
     action, pkgs = 'install', args[1:]

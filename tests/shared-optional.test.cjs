@@ -204,7 +204,7 @@ test('Insights traffic present and history absent/present follow module presence
 
 /* ---------- Internet ---------- */
 
-async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
+async function internet({ modules = {}, sqm = true, hash = '', sqmStatus = null } = {}) {
   const { window, document, E, content } = makeDom('https://router.test/admin/settings/internet' + hash);
   const calls = { latencyStatus: 0, latencySettings: 0, speedSchedule: 0, speedHistory: 0, speedSettings: 0, sqmLoad: 0, rrd: 0, wanform: 0, save: [] };
   const L = loader(modules);
@@ -219,7 +219,7 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
     info: t => E('div', {}, [t]), links: rows => E('div', {}, rows.map(([t, h]) => E('a', { href: h }, [t]))),
     editor: () => E('div'), Form: function () { this.node = E('div'); }
   };
-  const wanform = { have: { sqm: true }, load: async () => { calls.wanform++; }, build: () => ({ form: E('div'), before: null }), portLabel: d => d };
+  const wanform = { have: { sqm: true }, sqm: sqmStatus ? { status: sqmStatus } : undefined, load: async () => { calls.wanform++; }, build: () => ({ form: E('div'), before: null }), portLabel: d => d };
   const data = {
     load: async () => ({ board: { hostname: 'Gateway' }, uplink: { iface: { interface: 'wan' } }, ports: [], ifaces: [], netcfg: {}, wifaces: [] }),
     isp: async () => null, icon: () => E('span'), netLabel: s => s, linkSpeed: String, fmtDuration: String,
@@ -228,7 +228,7 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
   };
   const uci = { load: async () => {}, sections: () => [{ enabled: '1', interface: 'eth0', download: '2000', upload: '1000' }] };
   const chart = { rrd: async () => { calls.rrd++; return { cols: [[125000], [62500]] }; } };
-  const ui = { changes: { init() {} }, menu: { load: async () => ({ children: { admin: { children: { settings: { children: { wifi: { satisfied: true } } } } } } }) } };
+  const ui = { changes: { init() {} }, menu: { load: async () => ({ children: { admin: { children: { wifi: { satisfied: true }, settings: { children: {} } } } } }) } };
   const env = {
     view: { extend: o => o }, rpc: { declare: () => async () => null }, dom: { content }, _: s => s, E, window, document,
     location: { hash, pathname: '/cgi-bin/luci/admin/settings/internet' }, history: { replaceState() {} }, requestAnimationFrame: fn => fn(),
@@ -241,6 +241,13 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
   await tick();
   return { view, root, calls, env, E };
 }
+
+test('Internet offers the package install when sqm-scripts was removed but its settings stayed', async () => {
+  const ctx = await internet({ modules: {}, sqm: true, sqmStatus: { available: true, installed: false } });
+  assert.equal(ctx.view.sqmAvailable, false);
+  assert.equal(ctx.view.sqmMissing, true);
+  assert.match(ctx.root.textContent, /Needs sqm-scripts/);
+});
 
 test('Internet hides latency and speed test when absent and disables Smart Queues without breaking manual WAN', async () => {
   const ctx = await internet({ modules: {}, sqm: false, hash: '#latency' });
@@ -304,10 +311,11 @@ async function management({ modules = {}, tree, missing, packages = [] } = {}) {
   const { window, document, E } = makeDom('https://router.test/management');
   window.HTMLElement.prototype.scrollIntoView = () => {};
   const calls = { feature_review: 0 };
-  const menuTree = tree || { children: { admin: { children: { settings: { children: {
+  const menuTree = tree || { children: { admin: { children: {
+    wifi: { satisfied: true, readonly: false, children: { chanai: { satisfied: true, readonly: false } } },
+    settings: { children: {
     management: { satisfied: true, readonly: false },
     onboarding: { satisfied: true, readonly: false },
-    wifi: { satisfied: true, readonly: false, children: { chanai: { satisfied: true, readonly: false } } },
     internet: { satisfied: true, readonly: false }
   } } } } } };
   const missingMap = missing || { live: ['ucode-mod-uloop'], clients: ['ucode-mod-socket'], activity: ['nlbwmon'], history: ['rrdtool1'], measurements: ['curl'], channels: ['ucode-mod-nl80211'], protection: ['ucode-mod-socket'], protection_pairing: ['ucode-mod-socket'] };
@@ -345,8 +353,8 @@ async function management({ modules = {}, tree, missing, packages = [] } = {}) {
 test('Management hides dependency rows for intentionally absent optional packages but keeps Issue #1 diagnostics', async () => {
   const ctx = await management({
     modules: {},
-    tree: { children: { admin: { children: { settings: { children: {
-      management: { satisfied: true }, onboarding: { satisfied: true }, wifi: { satisfied: true }
+    tree: { children: { admin: { children: { wifi: { satisfied: true }, settings: { children: {
+      management: { satisfied: true }, onboarding: { satisfied: true }
     } } } } } },
     packages: [ { id: 'wifi', installed: false }, { id: 'clientid', installed: false } ]
   });
@@ -372,9 +380,10 @@ test('Management shows optional dependency rows when their modules are present a
     assert.ok(ctx.root.querySelector(`[data-feature="${id}"]`), id);
   assert.match(ctx.root.querySelector('[data-feature="activity"]').textContent, /Missing: nlbwmon/);
 
-  const restrictedTree = { children: { admin: { children: { settings: { children: {
-    management: { satisfied: true }, onboarding: { satisfied: true },
+  const restrictedTree = { children: { admin: { children: {
     wifi: { satisfied: true, children: { chanai: { satisfied: false } } },
+    settings: { children: {
+    management: { satisfied: true }, onboarding: { satisfied: true },
     internet: { satisfied: false }
   } } } } } };
   const restricted = await management({ modules, tree: restrictedTree, packages: [ { id: 'clientid', installed: true } ] });
@@ -503,6 +512,7 @@ test('Storage renders without its helper and hides missing cloud controls while 
   const cloudMode = await storageView({ modules: { __storage: true }, state: { mode: 'cloud' } });
   assert.equal(cloudMode.calls.editor, 0);
   assert.match(cloudMode.root.textContent, /Cloud storage controls require the Cloud module\. Existing storage settings are kept\./);
+  assert.equal(cloudMode.root.querySelector('a[href="/admin/settings/addons"]')?.textContent, 'Open Add-ons');
   assert.equal(cloudMode.calls.cloudStatus, 0);
   assert.equal(cloudMode.calls.save, 0);
   assert.equal(cloudMode.calls.cloudDisconnect, 0);

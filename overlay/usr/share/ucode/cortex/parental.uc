@@ -480,7 +480,7 @@ function clean_profile(p) {
 	return {
 		id: type(p?.id) == 'string' ? p.id : '',
 		name: type(p?.name) == 'string' ? trim(p.name) : '',
-		network: type(p?.network) == 'string' ? trim(p.network) : '',
+		network: type(p?.network) == 'string' ? (common.has_linebreak(p.network) ? p.network : trim(p.network)) : '',
 		scope: type(p?.scope) == 'string' ? p.scope : 'network',
 		macs: list_of(p?.macs ?? p?.mac ?? null),
 		dns: dns,
@@ -562,7 +562,7 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 		push(blockers, blocker('too_many_profiles', sprintf('At most %d profiles are allowed.', MAX_PROFILES)));
 	for (let i = 0; i < length(rawProfiles) && i < MAX_PROFILES + 1; i++) {
 		let p = clean_profile(rawProfiles[i]);
-		if (!match(p.id, ID_RE)) {
+		if (common.has_linebreak(p.id) || !match(p.id, ID_RE)) {
 			push(blockers, blocker('profile_id', 'A profile has an invalid ID.'));
 			continue;
 		}
@@ -586,7 +586,7 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 		if (!person) {
 			let n = netMap[p.network];
 			let segment = n?.device || p.network;
-			if (!match(p.network, NET_RE))
+			if (common.has_linebreak(p.network) || !match(p.network, NET_RE))
 				push(blockers, blocker('network_required', 'Choose a network for each profile.'));
 			else if (wantEnabled && !forReconcile && (!n || !n.device || !match(n.device, DEV_RE)))
 				push(blockers, blocker(n ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
@@ -597,7 +597,7 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 		let macs = [];
 		for (let addr in p.macs) {
 			let mac = type(addr) == 'string' ? lc(trim(addr)) : '';
-			if (!match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || seenMac[mac]) {
+			if ((type(addr) == 'string' && common.has_linebreak(addr)) || !match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || seenMac[mac]) {
 				push(blockers, blocker('device', 'Enter a unique unicast MAC address for each device.'));
 				break;
 			}
@@ -628,7 +628,7 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 			while (seenWindow[id]) { n++; id = base + '_' + n; }
 			w.id = id;
 		}
-		if (!match(w.id, ID_RE)) {
+		if (common.has_linebreak(w.id) || !match(w.id, ID_RE)) {
 			push(blockers, blocker('window_id', 'A schedule has an invalid ID.'));
 			continue;
 		}
@@ -1736,7 +1736,35 @@ function override(args, pause) {
 export function pause(args) { return override(args, true); };
 export function resume(args) { return override(args, false); };
 
+export function recover() {
+	return locked(function() {
+		let tx = read_tx('parental'), gen = current_generation();
+		if (tx && gen === tx.after && gen !== read_state()?.generation) {
+			let rb = rollback_config(tx.snapshot ? true : null, tx.snapshot, gen);
+			if (!rb.ok) return rb;
+		}
+		if (!config_owned()) return { ok: false, error: 'drift' };
+		let parsed = parse_config_text(read_config_text());
+		let boot = system([ INIT, 'enabled' ]) == 0;
+		if (!tx && parsed.enabled && !boot)
+			return { ok: false, error: 'not_enabled' };
+		/* same settings saved again: startup is on only if that save got as far as turning them on */
+		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot || boot);
+		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
+		if (!result.ok) return result;
+		if (!set_boot(active)) return { ok: false, error: 'startup' };
+		if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+		if (tx?.snapshot) delete_snapshot('parental', tx.snapshot);
+		return state_response(true);
+	});
+};
+
 export function reconcile() {
+	/* a save cut short by a power loss or crash: finish or undo it, as Repair does */
+	if (read_tx('parental')) {
+		let r = recover();
+		if (r.ok) return r;
+	}
 	return locked(function() {
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let raw = read_config_text();
@@ -1753,27 +1781,6 @@ export function reconcile() {
 };
 
 export function start() { return reconcile(); };
-
-export function recover() {
-	return locked(function() {
-		let tx = read_tx('parental'), gen = current_generation();
-		if (tx && gen === tx.after && gen !== read_state()?.generation) {
-			let rb = rollback_config(tx.snapshot ? true : null, tx.snapshot, gen);
-			if (!rb.ok) return rb;
-		}
-		if (!config_owned()) return { ok: false, error: 'drift' };
-		let parsed = parse_config_text(read_config_text());
-		if (!tx && parsed.enabled && system([ INIT, 'enabled' ]) != 0)
-			return { ok: false, error: 'not_enabled' };
-		let active = !!parsed.enabled && (!tx || current_generation() != tx.generation || tx.boot);
-		let result = active ? reconcile_inner(parsed, { sync: 'always' }) : cleanup_disabled();
-		if (!result.ok) return result;
-		if (!set_boot(active)) return { ok: false, error: 'startup' };
-		if (tx && !finish_tx('parental').ok) return { ok: false, error: 'recovery' };
-		if (tx?.snapshot) delete_snapshot('parental', tx.snapshot);
-		return state_response(true);
-	});
-};
 
 export function stop() {
 	return locked(function() {

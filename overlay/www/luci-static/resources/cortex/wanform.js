@@ -585,6 +585,10 @@ return baseclass.extend({
 
 		if (this.have.sqm && this.sqm)
 			this.sqm.fields(f, x, ctx.speed, { s, n, connection: r });
+		else if (ctx?.sqmMissing)
+			f.text(_('Smart Queues'), E('span', {}, [ data.icon('triangle-alert'), ' ',
+				_('Needs sqm-scripts to work.'), ' ',
+				E('a', { 'class': 'u-link', href: L.url('admin/settings/addons') }, [ _('Open Add-ons') ]) ]));
 
 		if (this.have.ddns)
 			this.ddns(f, n, man, ctx);

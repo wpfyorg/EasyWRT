@@ -181,7 +181,7 @@ return baseclass.extend({
 		const n = ctx?.n ?? null;
 		const iface = s ? this.sqmIface(s.proto, n, s.device || '') : '';
 		const safe = this.safeSpeed(speed, iface, x);
-		const man = (v) => v.advmode == 'manual';
+		const man = (v) => ctx?.direct === true || v.advmode == 'manual';
 
 		if (!n || !this.status) {
 			f.text(_('Smart Queues'), E('span', {}, [ !n ? _('Save and apply this connection first.') : _('Smart Queue status is unavailable.') ]), { show: man });
@@ -263,7 +263,7 @@ return baseclass.extend({
 				help.push(_('Configured, but the live queue was not found on %s.').format(shown));
 		}
 
-		f.check('sqm', _('Smart Queues'), x.sqm, _('Limit traffic to reduce delays when the line is busy'), { show: man, help: help });
+		f.check('sqm', _('Smart Queues'), x.sqm, _('Limit traffic to reduce delays when the line is busy'), { show: man, help: help.join(' ') });
 		f.input('sqmdown', _('Download (Mbit/s)'), x.sqmdown || (safe ? nine(safe.down) : ''), {
 			show: (v) => man(v) && v.sqm, placeholder: safe ? nine(safe.down) : '100', validate: vRate
 		});
@@ -293,7 +293,17 @@ return baseclass.extend({
 			ctl: E('div', { 'class': 'u-sqmact' }, [ btn, ' ', recBtn, ' ', msg ]),
 			help: _('Review the exact Smart Queue change, then confirm it separately.')
 		}, '');
-		btn.addEventListener('click', () => this.reviewAndApply(f, x, n, ctx.connection, btn, msg, sync));
+		btn.addEventListener('click', () => this.reviewAndApply(f, x, n, ctx.connection, btn, msg, sync, ctx?.direct === true));
+	},
+
+	/* a small Smart Queues-only form, opened directly from the Internet page */
+	direct(s, n, speed) {
+		const f = new set.Form();
+		const x = this.extras(s, n);
+		x.connection = null;
+		this.fields(f, x, speed, { s, n, connection: null, direct: true });
+		f.refresh();
+		return f;
 	},
 
 	/* compare the draft with the last applied state; never stage sqm UCI */
@@ -322,14 +332,14 @@ return baseclass.extend({
 		this.checkDraft(v, b);
 	},
 
-	reviewAndApply(f, x, n, connection, btn, msg, sync) {
+	reviewAndApply(f, x, n, connection, btn, msg, sync, direct) {
 		const v = f.values();
 		msg.textContent = '';
 		if (!n) { msg.textContent = _('Save and apply this connection first, then set up Smart Queues.'); return; }
 		const appliedOn = !!(x.owned && x.configuredEnabled && !x.drifted);
 		const action = v.sqm === true ? (appliedOn ? 'update' : 'enable') : (appliedOn ? 'disable' : null);
 		if (!action) { msg.textContent = _('No Smart Queue change to apply.'); return; }
-		const netDirty = !connection || connectionChanged(v, connection);
+		const netDirty = !direct && (!connection || connectionChanged(v, connection));
 		if (netDirty && action != 'disable') { msg.textContent = _('Apply the connection changes first, then review Smart Queues.'); return; }
 		const options = { wan: n };
 		if (action != 'disable') { options.download = v.sqmdown; options.upload = v.sqmup; }

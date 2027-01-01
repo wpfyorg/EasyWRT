@@ -425,3 +425,132 @@ test('regional routes require a known origin and exclude domestic and unknown de
 	assert.equal(svg.querySelectorAll('g circle').length, 2);
 	assert.doesNotMatch(svg.outerHTML, /NaN|undefined/);
 });
+
+test('collection settings: saved traffic history switch', { timeout: 5000 }, async () => {
+	const trafficOn = { enabled: true, present: true, size: 14000, watchdog: true, lastRestart: 'Thu Jan  1 01:23:45 2027' };
+	const trafficOff = { ...trafficOn, enabled: false, lastRestart: null };
+	const base = { events: false, regions: false, usb: false, geoip: true, running: false };
+	let deny = false;
+	let refreshed = null;
+	let trafficReply = trafficOn;
+	const methods = [];
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		methods.push(method);
+		if (method === 'access') return deny ? { access: false } : { access: true };
+		if (method === 'traffic_status') return trafficReply;
+		return base;
+	};
+	const box = mod.collectionSettings({ ...base }, (r) => { refreshed = r; });
+	await tick(); await tick();
+	const sec = box.querySelector('.u-traffic-persist');
+	assert.match(text(sec), /Keep traffic history after restart/);
+	assert.match(text(sec), /On\. Saved on router storage \(14\.0 KB\)\./);
+	assert.doesNotMatch(text(sec), /\/etc\/easywrt\/nlbwmon/);
+	assert.match(text(sec), /regular writes, which wear the flash memory over time\./);
+	assert.match(text(sec), /Watchdog is running\. It last restarted traffic accounting on Thu Jan 1 01:23:45 2027\./);
+	assert.ok(sec.querySelector('.u-traffic-state.on .cx-icon[data-icon="check"]'));
+	const toggle = sec.querySelector('input[type="checkbox"]');
+	assert.equal(toggle.checked, true);
+	assert.equal(methods.includes('traffic_status'), true);
+
+	// Turning off asks first, keeps the checkbox on until confirmed and names the saved copy.
+	toggle.checked = false;
+	toggle.dispatchEvent(new dom.window.Event('change'));
+	const confirm = sec.querySelector('.u-traffic-confirm');
+	assert.equal(confirm.hidden, false);
+	assert.equal(toggle.checked, true);
+	assert.match(text(confirm), /lost when the router restarts/);
+	assert.match(text(confirm), /saved copy on router storage stays on the router and is not deleted/);
+	assert.equal(methods.includes('traffic_switch'), false);
+	const cancel = [...confirm.querySelectorAll('button')][1];
+	cancel.click();
+	assert.equal(confirm.hidden, true);
+	assert.equal(toggle.checked, true);
+
+	// Confirm: busy state, RPC with false, then the new state is shown and refresh called.
+	let release;
+	responder = () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return Promise.resolve({ access: true });
+		if (method === 'traffic_switch') return new Promise((resolve) => { release = resolve; });
+		return Promise.resolve(base);
+	};
+	toggle.checked = false;
+	toggle.dispatchEvent(new dom.window.Event('change'));
+	[...sec.querySelectorAll('.u-traffic-confirm button')][0].click();
+	assert.equal(toggle.disabled, true);
+	assert.match(text(sec), /Turning off saved traffic history/);
+	assert.deepEqual(calls.at(-1).args, [ false ]);
+	assert.equal(calls.at(-1).opts.method, 'traffic_switch');
+	release({ ...base, traffic: trafficOff });
+	await tick(); await tick();
+	assert.deepEqual(refreshed.traffic, trafficOff);
+	const sec2 = box.querySelector('.u-traffic-persist');
+	assert.equal(sec2.querySelector('input').checked, false);
+	assert.match(text(sec2), /Off\. Saved copy on router storage \(14\.0 KB\) is kept\./);
+	assert.doesNotMatch(text(sec2), /Watchdog/);
+	assert.ok(sec2.querySelector('.u-traffic-state.off .cx-icon[data-icon="info"]'));
+
+	// Turning on calls the RPC directly and shows the saved size.
+	release = null;
+	responder = () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return Promise.resolve({ access: true });
+		if (method === 'traffic_switch') return new Promise((resolve) => { release = resolve; });
+		return Promise.resolve(base);
+	};
+	const sec2toggle = sec2.querySelector('input');
+	sec2toggle.checked = true;
+	sec2toggle.dispatchEvent(new dom.window.Event('change'));
+	assert.match(text(sec2), /Saving traffic history/);
+	assert.deepEqual(calls.at(-1).args, [ true ]);
+	release({ ...base, traffic: trafficOn });
+	await tick(); await tick();
+	assert.equal(box.querySelector('.u-traffic-persist input').checked, true);
+
+	// Helper errors are passed on in plain words; the switch can be retried.
+	release = null;
+	responder = () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return Promise.resolve({ access: true });
+		if (method === 'traffic_switch') return Promise.resolve({ error: 'failed', detail: 'Traffic history: Nonstandard commit interval; check flash write frequency first' });
+		return Promise.resolve(base);
+	};
+	const sec3 = box.querySelector('.u-traffic-persist');
+	sec3.querySelector('input').checked = false;
+	sec3.querySelector('input').dispatchEvent(new dom.window.Event('change'));
+	[...sec3.querySelectorAll('.u-traffic-confirm button')][0].click();
+	await tick(); await tick();
+	assert.match(text(box.querySelector('.u-traffic-persist')), /The traffic save interval is not standard/);
+	assert.equal(box.querySelector('.u-traffic-persist input').disabled, false);
+	assert.equal(box.querySelector('.u-traffic-persist input').checked, true);
+
+	// Read-only accounts see the state and trade-off but no switch.
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return deny ? { access: false } : { access: true };
+		if (method === 'traffic_status') return trafficReply;
+		return base;
+	};
+	deny = true;
+	const readOnly = mod.collectionSettings({ ...base });
+	await tick(); await tick();
+	assert.equal(readOnly.querySelector('.u-traffic-persist input'), null);
+	assert.match(text(readOnly.querySelector('.u-traffic-persist')), /On\. Saved on router storage/);
+	assert.match(text(readOnly.querySelector('.u-traffic-persist')), /wear the flash memory/);
+
+	// A stopped watchdog with a restart is shown quietly; never-restarted is omitted.
+	deny = false;
+	trafficReply = { enabled: false, present: false, size: null, watchdog: false, lastRestart: 'Thu Jan  1 01:23:45 2027' };
+	const stopped = mod.collectionSettings({ ...base });
+	await tick(); await tick();
+	assert.match(text(stopped.querySelector('.u-traffic-persist')), /Off\. No saved traffic history on the router\./);
+	assert.match(text(stopped.querySelector('.u-traffic-persist')), /Watchdog is not running\. It last restarted traffic accounting on Thu Jan 1 01:23:45 2027\./);
+
+	// Older backend without traffic details shows no traffic section.
+	trafficReply = null;
+	const old = mod.collectionSettings(base);
+	await tick(); await tick();
+	assert.equal(text(old.querySelector('.u-traffic-persist')), '');
+});

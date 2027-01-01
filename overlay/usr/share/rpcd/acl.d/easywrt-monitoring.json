@@ -73,7 +73,8 @@
 				"cortex.speedtest": [
 					"status",
 					"history",
-					"get_schedule"
+					"get_schedule",
+					"servers"
 				],
 				"easywrt.timeline": [
 					"events",

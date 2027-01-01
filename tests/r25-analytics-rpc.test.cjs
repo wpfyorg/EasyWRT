@@ -85,9 +85,9 @@ function fixture({ usbInfo = true } = {}) {
 
 test('analytics ACL keeps read and write methods separate', () => {
   const acl = JSON.parse(fs.readFileSync(aclPath, 'utf8'))['easywrt-analytics'];
-  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status' ] } });
-  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'clear', 'geoip_download', 'approve_drive' ] } });
-  for (const method of [ 'configure', 'clear', 'geoip_download', 'approve_drive' ]) {
+  assert.deepEqual(acl.read, { ubus: { 'easywrt.analytics': [ 'status', 'summary', 'lookup', 'routes', 'flows', 'geoip_status', 'traffic_status' ] } });
+  assert.deepEqual(acl.write, { ubus: { 'easywrt.analytics': [ 'configure', 'clear', 'geoip_download', 'approve_drive', 'traffic_switch' ] } });
+  for (const method of [ 'configure', 'clear', 'geoip_download', 'approve_drive', 'traffic_switch' ]) {
     assert.equal(acl.read.ubus['easywrt.analytics'].includes(method), false, `read-only users must not get ${method}`);
   }
 });
@@ -95,7 +95,7 @@ test('analytics ACL keeps read and write methods separate', () => {
 test('analytics RPC argument declarations use typed defaults', () => {
   const src = fs.readFileSync(backendPath, 'utf8');
   const blocks = [ ...src.matchAll(/args:\s*\{([^}]*)\}/g) ].map(m => m[1]);
-  assert.equal(blocks.length, 4);
+  assert.equal(blocks.length, 5);
   for (const block of blocks) assert.doesNotMatch(block, /\bnull\b/);
   assert.match(src, /configure:\s*\{\s*args:\s*\{[^}]*events:\s*false[^}]*regions:\s*false[^}]*usb:\s*false/);
   assert.match(src, /flows:\s*\{\s*args:\s*\{[^}]*q:\s*''[^}]*geoip:\s*false[^}]*providers:\s*false/);

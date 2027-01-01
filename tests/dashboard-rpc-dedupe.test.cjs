@@ -54,7 +54,7 @@ test('dashboard initial load makes each shared RPC call once', async () => {
   const poll = { add() { return { stop() {} }; } };
   const uci = { load: async () => {}, loadPackage: async () => {}, get_first: () => null, get: () => null, sections: () => [], add() {}, set() {}, remove() {}, save: async () => {}, changes: { init() {} } };
   const node = { satisfied: true };
-  const ui = { menu: { load: async () => ({ children: { admin: { children: { settings: { children: { wifi: { satisfied: true, children: { chanai: node } }, accesspoints: node, protection: node, management: node, activity: node, storage: node } } } } } }) }, showModal() {}, hideModal() {} };
+  const ui = { menu: { load: async () => ({ children: { admin: { children: { wifi: { satisfied: true, children: { chanai: node } }, settings: { children: { accesspoints: node, protection: node, management: node, activity: node, storage: node } } } } } }) }, showModal() {}, hideModal() {} };
   const domm = { content: (el, children) => el.replaceChildren(...[children].flat(Infinity).filter(x => x != null && x !== false)) };
   const fsm = { exec_direct: async () => '{"columns":[],"data":[]}', read: async () => '' };
   const storage = new Map();

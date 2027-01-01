@@ -80,10 +80,11 @@ async function setupView(opts = {}) {
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: !!opts.readonly },
+					/* the page needs read access only, so the router marks it read-only for everyone */
+					clients: { satisfied: true, readonly: true },
 					ports: { satisfied: true },
 					network: { children: { dhcp: { satisfied: true, readonly: !!opts.readonly } } },
-					settings: { children: { wifi: { satisfied: true }, accesspoints: { satisfied: !!opts.aps } } }
+					wifi: { satisfied: true }, settings: { children: { accesspoints: { satisfied: !!opts.aps }, networks: { satisfied: true, readonly: !!opts.readonly } } }
 				}
 			}
 		}

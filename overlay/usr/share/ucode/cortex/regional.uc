@@ -770,13 +770,13 @@ function cacheable(raw, state, now) {
 function loadCleaned(now) {
 	let key = stateKey(now);
 	if (key && cached && cached.key == key && now >= cached.at)
-		return { state: cached.state, dropped: cached.dropped };
+		return { state: cached.state, dropped: false, hit: true, unsaved: cached.unsaved };
 	let raw = loadState();
 	let cleaned = cleanState(raw, now);
 	cached = (key && cacheable(raw, cleaned.state, now))
-		? { key: key, state: cleaned.state, dropped: cleaned.dropped, at: now }
+		? { key: key, state: cleaned.state, dropped: cleaned.dropped, at: now, unsaved: true }
 		: null;
-	return cleaned;
+	return { state: cleaned.state, dropped: cleaned.dropped, hit: false, unsaved: cached != null };
 }
 
 function remember(state, now) {
@@ -935,7 +935,9 @@ function prunePrev(map, now, active) {
 
 export function sample() {
 	let now = int(time());
-	let state = loadCleaned(now).state;
+	let cleaned = loadCleaned(now);
+	let state = cleaned.state;
+	let changed = dirty || !cleaned.hit || cleaned.unsaved;
 
 	let f = null;
 	try { f = fs.open(CONNTRACK, 'r'); } catch (e) {}
@@ -966,9 +968,15 @@ export function sample() {
 			cur[key] = e;
 			curCount++;
 		}
-		else state.trimmed = true;
+		else if (state.trimmed !== true) {
+			state.trimmed = true;
+			changed = true;
+		}
 	}
-	if (n == MAX_LINES) state.trimmed = true;
+	if (n == MAX_LINES && state.trimmed !== true) {
+		state.trimmed = true;
+		changed = true;
+	}
 	f.close();
 
 	let hourStart = int(now / HOUR) * HOUR;
@@ -995,6 +1003,7 @@ export function sample() {
 			p.at = now;
 		}
 		if (!isNew && delta <= 0) continue;
+		changed = true;
 		let code = geoCache ? geoCode(e.dst, geoCache) : 'ZZ';
 		let info = classify(routes, e.rdst);
 		let cat = info ? (info.route == 'VPN' ? 'vpn' : 'direct') : 'unknown';
@@ -1015,7 +1024,8 @@ export function sample() {
 	if (appBytes) appBytes.flush();
 	prunePrev(prev, now, cur);
 	compactState(state, hourStart, dayStart);
-	let ok = saveState(state);
+	let ok = changed ? saveState(state) : true;
+	if (ok && cached && cached.state == state) cached.unsaved = false;
 	remember(state, now);
 	return ok;
 };

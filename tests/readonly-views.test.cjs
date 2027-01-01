@@ -96,7 +96,7 @@ function createHarness(opts = {}) {
 		declare: ({ object, method }) => {
 			if (opts.rpcHandler) return opts.rpcHandler(object, method);
 			return async (...args) => {
-				if (!/^(status|list|get|info|board|dump|inventory|mode_review|job_status|feature_review|dependencies|health|roams|certs|counters|wans|samples|history|assoclist|offload|hardware|processes|lldp|whoami)/.test(method))
+				if (!/^(status|list|get|info|board|dump|inventory|mode_review|job_status|feature_review|dependencies|health|roams|certs|counters|wans|samples|history|assoclist|offload|hardware|processes|lldp|whoami|servers)/.test(method))
 					rpcMutations.push([object, method, args]);
 				return {};
 			};
@@ -264,8 +264,9 @@ test('set.canWrite() and set.routeWritable() cover writable, readonly, unsatisfi
 	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'missing']), false);
 
 	h.setMenuTree(makeMenuTree(['admin', 'settings', 'networks'], { satisfied: true, readonly: false }));
+	/* a read-only page such as Clients may still offer changes that belong to a writable page */
 	h.setHasViewPerm(false);
-	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), false);
+	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), true);
 	h.setHasViewPerm(true);
 	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), true);
 
@@ -683,7 +684,7 @@ test('internet.js does not offer repeater setup or subnet moves in read-only ses
 			'cortex.repeaterui': { box: () => h.env.E('div'), pending: () => { calls.pending++; return h.env.E('div'); }, extend() {} }
 		};
 		const tree = makeMenuTree(['admin', 'settings', 'internet'], { satisfied: true, readonly });
-		tree.children.admin.children.settings.children.wifi = { satisfied: true, readonly };
+		tree.children.admin.children.wifi = { satisfied: true, readonly };
 		const h = createHarness({
 			url: 'https://router.test/admin/settings/internet',
 			menuTree: tree,
@@ -706,8 +707,8 @@ test('internet.js does not offer repeater setup or subnet moves in read-only ses
 
 test('wifi.js enforces read-only UI, disables channel plan controls, and blocks mutations', async () => {
 	const h = createHarness({
-		url: 'https://router.test/admin/settings/wifi#new',
-		menuTree: makeMenuTree(['admin', 'settings', 'wifi'], { satisfied: true, readonly: true }),
+		url: 'https://router.test/admin/wifi#new',
+		menuTree: makeMenuTree(['admin', 'wifi'], { satisfied: true, readonly: true }),
 		uciSections: (cfg, type) => {
 			if (cfg === 'wireless' && type === 'wifi-device')
 				return [ { '.name': 'radio0', band: '5g', channel: '36', htmode: 'HE80', country: 'US' } ];
@@ -769,8 +770,8 @@ test('wifi.js enforces read-only UI, disables channel plan controls, and blocks 
 
 test('wifi.js read-only details treat psk and psk-mixed as password and edit never renders the key', async () => {
 	const h = createHarness({
-		url: 'https://router.test/admin/settings/wifi#new',
-		menuTree: makeMenuTree(['admin', 'settings', 'wifi'], { satisfied: true, readonly: true }),
+		url: 'https://router.test/admin/wifi#new',
+		menuTree: makeMenuTree(['admin', 'wifi'], { satisfied: true, readonly: true }),
 		uciSections: (cfg, type) => {
 			if (cfg === 'wireless' && type === 'wifi-device')
 				return [ { '.name': 'radio0', band: '5g', channel: '36', htmode: 'HE80', country: 'US' } ];
@@ -998,7 +999,7 @@ test('storage first-run prompt opens only for a writable, allowed storage route'
 test('chanai.js enforces read-only UI and blocks scan/apply/save operations', async () => {
 	const chanaiCalls = [];
 	const h = createHarness({
-		menuTree: makeMenuTree(['admin', 'settings', 'wifi', 'chanai'], { satisfied: true, readonly: true })
+		menuTree: makeMenuTree(['admin', 'wifi', 'chanai'], { satisfied: true, readonly: true })
 	});
 	const chanaiMod = {
 		settings: async () => ({ enabled: true, auto_apply: false, interval_hours: 24 }),
@@ -1201,7 +1202,7 @@ test('writable sessions show the write controls that read-only sessions hide or 
 	}
 	// Chanai
 	{
-		const h = createHarness({ menuTree: makeMenuTree(['admin', 'settings', 'wifi', 'chanai'], { satisfied: true }) });
+		const h = createHarness({ menuTree: makeMenuTree(['admin', 'wifi', 'chanai'], { satisfied: true }) });
 		const chanaiMod = {
 			settings: async () => ({ enabled: true, auto_apply: false, interval_hours: 24 }), history: async () => [],
 			default2g: () => true, default5g: () => true, default6g: () => false, tabs: () => h.env.E('div', { class: 'u-tabs' }),
@@ -1231,7 +1232,7 @@ test('writable sessions show the write controls that read-only sessions hide or 
 	// WiFi
 	{
 		const h = createHarness({
-			menuTree: makeMenuTree(['admin', 'settings', 'wifi'], { satisfied: true }),
+			menuTree: makeMenuTree(['admin', 'wifi'], { satisfied: true }),
 			uciSections: (cfg, type) => {
 				if (cfg === 'wireless' && type === 'wifi-device') return [ { '.name': 'radio0', band: '5g', channel: '36', htmode: 'HE80', country: 'US' } ];
 				if (cfg === 'wireless' && type === 'wifi-iface') return [ { '.name': 'w0', device: 'radio0', mode: 'ap', ssid: 'HomeWiFi', network: 'lan', encryption: 'psk2', key: 'secret123' } ];
@@ -1350,9 +1351,10 @@ test('devices.js fails closed when the menu tree cannot be loaded or the node is
 	await d4.load();
 	assert.equal(d4.devicesWritable, false);
 
-	const rwTree = makeMenuTree(['admin', 'devices'], { satisfied: true });
-	rwTree.children.admin.children.settings = { children: { wifi: { satisfied: true } } };
-	const rw = createHarness({ menuTree: rwTree });
+	const rwTree = makeMenuTree(['admin', 'devices'], { satisfied: true, readonly: true });
+	rwTree.children.admin.children.settings = { children: { system: { satisfied: true }, networks: { satisfied: true } } };
+	rwTree.children.admin.children.wifi = { satisfied: true };
+	const rw = createHarness({ menuTree: rwTree, hasViewPermission: false });
 	const d5 = rw.load('view/cortex/devices', { releases: {}, chart: {}, vui: {} });
 	await d5.load();
 	assert.equal(d5.devicesWritable, true);
@@ -1395,7 +1397,8 @@ test('clients.js hides settings tab in read-only mode, skips UCI load, and handl
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: false },
+					clients: { satisfied: true, readonly: true },
+					settings: { children: { networks: { satisfied: true, readonly: false } } },
 					network: { children: { dhcp: { satisfied: true, readonly: false } } }
 				}
 			}
@@ -1425,7 +1428,8 @@ test('clients.js offers no actions when any one of the configs fails to load', a
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: false },
+					clients: { satisfied: true, readonly: true },
+					settings: { children: { networks: { satisfied: true, readonly: false } } },
 					network: { children: { dhcp: { satisfied: true, readonly: false } } }
 				}
 			}
@@ -1453,7 +1457,7 @@ test('read-only columns and route source stay hidden from writable sessions', as
 	// WiFi Schedule column
 	{
 		const h = createHarness({
-			menuTree: makeMenuTree(['admin', 'settings', 'wifi'], { satisfied: true }),
+			menuTree: makeMenuTree(['admin', 'wifi'], { satisfied: true }),
 			uciSections: (cfg, type) => {
 				if (cfg === 'wireless' && type === 'wifi-device') return [ { '.name': 'radio0', band: '5g', channel: '36', htmode: 'HE80', country: 'US' } ];
 				if (cfg === 'wireless' && type === 'wifi-iface') return [ { '.name': 'w0', device: 'radio0', mode: 'ap', ssid: 'HomeWiFi', network: 'lan', encryption: 'psk2', key: 'secret123' } ];
