@@ -1335,6 +1335,40 @@ function inRam(key, st) {
 
 // While the drive cannot be saved to, copy RAM history to the router once a day
 // and on stop, so a reboot does not lose it. It belongs to the approved drive.
+export function mergeCloud(savedMap, mergers) {
+	let rec = recoverClear();
+	if (rec.error) return { error: rec.error };
+	let c = clearRead();
+	if (!c.ok || c.marker) return { error: 'pending' };
+	let usb = restore(mergers);
+	if (!usb || usb.ok !== true) return { error: usb?.error || 'restore' };
+	let result = { ok: true };
+	try {
+		if (changed()) return { error: 'changed' };
+		let t = target();
+		if (t.skipped) return { ok: true, skipped: t.skipped };
+		if (t.error) return { error: t.error };
+		for (let key in KEYS) {
+			if (type(savedMap) != 'object' || !savedMap || !exists(savedMap, key) || savedMap[key] == null) continue;
+			let cloud = savedMap[key];
+			let ram = read(key);
+			let fn = type(mergers) == 'object' && mergers ? mergers[key] : null;
+			let val;
+			if (ram == null) val = cloud;
+			else {
+				if (type(fn) != 'function') return { error: 'merge' };
+				val = fn(cloud, ram);
+				if (val == null) return { error: 'merge' };
+			}
+			if (!write(key, val)) return { error: 'write' };
+		}
+		let cp = checkpoint(true);
+		if (cp && cp.error) result = { error: cp.error };
+		else if (cp && cp.skipped) result = { ok: true, skipped: cp.skipped };
+	} catch (e) { result = { error: 'storage' }; }
+	return result;
+};
+
 export function keepUnsaved(force) {
 	let c = clearRead();
 	if (!c.ok || (c.marker && !c.marker.ram)) return false;

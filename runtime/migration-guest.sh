@@ -177,6 +177,7 @@ easywrt-addon-cloud usr/libexec/easywrt-cloud.uc
 easywrt-addon-cloud usr/share/rpcd/acl.d/easywrt-cloud.json
 easywrt-addon-cloud usr/share/rpcd/ucode/easywrt-cloud.uc
 easywrt-addon-cloud usr/share/ucode/cortex/cloud.uc
+easywrt-addon-cloud usr/share/ucode/cortex/historystore.uc
 easywrt-addon-cloud usr/share/ucode/cortex/sync.uc
 easywrt-addon-cloud www/luci-static/resources/cortex/cloud.js
 easywrt-addon-storage usr/libexec/easywrt-storage.uc

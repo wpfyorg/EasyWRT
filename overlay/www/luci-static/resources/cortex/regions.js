@@ -347,8 +347,8 @@ function collectionSettings(status, refresh) {
 		const usb = s?.usb === true;
 		const missing = usb && s.usbReady === false;
 		let text = usb
-			? _('This deletes recorded timeline events, regional traffic history, device states and history on the approved USB drive, and keeps collection settings, country data, drive approval and traffic totals.')
-			: _('This deletes recorded timeline events, regional traffic history and device states, and keeps collection settings, country data, drive approval and traffic totals.');
+			? _('This deletes recorded timeline events, regional traffic history, device states, history on the approved USB drive and any EasyWRT Cloud copy, and keeps collection settings, country data, drive approval and traffic totals.')
+			: _('This deletes recorded timeline events, regional traffic history, device states and any EasyWRT Cloud copy, and keeps collection settings, country data, drive approval and traffic totals.');
 		if (usb && missing) text += ' ' + _('Connect the drive first.');
 		else if (!usb && s?.driveApproved === true) text += ' ' + _('History on the approved USB drive is not deleted.');
 		clearDesc.textContent = text;
