@@ -144,7 +144,6 @@ export const DEFAULT_TIME = '03:00';
 export const SCHEDULE_DEFAULTS = { enabled: false, interval: 'daily', hours: 6, time: DEFAULT_TIME, weekday: 0, server: '' };
 /* the engine's defaults (uci cortex-speedtest.engine) */
 export const ENGINE_DEFAULTS = { streams: 4, duration: 10, mode: 'userspace' };
-export const ENGINE_MODES = [ 'userspace' ];
 /* the state files: the running test in RAM, the results on flash (kept
    over sysupgrade: cortex-speedtest.keep, checked by the tests) */
 export const RUN_DIR = '/tmp/cortex-speedtest';
