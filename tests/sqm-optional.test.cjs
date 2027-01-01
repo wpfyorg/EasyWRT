@@ -51,6 +51,7 @@ function fakeForm(E) {
     row: E('div', { 'class': 'u-frow' }, [ E('div', { 'class': 'u-fhelp' }) ]),
     err: E('div', { 'class': 'u-ferr' })
   });
+  Form.prototype.refresh = function () {};
   Form.prototype.input = function (key, label, val, o) { const f = field(key, label, val, o); f.set = (v) => { f.val = v; }; f.get = () => f.val; this.rows.push(f); return f; };
   Form.prototype.check = function (key, label, val, text, o) {
     const f = field(key, label, val, o);
@@ -379,6 +380,25 @@ test('WAN review button confirms through rpc and updates local applied state', a
   assert.match(row.ctl.textContent, /applied and checked/);
   assert.equal(form.rows.find((r) => r.key === 'sqmdown').init, '"90"');
   assert.equal(row.ctl.querySelector('.u-link').hidden, false);
+});
+
+test('direct Smart Queue form is visible without Manual mode and reviews without a dirty connection', async () => {
+  const status = ownedStatus();
+  const handlers = {
+    review: async (action) => ({ ok: true, can_apply: true, action, base: 'newbase', before: { download: '100000', upload: '20000' }, after: { download: '90000', upload: '18000' }, steps: [], warnings: [], blockers: [] })
+  };
+  const ctx = makeContext({ present: true, status, handlers });
+  await ctx.mod.load();
+  const form = ctx.sqm.direct(wanSection, 'wan', null);
+  assert.equal(form.rows.find((r) => r.key === 'sqm').o.show({}), true);
+  const row = form.rows.find((r) => r.key === 'sqmact');
+  assert.equal(row.show({ sqm: true }), true);
+  form.values = () => ({ sqm: true, sqmdown: '90', sqmup: '18' });
+  row.ctl.querySelector('button').dispatchEvent(new ctx.window.Event('click'));
+  await tick(); await tick(); await tick();
+  assert.ok(ctx.calls.rpc.some(([m, action]) => m === 'review' && action === 'update'));
+  assert.ok(ctx.calls.modal);
+  assert.doesNotMatch(row.ctl.textContent, /Apply the connection changes first/);
 });
 
 test('partial apply failure refreshes status so recovery becomes available', async () => {

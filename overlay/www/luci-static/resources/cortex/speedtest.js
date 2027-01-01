@@ -273,7 +273,7 @@ function delayAdvice(r, advice, set, readonly) {
 			if (safe && sqm.nine)
 				parts.push(_('Suggested 90%% of the measured rates: ↓ %s / ↑ %s Mbit/s.').format(sqm.nine(safe.down), sqm.nine(safe.up)));
 		}
-		if (sqm && wan && n && advice.edit && !readonly)
+		if (wan && n && advice.edit && !readonly)
 			parts.push(E('button', { 'type': 'button', 'class': 'u-link', 'click': () => advice.edit(wan) }, [ _('Set up Smart Queues') ]));
 	}
 	if (x?.offload)

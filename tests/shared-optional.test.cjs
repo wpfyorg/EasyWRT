@@ -204,7 +204,7 @@ test('Insights traffic present and history absent/present follow module presence
 
 /* ---------- Internet ---------- */
 
-async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
+async function internet({ modules = {}, sqm = true, hash = '', sqmStatus = null } = {}) {
   const { window, document, E, content } = makeDom('https://router.test/admin/settings/internet' + hash);
   const calls = { latencyStatus: 0, latencySettings: 0, speedSchedule: 0, speedHistory: 0, speedSettings: 0, sqmLoad: 0, rrd: 0, wanform: 0, save: [] };
   const L = loader(modules);
@@ -219,7 +219,7 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
     info: t => E('div', {}, [t]), links: rows => E('div', {}, rows.map(([t, h]) => E('a', { href: h }, [t]))),
     editor: () => E('div'), Form: function () { this.node = E('div'); }
   };
-  const wanform = { have: { sqm: true }, load: async () => { calls.wanform++; }, build: () => ({ form: E('div'), before: null }), portLabel: d => d };
+  const wanform = { have: { sqm: true }, sqm: sqmStatus ? { status: sqmStatus } : undefined, load: async () => { calls.wanform++; }, build: () => ({ form: E('div'), before: null }), portLabel: d => d };
   const data = {
     load: async () => ({ board: { hostname: 'Gateway' }, uplink: { iface: { interface: 'wan' } }, ports: [], ifaces: [], netcfg: {}, wifaces: [] }),
     isp: async () => null, icon: () => E('span'), netLabel: s => s, linkSpeed: String, fmtDuration: String,
@@ -241,6 +241,13 @@ async function internet({ modules = {}, sqm = true, hash = '' } = {}) {
   await tick();
   return { view, root, calls, env, E };
 }
+
+test('Internet offers the package install when sqm-scripts was removed but its settings stayed', async () => {
+  const ctx = await internet({ modules: {}, sqm: true, sqmStatus: { available: true, installed: false } });
+  assert.equal(ctx.view.sqmAvailable, false);
+  assert.equal(ctx.view.sqmMissing, true);
+  assert.match(ctx.root.textContent, /Needs sqm-scripts/);
+});
 
 test('Internet hides latency and speed test when absent and disables Smart Queues without breaking manual WAN', async () => {
   const ctx = await internet({ modules: {}, sqm: false, hash: '#latency' });
@@ -505,6 +512,7 @@ test('Storage renders without its helper and hides missing cloud controls while 
   const cloudMode = await storageView({ modules: { __storage: true }, state: { mode: 'cloud' } });
   assert.equal(cloudMode.calls.editor, 0);
   assert.match(cloudMode.root.textContent, /Cloud storage controls require the Cloud module\. Existing storage settings are kept\./);
+  assert.equal(cloudMode.root.querySelector('a[href="/admin/settings/addons"]')?.textContent, 'Open Add-ons');
   assert.equal(cloudMode.calls.cloudStatus, 0);
   assert.equal(cloudMode.calls.save, 0);
   assert.equal(cloudMode.calls.cloudDisconnect, 0);

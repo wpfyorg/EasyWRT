@@ -380,6 +380,14 @@ class SqmRpcTest(unittest.TestCase):
         for fn in ('status', 'review', 'apply', 'disable', 'recover'):
             self.assertIn(fn, src)
 
+    def test_status_says_when_the_package_was_removed_but_settings_stayed(self):
+        self.assertTrue(self.fx.run('status')['installed'])
+        (self.fx.config / 'sqm').touch()
+        self.fx.sqm_init.unlink()
+        st = self.fx.run('status')
+        self.assertTrue(st['available'])
+        self.assertFalse(st['installed'])
+
     def test_enable_decimal_rates_ownership_live_and_recover(self):
         r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '0.5', 'upload': '0.25'})
         self.assertTrue(r['can_apply'], r)

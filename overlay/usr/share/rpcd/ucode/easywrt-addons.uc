@@ -75,13 +75,27 @@ const FEATURES = {
 	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop' ] },
 	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
 	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
+	sqm: { name: 'Smart Queues', packages: [ 'sqm-scripts' ] },
 	history: { name: 'Traffic history', packages: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ] },
 	measurements: { name: 'Internet measurements', packages: [ 'ucode-mod-socket', 'curl' ] },
+	cloud: { name: 'Cloud History', packages: [ 'curl' ] },
 	channels: { name: 'Channel AI', packages: [ 'ucode-mod-uloop', 'ucode-mod-nl80211' ] },
 	protection: { name: 'DNS protection', packages: [ 'ucode-mod-socket' ] },
 	protection_pairing: { name: 'Protection account pairing', packages: [ 'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl' ] },
 	vpn: { name: 'VPN server', packages: [ 'luci-proto-wireguard', 'wireguard-tools' ] },
 	wifi_qr: { name: 'WiFi QR codes', packages: [ 'luci-lib-uqr' ] }
+};
+const FEATURE_FOR_ADDON = {
+	traffic: 'activity', latency: 'measurements', speedtest: 'measurements',
+	clientid: 'clients', chanai: 'channels', adguard: 'protection',
+	wifi: 'wifi_qr', 'dns-activity': 'blob-activity'
+};
+function feature_for_addon(id) {
+	return FEATURE_FOR_ADDON[id] ?? id;
+}
+/* Optional OpenWrt packages: shown unticked in the review, never required. */
+const OPTIONAL_PACKAGES = {
+	clientid: [ { name: 'etherwake', label: 'Wake-on-LAN' } ]
 };
 const ADGUARD_CONFIG = '/etc/adguardhome/adguardhome.yaml';
 const ADGUARD_INIT = '/etc/init.d/adguardhome';
@@ -1233,6 +1247,111 @@ function package_state(mgr, pkg) {
 	}
 }
 
+function addon_required_packages(id) {
+	if (id != 'sqm') return [];
+	let fdef = FEATURES[feature_for_addon(id)];
+	return fdef?.packages ?? [];
+}
+
+function addon_optional_packages(id) {
+	return OPTIONAL_PACKAGES[id] ?? [];
+}
+
+function package_size_kb(mgr, pkg) {
+	if (!mgr || !pkg) return null;
+	let r = mgr.kind == 'apk'
+		? sh(shq(mgr.path) + ' info -s ' + shq(pkg) + ' 2>/dev/null')
+		: sh(shq(mgr.path) + ' info ' + shq(pkg) + ' 2>/dev/null');
+	if (r.rc != 0) return null;
+	let m = match(r.out ?? '', /(Installed size|Installed-Size):[[:space:]]*([0-9.]+)[[:space:]]*(KiB|KB|MiB|MB|kB|B)?/i);
+	if (!m) return null;
+	let n = +m[2];
+	let u = length(m) > 3 ? m[3] : null;
+	let unit = u ? lc(u) : (mgr.kind == 'apk' ? 'kib' : 'b');
+	if (unit == 'mib' || unit == 'mb') n *= 1024;
+	else if (unit == 'b') n = n / 1024;
+	return max(0, int(n + 0.5));
+}
+
+function package_plan(mgr, id, selected) {
+	let required = addon_required_packages(id);
+	let selected_names = type(selected) == 'array' ? selected : [];
+	let missing = [];
+	for (let pkg in required)
+		if (!package_state(mgr, pkg).installed) push(missing, pkg);
+	let optional = [];
+	for (let opt in addon_optional_packages(id)) {
+		if (package_state(mgr, opt.name).installed) continue;
+		let pick = index(selected_names, opt.name) >= 0;
+		push(optional, { name: opt.name, label: opt.label, size_kb: package_size_kb(mgr, opt.name), selected: pick });
+		if (pick && index(missing, opt.name) < 0) push(missing, opt.name);
+	}
+	let packages = [];
+	for (let pkg in missing)
+		push(packages, { name: pkg, size_kb: package_size_kb(mgr, pkg) });
+	return { required: required, missing: missing, packages: packages, optional: optional };
+}
+
+function feed_file_ready(path) {
+	let st = lstat(path);
+	if (!st || st.type != 'file' || st.size <= 0 || !access(path, 'r')) return false;
+	let text = null;
+	try { text = readfile(path, 65536); } catch (e) { text = null; }
+	if (text == null) return false;
+	for (let line in split(text, '\n')) {
+		line = trim(line);
+		if (length(line) && substr(line, 0, 1) != '#') return true;
+	}
+	return false;
+}
+
+function feature_feed_ready(mgr) {
+	if (!mgr) return false;
+	if (mgr.kind != 'apk') return feed_file_ready(FEED_OPKG);
+	if (feed_file_ready(FEED_APK)) return true;
+	let names = null;
+	try { names = lsdir(FEED_APK_DIR); } catch (e) { names = null; }
+	for (let name in (names ?? []))
+		if (match(name, /\.list$/) && feed_file_ready(FEED_APK_DIR + '/' + name)) return true;
+	return false;
+}
+
+function package_simulate(mgr, names) {
+	if (!mgr || !length(names)) return { ok: true, blockers: [] };
+	let cmd = mgr.kind == 'apk'
+		? shq(mgr.path) + ' --simulate add ' + join(' ', names) + ' 2>&1'
+		: shq(mgr.path) + ' --noaction install ' + join(' ', names) + ' 2>&1';
+	let r = sh(cmd);
+	if (r.rc != 0)
+		return { ok: false, blockers: [ 'The package feeds do not offer the needed packages right now. Check the internet connection and try again.' ] };
+	let changed = [];
+	for (let line in split(r.out ?? '', '\n')) {
+		line = trim(line);
+		if (match(line, /^(\([ 0-9\/]+\)[[:space:]]*)?(Upgrading|Downgrading|Removing|Purging|Replacing)[[:space:]]/i)) push(changed, line);
+	}
+	if (!length(changed)) return { ok: true, blockers: [] };
+	return { ok: false, blockers: [ 'Installing these packages would also change packages already on the router: ' +
+		join('; ', slice(changed, 0, 4)) + '. Update them separately first.' ] };
+}
+
+function add_blocker(list, text) {
+	if (text && index(list, text) < 0) push(list, text);
+}
+
+function package_preflight(mgr, plan) {
+	let blockers = [];
+	if (!mgr || !plan || !length(plan.missing)) return blockers;
+	/* Whether the packages can be installed is checked in the job, after the feeds are refreshed. */
+	if (!feature_feed_ready(mgr)) add_blocker(blockers, 'No trusted package feeds are configured.');
+	return blockers;
+}
+
+function package_need_kb(plan) {
+	let total = 0;
+	for (let p in (plan?.packages ?? [])) if (p.size_kb != null) total += p.size_kb;
+	return total;
+}
+
 function parse_df(out) {
 	let found = null;
 	for (let raw in split(out ?? '', '\n')) {
@@ -1583,6 +1702,13 @@ function build_inventory(cat) {
 			!busy && remove_blocker == null;
 
 		installed_by_id[def.id] = installed;
+		let missing_packages = [];
+		let fdef = FEATURES[feature_for_addon(def.id)];
+		if (installed && fdef)
+			for (let p in fdef.packages) {
+				let ps = package_state(mgr, p);
+				if (!ps.installed && !ps.unknown) push(missing_packages, p);
+			}
 		push(packages, {
 			id: def.id,
 			name: def.name,
@@ -1598,6 +1724,7 @@ function build_inventory(cat) {
 			reason: reason,
 			remove_blocker: can_remove ? null : remove_blocker,
 			dependencies: slice(def.dependencies),
+			missing: missing_packages,
 			can_remove: can_remove
 		});
 	}
@@ -1637,10 +1764,6 @@ function known_id(id) {
 
 function optional_id(id) {
 	return type(id) == 'string' && index(OPTIONAL_IDS, id) >= 0;
-}
-
-function add_blocker(list, text) {
-	if (text && index(list, text) < 0) push(list, text);
 }
 
 function normalize_operation(value) {
@@ -1703,10 +1826,10 @@ function install_need_kb(cat, items, mgr) {
 	return total > 0 ? max(1, int((total + 1023) / 1024)) : 0;
 }
 
-function space_blockers(cat, items, mgr) {
+function space_blockers(cat, items, mgr, extra_kb) {
 	let blockers = [];
 	if (!mgr || !items || !length(items)) return blockers;
-	let need = install_need_kb(cat, items, mgr);
+	let need = install_need_kb(cat, items, mgr) + (extra_kb ?? 0);
 	if (need <= 0) return blockers;
 	let storage = storage_path();
 	let label = storage == STORAGE_PATH ? '/' + 'overlay' : 'the writable root';
@@ -1946,14 +2069,31 @@ function review(args) {
 	}
 
 	let planned = {};
+	let plan = null;
 	if (op.value == 'install')
-		for (let c in common) planned[c.def.pkg] = true;
+		for (let c in common) {
+			planned[c.def.pkg] = true;
+			for (let pkg in addon_required_packages(c.def.id)) planned[pkg] = true;
+		}
 	for (let c in common) {
 		let pre = preflight_common(cat, c.def, c.entry, op.value, { own_lock: false, planned: planned });
 		for (let b in pre.blockers) add_blocker(blockers, b);
 	}
 	if (op.value != 'remove' && cat_ok && mgr && length(common)) {
-		for (let b in space_blockers(cat, common, mgr)) add_blocker(blockers, b);
+		if (op.value == 'install') {
+			plan = { missing: [], packages: [], optional: [] };
+			for (let c in common) {
+				let one = package_plan(mgr, c.def.id, []);
+				for (let p in one.packages)
+					if (index(plan.missing, p.name) < 0) {
+						push(plan.missing, p.name);
+						push(plan.packages, p);
+					}
+				for (let o in one.optional) push(plan.optional, o);
+			}
+			for (let b in package_preflight(mgr, plan)) add_blocker(blockers, b);
+		}
+		for (let b in space_blockers(cat, common, mgr, package_need_kb(plan))) add_blocker(blockers, b);
 	}
 
 	let can_apply = op.ok && !parsed.malformed && length(ids) > 0 && length(blockers) == 0 && cat_ok;
@@ -1966,7 +2106,9 @@ function review(args) {
 		warnings: warnings,
 		can_apply: can_apply,
 		reason: reason,
-		operation: op.value
+		operation: op.value,
+		packages: plan ? plan.packages : [],
+		optional: plan ? plan.optional : []
 	};
 }
 
@@ -2231,13 +2373,20 @@ function finish_job(job, result, token) {
 	write_job_record(job.id, job);
 }
 
-function apply_preflight_locked(cat, id, operation) {
+function apply_preflight_locked(cat, id, operation, selected) {
 	let def = addon_def(id);
 	let entry = cat?.ok === true ? cat.doc.packages[id] : null;
 	if (!def || !entry)
 		return { ok: false, error: 'blocked', reason: NOT_IN_CATALOG_REASON, blockers: [ NOT_IN_CATALOG_REASON ] };
 	let mgr = manager();
-	let pre = preflight_common(cat, def, entry, operation, { own_lock: true });
+	let plan = operation != 'install' || !mgr ? null : package_plan(mgr, id, selected);
+	let planned = {};
+	if (operation == 'install') {
+		planned[def.pkg] = true;
+		for (let pkg in addon_required_packages(id)) planned[pkg] = true;
+		for (let pkg in (plan?.missing ?? [])) planned[pkg] = true;
+	}
+	let pre = preflight_common(cat, def, entry, operation, { own_lock: true, planned: planned });
 	if (!mgr) add_blocker(pre.blockers, NO_MANAGER_REASON);
 	if (mgr) {
 		let cons = consistency(def, mgr);
@@ -2258,13 +2407,14 @@ function apply_preflight_locked(cat, id, operation) {
 			}
 		}
 		if (operation != 'remove') {
-			for (let b in space_blockers(cat, [ { def: def, entry: entry } ], mgr))
+			for (let b in package_preflight(mgr, plan)) add_blocker(pre.blockers, b);
+			for (let b in space_blockers(cat, [ { def: def, entry: entry } ], mgr, package_need_kb(plan)))
 				add_blocker(pre.blockers, b);
 		}
 	}
 	if (length(pre.blockers))
 		return { ok: false, error: 'blocked', reason: pre.blockers[0], blockers: pre.blockers };
-	return { ok: true, def: def, entry: entry, mgr: mgr };
+	return { ok: true, def: def, entry: entry, mgr: mgr, plan: plan };
 }
 
 function start_apply(args) {
@@ -2316,7 +2466,10 @@ function start_apply(args) {
 		return { ok: false, error: 'install_unavailable', reason: cat2.reason,
 			blockers: [ cat2.reason ] };
 	}
-	let pre = apply_preflight_locked(cat2, id, op.value);
+	let selected = [];
+	if (op.value != 'remove' && type(args?.optional) == 'array')
+		for (let pkg in args.optional) if (type(pkg) == 'string') push(selected, pkg);
+	let pre = apply_preflight_locked(cat2, id, op.value, selected);
 	if (!pre.ok) {
 		lock_release(token);
 		return { ok: false, error: pre.error, reason: pre.reason, blockers: pre.blockers };
@@ -2325,11 +2478,17 @@ function start_apply(args) {
 	let def = pre.def;
 	let verb = op.value == 'install' ? 'Install ' : op.value == 'remove' ? 'Remove ' : op.value == 'repair' ? 'Repair ' : 'Update ';
 	let text = verb + def.name;
+	let steps = [];
+	if (pre.plan && length(pre.plan.missing)) {
+		push(steps, { id: 'feeds', text: 'Refresh package feeds', status: 'pending', detail: null });
+		push(steps, { id: 'packages', text: 'Install OpenWrt packages: ' + join(', ', pre.plan.missing), status: 'pending', detail: null });
+	}
+	push(steps, { id: id, text: text, status: 'pending', detail: null });
 	let job = {
 		schema: 1, id: job_id, kind: 'apply', operation: op.value,
-		service: id, action: op.value, ids: [ id ],
+		service: id, action: op.value, ids: [ id ], optional: selected,
 		t0: time(), t1: null, done: false, ok: null, error: null, reason: null,
-		blockers: [], warnings: [], steps: [ { id: id, text: text, status: 'pending', detail: null } ],
+		blockers: [], warnings: [], steps: steps,
 		result: null, pid: null, owner: token
 	};
 	cleanup_jobs();
@@ -2354,7 +2513,11 @@ function run_apply_job(job) {
 	let warnings = [];
 	let id = job.service;
 	let operation = job.operation;
-	let step = type(job.steps) == 'array' && length(job.steps) ? job.steps[0] : null;
+	let step = null;
+	if (type(job.steps) == 'array') {
+		for (let st in job.steps) if (st && st.id == id) step = st;
+		if (!step && length(job.steps)) step = job.steps[length(job.steps) - 1];
+	}
 	if (step) { step.status = 'running'; step.detail = null; }
 	write_job_record(job.id, job);
 
@@ -2392,7 +2555,7 @@ function run_apply_job(job) {
 			return;
 		}
 	}
-	let pre = apply_preflight_locked(cat, id, operation);
+	let pre = apply_preflight_locked(cat, id, operation, job.optional);
 	if (!pre.ok) {
 		if (sqm_lock) sqm_lock.close();
 		if (step) { step.status = 'failed'; step.detail = pre.reason; }
@@ -2424,10 +2587,54 @@ function run_apply_job(job) {
 			sh(shq('/usr/libexec/easywrt-parental') + ' start').rc == 0;
 		return kept && started;
 	};
-	if (operation != 'remove') {
-		let fmt = entry[kind];
-		let av = verify_artifact(fmt);
-		if (!av.ok) {
+	let fmt = operation != 'remove' ? entry[kind] : null;
+	let av = fmt ? verify_artifact(fmt) : null;
+	if (operation != 'remove' && !av.ok) {
+		why = 'The ' + def.name + ' package file does not match the signed catalog.';
+		err = 'blocked';
+	}
+	if (!why && operation != 'remove' && pre.plan && length(pre.plan.missing)) {
+		let missing = pre.plan.missing;
+		let feed_step = null, pkg_step = null;
+		for (let st in (type(job.steps) == 'array' ? job.steps : [])) {
+			if (st.id == 'feeds') feed_step = st;
+			if (st.id == 'packages') pkg_step = st;
+		}
+		if (feed_step) { feed_step.status = 'running'; feed_step.detail = null; write_job_record(job.id, job); }
+		let refresh = sh(shq(mgr.path) + ' update 2>&1');
+		/* One bad feed fails the whole refresh; the others may still have the packages. */
+		if (feed_step) {
+			feed_step.status = 'ok';
+			feed_step.detail = refresh.rc != 0 ? 'Some package feeds could not be refreshed.' : null;
+		}
+		if (pkg_step) { pkg_step.status = 'running'; pkg_step.detail = null; write_job_record(job.id, job); }
+		let sim = package_simulate(mgr, missing);
+		if (!sim.ok) {
+			why = sim.blockers[0];
+			err = 'blocked';
+			if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
+		} else {
+			let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
+			let r = sh(cmd);
+			if (r.rc != 0) {
+				why = 'The package manager could not install the OpenWrt packages needed by ' + def.name + '.';
+				err = 'package_manager_failed';
+				if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
+			} else {
+				let failed = null;
+				for (let pkg in missing) if (!package_state(mgr, pkg).installed) { failed = pkg; break; }
+				if (failed) {
+					why = 'Package ' + failed + ' did not install correctly.';
+					err = 'postcondition_failed';
+					if (pkg_step) { pkg_step.status = 'failed'; pkg_step.detail = why; }
+				} else if (pkg_step) { pkg_step.status = 'ok'; pkg_step.detail = null; }
+			}
+		}
+	}
+	if (why) {
+	} else if (operation != 'remove') {
+		let av2 = av;
+		if (!av2.ok) {
 			why = 'The ' + def.name + ' package file does not match the signed catalog.';
 			err = 'blocked';
 		} else {
@@ -2536,30 +2743,6 @@ function feature_def(feature) {
 	return null;
 }
 
-function feed_file_ready(path) {
-	let st = lstat(path);
-	if (!st || st.type != 'file' || st.size <= 0 || !access(path, 'r')) return false;
-	let text = null;
-	try { text = readfile(path, 65536); } catch (e) { text = null; }
-	if (text == null) return false;
-	for (let line in split(text, '\n')) {
-		line = trim(line);
-		if (length(line) && substr(line, 0, 1) != '#') return true;
-	}
-	return false;
-}
-
-function feature_feed_ready(mgr) {
-	if (!mgr) return false;
-	if (mgr.kind != 'apk') return feed_file_ready(FEED_OPKG);
-	if (feed_file_ready(FEED_APK)) return true;
-	let names = null;
-	try { names = lsdir(FEED_APK_DIR); } catch (e) { names = null; }
-	for (let name in (names ?? []))
-		if (match(name, /\.list$/) && feed_file_ready(FEED_APK_DIR + '/' + name)) return true;
-	return false;
-}
-
 function feature_steps(missing) {
 	let text = length(missing)
 		? 'Install missing packages: ' + join(', ', missing)
@@ -2625,8 +2808,12 @@ function feature_preflight(feature, opts) {
 	let can_apply = ok && (length(missing) > 0 || pending_reload);
 	let reason = length(blockers) ? blockers[0]
 		: (length(missing) == 0 && !pending_reload ? 'All required packages are already installed.' : null);
+	let package_info = [];
+	for (let pkg in missing)
+		push(package_info, { name: pkg, size_kb: package_size_kb(mgr, pkg) });
 	return {
 		ok: ok, feature: feature, name: def.name, packages: packages, missing: missing,
+		package_info: package_info,
 		blockers: blockers, warnings: warnings, can_apply: can_apply, reason: reason,
 		steps: feature_steps(missing)
 	};
@@ -2750,6 +2937,17 @@ function run_feature_job(job) {
 		/* One bad or untrusted feed fails the whole refresh; the others may still have the packages. */
 		feed_step.status = 'ok';
 		feed_step.detail = refresh.rc != 0 ? 'Some package feeds could not be refreshed.' : null;
+		let sim = package_simulate(mgr, missing);
+		if (!sim.ok) {
+			let why = sim.blockers[0] + (feed_step.detail ? ' ' + feed_step.detail : '');
+			for (let pkg in missing)
+				push(results, { id: pkg, package: pkg, action: 'install', ok: false, error: why });
+			install_step.status = 'failed';
+			install_step.detail = why;
+			reload_step.status = 'pending';
+			feature_fail(job, 'blocked', why, results, []);
+			return;
+		}
 		install_step.status = 'running';
 		write_job_record(job.id, job);
 		let cmd = shq(mgr.path) + (mgr.kind == 'apk' ? ' add ' : ' install ') + join(' ', missing) + ' 2>&1';
@@ -3943,7 +4141,7 @@ const methods = {
 		call: function(req) { return review(req.args); }
 	},
 	apply: {
-		args: { ids: [], operation: '', confirm: false },
+		args: { ids: [], operation: '', confirm: false, optional: [] },
 		call: function(req) { return start_apply(req.args); }
 	},
 	mode_review: {
