@@ -91,6 +91,7 @@ async function setup(opts = {}) {
 	const analyticsCalls = [];
 	let changes = opts.changes;
 	let analytics = opts.analytics;
+	let cloudHistory = opts.cloudHistory;
 	const rpc = {
 		declare: (spec) => {
 			if (spec.object === 'easywrt.analytics' && spec.method === 'status') return async () => {
@@ -100,6 +101,10 @@ async function setup(opts = {}) {
 				return analytics === undefined
 					? { events: true, regions: false, usb: false, geoip: true, running: true }
 					: analytics;
+			};
+			if (spec.object === 'easywrt.cloud' && spec.method === 'history_status') return async () => {
+				if (cloudHistory === 'throw') throw new Error('denied');
+				return cloudHistory;
 			};
 			assert.equal(spec.object, 'easywrt.timeline');
 			if (spec.method === 'state') return async (time) => {
@@ -400,7 +405,7 @@ test('missing USB drive notice follows analytics status and stays hidden on erro
 	ctx.setAnalytics({ ...missing, usbState: 'unapproved' });
 	await ctx.polls[0].fn();
 	await new Promise((r) => setTimeout(r, 0));
-	assert.match(note(ctx.root).textContent, /needs your approval again.*never sent to EasyWRT Cloud/);
+	assert.match(note(ctx.root).textContent, /needs your approval again.*only sent to EasyWRT Cloud when cloud history is turned on/);
 	assert.ok(note(ctx.root).querySelector('a'));
 
 	// Existing refresh updates and hides it without a new timer.
@@ -445,6 +450,14 @@ test('missing USB drive notice follows analytics status and stays hidden on erro
 	await fresh.polls[0].fn();
 	assert.equal(shown().length, 1);
 	assert.match(shown()[0].textContent, /approved drive/);
+
+	// The notice says whether history is sent, for cloud copy off and on.
+	const off = await setup({ analytics: missing, cloudHistory: { enabled: false } });
+	await new Promise((r) => setTimeout(r, 0));
+	assert.match(note(off.root).textContent, /Timeline history is never sent to EasyWRT Cloud/);
+	const on = await setup({ analytics: missing, cloudHistory: { enabled: true } });
+	await new Promise((r) => setTimeout(r, 0));
+	assert.match(note(on.root).textContent, /Timeline history is sent to EasyWRT Cloud because cloud history is turned on/);
 });
 
 test('empty port filter, equivalent IPv6 addresses and failed client refresh', async () => {

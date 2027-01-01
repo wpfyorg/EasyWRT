@@ -607,7 +607,13 @@ class AnalyticsStoreTest(unittest.TestCase):
 
                 self.assertTrue(run('s.write("regions", {a: 1})'))
                 self.assertEqual(run('s.read("regions")'), {'a': 1})
+                merge = '{events: function(a, b) { return [...a, ...b]; }}'
+                self.assertEqual(run(f's.mergeCloud({{events: [{{b: 2}}]}}, {merge})'),
+                                 {'ok': True, 'skipped': 'disabled'})
+                self.assertEqual(run('s.read("events")'), [{'b': 2}])
                 flash.mkdir(mode=0o700)
+                self.assertEqual(run(f's.mergeCloud({{events: [{{a: 1}}]}}, {merge})'), {'ok': True})
+                self.assertEqual(run('s.read("events")'), [{'a': 1}, {'b': 2}])
                 self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
                 self.assertTrue((flash / 'regions.json').exists())
                 (flash / 'regions.json').unlink()

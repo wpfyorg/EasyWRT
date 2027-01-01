@@ -95,7 +95,8 @@
 				],
 				"easywrt.cloud": [
 					"usage",
-					"summary"
+					"summary",
+					"history_status"
 				],
 				"easywrt.sqm": [
 					"status"

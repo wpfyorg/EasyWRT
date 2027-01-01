@@ -525,6 +525,7 @@ class Fixture:
             self.etc / 'init.d/easywrt-cloud',
             self.usr_libexec / 'easywrt-cloud.uc',
             self.usr_share / 'ucode/cortex/cloud.uc',
+            self.usr_share / 'ucode/cortex/historystore.uc',
             self.usr_share / 'ucode/cortex/sync.uc',
             self.www / 'cortex/cloud.js',
             self.rpcd / 'ucode/easywrt-cloud.uc',
