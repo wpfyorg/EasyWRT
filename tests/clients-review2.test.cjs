@@ -348,9 +348,17 @@ test('offline WiFi client keeps its last connection type and is not offered Wake
 	const c1 = (await data.load()).clients.find(x => x.mac === mac);
 	assert.ok(c1 && c1.wireless);
 	assert.equal(data.clientUplink(mac).wifi, true);
-	// Client stays in hints/DHCP but is no longer associated and has no FDB entry.
+	// Just left: the collector still counts it as online, without a radio or port.
 	w.opts.assoc = {};
 	w.opts.wireless = {};
+	w.identState.clients = { [mac]: { mac, last_seen: Math.floor(Date.now() / 1000) - 5 } };
+	w.identState.token = 't2';
+	const leaving = (await data.load()).clients.find(x => x.mac === mac);
+	assert.ok(leaving && leaving.online && !leaving.wireless);
+	assert.equal(data.clientUplink(mac).wifi, true);
+	// Later it stays in hints/DHCP but is no longer associated and has no FDB entry.
+	w.identState.clients = {};
+	w.identState.token = 't3';
 	const snap = await data.load();
 	const c = snap.clients.find(x => x.mac === mac);
 	assert.ok(c && !c.wireless && !c.online);

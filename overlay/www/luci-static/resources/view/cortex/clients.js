@@ -244,7 +244,7 @@ let callWolStatus = null;
 function wolStatus() {
 	if (typeof rpc?.declare !== 'function')
 		return Promise.resolve({ available: false, known: false });
-	callWolStatus ??= rpc.declare({ object: 'easywrt', method: 'wol_status' });
+	callWolStatus ??= rpc.declare({ object: 'easywrt', method: 'wol_status', reject: true });
 	if (typeof callWolStatus !== 'function')
 		return Promise.resolve({ available: false, known: false });
 	return Promise.resolve().then(() => callWolStatus()).then(

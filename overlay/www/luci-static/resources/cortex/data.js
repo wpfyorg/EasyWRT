@@ -1451,7 +1451,9 @@ return baseclass.extend({
 			c.stalePort = !!c.port && (!fdbActive || transit);
 			c.via = c.wireless ? `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`
 				: c.port && (!c.stalePort || last.label === '—') ? this.portLabel(c.port) : last.label;
-			if (!transit && c.via !== '—') clientUplink(mac, c.via, null, c.wireless ? true : c.online ? false : last.wifi === true);
+			if (!transit && c.via !== '—') clientUplink(mac, c.via, null,
+				/* only an active port proves a cable; a phone that just left WiFi still counts as online */
+				c.wireless ? true : c.port && !c.stalePort ? false : last.wifi === true);
 
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;

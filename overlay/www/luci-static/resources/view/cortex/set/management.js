@@ -35,7 +35,7 @@ const FEATURE_NAMES = {
 	live: _('Live traffic stream'), clients: _('Client identification'), activity: _('Traffic accounting'),
 	history: _('Historical throughput'), measurements: _('Speed tests and latency'), channels: _('Channel AI'),
 	protection: _('AdGuard Home connection packages'), protection_pairing: _('AdGuard Home router sign-in packages'),
-	vpn: _('VPN server'), wifi_qr: _('WiFi QR codes'), wol: _('Wake-on-LAN')
+	vpn: _('VPN server'), wifi_qr: _('WiFi QR codes')
 };
 
 const RELOAD_HINT = _('Run /etc/init.d/rpcd reload in a router terminal, or restart the router, then refresh this page.');
@@ -453,7 +453,7 @@ return view.extend({
 		for (const [ id, name ] of Object.entries(FEATURE_NAMES)) {
 			if (!this.featureVisible(id))
 				continue;
-			if ((id === 'protection' || id === 'protection_pairing' || id === 'vpn' || id === 'wifi_qr' || id === 'wol') && !Object.prototype.hasOwnProperty.call(missing, id))
+			if ((id === 'protection' || id === 'protection_pairing' || id === 'vpn' || id === 'wifi_qr') && !Object.prototype.hasOwnProperty.call(missing, id))
 				continue;
 			const absent = missing[id];
 			const hasMissing = Array.isArray(absent) && absent.length > 0;
