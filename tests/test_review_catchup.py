@@ -84,9 +84,9 @@ class CloudInstallLock(unittest.TestCase):
                         f.write(s + '\\n');
                         f.close();
                     }
-                    export function config() { return { lock: getenv('LOCK_PATH') }; }
-                    export function native_lock_busy() { return false; }
-                    export function package_kind() { note('kind'); return null; }
+                    export function config() { return { lock: getenv('LOCK_PATH') }; };
+                    export function native_lock_busy() { return false; };
+                    export function package_kind() { note('kind'); return null; };
                     export function lock_acquire_or_recover(cfg, token) {
                         note('acquire:' + token);
                         let f = fs.open(cfg.lock, 'a');
@@ -95,7 +95,7 @@ class CloudInstallLock(unittest.TestCase):
                         f.close();
                         return ok;
                     };
-                    export function lock_release(cfg, token) { note('release:' + token); return true; }
+                    export function lock_release(cfg, token) { note('release:' + token); return true; };
                 ''')
                 cloud = (CORTEX / 'cloud.uc').read_text()
                 cloud = cloud.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{tmp / 'cloud'}';")
