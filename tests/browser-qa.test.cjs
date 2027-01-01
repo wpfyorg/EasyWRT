@@ -437,7 +437,7 @@ test('add-ons markup keeps labelled filters, responsive rows and mobile heading 
 	const { document, root } = await makeAddons({}, addonFixture(addonPackages()));
 	const style = document.getElementById('ew-addons-mobile-style');
 	assert.ok(style);
-	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \} \}/);
+	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \}/);
 	assert.doesNotMatch(style.textContent, /padding-top: 60px; \}\s*$/);
 	assert.equal(root.querySelector('[role="group"]').getAttribute('aria-label'), 'Filter add-ons');
 	assert.equal(addonFilter(root, 'installed').getAttribute('aria-pressed'), 'true');

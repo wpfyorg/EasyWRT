@@ -43,7 +43,9 @@ async function mount(handlers = {}, inventoryResult, options = {}) {
 			if (typeof v === 'function') el.addEventListener(k, v);
 			else if (v != null) el.setAttribute(k, v);
 		}
-		for (const child of [children].flat(Infinity)) {
+		// like LuCI: one list of children; a list inside it is printed as text
+		for (const child of [children].flat(1)) {
+			if (Array.isArray(child)) throw new Error('nested child list: ' + child);
 			if (child == null || child === false) continue;
 			if (typeof child === 'string' || typeof child === 'number') el.append(String(child));
 			else el.append(child);
@@ -520,10 +522,6 @@ test('successful removal after the row is gone closes the review and focuses a r
 	assert.equal(document.getElementById('test-modal'), null);
 	assert.ok(document.activeElement && document.activeElement !== document.body);
 	assert.ok(root.contains(document.activeElement));
-});
-
-test('add-on rows never hand a nested list to LuCI, which would print it as text', () => {
-	assert.match(source, /\.\.\.\(p\.installed && p\.missing\.length \? \[/);
 });
 
 test('mobile heading clears the settings menu button without changing desktop layout', async () => {
