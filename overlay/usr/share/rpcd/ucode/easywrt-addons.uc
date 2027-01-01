@@ -1425,14 +1425,14 @@ function consistency(def, mgr) {
 		if (!all) {
 			broken = true;
 			reason = integ == 'partial'
-				? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
-				: 'Integration files are missing. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+				? 'Integration files are incomplete. Choose Repair to restore the add-on.'
+				: 'Integration files are missing. Choose Repair to restore the add-on.';
 		}
 	} else if (integ_installed != 'none') {
 		broken = true;
 		reason = integ_installed == 'partial'
-			? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
-			: 'Integration files are present but the package is not installed. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+			? 'Integration files are incomplete. Choose Repair to restore the add-on.'
+			: 'Integration files are present but the package is not installed. Choose Repair to restore the add-on.';
 	}
 	return {
 		pkg: pkg,
@@ -1713,6 +1713,7 @@ function build_inventory(cat) {
 		push(packages, {
 			id: def.id,
 			name: def.name,
+			package: def.pkg,
 			summary: def.summary,
 			installed: installed,
 			available: available,

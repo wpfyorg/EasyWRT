@@ -53,8 +53,8 @@ return view.extend({
 
 		dom.content(this.root, [
 			this.writable ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
-			ready ? '' : set.info(E('span', {}, [
-				_('VPN needs %s. Install the missing packages, then restart the router.').format(this.missing.join(', ')), ' ',
+			ready ? '' : set.info(E('span', { 'data-tip': _('Packages: %s').format(this.missing.join(', ')) }, [
+				_('VPN needs an extra package to work. Open Management to install it, then restart the router.'), ' ',
 				E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Open Management') ])
 			])),
 			ready && this.restart ? set.info(_('WireGuard is installed but not running yet. VPN tunnels stay down until you restart the router.')) : '',

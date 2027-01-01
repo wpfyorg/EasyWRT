@@ -97,7 +97,7 @@ test('memory includes reclaimable cache, storage uses KiB, missing packages diff
 	assert.match(storage.textContent, /3072 B of 4096 B/);
 	view.missing = { history: ['luci-app-statistics'], clients: [] };
 	const features = view.features().textContent;
-	for (const text of ['Unknown', 'Packages installed', 'Missing: luci-app-statistics']) assert.ok(features.includes(text));
+	for (const text of ['Unknown', 'Packages installed', 'Needs extra packages']) assert.ok(features.includes(text));
 });
 
 test('mixed radio countries, optional SSH and conditional time servers use the same staged editor', () => {
@@ -293,7 +293,7 @@ test('VPN packages are listed only when the VPN add-on reports them', () => {
 	const row = (missing) => setup(false, '', undefined, undefined, { missing }).view.root.querySelector('[data-feature="vpn"]');
 	assert.equal(row({ live: [] }), null);
 	const shown = row({ live: [], vpn: [ 'luci-proto-wireguard', 'wireguard-tools' ] });
-	assert.equal(shown.textContent, 'VPN serverMissing: luci-proto-wireguard, wireguard-tools');
+	assert.equal(shown.textContent, 'VPN serverNeeds extra packages');
 });
 
 test('feature dependencies say packages installed instead of implying AdGuard Home itself is installed', () => {
@@ -329,9 +329,9 @@ test('feature dependencies show protection names and install missing packages on
 	h.view.jobPollMs = 0;
 	const row = (id) => h.view.root.querySelector(`[data-feature="${id}"]`);
 	for (const id of ['live', 'protection', 'protection_pairing']) assert.ok(row(id), id);
-	assert.equal(row('live').textContent, 'Live traffic streamMissing: ucode-mod-uloop');
-	assert.equal(row('protection').textContent, 'AdGuard Home connection packagesMissing: ucode-mod-socket');
-	assert.equal(row('protection_pairing').textContent, 'AdGuard Home router sign-in packagesMissing: ucode-mod-socket');
+	assert.equal(row('live').textContent, 'Live traffic streamNeeds extra packages');
+	assert.equal(row('protection').textContent, 'AdGuard Home connection packagesNeeds extra packages');
+	assert.equal(row('protection_pairing').textContent, 'AdGuard Home router sign-in packagesNeeds extra packages');
 	assert.doesNotMatch(row('protection_pairing').textContent, /Packages installed/);
 	assert.equal(h.calls.feature_review.length, 0);
 	const button = h.view.root.querySelector('[data-feature-action="install"][data-feature="live"]');
@@ -355,8 +355,8 @@ test('feature dependencies show protection names and install missing packages on
 	assert.equal(notice.textContent, 'Required packages installed.');
 	assert.equal(row('live').textContent, 'Live traffic streamPackages installed');
 	assert.equal(h.view.root.querySelector('[data-feature-action="install"][data-feature="live"]'), null);
-	assert.equal(row('protection').textContent, 'AdGuard Home connection packagesMissing: ucode-mod-socket');
-	assert.equal(row('protection_pairing').textContent, 'AdGuard Home router sign-in packagesMissing: ucode-mod-socket');
+	assert.equal(row('protection').textContent, 'AdGuard Home connection packagesNeeds extra packages');
+	assert.equal(row('protection_pairing').textContent, 'AdGuard Home router sign-in packagesNeeds extra packages');
 });
 
 test('feature install failures refresh dependencies and report the router reason without fake success', async () => {
@@ -380,7 +380,7 @@ test('feature install failures refresh dependencies and report the router reason
 	assert.match(h.view.root.textContent, /Settings > Software/);
 	assert.match(h.view.root.textContent, /standard package manager/);
 	assert.doesNotMatch(h.view.root.textContent, /Required packages installed\./);
-	assert.equal(h.view.root.querySelector('[data-feature="history"]').textContent, 'Historical throughputMissing: luci-app-statistics, rrdtool1');
+	assert.equal(h.view.root.querySelector('[data-feature="history"]').textContent, 'Historical throughputNeeds extra packages');
 	assert.ok(h.view.root.querySelector('[data-feature-action="install"][data-feature="history"]'));
 
 	const jobFailure = setup(false, '', undefined, undefined, {
@@ -402,7 +402,7 @@ test('feature install failures refresh dependencies and report the router reason
 	assert.ok(jobNotice);
 	assert.match(jobNotice.textContent, /Disk full\./);
 	assert.doesNotMatch(jobFailure.view.root.textContent, /Required packages installed\./);
-	assert.equal(jobFailure.view.root.querySelector('[data-feature="activity"]').textContent, 'Traffic accountingMissing: nlbwmon');
+	assert.equal(jobFailure.view.root.querySelector('[data-feature="activity"]').textContent, 'Traffic accountingNeeds extra packages');
 	assert.ok(jobFailure.view.root.querySelector('[data-feature-action="install"][data-feature="activity"]'));
 });
 
@@ -429,9 +429,9 @@ test('feature install review blockers and read-only sessions show manual alterna
 		missing: { activity: [ 'nlbwmon' ], protection: [ 'ucode-mod-socket' ], protection_pairing: [ 'ucode-mod-socket' ] }
 	});
 	assert.equal(readOnly.view.root.querySelectorAll('[data-feature-action]').length, 0);
-	assert.equal(readOnly.view.root.querySelector('[data-feature="activity"]').textContent, 'Traffic accountingMissing: nlbwmon');
-	assert.equal(readOnly.view.root.querySelector('[data-feature="protection"]').textContent, 'AdGuard Home connection packagesMissing: ucode-mod-socket');
-	assert.equal(readOnly.view.root.querySelector('[data-feature="protection_pairing"]').textContent, 'AdGuard Home router sign-in packagesMissing: ucode-mod-socket');
+	assert.equal(readOnly.view.root.querySelector('[data-feature="activity"]').textContent, 'Traffic accountingNeeds extra packages');
+	assert.equal(readOnly.view.root.querySelector('[data-feature="protection"]').textContent, 'AdGuard Home connection packagesNeeds extra packages');
+	assert.equal(readOnly.view.root.querySelector('[data-feature="protection_pairing"]').textContent, 'AdGuard Home router sign-in packagesNeeds extra packages');
 	assert.doesNotMatch(readOnly.view.root.querySelector('[data-feature="protection_pairing"]').textContent, /Packages installed/);
 	assert.match(readOnly.view.root.textContent, /Settings > Software/);
 	assert.ok(readOnly.view.root.querySelector('.u-feat-body a[href="/admin/system/package-manager"]'));
@@ -487,7 +487,7 @@ test('protection package installs that still need rpcd reload show the manual re
 	assert.match(stillNotice.textContent, /restart the router/);
 	assert.match(stillNotice.textContent, /then refresh/);
 	assert.doesNotMatch(stillNotice.textContent, /Required packages installed\./);
-	assert.equal(stillMissing.view.root.querySelector('[data-feature="protection"]').textContent, 'AdGuard Home connection packagesMissing: ucode-mod-socket');
+	assert.equal(stillMissing.view.root.querySelector('[data-feature="protection"]').textContent, 'AdGuard Home connection packagesNeeds extra packages');
 
 	const reloadFailed = setup(false, '', undefined, undefined, {
 		missing: { protection_pairing: [ 'ucode-mod-socket' ] },
@@ -507,7 +507,7 @@ test('protection package installs that still need rpcd reload show the manual re
 	assert.match(failedNotice.textContent, /\/etc\/init\.d\/rpcd reload/);
 	assert.match(failedNotice.textContent, /restart the router/);
 	assert.doesNotMatch(failedNotice.textContent, /Required packages installed\./);
-	assert.equal(reloadFailed.view.root.querySelector('[data-feature="protection_pairing"]').textContent, 'AdGuard Home router sign-in packagesMissing: ucode-mod-socket');
+	assert.equal(reloadFailed.view.root.querySelector('[data-feature="protection_pairing"]').textContent, 'AdGuard Home router sign-in packagesNeeds extra packages');
 
 	const unsupported = setup(false, '', undefined, undefined, {
 		missing: { protection_pairing: [ 'ucode-mod-socket' ] },
@@ -570,7 +570,7 @@ test('feature job polling retries transient RPC errors and keeps not_found, pers
 	assert.ok(persistentNotice);
 	assert.match(persistentNotice.textContent, /Could not check the progress of this change\. Check the router connection\./);
 	assert.doesNotMatch(persistent.view.root.textContent, /Required packages installed\./);
-	assert.equal(persistent.view.root.querySelector('[data-feature="history"]').textContent, 'Historical throughputMissing: luci-app-statistics');
+	assert.equal(persistent.view.root.querySelector('[data-feature="history"]').textContent, 'Historical throughputNeeds extra packages');
 
 	const notFound = setup(false, '', undefined, undefined, {
 		missing: { history: [ 'luci-app-statistics' ] },
@@ -614,7 +614,7 @@ test('dependency refresh accepts an unwrapped map and replaces the old missing l
 	assert.equal(await h.view.refreshDependencies(), true);
 	assert.deepEqual(h.view.missing, { history: [], live: [ 'new-package' ] });
 	h.view.drawFeatures();
-	assert.match(h.view.featureBody.textContent, /Missing: new-package/);
+	assert.match(h.view.featureBody.textContent, /Needs extra packages/);
 	assert.doesNotMatch(h.view.featureBody.textContent, /old-package/);
 });
 
