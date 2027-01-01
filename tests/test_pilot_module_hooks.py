@@ -6,6 +6,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -266,7 +267,9 @@ class LatencyChanaiHookTest(ModuleHookBase):
                 self.assertEqual(list(config.parent.glob(config_name + '.easywrt.*')), [])
 
                 cp.unlink()
-                os.symlink(shutil.which('cp'), cp)
+                cp_target = shutil.which('cp')
+                assert cp_target is not None
+                os.symlink(cp_target, cp)
                 result = self.run_hook(key, 'post-remove', fail_env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(config.read_bytes(), original)
@@ -491,6 +494,39 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertTrue(hand.exists())
         self.assertTrue(hand_uci.exists())
         self.assertEqual(self.snapshot(root, ('etc/config/sqm',)), before)
+
+    def test_sqm_remove_waits_for_ownership_lock(self):
+        root, log, env, base = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        env = self.add_ucode(env, base)
+        easywrt = root / 'etc/easywrt'
+        easywrt.mkdir(parents=True, exist_ok=True)
+        state = easywrt / 'service-ownership.json'
+        state.write_text(
+            '{"schema":1,"services":{"sqm":{"mode":"managed","wans":{}},'
+            '"autorate":{"mode":"managed","wans":{}}}}')
+        marker = base / 'locked'
+        holder = subprocess.Popen(
+            ['ucode', '-e',
+             'import * as fs from "fs"; let f = fs.open(getenv("D"), "r");'
+             ' if (!f || !f.lock("x")) exit(1); fs.writefile(getenv("M"), "1");'
+             ' system(["/bin/sh", "-c", "sleep 1"]);'
+             ' fs.writefile(getenv("S"), sprintf("%J", { schema: 1, marker: true,'
+             ' services: { autorate: { mode: "managed", wans: {} } } })); f.close();'],
+            env=dict(env, D=str(easywrt), M=str(marker), S=str(state)))
+        self.addCleanup(holder.wait)
+        for _ in range(100):
+            if marker.exists():
+                break
+            time.sleep(0.02)
+        self.assertTrue(marker.exists())
+        started = time.monotonic()
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreaterEqual(time.monotonic() - started, 0.8)
+        ownership = json.loads(state.read_text())
+        self.assertNotIn('autorate', ownership['services'])
+        self.assertTrue(ownership.get('marker'))
 
     def test_sqm_remove_does_not_restart_sqm_when_nothing_was_active(self):
         root, log, env, _ = self.make_root(

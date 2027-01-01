@@ -30,16 +30,23 @@ clean_ownership() {
     EASYWRT_STATE="$state" ucode -e '
 import * as fs from "fs";
 let p = getenv("EASYWRT_STATE");
-let raw = fs.readfile(p, 65537);
-if (!raw || length(raw) > 65536) exit(0);
-let doc;
-try { doc = json(raw); } catch (e) { exit(0); }
-if (type(doc) != "object" || doc.schema != 1 || type(doc.services) != "object") exit(0);
-delete doc.services.autorate;
-let tmp = p + ".tmp";
-if (!fs.writefile(tmp, sprintf("%J", doc))) exit(0);
-fs.chmod(tmp, 0o600);
-if (!fs.rename(tmp, p)) fs.unlink(tmp);
+let dir = replace(p, /\/[^\/]+$/, "");
+function update() {
+	let raw = fs.readfile(p, 65537);
+	if (!raw || length(raw) > 65536) return;
+	let doc;
+	try { doc = json(raw); } catch (e) { return; }
+	if (type(doc) != "object" || doc.schema != 1 || type(doc.services) != "object") return;
+	delete doc.services.autorate;
+	let tmp = p + ".tmp";
+	if (!fs.writefile(tmp, sprintf("%J", doc))) return;
+	fs.chmod(tmp, 0o600);
+	if (!fs.rename(tmp, p)) fs.unlink(tmp);
+}
+let lock = fs.open(dir, "r");
+if (!lock || !lock.lock("x")) exit(0);
+update();
+lock.close();
 ' >/dev/null 2>&1 || :
 }
 
