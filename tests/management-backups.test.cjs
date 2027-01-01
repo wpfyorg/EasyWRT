@@ -527,7 +527,7 @@ test('Restore never guesses the router address when the snapshot has none', asyn
 
 test('Restore reports inspection errors without opening the dialog or restoring', async () => {
 	for (const [error, pattern] of [
-		[ 'unsafe_archive', /unsafe file paths or links/ ],
+		[ 'unsafe_archive', /unsafe file paths, device files, or links that point outside the settings folders/ ],
 		[ 'model_mismatch', /different router model/ ],
 		[ 'invalid_archive', /not a readable configuration snapshot/ ],
 		[ 'too_large', /too large to restore safely/ ],
@@ -550,7 +550,13 @@ test('Restore reports inspection errors without opening the dialog or restoring'
 test('Restore failures explain rollback, unrecoverable state, and lost connection', async () => {
 	for (const [result, pattern] of [
 		[ { ok: false, error: 'restore_failed', rolled_back: true }, /previous settings were put back/ ],
+		[ { ok: false, error: 'restore_failed', changed: false }, /Nothing was changed/ ],
 		[ { ok: false, error: 'restore_failed', rolled_back: false, backup_id: '20261228-210500' }, /could not be put back automatically.*20261228-210500/ ],
+		[ { ok: false, error: 'job_stopped', changed: false }, /Nothing was changed/ ],
+		[ { ok: false, error: 'job_stopped', changed: true, rolled_back: true }, /previous settings were put back/ ],
+		[ { ok: false, error: 'job_stopped', changed: true, rolled_back: null, backup_id: '20261228-210500' }, /may not have been put back automatically.*20261228-210500/ ],
+		[ { ok: false, error: 'reboot_failed', restored: true }, /could not restart automatically/ ],
+		[ { ok: false, error: 'timeout' }, /still running/ ],
 		[ { ok: false, error: 'snapshot_failed' }, /Could not save a snapshot of the current settings, so nothing was restored/ ],
 		[ { ok: false, error: 'busy' }, /Another snapshot operation is already in progress/ ],
 		[ () => { throw new Error('connection lost'); }, /Lost connection to the router/ ]
@@ -569,6 +575,78 @@ test('Restore failures explain rollback, unrecoverable state, and lost connectio
 		assert.match(sec.querySelector('[role="alert"]').textContent, pattern);
 		assert.equal(sec.querySelector('[data-snap-action="restore"]').disabled, false);
 	}
+});
+
+test('Restore polls the detached job and reports its result', async () => {
+	let job = null;
+	let polls = 0;
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'One' } ],
+		handlers: {
+			restore: () => {
+				job = { token: 'tok', done: false, ok: null, phase: 'restoring' };
+				return { ok: true, started: true, job };
+			},
+			list: () => {
+				if (job) {
+					polls++;
+					if (polls >= 2) job = { ...job, done: true, ok: true, reboot: true };
+				}
+				return { ok: true, snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'One' } ], restore: job };
+			}
+		}
+	});
+	h.view.jobPollMs = 5;
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	await h.view.restoreSnapshot('20261228-200000', '192.168.8.1');
+	assert.equal(h.calls.restore.length, 1);
+	assert.ok(polls >= 2);
+	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router is restarting\./);
+});
+
+test('Restore reports a lost connection while polling the detached job', async () => {
+	let job = null;
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'One' } ],
+		handlers: {
+			restore: () => {
+				job = { token: 'tok', done: false, ok: null, phase: 'restoring' };
+				return { ok: true, started: true, job };
+			},
+			list: () => {
+				if (job) throw new Error('connection lost');
+				return { ok: true, snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'One' } ] };
+			}
+		}
+	});
+	h.view.jobPollMs = 5;
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]') || h.document.querySelector('[data-sec="backups"]');
+	await h.view.restoreSnapshot('20261228-200000', '192.168.8.1');
+	assert.match(sec.querySelector('[role="alert"]').textContent, /Lost connection to the router/);
+});
+
+test('Restore failure refreshes the snapshot list and keeps the error', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ],
+		handlers: {
+			list: n => n === 1
+				? { ok: true, snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ], max_snapshots: 5, free_kb: 2048 }
+				: { ok: true, snapshots: [ { id: '20261228-210500', created: 1798491900, size: 4096, note: 'Before restore' } ], max_snapshots: 5, free_kb: 2048 },
+			restore: () => ({ ok: false, error: 'restore_failed', rolled_back: true, backup_id: '20261228-210500' })
+		}
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+	await flush();
+	assert.equal(h.calls.list, 2);
+	assert.ok(sec.querySelector('[data-snap-action="restore"][data-snapshot-id="20261228-210500"]'));
+	assert.match(sec.querySelector('[role="alert"]').textContent, /previous settings were put back/);
 });
 
 test('Restore blocks double-clicks while inspecting or restoring', async () => {

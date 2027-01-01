@@ -712,11 +712,13 @@ return view.extend({
 			invalid_file: _('This snapshot file is damaged or has unsafe permissions.'),
 			too_large: _('This snapshot is too large to restore safely.'),
 			invalid_archive: _('This file is not a readable configuration snapshot.'),
-			unsafe_archive: _('This snapshot contains unsafe file paths or links, so it was not restored.'),
+			unsafe_archive: _('This snapshot contains unsafe file paths, device files, or links that point outside the settings folders, so it was not restored.'),
 			model_mismatch: _('This snapshot was made for a different router model.'),
 			model_unknown: _('This snapshot does not record which router it was made on, so it cannot be restored safely. Download it and restore it from the LuCI flash page instead.'),
 			model_unavailable: _('This router does not report its model, so snapshots cannot be restored safely.'),
 			snapshot_failed: _('Could not save a snapshot of the current settings, so nothing was restored.'),
+			storage: _('The router could not prepare the restore, so nothing was restored.'),
+			inspect_failed: _('Could not check the snapshot on the router.'),
 			sysupgrade_missing: _('Restore tool is not available on this router.'),
 			reboot_missing: _('The router restart command is not available, so nothing was restored.'),
 			busy: _('Another snapshot operation is already in progress.')
@@ -1008,6 +1010,65 @@ return view.extend({
 		]);
 	},
 
+	async pollRestoreJob(token) {
+		const deadline = Date.now() + 10 * 60 * 1000;
+		let failures = 0;
+		for (;;) {
+			let listed;
+			try {
+				listed = await callBackupList();
+				failures = 0;
+			}
+			catch {
+				if (failures < 2) {
+					failures++;
+					await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
+					continue;
+				}
+				return { lost: true };
+			}
+			const job = listed?.restore;
+			if (job && job.token === token && job.done === true) return job;
+			if (Date.now() >= deadline) return { ok: false, error: 'timeout' };
+			await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));
+		}
+	},
+
+	showRestoreResult(res, address) {
+		if (res && res.ok === true) {
+			this.snap.status = address
+				? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
+				: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
+			return;
+		}
+		if (res?.error === 'reboot_failed' && res.restored === true) {
+			this.snap.error = _('Settings restored, but the router could not restart automatically. Restart it manually.');
+			return;
+		}
+		const backup = cleanText(res?.backup_id) || _('made just before');
+		if (res?.error === 'restore_failed' || res?.error === 'job_stopped') {
+			if (res.changed === false) {
+				this.snap.error = _('The restore stopped before changing any settings. Nothing was changed.');
+				return;
+			}
+			if (res.rolled_back === true) {
+				this.snap.error = _('The restore did not finish. The previous settings were put back.');
+				return;
+			}
+			if (res.error === 'restore_failed' && res.rolled_back === false) {
+				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(backup);
+				return;
+			}
+			this.snap.error = _('The restore stopped before it finished. The previous settings may not have been put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(backup);
+			return;
+		}
+		if (res?.error === 'timeout') {
+			this.snap.error = _('The restore is still running. Reload this page to check the result.');
+			return;
+		}
+		this.snap.error = this.restoreError(res?.error);
+	},
+
 	async restoreSnapshot(id, address) {
 		if (this.managementWritable === false || !this.snap?.available || this.snap.busy) return;
 		if (typeof callBackupRestore !== 'function') return;
@@ -1016,24 +1077,25 @@ return view.extend({
 		this.snap.error = null;
 		this.snap.status = null;
 		this.drawSnapshots();
+		let refresh = false;
 		try {
-			const res = await callBackupRestore(id);
-			if (res && res.ok === true) {
-				this.snap.status = address
-					? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
-					: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
-			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
-				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
-			} else if (res?.error === 'restore_failed') {
-				this.snap.error = _('The restore did not finish. The previous settings were put back.');
+			let res = await callBackupRestore(id);
+			if (res && res.ok === true && res.started === true && res.job?.token)
+				res = await this.pollRestoreJob(res.job.token);
+			if (res?.lost) {
+				this.snap.error = address
+					? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
+					: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 			} else {
-				this.snap.error = this.restoreError(res?.error);
+				refresh = res?.ok !== true;
+				this.showRestoreResult(res, address);
 			}
 		} catch {
 			this.snap.error = address
 				? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
 				: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 		} finally {
+			if (refresh) await this.loadSnapshots(true);
 			this.finishSnapshot();
 		}
 	},
@@ -1486,7 +1548,7 @@ return view.extend({
 				raw = await callJobStatus(id);
 				pollFailures = 0;
 			}
-			catch (e) {
+			catch {
 				if (pollFailures < 2) {
 					pollFailures++;
 					await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));

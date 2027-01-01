@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+START=10
+
+boot() {
+	local result
+	result="$(/usr/bin/ucode /usr/libexec/easywrt-backup recover 2>/dev/null)"
+	case "$result" in
+		*'"recovered":true'*) reboot ;;
+	esac
+	return 0
+}
