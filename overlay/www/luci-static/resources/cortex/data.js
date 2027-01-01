@@ -28,15 +28,17 @@ const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally
 
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
-let identCache = null, identEpoch = 0;
+let identCache = null, identEpoch = 0, identChecked = false;
 
 function invalidateIdent() {
 	identEpoch++;
 	identCache = null;
+	identChecked = false;
 }
 
 function fetchIdent() {
 	const epoch = identEpoch;
+	identChecked = true;
 
 	return quiet(shared('ident:' + epoch, callIdent), null).then((r) => {
 		if (r && r.clients && epoch == identEpoch)
@@ -102,7 +104,7 @@ const callIdentLite = rpc.declare({ object: 'cortex.clientid', method: 'list', p
 const callIdentSet = rpc.declare({ object: 'cortex.clientid', method: 'set_alias', params: [ 'mac', 'name', 'icon', 'class', 'note', 'vendor', 'model' ] });
 const callIdentDel = rpc.declare({ object: 'cortex.clientid', method: 'del_alias', params: [ 'mac' ] });
 const callIdentRefresh = rpc.declare({ object: 'cortex.clientid', method: 'refresh', params: [ 'mac' ] });
-const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} } });
+const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_settings', params: [ 'device_icons' ], expect: { '': {} }, reject: true });
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
@@ -128,7 +130,7 @@ function hasModule(name) {
 	}
 	return moduleChecks[name];
 }
-let clientidAccess = null, clientidAccessP = null, clientidSetAccess = null;
+let clientidAccess = null, clientidAccessP = null, clientidSetAccess = null, clientidSetAccessP = null;
 function hasClientid() {
 	if (clientidAccess != null) return Promise.resolve(clientidAccess);
 	if (clientidAccessP) return clientidAccessP;
@@ -153,7 +155,7 @@ function hasClientid() {
  */
 const FP_BASE = 'https://static.ui.com/fingerprint/0/';
 const FP_SIZES = [ 25, 51, 101, 129, 257 ];
-let devIcons = false, devIconsReady = false;
+let devIcons = false, devIconsReady = false, devIconsSeq = 0;
 
 /* Device class (or icon key) -> device glyph in the theme sprite. */
 const CLASS_GLYPH = {
@@ -1616,6 +1618,7 @@ return baseclass.extend({
 			if (!ok) return null;
 			if (identCache?.data && Object.prototype.hasOwnProperty.call(identCache.data, 'device_icons'))
 				return identCache.data;
+			if (identChecked) return null;
 			return fetchIdent();
 		}).then((r) => {
 			if (r && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
@@ -1633,16 +1636,22 @@ return baseclass.extend({
 	canSetDeviceIcons() {
 		if (clientidSetAccess != null)
 			return Promise.resolve(clientidSetAccess);
-		return Promise.resolve().then(() => callAccess('ubus', 'cortex.clientid', 'set_settings')).then(
-			(res) => {
-				const ok = res === true || res?.access === true;
-				clientidSetAccess = ok;
-				return ok;
+		if (clientidSetAccessP)
+			return clientidSetAccessP;
+		return clientidSetAccessP = hasClientid().then((ok) => {
+			if (!ok) return false;
+			return callAccess('ubus', 'cortex.clientid', 'set_settings').then((res) => {
+				const allowed = res === true || res?.access === true;
+				clientidSetAccess = allowed;
+				return allowed;
 			}, () => false);
+		}).finally(() => { clientidSetAccessP = null; });
 	},
 
 	setDeviceIcons(on) {
+		const seq = ++devIconsSeq;
 		return hasClientid().then((ok) => ok ? callIdentSetSet(!!on) : { device_icons: false }).then((r) => {
+			if (seq !== devIconsSeq) return devIcons;
 			devIcons = r?.device_icons === true;
 			invalidateIdent();
 			return devIcons;

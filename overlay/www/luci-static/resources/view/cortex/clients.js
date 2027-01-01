@@ -595,6 +595,17 @@ return view.extend({
 			this.snap = s;
 			this.sample();
 			this.draw();
+			if (typeof data.deviceIconsInfo === 'function') {
+				Promise.resolve(data.deviceIconsInfo()).then((info) => {
+					if (!info) return;
+					const on = info.on === true, ready = info.ready === true;
+					if (on !== this.deviceIcons || ready !== this.deviceIconsReady) {
+						this.deviceIcons = on;
+						this.deviceIconsReady = ready;
+						this.draw();
+					}
+				}).catch(() => {});
+			}
 
 			/* The Settings tab holds inputs; do not redraw under the user. */
 			if (this.panel.isOpen && this.table.selected && this.panel.active != 'settings')

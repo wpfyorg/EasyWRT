@@ -94,7 +94,7 @@ function file_stamp(path) {
 }
 
 function change_token() {
-	return file_stamp(DATA) + '|' + file_stamp(CONFIG);
+	return file_stamp(DATA) + '|' + file_stamp(CONFIG) + '|' + file_stamp(RUNDIR + '/' + fp.INDEX);
 }
 
 function override_section(mac) {
@@ -181,7 +181,7 @@ function device_icons(c) {
 }
 
 function fp_ready() {
-	return !!stat(RUNDIR + '/' + fp.DEVICE_LIST);
+	return !!stat(RUNDIR + '/' + fp.INDEX);
 }
 
 function daemon_call(method, args) {
