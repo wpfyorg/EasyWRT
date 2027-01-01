@@ -689,6 +689,40 @@ return backup.create(DATA.args, o);
                 self.assertEqual(len(restore_log.read_text().splitlines()), 2)
                 self.assertFalse(reboot_log.exists())
 
+    def test_rpcd_restore_calls_backup_restore_directly(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                work = self.base / f'rpcd-restore-{exe.parent.name}'
+                work.mkdir()
+                source = RPCD_UC.read_text().replace("from 'cortex.backup'", "from 'testbackup'")
+                plugin = work / 'easywrt-backup.uc'
+                plugin.write_text(source)
+                mod = work / 'testbackup.uc'
+                mod.write_text(
+                    "export function list() { return { ok: true }; }\n"
+                    "export function clean_note(n) { return n; }\n"
+                    "export function download(a) { return { ok: true }; }\n"
+                    "export function remove(a) { return { ok: true }; }\n"
+                    "export function inspect(a) { return { ok: true }; }\n"
+                    "export function restore(a) { return { ok: true, restored: a.id }; }\n"
+                )
+                script = (
+                    f"let plugin = loadfile('{plugin}')();\n"
+                    "let obj = plugin['easywrt.backup'];\n"
+                    "let out = {};\n"
+                    "out.restore = obj.restore.call({ args: { id: '20261228-200000' }, reply: (r) => { out.replied = r; } });\n"
+                    "out.hasReply = exists(out, 'replied');\n"
+                    "printf('%J\\n', out);\n"
+                )
+                proc = subprocess.run(
+                    [str(exe.resolve()), '-L', str(work), '-L', str(exe.resolve().parent / '*.so'), '-L', str(UCODE_DIR / '*.uc'), '-e', script],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, f'{proc.stdout}\n{proc.stderr}')
+                res = json.loads(proc.stdout)
+                self.assertEqual(res['restore'], {'ok': True, 'restored': '20261228-200000'})
+                self.assertFalse(res['hasReply'])
+
     def test_restore_timeout_stops_child_processes_before_rollback(self):
         for exe in BUILDS:
             with self.subTest(ucode=exe.parent.name):
