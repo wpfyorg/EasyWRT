@@ -523,7 +523,7 @@ test('collection settings: overlapping long calls keep the timeout until the las
 
 test('regions r25: country data download and attribution', { timeout: 10000 }, async () => {
 	let status = { download: 2100000, job: null, present: false };
-	responder = async (...args) => {
+	responder = async () => {
 		const method = calls.at(-1).opts.method;
 		if (method === 'geoip_status') return status;
 		if (method === 'geoip_download') { status = { ...status, job: { state: 'running' } }; return { ok: true }; }
@@ -698,4 +698,21 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	const old = mod.collectionSettings(base);
 	await tick(); await tick();
 	assert.equal(text(old.querySelector('.u-traffic-persist')), '');
+});
+
+test('collection settings retries a failed refresh callback once', async () => {
+	const base = { events: false, regions: false, usb: false, days: 30, geoip: true, running: false, access: true };
+	responder = async () => base;
+	let attempts = 0;
+	const box = mod.collectionSettings({ ...base }, () => {
+		attempts++;
+		return attempts === 1 ? Promise.reject(new Error('refresh failed')) : Promise.resolve();
+	});
+	await tick(); await tick();
+	box.querySelector('input').checked = true;
+	saveButton(box).click();
+	await tick(); await tick();
+	assert.equal(attempts, 1);
+	await new Promise((r) => setTimeout(r, 650));
+	assert.equal(attempts, 2);
 });

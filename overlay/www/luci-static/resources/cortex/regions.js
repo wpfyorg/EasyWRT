@@ -196,6 +196,19 @@ function collectionSettings(status, refresh) {
 		return box;
 	}
 	let canApprove = false, canClear = false, clearBusy = false, escGuard = null;
+	const notifyRefresh = (s) => {
+		if (typeof refresh !== 'function') return;
+		const attempt = (left) => {
+			try {
+				const p = refresh(s);
+				if (p && typeof p.then === 'function')
+					p.catch(() => { if (left > 0) setTimeout(() => attempt(left - 1), 500); });
+			} catch {
+				if (left > 0) setTimeout(() => attempt(left - 1), 500);
+			}
+		};
+		attempt(1);
+	};
 	const clearDesc = E('p', { class: 'u-reg-note' });
 	const clearMsg = E('p', { class: 'u-reg-note u-reg-clear-msg', role: 'status' });
 	const setClearMsg = (text, kind) => {
@@ -274,7 +287,7 @@ function collectionSettings(status, refresh) {
 					status = result;
 					describe(status);
 					renderAction(status);
-					if (typeof refresh === 'function') refresh(status);
+					notifyRefresh(status);
 				} else {
 					const err = result?.error;
 					if (err === 'disk' || err === 'changed') note.textContent = _('The drive could not be found or used. Check that it is plugged in, then try again.');
@@ -350,7 +363,7 @@ function collectionSettings(status, refresh) {
 						clearConfirm.hidden = true;
 				clearButton.hidden = false;
 				setClearMsg(_('History cleared.'), 'ok');
-				if (typeof refresh === 'function') refresh(status);
+				notifyRefresh(status);
 			} else {
 				setClearMsg(clearError(result?.error), 'error');
 				if (result?.error === 'restart') {
@@ -373,7 +386,7 @@ function collectionSettings(status, refresh) {
 		if (!status.geoip) settings.append(E('p', {}, [ countryDownload(() => {
 			status = { ...status, geoip: true };
 			describe(status);
-			if (typeof refresh === 'function') refresh(status);
+			notifyRefresh(status);
 		}) ]));
 		const savedDays = [ 7, 30, 90 ].includes(Number(status.days)) ? Number(status.days) : 90;
 		const saved = { events: status.events === true, regions: status.regions === true, usb: status.usb === true, days: savedDays };
@@ -429,7 +442,7 @@ function collectionSettings(status, refresh) {
 					saved.usb = !!vals.usb;
 					saved.days = Number(vals.days);
 					updateDayWarn();
-					describe(status); renderAction(status); if (typeof refresh === 'function') refresh(status);
+					describe(status); renderAction(status); notifyRefresh(status);
 				}
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; settings.querySelectorAll('input, select').forEach(el => { el.disabled = false; }); }
