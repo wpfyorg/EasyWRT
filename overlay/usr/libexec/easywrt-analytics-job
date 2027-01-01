@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/ucode -L '/usr/share/ucode/*.uc' /usr/share/rpcd/ucode/easywrt-analytics.uc __job "$1" "$2" </dev/null
