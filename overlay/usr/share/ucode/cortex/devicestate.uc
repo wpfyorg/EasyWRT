@@ -640,7 +640,7 @@ export function changes(args) {
 		let sig = [ statSig(MARKER), statSig(RAM_DIR, true), statSig(STATES) ];
 		if (sig[0] != null && sig[1] != null && sig[2] != null)
 			token = sprintf('%s|%s|%s|%d|%d|%s|%s|%s', sig[0], sig[1], sig[2],
-				from, toArg, macKey, type(a.known) == 'string' ? a.known : '', fkind || '');
+				from, toArg || (from > now ? now : 0), macKey, type(a.known) == 'string' ? a.known : '', fkind || '');
 	}
 	if (token != null && a.version != '' && a.version == token)
 		return { same: true, version: token };

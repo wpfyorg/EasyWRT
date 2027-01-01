@@ -217,7 +217,7 @@ function clientHistory(mac, range) {
 
 let callRoamHistory = null;
 function roamHistory(mac, version) {
-	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac', 'version', 'kind' ] });
+	callRoamHistory ??= rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'mac', 'version', 'kind' ], reject: true });
 	return callRoamHistory(0, 0, mac, version || '', 'roamed');
 }
 
