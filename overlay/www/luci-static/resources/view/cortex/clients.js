@@ -380,8 +380,8 @@ function wolIface(c, snap, fallbackIp) {
 
 async function snapshot(refresh) {
 	const [ s, remote ] = await Promise.all([
-		data.load(refresh),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => null) : null
+		data.load(refresh, { slow: true }),
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh, true)).catch(() => null) : null
 	]);
 	if (!remote?.aps?.length) return s;
 

@@ -123,8 +123,8 @@ function apActionRow(buttons) {
 
 async function snapshot(refresh) {
 	const [snap, inventory] = await Promise.all([
-		data.load(refresh, { bandwidth: false }),
-		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh)).catch(() => ({ aps: [], inventory: false })) : { aps: [], inventory: false }
+		data.load(refresh, { bandwidth: false, slow: true }),
+		apModule?.snapshot ? Promise.resolve().then(() => apModule.snapshot(refresh, true)).catch(() => ({ aps: [], inventory: false })) : { aps: [], inventory: false }
 	]);
 	return { ...snap, aps: inventory?.aps || [], sshReady: !!inventory?.ready, inventory: !!inventory && inventory.inventory !== false };
 }

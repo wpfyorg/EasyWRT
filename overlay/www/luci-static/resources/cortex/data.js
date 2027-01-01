@@ -829,7 +829,7 @@ function clientUplink(mac, label, transit = null, wifi = false) {
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
 return baseclass.extend({
-	localProduct, clientDisplay,
+	localProduct, clientDisplay, cached: snapshotField,
 	/* shared facts and helpers (see the block above) */
 	IP4, isIp6, isIp, MAC, HOSTNAME, MAC_RE: MAC,
 	apMacAddresses, onlineClients,
@@ -1168,7 +1168,7 @@ return baseclass.extend({
 	 * One snapshot of everything the views draw. Each call degrades to an
 	 * empty value on error, so a box without Wi-Fi, WAN or DHCP still renders.
 	 */
-	async load(polling = false, { bandwidth = true } = {}) {
+	async load(polling = false, { bandwidth = true, slow = false } = {}) {
 		// Devices reads interface counters and does not display per-client rates.
 		/* the bridge tables go out with the first batch, for the bridges seen last time */
 		const guess = memo('bridges') || [ 'br-lan' ];
@@ -1176,13 +1176,13 @@ return baseclass.extend({
 		const fdbGuess = quiet(this.loadFdb(guess, fdbCache), {});
 		const [ trafficOk, clientidOk ] = await Promise.all([ hasModule('cortex.nlbw'), hasClientid() ]);
 		/* the client list carries the collector's nlbwmon rates */
-		const identP = clientidOk ? loadIdent(polling) : Promise.resolve(null);
+		const identP = clientidOk ? (slow && !bandwidth && polling ? snapshotField('ident', () => loadIdent(false), true, null) : loadIdent(polling)) : Promise.resolve(null);
 		const devicesP = this.netDevices();
 
 		return Promise.all([
 			snapshotField('board', callBoard, polling, {}),
-			this.info(),
-			quiet(shared('ifaces', callIfaces), []),
+			slow ? snapshotField('info', callInfo, polling, {}) : this.info(),
+			slow ? snapshotField('ifaces', callIfaces, polling, []) : quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
 			this.hints(polling),
