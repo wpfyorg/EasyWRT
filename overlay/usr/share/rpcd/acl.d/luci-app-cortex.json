@@ -184,7 +184,11 @@
 					"set_settings"
 				],
 				"cortex.wan": [
-					"mtu_probe"
+					"mtu_probe",
+					"rollback_arm",
+					"rollback_confirm",
+					"rollback_status",
+					"rollback_undo"
 				],
 				"easywrt": [
 					"wake"

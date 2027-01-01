@@ -2852,3 +2852,33 @@ body[data-page="admin-status-channel_analysis"] .ifacebadge { padding: 0; border
 	/* the channel is what this page is for: keep it on phones */
 	body[data-page="admin-status-channel_analysis"] .td[data-title="Channel"].hide-xs { display: inline-block !important; }
 }
+
+/* Keep or undo bar on the new address after an address change */
+.u-keepbar-wrap { padding: 16px 16px 0; }
+body.u-k-side .u-keepbar-wrap,
+body.u-k-app .u-keepbar-wrap { padding: 12px 12px 0; }
+.u-keepbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 10px 14px;
+	padding: 10px 12px;
+	border: 1px solid rgba(var(--u-orange-rgb), .45);
+	border-left: 3px solid var(--u-orange);
+	border-radius: 4px;
+	background: var(--u-card);
+	color: var(--u-t1);
+	font-size: 13px;
+	line-height: 20px;
+}
+.u-keepbar-msg { flex: 1 1 280px; min-width: 0; }
+.u-keepbar-msg strong { display: block; font-size: 14px; font-weight: 600; margin-bottom: 2px; }
+.u-keepbar-msg.u-bad { color: var(--u-red); }
+.u-keepbar-left { flex: 0 0 auto; color: var(--u-t2); font-size: 12px; white-space: nowrap; }
+.u-keepbar-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.u-keepbar-actions[hidden] { display: none !important; }
+@media (max-width: 520px) {
+	.u-keepbar-left { order: 3; width: 100%; }
+	.u-keepbar-actions { width: 100%; order: 4; }
+	.u-keepbar-actions .btn { flex: 1; }
+}

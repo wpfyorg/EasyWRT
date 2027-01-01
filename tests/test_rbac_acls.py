@@ -153,7 +153,7 @@ class RbacAclTest(unittest.TestCase):
             {'add', 'set', 'delete', 'order', 'rename', 'revert', 'apply', 'confirm'},
         )
         self.assertEqual(set(acl['read']['ubus']['cortex.wan']), {'certs'})
-        self.assertEqual(set(acl['write']['ubus']['cortex.wan']), {'mtu_probe'})
+        self.assertEqual(set(acl['write']['ubus']['cortex.wan']), {'mtu_probe', 'rollback_arm', 'rollback_confirm', 'rollback_status', 'rollback_undo'})
         self.assertEqual(
             set(acl['read']['ubus']['luci.ddns']),
             {'get_services_status', 'get_ddns_state', 'get_env'},
