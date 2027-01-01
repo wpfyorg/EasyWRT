@@ -668,6 +668,21 @@ esac
         self.assertTrue(sync().get('ok'))
         self.assertTrue(store.pieces)
 
+        # A job that fails after such a clear does not drop it with its older state.
+        old = state()
+        self.assertTrue(clear_epoch())
+        cleared = state()
+        self.assertTrue(ucode('import * as h from "cortex.historystore"; '
+                              f'print(sprintf("%J", h.save(json({json.dumps(json.dumps(old))}))));'))
+        self.assertTrue(state()['pending_clear'])
+        self.assertEqual(state()['epoch'], cleared['epoch'])
+        self.assertEqual(state()['pieces'], {})
+        reset_attempt()
+        self.assertTrue(sync().get('ok'))
+        self.assertFalse(state()['pending_clear'])
+        reset_attempt()
+        self.assertTrue(sync().get('ok'))
+
         # 11. Clear between download and merge: local history is untouched.
         write_data({'events': [], 'states': None, 'regions': None})
         local_before = datafile.read_text()

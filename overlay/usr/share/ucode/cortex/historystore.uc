@@ -87,6 +87,14 @@ export function load() {
 export function save(st) {
 	let stDir = fs.lstat(DIR);
 	if (!stDir && (!fs.mkdir(DIR, 0o700) || !fs.lstat(DIR))) return false;
+	// A job can save up to a minute after it loaded its state. A clear made
+	// meanwhile must stay pending.
+	let disk = load();
+	if (disk.pending_clear && disk.epoch >= st.epoch && !st.pending_clear) {
+		st.epoch = disk.epoch;
+		st.pending_clear = true;
+		st.pieces = {};
+	}
 	let data = sprintf('%J', clean(st));
 	let tmp = FILE + '.new';
 	fs.unlink(tmp);
