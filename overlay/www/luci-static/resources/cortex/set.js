@@ -890,10 +890,9 @@ return baseclass.extend({
 	 * missing, unsatisfied, or readonly.
 	 */
 	async canWrite(path) {
-		if (typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false)
-			return false;
+		/* L.hasViewPermission() is about the page being shown, which may differ from `path` */
 		if (typeof ui == 'undefined' || !ui.menu || typeof ui.menu.load != 'function')
-			return true;
+			return !(typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false);
 		try {
 			const tree = await ui.menu.load();
 			const segs = Array.isArray(path) ? path : String(path || '').split('/').filter(Boolean);

@@ -267,6 +267,7 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
   admin.clients = options.clients || { satisfied: true };
   admin.ports = options.ports || { satisfied: true };
   admin.network = { children: { dhcp: options.dhcp || { satisfied: true } } };
+  admin.settings.children.networks = options.networks || { satisfied: true };
   if (options.wifi) admin.wifi = options.wifi;
   const env = {
     view: { extend: o => o }, dom, E, window, document, L, data, cui,
@@ -352,6 +353,7 @@ test('clients keep read-only data without edit, settings or add-client actions',
       identify: true,
       clients: { satisfied: true, readonly: true },
       dhcp: { satisfied: true, readonly: true },
+      networks: { satisfied: true, readonly: true },
       ports: { satisfied: true, readonly: true },
       wifi: { satisfied: true, readonly: true }
     });

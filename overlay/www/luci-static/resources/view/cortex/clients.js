@@ -404,7 +404,8 @@ return view.extend({
 		portsRoute = routeState(tree, [ 'admin', 'ports' ]).allowed;
 		const dhcp = routeState(tree, [ 'admin', 'network', 'dhcp' ]);
 		dhcpWritable = dhcp.writable;
-		clientWritable = routeState(tree, [ 'admin', 'clients' ]).writable;
+		/* The Clients page itself needs read access only; its settings write the DHCP and firewall configuration. */
+		clientWritable = routeState(tree, [ 'admin', 'settings', 'networks' ]).writable;
 		settingsWritable = clientWritable && dhcpWritable;
 		parentalRoute = !!tree && routeState(tree, [ 'admin', 'settings', 'parental' ]).allowed;
 		nlbwModule = await optionalModule('cortex.nlbw', (m) => m && typeof m.dependencies == 'function');

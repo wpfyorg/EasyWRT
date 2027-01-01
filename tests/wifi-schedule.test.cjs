@@ -199,7 +199,7 @@ function makeHarness({
   const ui = {
     menu: {
       load: async () => ({
-        children: { admin: { children: { wifi: { satisfied: true, readonly: menuReadOnly }, settings: { children: {} } } } },
+        children: { admin: { children: { wifi: { satisfied: true, readonly: readOnly || menuReadOnly }, settings: { children: {} } } } },
       }),
     },
     changes: {

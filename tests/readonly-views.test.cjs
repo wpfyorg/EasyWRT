@@ -264,8 +264,9 @@ test('set.canWrite() and set.routeWritable() cover writable, readonly, unsatisfi
 	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'missing']), false);
 
 	h.setMenuTree(makeMenuTree(['admin', 'settings', 'networks'], { satisfied: true, readonly: false }));
+	/* a read-only page such as Clients may still offer changes that belong to a writable page */
 	h.setHasViewPerm(false);
-	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), false);
+	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), true);
 	h.setHasViewPerm(true);
 	assert.equal(await h.env.set.canWrite(['admin', 'settings', 'networks']), true);
 
@@ -1350,9 +1351,10 @@ test('devices.js fails closed when the menu tree cannot be loaded or the node is
 	await d4.load();
 	assert.equal(d4.devicesWritable, false);
 
-	const rwTree = makeMenuTree(['admin', 'devices'], { satisfied: true });
+	const rwTree = makeMenuTree(['admin', 'devices'], { satisfied: true, readonly: true });
+	rwTree.children.admin.children.settings = { children: { system: { satisfied: true }, networks: { satisfied: true } } };
 	rwTree.children.admin.children.wifi = { satisfied: true };
-	const rw = createHarness({ menuTree: rwTree });
+	const rw = createHarness({ menuTree: rwTree, hasViewPermission: false });
 	const d5 = rw.load('view/cortex/devices', { releases: {}, chart: {}, vui: {} });
 	await d5.load();
 	assert.equal(d5.devicesWritable, true);
@@ -1395,7 +1397,8 @@ test('clients.js hides settings tab in read-only mode, skips UCI load, and handl
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: false },
+					clients: { satisfied: true, readonly: true },
+					settings: { children: { networks: { satisfied: true, readonly: false } } },
 					network: { children: { dhcp: { satisfied: true, readonly: false } } }
 				}
 			}
@@ -1425,7 +1428,8 @@ test('clients.js offers no actions when any one of the configs fails to load', a
 		children: {
 			admin: {
 				children: {
-					clients: { satisfied: true, readonly: false },
+					clients: { satisfied: true, readonly: true },
+					settings: { children: { networks: { satisfied: true, readonly: false } } },
 					network: { children: { dhcp: { satisfied: true, readonly: false } } }
 				}
 			}

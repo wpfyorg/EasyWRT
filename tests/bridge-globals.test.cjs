@@ -523,7 +523,7 @@ test('read-only session disables controls cleanly with no Save button', async ()
   // Also check L.hasViewPermission() === false
   const h2 = await makeHarness({
     bridge: { '.type': 'device', '.name': 'br_lan_dev', name: 'br-lan', type: 'bridge', ports: ['lan1'], mtu: '1400' },
-    readOnly: false,
+    omitMenu: true,
     hasViewPermission: () => false,
   });
   assert.equal(h2.stpRadio('stp').disabled, true);
