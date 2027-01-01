@@ -3020,8 +3020,17 @@ function prepare_save_config(config, oldParsed, rt) {
 	let model;
 	if (config?.schema == 2 && type(config.rules) == 'array' && type(config.people) == 'array') {
 		model = clone_doc(config);
-		model.legacy_profiles = type(config.legacy_profiles) == 'array' ? config.legacy_profiles : (oldParsed?.legacy_profiles ?? []);
-		model.legacy_windows = type(config.legacy_windows) == 'array' ? config.legacy_windows : (oldParsed?.legacy_windows ?? []);
+		let refs = {};
+		for (let p in (model.people ?? [])) if (p.legacy_profile) refs[p.legacy_profile] = true;
+		for (let l in (model.lists ?? [])) if (l.legacy_profile) refs[l.legacy_profile] = true;
+		for (let r in (model.rules ?? [])) if (r.legacy_profile) refs[r.legacy_profile] = true;
+		let oldProfiles = type(config.legacy_profiles) == 'array' ? config.legacy_profiles : (oldParsed?.legacy_profiles ?? []);
+		let oldWindows = type(config.legacy_windows) == 'array' ? config.legacy_windows : (oldParsed?.legacy_windows ?? []);
+		model.legacy_profiles = filter(oldProfiles, (lp) => refs[lp.id] === true);
+		model.legacy_windows = filter(oldWindows, (w) => refs[w.profile] === true && !!filter(model.rules ?? [], (r) =>
+			r.legacy_profile == w.profile && !r.always && r.what == 'internet' &&
+			join(',', r.days ?? []) == join(',', w.days ?? []) && r.start == w.start && r.end == w.end &&
+			(r.enabled !== false) == (w.enabled !== false)).length);
 	} else {
 		if (oldParsed?.schema == 2) {
 			let extra = false;

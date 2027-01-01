@@ -1737,6 +1737,28 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r.get('still_paused'))
         self.assertNotIn('br-lan.20', self.fx.table_text())
 
+    def test_removed_whole_network_rule_is_pruned_from_config_status_and_table(self):
+        legacy = [{'id': 'kids', 'name': 'Kids Net', 'scope': 'network', 'network': 'kids', 'macs': [], 'dns': ''}]
+        config = {'schema': 2, 'enabled': True, 'people': [], 'lists': [],
+                  'legacy_profiles': legacy, 'legacy_windows': [],
+                  'rules': [{'id': 'r_kids', 'name': 'Kids Net', 'who': 'network', 'network': 'kids',
+                             'what': 'internet', 'always': True, 'enabled': True, 'legacy_profile': 'kids'}]}
+        rev = self.fx.run('review', {'config': config, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        r = self.fx.run('apply', {'config': config, 'enabled': True, 'confirm': True, 'fingerprint': rev['fingerprint']})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('br-lan.20', self.fx.table_text())
+        self.assertIn('Kids Net', self.fx.people_path.read_text())
+        config['rules'] = []
+        rev = self.fx.run('review', {'config': config, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        r = self.fx.run('apply', {'config': config, 'enabled': True, 'confirm': True, 'fingerprint': rev['fingerprint']})
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertNotIn('kids', [p['id'] for p in st['config']['profiles']])
+        self.assertNotIn('br-lan.20', self.fx.table_text())
+        self.assertNotIn('Kids Net', self.fx.people_path.read_text())
+
     def test_runtime_target_keys_survive_and_resume_clears(self):
         config = {'schema': 2, 'enabled': True,
                   'people': [{'id': 'p1', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
