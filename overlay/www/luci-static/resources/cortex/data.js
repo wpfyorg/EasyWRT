@@ -29,6 +29,8 @@ const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
 let identCache = null, identEpoch = 0, identChecked = false;
+const identFetchEpoch = new WeakMap();
+const identCurrent = (r) => r != null && identFetchEpoch.get(r) === identEpoch;
 
 function invalidateIdent() {
 	identEpoch++;
@@ -41,6 +43,8 @@ function fetchIdent() {
 	identChecked = true;
 
 	return quiet(shared('ident:' + epoch, callIdent), null).then((r) => {
+		if (r && typeof r === 'object')
+			identFetchEpoch.set(r, epoch);
 		if (r && r.clients && epoch == identEpoch)
 			identCache = { token: r.token, data: r };
 
@@ -54,11 +58,14 @@ function loadIdent(polling) {
 
 	const cache = identCache;
 
-	return quiet(shared('ident.lite', () => callIdentLite(1)), null).then((lite) => {
+	return quiet(shared('ident.lite:' + identEpoch, () => callIdentLite(1)), null).then((lite) => {
 		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache)
 			return fetchIdent();
 
-		return { ...cache.data, rates: lite.rates, now: lite.now };
+		const data = { ...cache.data, rates: lite.rates, now: lite.now };
+		const epoch = identFetchEpoch.get(cache.data);
+		if (epoch != null) identFetchEpoch.set(data, epoch);
+		return data;
 	});
 }
 
@@ -81,7 +88,8 @@ const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices
 const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 const callWirelessSafe = rpc.declare({ object: 'easywrt.wireless', method: 'status', expect: { '': {} } });
 function readWireless() {
-	return quiet(shared('wireless', callWireless), {}).then((w) => Object.keys(w || {}).length ? w : quiet(shared('wireless-safe', callWirelessSafe), {}));
+	return sharedField('wireless', 'wireless', callWireless).catch(() => ({})).then((w) =>
+		Object.keys(w || {}).length ? w : sharedField('wireless', 'wireless-safe', callWirelessSafe));
 }
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
@@ -257,16 +265,22 @@ const fallbackPrev = {};
 const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
 const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
-const snapshotCache = new Map();
+const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
+const sharedField = (name, key, fn) => shared(key + '@' + (snapshotEpochs.get(name) || 0), fn);
 
 function snapshotField(name, read, polling, fallback) {
 	const cached = snapshotCache.get(name);
 	if (polling && cached && Date.now() - cached.time < 60000)
 		return Promise.resolve(cached.value);
 
+	const gen = polling ? (snapshotEpochs.get(name) || 0) : (snapshotEpochs.get(name) || 0) + 1;
+	if (!polling) {
+		snapshotEpochs.set(name, gen);
+		snapshotCache.delete(name);
+	}
 	return read().then((value) => {
-		snapshotCache.set(name, { time: Date.now(), value });
+		if (gen === (snapshotEpochs.get(name) || 0)) snapshotCache.set(name, { time: Date.now(), value });
 		return value;
 	}).catch(() => fallback);
 }
@@ -875,16 +889,29 @@ return baseclass.extend({
 	   poller is still running. */
 	poll(fn, interval) {
 		const t0 = Date.now();
-		let busy = false;
+		let busy = false, stopped = false;
 		const run = () => {
-			if (busy || document.hidden || Date.now() - t0 < 2000) return Promise.resolve();
+			if (stopped || busy || document.hidden || Date.now() - t0 < 2000) return Promise.resolve();
 			busy = true;
 			return Promise.resolve().then(fn).finally(() => { busy = false; });
 		};
+		const onVisible = () => {
+			if (!document.hidden && !stopped && (typeof poll.active != 'function' || poll.active())) run();
+		};
 
-		document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.active()) run(); });
+		document.addEventListener('visibilitychange', onVisible);
+		const timer = poll.add(run, interval);
 
-		return poll.add(run, interval);
+		return {
+			stop() {
+				if (stopped) return;
+				stopped = true;
+				document.removeEventListener('visibilitychange', onVisible);
+				if (typeof poll.remove == 'function') poll.remove(run);
+				else if (typeof timer == 'number') clearInterval(timer);
+				else if (typeof timer == 'function') timer();
+			}
+		};
 	},
 
 	board() { return quiet(callBoard(), {}); },
@@ -906,14 +933,14 @@ return baseclass.extend({
 	},
 
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
-	ports: () => quiet(shared('ports', callPorts), []),
-	radios: () => readWireless(),
+	ports: () => quiet(sharedField('ports', 'ports', callPorts), []),
+	radios: () => quiet(readWireless(), {}),
 	info: () => quiet(shared('info', callInfo), {}),
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
 	netDevices: () => quiet(shared('devices', callDevices), {}),
-	leases: (polling = false) => snapshotField('leases', () => shared('leases', callLeases), polling, {}),
-	hints: (polling = false) => snapshotField('hints', () => shared('hints', callHints), polling, {}),
+	leases: (polling = false) => snapshotField('leases', () => sharedField('leases', 'leases', callLeases), polling, {}),
+	hints: (polling = false) => snapshotField('hints', () => sharedField('hints', 'hints', callHints), polling, {}),
 	exec: (cmd, args) => callExec(cmd, args),
 	/* cortex.isp status, or dflt when it fails */
 	isp: (dflt) => quiet(callIsp(), dflt),
@@ -1050,6 +1077,7 @@ return baseclass.extend({
 			raw = upP.then((up) => {
 				if (up !== null && wirelessUp !== up) {
 					snapshotCache.delete('wireless');
+					snapshotEpochs.set('wireless', (snapshotEpochs.get('wireless') || 0) + 1);
 					wirelessUp = up;
 				}
 				return snapshotField('wireless', read, true, {});
@@ -1159,12 +1187,12 @@ return baseclass.extend({
 			this.wireless(polling, devicesP),
 			this.hints(polling),
 			this.leases(polling),
-			snapshotField('ports', () => shared('ports', callPorts), polling, []),
-			snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), polling, {}),
+			snapshotField('ports', () => sharedField('ports', 'ports', callPorts), polling, []),
+			snapshotField('netcfg', () => callUci('network'), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
 			identP
 		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
-			if (ident && typeof ident === 'object' && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
+			if (identCurrent(ident) && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
 				devIcons = ident.device_icons === true;
 				devIconsReady = ident.fp_ok === true;
 			}
@@ -1185,7 +1213,7 @@ return baseclass.extend({
 	 * the radio, bridge and traffic requests of load(). */
 	async knownClients() {
 		const [ ifaces, devices, hints, leases, netcfg, ident ] = await Promise.all([ this.ifaces(), this.netDevices(),
-			this.hints(), this.leases(), snapshotField('netcfg', () => shared('uci-network', () => callUci('network')), false, {}),
+			this.hints(), this.leases(), snapshotField('netcfg', () => callUci('network'), false, {}),
 			hasClientid().then((ok) => ok ? fetchIdent() : null) ]);
 
 		return this.build({ ifaces, devices, hints, leases, netcfg, ident, wifaces: [], fdb: {} }).clients;
@@ -1226,7 +1254,7 @@ return baseclass.extend({
 				routes.push({ target: '0.0.0.0', mask: 0, nexthop: cfg.gateway, static: true });
 
 			if (!(i['dns-server'] || []).length && cfg.dns)
-				i['dns-server'] = Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/);
+				i = { ...i, 'dns-server': Array.isArray(cfg.dns) ? cfg.dns : String(cfg.dns).split(/\s+/) };
 
 			const routes6 = own(cfg.ip6table) ? [] : (i.route || []).filter((r) => r.target == '::' && r.mask == 0 && isMainTable(r.table));
 			/* a repeater's station network (or its IPv6 companion on "@net")
@@ -1623,7 +1651,7 @@ return baseclass.extend({
 			if (identChecked) return null;
 			return fetchIdent();
 		}).then((r) => {
-			if (r && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
+			if (identCurrent(r) && Object.prototype.hasOwnProperty.call(r, 'device_icons')) {
 				devIcons = r.device_icons === true;
 				devIconsReady = r.fp_ok === true;
 			}

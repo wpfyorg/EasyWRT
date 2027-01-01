@@ -35,7 +35,7 @@ test('poll ticks reuse slow snapshot fields and share host hints across modules'
   };
   const baseclass = { extend: obj => obj };
   const models = { lookup: () => null };
-  const poll = { add() { return { stop() {} }; } };
+  const poll = { add() {}, remove() {}, active: () => true };
   const uci = { load: async () => {}, loadPackage: async () => {} };
   const env = {
     baseclass, models, rpc, poll, uci, L, window: { L }, document: {},
