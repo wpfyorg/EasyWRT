@@ -202,3 +202,30 @@ class BackupHourCron(unittest.TestCase):
                 self.assertEqual(len(lines), 2, lines)
                 self.assertIn(' 5 * * * ', lines[0])
                 self.assertIn(' 2 * * * ', lines[1])
+
+
+class ActivityMarkerRace(unittest.TestCase):
+    @unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+    def test_marker_removed_after_active_check_exits_cleanly(self):
+        import tempfile
+        src = (ROOT / 'overlay/usr/libexec/easywrt-activity.uc').read_text()
+        for exe in BUILDS:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                marker = tmp / 'enabled'
+                marker.write_text('dnsmasq')
+                marker.chmod(0o644)
+                dirp = tmp / 'state'
+                mod = tmp / 'mod' / 'cortex'
+                mod.mkdir(parents=True)
+                (mod / 'common.uc').write_text((CORTEX / 'common.uc').read_text())
+                patched = src.replace("const marker = '/etc/easywrt-activity/enabled';", f"const marker = '{marker}';")
+                patched = patched.replace("const dir = '/tmp/easywrt-activity';", f"const dir = '{dirp}';")
+                patched = patched.replace("if (!active()) exit(0);", "if (!active()) exit(0); fs.unlink(marker);")
+                script = tmp / 'activity.uc'
+                script.write_text(patched)
+                res = subprocess.run(
+                    [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(tmp / 'mod' / '*.uc'), str(script)],
+                    capture_output=True, text=True, timeout=15)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertNotIn('error', res.stderr.lower())
