@@ -144,6 +144,7 @@ CLOUD = {
     'etc/init.d/easywrt-cloud',
     'usr/libexec/easywrt-cloud.uc',
     'usr/share/ucode/cortex/cloud.uc',
+    'usr/share/ucode/cortex/historystore.uc',
     'usr/share/ucode/cortex/sync.uc',
     'www/luci-static/resources/cortex/cloud.js',
     'usr/share/rpcd/ucode/easywrt-cloud.uc',

@@ -437,3 +437,91 @@ test('download reports unavailable counts and permits retry', async () => {
   c.click('Download JSON'); await tick(); assert.match(c.text(), /No counts available/);
   assert.deepEqual(c.calls,[['download']]); assert.equal(c.find('button').disabled,false);
 });
+
+function historySetup(status, opts = {}, responses = {}) {
+  const c = setup({ history_status: status, ...responses });
+  global.setTimeout = () => 0;
+  global.clearTimeout = () => {};
+  c.document.body.append(c.mod.history(opts));
+  return c;
+}
+
+test('cloud history page shows every state and links to the fix', async () => {
+  const base = { enabled: false, days: 30, state: 'off', passphrase: true, backup_available: true,
+    paired: true, last_attempt: 0, last_ok: 0, last_error: null, keep_days: 90, size: 0, pieces: 0 };
+  const off = historySetup(base);
+  await tick();
+  assert.match(off.text(), /Off\. Nothing from this router is uploaded/);
+  const noPass = historySetup({ ...base, enabled: true, state: 'needs_passphrase', passphrase: false });
+  await tick();
+  assert.match(noPass.text(), /No backup passphrase yet/);
+  assert.match(noPass.find('a').getAttribute('href'), /\?cloud=1$/);
+  const noEnc = historySetup({ ...base, enabled: true, state: 'needs_encryption', backup_available: false });
+  await tick();
+  assert.match(noEnc.text(), /Encryption is missing/);
+  assert.match(noEnc.find('a').getAttribute('href'), /admin\/system\/software/);
+  const unpaired = historySetup({ ...base, enabled: true, state: 'not_paired', paired: false });
+  await tick();
+  assert.match(unpaired.text(), /Not connected to EasyWRT Cloud/);
+  const old = historySetup({ ...base, enabled: true, state: 'unavailable' });
+  await tick();
+  assert.match(old.text(), /Cloud history is not available on this server/);
+  assert.match(old.text(), /Local history is unchanged/);
+  const restoring = historySetup({ ...base, enabled: true, state: 'restoring' });
+  await tick();
+  assert.match(restoring.text(), /Restoring history from EasyWRT Cloud/);
+  const failing = historySetup({ ...base, enabled: true, state: 'failing', last_error: 'wrong_passphrase' });
+  await tick();
+  assert.match(failing.text(), /Last copy failed/);
+  assert.match(failing.text(), /passphrase/i);
+  const on = historySetup({ ...base, enabled: true, state: 'on', last_ok: 1700000000, size: 2048, keep_days: 7, days: 30 });
+  await tick();
+  assert.match(on.text(), /Last copy:/);
+  assert.match(on.text(), /Cloud copy holds up to 7 days/);
+  assert.match(on.text(), /Your plan keeps 7 days/);
+  const ro = historySetup({ ...base, enabled: true, state: 'on' }, { readonly: true });
+  await tick();
+  assert.equal(ro.find('input[role=switch]').disabled, true);
+});
+
+test('cloud history delete asks first and restore calls its own method', async () => {
+  const status = { enabled: true, days: 30, state: 'on', passphrase: true, backup_available: true,
+    paired: true, last_attempt: 1, last_ok: 1, last_error: null, keep_days: 30, size: 10, pieces: 1 };
+  const c = historySetup(status, {}, { history_delete: { ok: true }, history_restore: { ok: true } });
+  await tick();
+  c.click('Delete cloud copy');
+  assert.match(c.find('dialog').textContent, /Delete the cloud copy\?/);
+  c.click('Cancel');
+  await tick();
+  assert.ok(!c.calls.some(x => x[0] === 'history_delete'));
+  c.click('Delete cloud copy');
+  c.find('dialog button:last-child').click();
+  await tick();
+  assert.ok(c.calls.some(x => x[0] === 'history_delete'));
+  c.click('Restore from EasyWRT Cloud');
+  await tick();
+  assert.ok(c.calls.some(x => x[0] === 'history_restore'));
+});
+
+test('cloud history switch refuses to turn on without passphrase and points to Backup', async () => {
+  const status = { enabled: false, days: 30, state: 'off', passphrase: false, backup_available: true,
+    paired: true, last_attempt: 0, last_ok: 0, last_error: null, keep_days: 90, size: 0, pieces: 0 };
+  const c = historySetup(status);
+  await tick();
+  const toggle = c.find('input[role=switch]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new c.window.Event('change'));
+  await tick();
+  assert.ok(!c.calls.some(x => x[0] === 'history_settings'));
+  assert.match(c.text(), /No backup passphrase yet/);
+});
+
+
+test('timeline and docs describe when history is sent to cloud', () => {
+  const timeline = fs.readFileSync('overlay/www/luci-static/resources/view/cortex/timeline.js', 'utf8');
+  assert.match(timeline, /only sent to EasyWRT Cloud when cloud history is turned on/);
+  const docs = fs.readFileSync('docs/storage.md', 'utf8');
+  assert.match(docs, /Keep history in EasyWRT Cloud/);
+  const regions = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
+  assert.match(regions, /EasyWRT Cloud copy/);
+});
