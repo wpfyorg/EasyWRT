@@ -889,7 +889,7 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 		if (who == 'network') {
 			if (common.has_linebreak(network) || !match(network, NET_RE))
 				push(blockers, blocker('network_required', 'Choose a network for each whole-network rule.'));
-			else if (wantEnabled && !forReconcile && (!netMap[network] || !netMap[network].device || !match(netMap[network].device, DEV_RE)))
+			else if (wantEnabled && !forReconcile && (!netMap[network] || !netMap[network].device || common.has_linebreak(netMap[network].device) || !match(netMap[network].device, DEV_RE)))
 				push(blockers, blocker(netMap[network] ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
 		}
 		let lids = [];
@@ -1088,7 +1088,7 @@ export function device_memberships_model(config, networks, now, pauses, allows) 
 	for (let n in (networks ?? [])) netMap[n.name] = n.device;
 	let out = [], seen = {};
 	let add = function(dev, timeout, key, macs) {
-		if (!dev || !match(dev, DEV_RE)) return;
+		if (!dev || common.has_linebreak(dev) || !match(dev, DEV_RE)) return;
 		let id = dev + '|' + key;
 		if (seen[id]) return;
 		seen[id] = true;
@@ -1280,7 +1280,7 @@ function validate_config_v1(input, networks, offload, enabledOverride, forReconc
 			let segment = n?.device || p.network;
 			if (common.has_linebreak(p.network) || !match(p.network, NET_RE))
 				push(blockers, blocker('network_required', 'Choose a network for each profile.'));
-			else if (wantEnabled && !forReconcile && (!n || !n.device || !match(n.device, DEV_RE)))
+			else if (wantEnabled && !forReconcile && (!n || !n.device || common.has_linebreak(n.device) || !match(n.device, DEV_RE)))
 				push(blockers, blocker(n ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
 			if (seenNetwork[segment] && (!devices || seenNetwork[segment] != 'devices'))
 				push(blockers, blocker('duplicate_network', 'A whole-network profile cannot overlap another profile.'));
@@ -1413,7 +1413,7 @@ export function read_networks(networkPath, ubusPaths) {
 					if (type(i) != 'object' || type(i.interface) != 'string') continue;
 					let dev = type(i.l3_device) == 'string' && length(i.l3_device) ? i.l3_device :
 						(type(i.device) == 'string' ? i.device : '');
-					if (match(dev, DEV_RE)) live[i.interface] = dev;
+					if (!common.has_linebreak(dev) && match(dev, DEV_RE)) live[i.interface] = dev;
 				}
 			} catch (e) {}
 		}
@@ -1426,7 +1426,7 @@ export function read_networks(networkPath, ubusPaths) {
 		if (s.type != 'interface' || s.name == 'loopback' || !match(s.name, NET_RE) || wan[s.name] ||
 		    match(s.name, /^wan[0-9]*$/) || (s.options.proto && s.options.proto != 'static')) continue;
 		let dev = live[s.name] ?? s.options?.device ?? s.options?.ifname ?? '';
-		if (dev && !match(dev, DEV_RE)) dev = '';
+		if (dev && (common.has_linebreak(dev) || !match(dev, DEV_RE))) dev = '';
 		push(out, { name: s.name, device: dev || null });
 	}
 	return out;
@@ -1493,14 +1493,14 @@ function device_memberships_legacy(config, networks, now, pauses, allows) {
 			let seen = {};
 			for (let n in (networks ?? [])) {
 				let dev = n?.device;
-				if (!dev || !match(dev, DEV_RE) || seen[dev]) continue;
+				if (!dev || common.has_linebreak(dev) || !match(dev, DEV_RE) || seen[dev]) continue;
 				seen[dev] = true;
 				push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
 			}
 			continue;
 		}
 		let dev = netMap[s.network];
-		if (!dev || !match(dev, DEV_RE)) continue;
+		if (!dev || common.has_linebreak(dev) || !match(dev, DEV_RE)) continue;
 		push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
 	}
 	return out;

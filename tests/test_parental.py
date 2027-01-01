@@ -578,6 +578,22 @@ class ParentalPureTest(unittest.TestCase):
         st = self.fx.run('status')
         self.assertTrue(st['migration']['needed'])
 
+    def test_rejects_line_breaks_in_network_device_names(self):
+        bad_networks = [dict(NETWORKS[0]), dict(NETWORKS[1]), dict(NETWORKS[2])]
+        bad_networks[1]['device'] = 'br-lan.20\n'
+        legacy = self.fx.draft()
+        r = self.fx.run('validate', legacy, bad_networks, OFF, True)
+        self.assertIn('network_device', [b['code'] for b in r['blockers']])
+        model = {
+            'schema': 2, 'enabled': True, 'people': [], 'lists': [], 'pauses': {}, 'allows': {},
+            'rules': [{'id': 'r_net', 'name': 'All', 'who': 'network', 'network': 'kids',
+                       'what': 'internet', 'always': True, 'enabled': True}],
+        }
+        r = self.fx.run('validate', model, bad_networks, OFF, True)
+        self.assertIn('network_device', [b['code'] for b in r['blockers']])
+        r = self.fx.run('validate', model, NETWORKS, OFF, True)
+        self.assertTrue(r['ok'], r)
+
     def test_rejects_bad_windows_networks_and_device_scope(self):
         bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '22:00'}])
         r = self.fx.run('validate', bad, NETWORKS, OFF, True)
