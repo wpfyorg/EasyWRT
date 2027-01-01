@@ -71,8 +71,8 @@
 //            "person:<id>" | "rule:<id>".
 //   DNS: only builtin levels ("standard", "kids", "strict") are sent to
 //   AdGuard Home. Lists with preset, apps or domains are validated and saved,
-//   and can block internet through their rule, but their app/domain/preset
-//   entries do not reach AdGuard Home yet.
+//   but their app/domain/preset entries do not reach AdGuard Home yet. Lists
+//   never block internet.
 //
 // Validation blocker codes: invalid_config, unsupported_section,
 // unsupported_option, too_many_people, too_many_lists, too_many_rules,
