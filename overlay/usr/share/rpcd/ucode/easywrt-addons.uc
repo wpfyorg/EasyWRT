@@ -1216,7 +1216,7 @@ let __installed_cache = null;
 function installed_pkg_map(mgr) {
 	if (!mgr) return null;
 	let db = mgr.kind == 'apk' ? APK_DB : OPKG_DB;
-	let st = stat(db);
+	let now = time(), st = stat(db);
 	if (!st) return null;
 	let key = mgr.kind + ':' + stat_key(st);
 	if (__installed_cache && __installed_cache.key == key) return __installed_cache.map;
@@ -1243,7 +1243,9 @@ function installed_pkg_map(mgr) {
 		if (o.rc == 0) map = parse_installed_text(o.out);
 	}
 	if (!map || (length(keys(map)) == 0 && st.size > 0)) return null;
-	__installed_cache = { key: key, map: map };
+	// A transaction can rewrite the DB again within the same stat second, so a
+	// list read in that second serves one inventory only.
+	__installed_cache = { key: key, map: map, settled: st.mtime < now };
 	return map;
 }
 
@@ -1568,12 +1570,7 @@ function special_removal_blocker(def) {
 
 function build_inventory(cat) {
 	let mgr = manager();
-	if (__installed_cache) {
-		let db = mgr ? (mgr.kind == 'apk' ? APK_DB : OPKG_DB) : null;
-		let st = db ? stat(db) : null;
-		// A transaction can rewrite the DB within the same stat second.
-		if (!st || st.mtime >= time()) __installed_cache = null;
-	}
+	if (__installed_cache && !__installed_cache.settled) __installed_cache = null;
 	if (cat == null) cat = load_catalog();
 	// Offline is only reported from an explicit local marker. Reads never probe
 	// the network, so an ordinary unreachable internet connection is not guessed.
