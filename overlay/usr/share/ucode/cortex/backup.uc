@@ -17,6 +17,7 @@ export const MIN_FREE_KB = 512;
 // Conservative raw cap so base64 (~4/3x) plus JSON/ubus framing fits under ubus's 1 MiB message limit.
 export const MAX_DOWNLOAD_BYTES = 700 * 1024;
 export const MAX_RESTORE_BYTES = 4 * 1024 * 1024;
+const MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
 export const MAX_NOTE_LEN = 80;
 export const MAX_META_BYTES = 4096;
 const MAX_LIST_BYTES = 512 * 1024;
@@ -845,17 +846,21 @@ function validate_archive(path, opts) {
 	if (type(head) != 'string' || ord(head, 0) != 0x1f || ord(head, 1) != 0x8b) return { ok: false, error: 'invalid_archive' };
 	let r = run_capture([ tar_path(opts), '-tvzf', path ], MAX_LIST_BYTES);
 	if (!r || r.rc !== 0 || r.too_big) return { ok: false, error: 'invalid_archive' };
-	let files = [], has_etc = false;
+	let files = [], has_etc = false, unpacked = 0;
+	let max_unpacked = type(opts?.max_unpacked_bytes) == 'int' && opts.max_unpacked_bytes > 0
+		? opts.max_unpacked_bytes : MAX_UNPACKED_BYTES;
 	for (let line in split(r.out, '\n')) {
 		if (!length(trim(line))) continue;
-		let m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[^ \t]+[ \t]+[0-9]+(,[ \t]*[0-9]+)?[ \t]+[0-9]{4}-[0-9]{2}-[0-9]{2}[ \t]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?[ \t]+(.+)$/);
-		if (!m) m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[0-9]+(,[ \t]*[0-9]+)?[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?[ \t]+(.+)$/);
-		if (!m) m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+[0-9]+(,[ \t]*[0-9]+)?[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}[ \t]+[0-9]{4}[ \t]+(.+)$/);
+		let m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[^ \t]+[ \t]+([0-9]+)(,[ \t]*[0-9]+)?[ \t]+[0-9]{4}-[0-9]{2}-[0-9]{2}[ \t]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?[ \t]+(.+)$/);
+		if (!m) m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+([0-9]+)(,[ \t]*[0-9]+)?[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}[ \t]+[0-9]{2}:[0-9]{2}(:[0-9]{2})?[ \t]+(.+)$/);
+		if (!m) m = match(line, /^([dlcbpsh-])[rwxXsStT-]{9}[.+?]?[ \t]+[0-9]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]+([0-9]+)(,[ \t]*[0-9]+)?[ \t]+[A-Za-z]{3}[ \t]+[0-9]{1,2}[ \t]+[0-9]{4}[ \t]+(.+)$/);
 		if (!m) return { ok: false, error: 'invalid_archive' };
 		let kind = m[1];
-		let rest = type(m[4]) == 'string' ? m[4] : m[3];
+		let rest = type(m[5]) == 'string' ? m[5] : m[4];
 		if (kind != '-' && kind != 'd' && kind != 'l' && kind != 'h')
 			return { ok: false, error: 'unsafe_archive' };
+		unpacked += int(m[2]);
+		if (unpacked > max_unpacked) return { ok: false, error: 'unsafe_archive' };
 		let arrows = 0, linkto = 0;
 		let off = 0;
 		while (true) {
@@ -870,7 +875,8 @@ function validate_archive(path, opts) {
 			linkto++; off += p + 9;
 		}
 		let name = rest, target = null;
-		if (kind == 'l' || kind == 'h') {
+		let hard = kind == 'h' || (kind == '-' && linkto == 1 && arrows == 0);
+		if (kind == 'l' || hard) {
 			if (arrows + linkto != 1) return { ok: false, error: 'unsafe_archive' };
 			let sep = arrows == 1 ? index(rest, ' -> ') : index(rest, ' link to ');
 			name = substr(rest, 0, sep);
@@ -883,8 +889,8 @@ function validate_archive(path, opts) {
 		if (substr(name, 0, 1) == '/' || index(name, '\0') >= 0 || index(name, '\\') >= 0 ||
 		    index(name, '\r') >= 0 || index(split(name, '/'), '..') >= 0)
 			return { ok: false, error: 'unsafe_archive' };
-		if (kind == 'l' || kind == 'h') {
-			if (!archive_target_allowed(name, target, kind == 'h'))
+		if (kind == 'l' || hard) {
+			if (!archive_target_allowed(name, target, hard))
 				return { ok: false, error: 'unsafe_archive' };
 		}
 		if (substr(name, 0, 4) == 'etc/' || name == 'etc') has_etc = true;
@@ -1115,11 +1121,13 @@ export function restore_status(opts) {
 				s.done = true;
 				s.ok = false;
 				s.error = 'job_stopped';
+				s.changed = true;
 			}
 		} else if (pid == null && time() - int(s.started ?? 0) > 15) {
 			s.done = true;
 			s.ok = false;
 			s.error = 'job_stopped';
+			s.changed = true;
 		}
 	}
 	return s;
@@ -1153,13 +1161,26 @@ function addon_lock_busy(opts) {
 	return true;
 };
 
+function update_job_busy(opts) {
+	let path = type(opts?.update_job) == 'string' && length(opts.update_job)
+		? opts.update_job : '/tmp/easywrt-update/job.json';
+	let j = null;
+	try { j = json(fs.readfile(path) ?? ''); } catch (e) { j = null; }
+	if (type(j) != 'object' || j.done === true) return false;
+	if (type(j.pid) == 'int' && j.pid > 0) {
+		let proc = type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
+		if (fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + j.pid)) return false;
+	}
+	return true;
+};
+
 function restore_lock_acquire(opts) {
 	let path = addon_lock_path(opts);
 	let guard = fs.open(path + '.guard', 'a', 0o600);
 	if (!guard) return false;
 	if (!guard.lock('x')) { guard.close(); return false; }
 	let ok = false;
-	if (!addon_lock_busy(opts) && fs.mkdir(path, 0o700)) {
+	if (!addon_lock_busy(opts) && !update_job_busy(opts) && fs.mkdir(path, 0o700)) {
 		let token = 'addon:' + (current_pid() ?? 0) + ':backup_restore';
 		let n = fs.writefile(path + '/owner', token);
 		if (n == null || n != length(token)) {
@@ -1209,7 +1230,15 @@ export function start_restore(args, opts) {
 		sl.close();
 		return { ok: false, error: 'busy' };
 	}
-	if (addon_lock_busy(opts)) {
+	let guard = fs.open(addon_lock_path(opts) + '.guard', 'a', 0o600);
+	if (!guard || !guard.lock('x')) {
+		if (guard) guard.close();
+		sl.close();
+		return { ok: false, error: 'busy' };
+	}
+	let busy = addon_lock_busy(opts) || update_job_busy(opts);
+	guard.close();
+	if (busy) {
 		sl.close();
 		return { ok: false, error: 'busy' };
 	}
@@ -1243,17 +1272,17 @@ function recovery_init(opts) {
 
 function ensure_recovery_enabled(opts) {
 	let init = recovery_init(opts);
-	if (!init) return true;
-	if (system([ init, 'enable' ], 5000) !== 0) return false;
-	if (system([ 'sync' ], 5000) !== 0) return false;
+	if (!init) return false;
+	if (system([ init, 'enable' ], cmd_timeout(opts, 5000)) !== 0) return false;
+	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) return false;
 	return true;
 };
 
 function disable_recovery(opts) {
 	let init = recovery_init(opts);
 	if (!init) return true;
-	let a = system([ init, 'disable' ], 5000) === 0;
-	let b = system([ 'sync' ], 5000) === 0;
+	let a = system([ init, 'disable' ], cmd_timeout(opts, 5000)) === 0;
+	let b = system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
 	return a && b;
 };
 
@@ -1397,6 +1426,10 @@ export function restore(args, opts) {
 	let reboot = restore_target(opts);
 	if (!fs.access(reboot, 'x')) { cleanup(); return { ok: false, error: 'reboot_missing' }; }
 
+	if (!ensure_recovery_enabled(opts)) {
+		cleanup();
+		return { ok: false, error: 'recovery_unavailable' };
+	}
 	let lock = fs.open(dir, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
@@ -1419,21 +1452,22 @@ export function restore(args, opts) {
 		cleanup();
 		return { ok: false, error: 'storage' };
 	}
+	let fresh_check = validate_archive(fresh_path, opts);
+	if (!fresh_check.ok) {
+		lock.close();
+		cleanup();
+		return fresh_check;
+	}
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
 	}
-	if (!ensure_recovery_enabled(opts)) {
-		disable_recovery(opts);
-		lock.close();
-		cleanup();
-		return { ok: false, error: 'recovery_unavailable' };
-	}
 	let progress = (patch) => {
 		if (type(opts.on_progress) == 'function') {
-			try { opts.on_progress(patch); } catch (e) {}
+			try { return opts.on_progress(patch) !== false; } catch (e) { return false; }
 		}
+		return true;
 	};
 	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time(), version: router_version(opts) })) {
 		disable_recovery(opts);
@@ -1448,7 +1482,14 @@ export function restore(args, opts) {
 		cleanup();
 		return { ok: false, error: 'storage' };
 	}
-	progress({ phase: 'restoring', backup_id: fresh.snapshot.id, changed: true });
+	if (!progress({ phase: 'restoring', backup_id: fresh.snapshot.id, changed: true })) {
+		let cleared = clear_marker(dir, uid);
+		let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
+		if (synced) disable_recovery(opts);
+		lock.close();
+		cleanup();
+		return { ok: false, error: 'storage' };
+	}
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
 	let rc = run_argv_timeout(argv, timeout);
@@ -1461,11 +1502,11 @@ export function restore(args, opts) {
 			let flushed = system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
 			let cleared = flushed && clear_marker(dir, uid);
 			let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
-			disable_recovery(opts);
 			if (!synced) {
 				lock.close();
 				return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id, marker_cleared: false };
 			}
+			disable_recovery(opts);
 		}
 		lock.close();
 		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
@@ -1504,7 +1545,7 @@ export function run_restore_job(token, id, opts) {
 			};
 		}
 		for (let k in patch) cur[k] = patch[k];
-		status_write(opts, cur);
+		if (!status_write(opts, cur)) return null;
 		return cur;
 	};
 	update({ pid: current_pid(), phase: 'preparing', changed: false });
@@ -1518,7 +1559,7 @@ export function run_restore_job(token, id, opts) {
 	}
 	let ropts = {};
 	for (let k in opts) ropts[k] = opts[k];
-	ropts.on_progress = (patch) => update(patch);
+	ropts.on_progress = (patch) => update(patch) != null;
 	let result = restore({ id }, ropts);
 	let cur = status_read_raw(opts) ?? {};
 	if (result && result.ok === true) {

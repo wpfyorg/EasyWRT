@@ -1019,6 +1019,7 @@ return view.extend({
 		let failures = 0;
 		let hadFailure = false;
 		let seen = false;
+		let lastPhase = null;
 		for (;;) {
 			let listed;
 			try {
@@ -1037,11 +1038,13 @@ return view.extend({
 			const job = listed?.restore;
 			if (job && job.token === token) {
 				seen = true;
+				if (typeof job.phase === 'string') lastPhase = job.phase;
 				if (job.done === true) return job;
 			} else if (job && job.token !== token) {
 				return { ok: false, error: 'busy' };
 			} else if (hadFailure || seen) {
-				return { ok: true, rebooted: true };
+				if (lastPhase === 'rebooting') return { ok: true, rebooted: true };
+				return { lost: true };
 			}
 			if (Date.now() >= deadline) return { ok: false, error: 'timeout' };
 			await new Promise((resolve) => setTimeout(resolve, this.jobPollMs ?? 1000));

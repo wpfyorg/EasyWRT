@@ -625,6 +625,24 @@ test('Restore treats a vanished job after reboot as complete', async () => {
 	assert.match(sec.querySelector('[role="status"]').textContent, /Settings restored\. The router has restarted\./);
 });
 
+test('Restore treats a vanished job while restoring as a lost connection', async () => {
+	let polls = 0;
+	const h = setup({
+		handlers: {
+			list: () => {
+				polls++;
+				return { ok: true, snapshots: [], restore: polls <= 2 ? { token: 'tok', done: false, ok: null, phase: 'restoring' } : null };
+			}
+		}
+	});
+	h.view.jobPollMs = 5;
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	await new Promise((r) => setTimeout(r, 40));
+	assert.ok(polls >= 3);
+	assert.match(sec.querySelector('[role="alert"]').textContent, /Lost connection to the router/);
+});
+
 test('Restore resumes a running job after the page reloads', async () => {
 	let polls = 0;
 	const h = setup({

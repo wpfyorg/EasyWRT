@@ -570,10 +570,15 @@ return backup.create(DATA.args, o);
         tmp_dir.mkdir(exist_ok=True)
         root = self.base / 'restore-root'
         root.mkdir(exist_ok=True)
+        default_init = self.base / 'recovery-init-default'
+        if not default_init.exists():
+            default_init.write_text('#!/bin/sh\nexit 0\n')
+            default_init.chmod(0o755)
         opts = self.base_opts(
             dir=str(bdir), sysupgrade=str(sysup), reboot=str(reboot),
             reboot_delay=0, tmp_dir=str(tmp_dir), restore_timeout=0,
             model='test,board', model_name='Test Board', version='OpenWrt 24.10.5',
+            recovery_init=str(default_init),
         )
         opts.update(overrides)
         return opts
@@ -870,6 +875,51 @@ return backup.create(DATA.args, o);
                 self.assertFalse(restore_log.exists())
                 self.assertFalse(reboot_log.exists())
                 self.assertEqual(list((self.base / 'tmp').iterdir()), [])
+
+    def test_restore_refuses_missing_recovery_init_before_marking(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'no-recovery-init-{exe.parent.name}'
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                missing = self.base / 'absent-recovery-init'
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': dict(opts, recovery_init=str(missing))})
+                self.assertEqual(res, {'ok': False, 'error': 'recovery_unavailable'})
+                self.assertFalse((bdir / '.restore-pending').exists())
+                self.assertFalse(restore_log.exists())
+                self.assertFalse(reboot_log.exists())
+
+    def test_restore_validates_fresh_snapshot_before_marking(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'fresh-invalid-{exe.parent.name}'
+                bad = self.good_archive(extra=[('etc/fifo', 'FIFO')])
+                sysup, reboot, restore_log, reboot_log = self.make_restore_tools(backup_payload=bad)
+                opts = self.restore_opts(sysup, reboot, bdir)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
+                                  {'args': {'id': snap['id']}, 'opts': opts})
+                self.assertEqual(res, {'ok': False, 'error': 'unsafe_archive'})
+                self.assertFalse((bdir / '.restore-pending').exists())
+                self.assertFalse(restore_log.exists())
+                self.assertFalse(reboot_log.exists())
+
+    def test_inspect_rejects_oversized_unpacked_archive(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'unpacked-cap-{exe.parent.name}'
+                sysup, reboot, _, _ = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                archive = self.good_archive(extra=[('etc/big', b'x' * 10000)])
+                snap = self.create_for_restore(exe, archive, opts)
+                ok = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                 {'args': {'id': snap['id']}, 'opts': dict(opts, max_unpacked_bytes=5000)})
+                self.assertEqual(ok.get('error'), 'unsafe_archive', ok)
+                fine = self.run_uc(exe, 'return backup.inspect(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap['id']}, 'opts': dict(opts, max_unpacked_bytes=100000)})
+                self.assertTrue(fine['ok'], fine)
 
     def test_inspect_allows_symlinks_and_long_names(self):
         archive = self.good_archive(extra=[
@@ -1655,7 +1705,7 @@ return { locked, c, r };
                 self.assertTrue(st4['done'])
                 self.assertFalse(st4['ok'])
                 self.assertEqual(st4['error'], 'job_stopped')
-                self.assertFalse(st4['changed'])
+                self.assertTrue(st4['changed'])
 
                 inv = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                   {'args': {'id': '../bad'}, 'opts': opts})
@@ -1779,6 +1829,21 @@ return { locked, c, r };
                 self.assertEqual(job_busy, {'ok': False, 'error': 'busy'})
                 (lock / 'owner').unlink()
                 lock.rmdir()
+
+                bdir3 = self.base / f'start-update-{exe.parent.name}'
+                opts3 = self.restore_opts(sysup, reboot, bdir3)
+                opts3['status_file'] = str(self.base / f'start-update-status-{exe.parent.name}.json')
+                job_file = self.base / f'update-job-{exe.parent.name}.json'
+                opts3['update_job'] = str(job_file)
+                job_file.write_text(json.dumps({'id': 'u1', 'done': False, 'pid': None, 'steps': []}))
+                snap3 = self.create_for_restore(exe, self.good_archive(), opts3)
+                update_busy = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                          {'args': {'id': snap3['id']}, 'opts': opts3})
+                self.assertEqual(update_busy, {'ok': False, 'error': 'busy'})
+                job_file.write_text(json.dumps({'id': 'u1', 'done': True, 'ok': True, 'pid': None, 'steps': []}))
+                free = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                   {'args': {'id': snap3['id']}, 'opts': opts3})
+                self.assertTrue(free.get('started'), free)
 
     def test_remove_refuses_snapshot_needed_for_recovery(self):
         for exe in BUILDS:
