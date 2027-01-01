@@ -239,6 +239,7 @@ test('history picks the sampling period from the last light poll and uses it for
       let stale = h.rates(st, 196, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.SAMPLE_S);
       print(sprintf('%J', {
         periods: [h.live_period(null, 100), h.live_period(80, 100), h.live_period(79, 100), h.live_period(101, 100)],
+        due: [h.due(0, 100, 30), h.due(71, 100, 30), h.due(70, 100, 30), h.due(5000, 100, 30)],
         first: first['AA:BB:CC:DD:EE:FF'], second: second['AA:BB:CC:DD:EE:FF'],
         kept: kept['AA:BB:CC:DD:EE:FF'], stale: stale['AA:BB:CC:DD:EE:FF']
       }));
@@ -251,6 +252,7 @@ test('history picks the sampling period from the last light poll and uses it for
     assert.equal(res.status, 0, res.stderr);
     const out = JSON.parse(res.stdout.trim().split('\n').pop());
     assert.deepEqual(out.periods, [ 30, 2, 30, 30 ]);
+    assert.deepEqual(out.due, [ true, false, true, true ], 'a clock set back must not stop sampling');
     assert.equal(out.first.down, null);
     assert.equal(out.second.down, 266, 'the rate uses the 30 s gap between slow samples');
     assert.equal(out.kept.down, 266, 'a slow sample stays valid for 2 * 30 s + 5 s');

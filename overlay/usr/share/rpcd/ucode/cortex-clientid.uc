@@ -48,7 +48,7 @@ import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
 import * as fp from 'cortex.clientid.fingerprint';
 import { read_override, apply_override } from 'cortex.clientid.override';
 import { RUNDIR, CLIENTS as DATA, RATES, WANTED, icons_on } from 'cortex.clientid.state';
-import { LIVE_S, SAMPLE_S } from 'cortex.clientid.history';
+import { LIVE_S, SAMPLE_S, due } from 'cortex.clientid.history';
 
 const CONFIG = '/etc/config/cortex';
 const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
@@ -100,7 +100,7 @@ function rate_history() {
 function mark_wanted(now) {
 	const st = stat(WANTED);
 
-	if (st && now - (st.mtime ?? 0) < 5)
+	if (st && !due(st.mtime, now, 5))
 		return;
 
 	writefile(WANTED, sprintf('%d', now));

@@ -40,6 +40,12 @@ export function live_period(wanted, now) {
 	return age >= 0 && age <= LIVE_WANT_S ? LIVE_S : SAMPLE_S;
 };
 
+// whether period seconds passed since last; also true when the clock was set
+// back, so nothing waits until the old time comes around again
+export function due(last, now, period) {
+	return !last || now < last || now - last >= period;
+};
+
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
 	'1d': { step: 300, n: 288, key: 'c' }
@@ -244,7 +250,7 @@ export function rates(st, now, rows, max_macs, period) {
 
 		const q = st[mac];
 
-		if (q.rate && now - q.t < 2 * period + 5) {
+		if (q.rate && !due(q.t, now, 2 * period + 5)) {
 			e.down = q.rate[0];
 			e.up = q.rate[1];
 		}

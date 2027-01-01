@@ -1228,7 +1228,7 @@ function traffic_tick() {
 		traffic_last = 0;
 	}
 
-	if (traffic_last && now - traffic_last < period)
+	if (!hist.due(traffic_last, now, period))
 		return;
 
 	traffic_last = now;
