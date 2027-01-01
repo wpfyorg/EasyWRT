@@ -38,7 +38,7 @@ export function live_period(wanted, now) {
 	const age = now - wanted;
 
 	return age >= 0 && age <= LIVE_WANT_S ? LIVE_S : SAMPLE_S;
-}
+};
 
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
