@@ -20,14 +20,11 @@ return view.extend({
 	},
 
 	render([ , , ifaces, leases, wireless, hasWireless, tree ]) {
-		const admin = ui.menu.getChildren(tree).find(n => n.name === 'admin');
-		const settings = admin && ui.menu.getChildren(admin).find(n => n.name === 'settings');
-		const shortcuts = settings ? ui.menu.getChildren(settings).filter(n =>
-			['accesspoints', 'activity', 'protection', 'parental', 'profiles', 'storage'].includes(n.name)) : [];
 		const live = {};
 		const host = uci.get('system', '@system[0]', 'hostname') || _('This router');
 		const S = (p) => L.url('admin/settings', p);
-		const wifiNode = tree?.children?.admin?.children?.settings?.children?.wifi;
+		const W = L.url('admin/wifi');
+		const wifiNode = tree?.children?.admin?.children?.wifi;
 		const wifiRoute = !!wifiNode && wifiNode.satisfied !== false;
 		const wirelessConfig = hasWireless === true;
 		const lname = data.netLabel;
@@ -63,8 +60,6 @@ return view.extend({
 
 
 		return E('div', { 'class': 'u-set u-ov' }, [
-			shortcuts.length ? E('nav', { 'aria-label': _('Settings'), 'style': 'display:flex;flex-wrap:wrap;gap:8px 20px' },
-				shortcuts.map(n => E('a', { 'class': 'u-link', 'href': S(n.name) }, [ _(n.title) ]))) : null,
 			wifiRoute && wirelessConfig ? set.box(_('WiFi'), 'wifi', set.table([
 				[ _('Name'), (l) => l[0].ssid || '?' ],
 				[ _('Network'), (l) => L.toArray(l[0].network).map(data.netLabel).join(', ') ],
@@ -77,9 +72,9 @@ return view.extend({
 				[ _('Radio Band'), (l) => E('span', { 'class': 'u-chips-ro' }, l.map((s) => set.chip(data.BAND[radios[s.device]?.band] || s.device, s.disabled == '1' ? 'off' : ''))) ],
 				[ _('Clients'), (l) => (wireless?.wifaces || []).filter((w) => l.some((s) => s['.name'] == w.section)).reduce((sum, w) => sum + (w.clients?.length || 0), 0) ],
 				[ _('Security'), (l) => Array.from(new Set(l.map((s) => set.SEC_NAME[s.encryption || 'none'] || s.encryption))).filter(Boolean).join(', ') ]
-			], Object.values(ssids), () => location.href = S('wifi'),
+			], Object.values(ssids), () => location.href = W,
 			Object.keys(radios).length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),
-			[ Object.keys(radios).length && [ _('Create New'), `${S('wifi')}#new` ], [ _('Manage'), S('wifi') ] ], 'ov-wifi') : '',
+			[ Object.keys(radios).length && [ _('Create New'), `${W}#new` ], [ _('Manage'), W ] ], 'ov-wifi') : '',
 
 			set.box(_('Networks'), 'network', set.table([
 				[ _('Name'), (s) => set.status(live[s['.name']]?.up, lname(s['.name'])) ],

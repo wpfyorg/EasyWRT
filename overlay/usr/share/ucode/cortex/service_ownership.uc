@@ -10,7 +10,7 @@
 
 import * as fs from 'fs';
 
-export const SERVICES = [ 'adguard', 'usteer', 'sqm', 'parental' ];
+export const SERVICES = [ 'adguard', 'usteer', 'sqm', 'parental', 'autorate' ];
 export const STATE_PATH = '/etc/easywrt/service-ownership.json';
 export const BACKUP_ROOT = '/etc/easywrt/backups';
 export const TX_DIR = '/etc/easywrt/transactions';
@@ -293,6 +293,14 @@ function normalize_entry(name, raw) {
 			for (let sid, digest in raw.queues)
 				if (match(sid, /^[A-Za-z0-9_]{1,64}$/) && type(digest) == 'string' && match(digest, /^[0-9a-f]{64}$/))
 					out.queues[sid] = digest;
+	}
+	if (name == 'autorate' && out.mode == 'managed') {
+		out.enabled_by_us = raw.enabled_by_us === true;
+		out.wans = {};
+		if (type(raw.wans) == 'object')
+			for (let sid, digest in raw.wans)
+				if (match(sid, /^ew_[A-Za-z0-9_]{1,32}$/) && type(digest) == 'string' && match(digest, /^[0-9a-f]{64}$/))
+					out.wans[sid] = digest;
 	}
 	return out;
 }

@@ -99,6 +99,8 @@ function learn(st) {
 }
 const methodLong = (m) => m == 'tcp' ? _('TCP handshake to port %d (the host does not answer ping)').format(known.tcp_port) :
 	m == 'icmp' ? _('ICMP echo (ping)') : m;
+const methodChoice = (m) => m == 'tcp' ? _('Connection test (TCP %d)').format(known.tcp_port) :
+	m == 'icmp' ? _('Ping') : _('Automatic (recommended)');
 /* the letter avatars' colours: the theme's */
 const PALETTE = [ 'var(--u-blue)', 'var(--u-green)', 'var(--u-orange)', '#a354e3', '#44c6fd', 'var(--u-red)' ];
 /* favicons being fetched: look again every ms, at most tries times */
@@ -232,7 +234,7 @@ const Editor = baseclass.extend({
 		this.st = st && typeof st == 'object' ? st : {};
 		this.max = learn(this.st).max || known.max;
 		this.rows = (Array.isArray(this.st.targets) ? this.st.targets : []).filter((t) => t && typeof t == 'object')
-			.map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method, saved: t }));
+			.map((t) => ({ id: t.id, name: t.name, host: t.host, enabled: t.enabled !== false, method: t.method || 'auto', saved: t }));
 		this.list = E('div');
 		this.msg = E('div', { 'class': 'u-lat-emsg', 'role': 'status', 'aria-live': 'polite' });
 		this.addBtn = E('button', { 'type': 'button', 'class': 'btn u-lat-add', 'click': () => this.add() }, [ data.icon('plus'), _('Add Target') ]);
@@ -291,6 +293,17 @@ const Editor = baseclass.extend({
 		};
 		const on = E('input', { 'type': 'checkbox', 'id': `${uid}-on`, 'checked': r.enabled ? '' : null, 'change': (ev) => { r.enabled = ev.target.checked; } });
 		const saved = r.saved && r.saved.host == (r.host || '').trim().toLowerCase();
+		const method = E('select', { 'class': 'cbi-input-select', 'id': `${uid}-method`, 'change': (ev) => { r.method = ev.target.value; } },
+			[ 'auto', 'icmp', 'tcp' ].map((m) => E('option', { 'value': m, 'selected': (r.method || 'auto') == m ? '' : null }, [ methodChoice(m) ])));
+		const adv = E('details', { 'class': 'u-lat-adv', 'open': r.adv ? '' : null }, [
+			E('summary', {}, [ _('Advanced') ]),
+			E('div', { 'class': 'u-lat-advb' }, [
+				E('label', { 'for': method.id }, [ _('Method') ]),
+				method,
+				E('p', {}, [ _('Change this only if the host ignores ping; Connection test uses TCP port %d.').format(known.tcp_port) ])
+			])
+		]);
+		adv.addEventListener('toggle', () => { r.adv = adv.open; });
 
 		return E('div', { 'class': 'u-lat-erow', 'role': 'group', 'aria-label': _('Target %d').format(i + 1) }, [
 			avatar(r.saved && saved ? r.saved : { id: r.id || `new${i}`, name: r.name, host: r.host }),
@@ -302,7 +315,8 @@ const Editor = baseclass.extend({
 					'data-tip': _('Fetch icon again'), 'click': (ev) => this.refreshIcon(r, ev.currentTarget) }, [ data.icon('refresh-cw') ]) : '',
 				E('button', { 'type': 'button', 'class': 'u-iconbtn u-lat-ebtn', 'aria-label': _('Remove %s').format(r.name || r.host || _('this target')),
 					'data-tip': _('Remove'), 'click': () => { this.rows.splice(i, 1); this.draw('.u-lat-erow:last-child input'); } }, [ data.icon('trash-2') ])
-			])
+			]),
+			adv
 		]);
 	},
 
@@ -316,7 +330,7 @@ const Editor = baseclass.extend({
 		if (this.o.readonly || this.rows.length >= this.max)
 			return;
 
-		this.rows.push({ name: '', host: '', enabled: true });
+		this.rows.push({ name: '', host: '', enabled: true, method: 'auto' });
 		this.draw('.u-lat-erow:last-child input');
 	},
 
@@ -326,7 +340,7 @@ const Editor = baseclass.extend({
 
 		this.rows.forEach((r) => { if (r.saved) byHost[r.saved.host] = r.saved; });
 		this.rows = (Array.isArray(this.st.defaults) ? this.st.defaults : []).filter((d) => d && typeof d == 'object')
-			.map((d) => ({ id: d.id, name: d.name, host: d.host, enabled: true, method: d.method, saved: byHost[d.host] }));
+			.map((d) => ({ id: d.id, name: d.name, host: d.host, enabled: true, method: d.method || 'auto', saved: byHost[d.host] }));
 		this.draw('.u-lat-erow input');
 		this.say(_('Defaults restored. Save to keep them.'));
 	},
@@ -628,7 +642,7 @@ const Widget = baseclass.extend({
 				[ _('Jitter'), ms(t.jitter) ],
 				[ _('Packet Loss'), pct(t.loss) ],
 				[ _('Status'), LEVEL[level(t)] ],
-				[ _('Method'), t.probe ? methodLong(t.probe) : '-' ],
+				[ _('Method used'), t.probe ? methodLong(t.probe) : '-' ],
 				[ _('Address'), t.address || '-' ],
 				[ _('Last Probe'), ago(t.last) ]
 			].map(([ k, v ]) => E('div', {}, [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))),

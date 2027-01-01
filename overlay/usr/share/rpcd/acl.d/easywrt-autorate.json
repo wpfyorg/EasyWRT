@@ -1,0 +1,30 @@
+{
+	"easywrt-autorate": {
+		"description": "Inspect and manage EasyWRT Automatic speed",
+		"read": {
+			"ubus": {
+				"easywrt.autorate": [
+					"status"
+				]
+			},
+			"uci": [
+				"easywrt-autorate",
+				"sqm"
+			]
+		},
+		"write": {
+			"ubus": {
+				"easywrt.autorate": [
+					"review",
+					"apply",
+					"disable",
+					"recover"
+				]
+			},
+			"uci": [
+				"easywrt-autorate",
+				"sqm"
+			]
+		}
+	}
+}

@@ -44,7 +44,7 @@ test('demo exposes every route with clean, populated read-only fixtures', async 
   try {
     assert.deepEqual(first.errors, []);
     const pages = Object.keys(first.w.__demo.pages);
-    for (const route of ['settings/wifi/chanai', 'settings/accesspoints', 'settings/addons', 'settings/protection',
+    for (const route of ['wifi', 'wifi/chanai', 'settings/accesspoints', 'settings/addons', 'settings/protection',
       'settings/activity', 'settings/policy/table', 'settings/management', 'settings/onboarding', 'status/logs/events',
       'status/logs/syslog', 'status/logs/dmesg', 'insights'])
       assert.ok(pages.includes(route), `missing route ${route}`);
@@ -125,8 +125,8 @@ test('demo routes preserve hashes and stubs reject writes', async () => {
   try {
     const { L, modules } = w.__demo;
     assert.equal(L.url('admin/network/network', '#lan'), '?settings/networks#lan');
-    assert.equal(L.url('admin/network/wireless'), '?settings/wifi');
-    assert.equal(L.url('admin/status/channel_analysis'), '?settings/wifi/chanai');
+    assert.equal(L.url('admin/network/wireless'), '?wifi');
+    assert.equal(L.url('admin/status/channel_analysis'), '?wifi/chanai');
     assert.equal(L.url('admin/devices', '#client=02%3A00'), '?devices#client=02%3A00');
     assert.equal(L.url('admin/not-a-route'), '?dashboard#unavailable');
     const rpc = (object, method, ...args) => modules.rpc.declare({ object, method })(...args);

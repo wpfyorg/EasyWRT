@@ -185,7 +185,7 @@ return view.extend({
 		if (hwModule && typeof hwModule.styles == 'function')
 			await Promise.resolve().then(() => hwModule.styles()).catch(() => {});
 		this.routes = {
-			chanai: await routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]),
+			chanai: await routeAllowed([ 'admin', 'wifi', 'chanai' ]),
 			channels: await routeAllowed([ 'admin', 'status', 'channel_analysis' ]),
 			topology: await routeAllowed([ 'admin', 'topology' ]),
 			storage: await routeAllowed([ 'admin', 'settings', 'storage' ])
@@ -501,7 +501,7 @@ return view.extend({
 			onSelect: (dev) => this.selectPort(dev),
 			onOpenPort: (dev) => this.open(dev),
 			onAllPorts: () => this.showPorts(),
-			chanaiHref: this.routes?.chanai ? L.url('admin/settings/wifi/chanai') : null,
+			chanaiHref: this.routes?.chanai ? L.url('admin/wifi/chanai') : null,
 			channelsHref: this.routes?.channels ? L.url('admin/status/channel_analysis') : null,
 			topologyHref: this.routes?.topology ? L.url('admin/topology') : null,
 			storageHref: this.routes?.storage ? L.url('admin/settings/storage') : null

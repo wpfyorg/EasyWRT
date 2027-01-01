@@ -199,7 +199,7 @@ test('profiles loads saved AP data only when the AP module and route are authori
 		assert.equal(snapshots, 0, label);
 		assert.equal(loadedBlocked[6].saved, null, label);
 		assert.equal(blockedRoot.querySelector('a[href="/admin/settings/accesspoints"]'), null, label);
-		assert.ok(blockedRoot.textContent.includes('Wi-Fi Optimization'), label);
+		assert.ok(blockedRoot.textContent.includes('WiFi Optimization'), label);
 		assert.ok(blockedRoot.textContent.includes('Devices'), label);
 		await blocked.pollers[0]();
 		assert.equal(snapshots, 0, label);

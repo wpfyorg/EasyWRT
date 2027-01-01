@@ -7,10 +7,11 @@
 //                                  jitter, server, iface, gateway, live: {down, up}, ... }
 //   cancel                    -> { ok }
 //   history      { limit? }   -> { results: [ newest first ] }
-//   get_schedule              -> { enabled, interval, hours, time, weekday, cron,
+//   get_schedule              -> { enabled, interval, hours, time, weekday, server, cron,
 //                                  choices: { intervals, hours, defaults } }
-//   set_schedule { enabled, interval: daily|weekly|hours, hours?, time?, weekday? }
+//   set_schedule { enabled, interval: daily|weekly|hours, hours?, time?, weekday?, server? }
 //                             -> { ok, staged } | { ok: false, error, fields }
+//   servers                   -> { servers: [{ id, host, name, sponsor, distance, ... }] }
 //
 // status only reads the file the test process rewrites every 250 ms, so it
 // is cheap to poll. set_schedule stages uci "cortex-speedtest" in the
@@ -120,6 +121,18 @@ const methods = {
 		}
 	},
 
+	servers: {
+		/* asks speedtest.net, so it must not hold up rpcd and every other page */
+		call: function(req) {
+			return ubus.defer('file', 'exec', { command: '/usr/sbin/cortex-speedtest', params: [ 'servers' ] }, (rc, r) => {
+				let list = [];
+
+				try { list = rc == 0 && r?.code == 0 ? st.parse_servers(r.stdout) : []; } catch (e) { list = []; }
+				req.reply({ servers: list });
+			});
+		}
+	},
+
 	get_schedule: {
 		call: function() {
 			const c = cursor();
@@ -135,12 +148,15 @@ const methods = {
 	},
 
 	set_schedule: {
-		args: { enabled: false, interval: '', hours: 0, time: '', weekday: 0 },
+		args: { enabled: false, interval: '', hours: 0, time: '', weekday: 0, server: '-' },
 		call: function(req) {
 			const a = req.args ?? {};
+			const c = cursor();
+			const curServer = c.get(CONF, 'schedule', 'server') ?? '';
 			const v = st.check_schedule({
 				enabled: a.enabled === true || a.enabled == 1 || a.enabled == '1',
-				interval: a.interval, hours: a.hours, time: a.time, weekday: a.weekday
+				interval: a.interval, hours: a.hours, time: a.time, weekday: a.weekday,
+				server: a.server == null || a.server == '-' ? curServer : a.server
 			});
 
 			if (v.error)
@@ -148,10 +164,9 @@ const methods = {
 
 			const values = {
 				enabled: v.enabled ? '1' : '0', interval: v.interval, hours: '' + v.hours,
-				time: v.time, weekday: '' + v.weekday
+				time: v.time, weekday: '' + v.weekday, server: v.server
 			};
 			const sid = a.ubus_rpc_session;
-			const c = cursor();
 			const exists = c.get(CONF, 'schedule') != null;
 			const calls = exists ? [] : [ [ 'add', { config: CONF, type: 'schedule', name: 'schedule' } ] ];
 

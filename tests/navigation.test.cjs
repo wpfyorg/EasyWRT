@@ -41,7 +41,8 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
   const { document } = window;
   window.matchMedia = () => ({ matches: true, addEventListener() {} });
   window.String.prototype.format = function (...args) { return this.replace(/%[sd]/g, () => args.shift()); };
-  window.HTMLElement.prototype.scrollIntoView = () => {};
+  const scrolled = [];
+  window.HTMLElement.prototype.scrollIntoView = function (opts) { scrolled.push({ el: this, opts }); };
   const errors = [];
   const ui = { menu: { load: async () => tree,
     getChildren: (n = tree) => n.children.filter(c => c.satisfied && c.title) },
@@ -71,7 +72,7 @@ async function mount(route, optional = true, tree = menu(optional), probe = asyn
     assert.ok(a.pathname.startsWith(prefix), a.href);
     return a.pathname.slice(prefix.length);
   });
-  return { $, routes, window, ui, L, E, module, onboardingCalls };
+  return { $, routes, window, ui, L, E, module, onboardingCalls, scrolled };
 }
 
 test('EasyWRT header notification appears only for a newer signed release and needs Software access', async () => {
@@ -154,7 +155,7 @@ test('native settings links follow the dispatcher in the sidebar and overview', 
   const config = {};
   for (const file of readDirMenu()) Object.assign(config, JSON.parse(read(`usr/share/luci/menu.d/${file}`)));
   const titles = { accesspoints: 'Access Points', activity: 'DNS Activity', protection: 'AdGuard Home',
-    profiles: 'Wi-Fi Optimization', storage: 'Log Storage' };
+    profiles: 'WiFi Optimization', storage: 'Storage & Cloud' };
   for (const allowed of [true, false]) {
     const tree = menu(true);
     const children = ['overview', ...Object.keys(titles)].map(name => {
@@ -172,7 +173,6 @@ test('native settings links follow the dispatcher in the sidebar and overview', 
     for (const [name, title] of Object.entries(titles)) {
       const selector = `a[href="${prefix}admin/settings/${name}"]`;
       assert.equal($(side + ' ' + selector)?.textContent.trim(), allowed ? title : undefined);
-      assert.equal(page.querySelector(selector)?.textContent, allowed ? title : undefined);
     }
     if (allowed) {
       const input = $('#u-snav-q');
@@ -201,15 +201,13 @@ test('dashboard onboarding redirect requires a satisfied writable onboarding rou
 
 test('overview hides Wi-Fi links without the Wi-Fi route or wireless config and omits chanai children when absent', async () => {
   const tree = menu(true);
-  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
-    { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
-      { name: 'chanai', title: '', satisfied: true, children: [] }
-    ] }
+  tree.children[0].children.push({ name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+    { name: 'chanai', title: '', satisfied: true, children: [] }
   ] });
   const { window, ui, L, E } = await mount('admin/settings/overview', true, tree);
   const make = (hasWireless, wifiSatisfied) => {
     const t = tree;
-    const wifiNode = t.children[0].children.find(n => n.name === 'settings').children.find(n => n.name === 'wifi');
+    const wifiNode = t.children[0].children.find(n => n.name === 'wifi');
     wifiNode.satisfied = wifiSatisfied;
     const overview = window.Function('view', 'ui', 'L', 'E', '_', 'uci', 'set', 'data', 'vlanui',
       read('www/luci-static/resources/view/cortex/set/overview.js'))(
@@ -223,14 +221,14 @@ test('overview hides Wi-Fi links without the Wi-Fi route or wireless config and 
   };
   const shown = make(true, true);
   assert.ok(shown.querySelector('.ov-wifi'));
-  assert.ok(shown.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'));
+  assert.ok(shown.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'));
   assert.equal(shown.querySelector('.ov-wifi a[href*="chanai"]'), null);
   const noRoute = make(true, false);
   assert.equal(noRoute.querySelector('.ov-wifi'), null);
-  assert.equal(noRoute.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+  assert.equal(noRoute.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'), null);
   const wired = make(false, true);
   assert.equal(wired.querySelector('.ov-wifi'), null);
-  assert.equal(wired.querySelector('a[href="/router/cgi-bin/luci/admin/settings/wifi"]'), null);
+  assert.equal(wired.querySelector('a[href="/router/cgi-bin/luci/admin/wifi"]'), null);
 });
 
 test('advanced navigation respects dispatcher visibility and retains installed apps', async () => {
@@ -255,8 +253,8 @@ test('search matches page or section, hides empty sections and resets', async ()
   }
   const all = search('');
   assert.match(search('  SoFt  ').join(''), /Software/);
-  assert.match(search('INTERFACES').join(''), /Networks/);
-  assert.doesNotMatch(search('no-such-page').join(''), /Software|Networks/);
+  assert.match(search('INTERFACES').join(''), /Network/);
+  assert.doesNotMatch(search('no-such-page').join(''), /Software|Network/);
   assert.deepEqual(search('  '), all);
 });
 
@@ -366,7 +364,7 @@ test('Devices only loads and calls Channel AI when the wifi/chanai routes are pe
     const tree = menu(true);
     const wifi = { name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: hasChanai
       ? [ { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] } ] : [] };
-    tree.children[0].children.push({ name: 'settings', satisfied: true, title: 'Settings', children: [ wifi ] });
+    tree.children[0].children.push(wifi);
     const { window, ui, L, E } = await mount('admin/devices', true, tree);
     const dom = { content: (node, children) => node.replaceChildren(...[children].flat()) };
     const data = { icon: () => E('i'), deviceArt: () => E('i'), store() {}, useStyles: async () => {}, poll() {}, BAND: {}, loadOpt: async () => [],
@@ -434,6 +432,58 @@ test('guided setup gets the full-screen kind and no settings sidebar', () => {
   assert.match(css, /body\.u-k-wiz #maincontent \{ padding: 0; \}/);
 });
 
+test('WiFi sidebar entry follows add-on and radio presence and marks its pages active', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+    { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] }
+  ] });
+  for (const route of ['admin/wifi', 'admin/wifi/chanai', 'admin/settings/wifi', 'admin/settings/wifi/chanai']) {
+    const { $ } = await mount(route, true, tree);
+    const link = $('#u-railtop a[data-label="WiFi"]');
+    assert.ok(link, route);
+    assert.ok(link.classList.contains('active'), route);
+    assert.equal($('#u-railbot a.active'), null, route);
+  }
+  const missing = await mount('admin/dashboard', true, menu(true));
+  assert.equal(missing.$('#u-railtop a[data-label="WiFi"]'), null);
+  assert.deepEqual(JSON.parse(read('usr/share/luci/menu.d/easywrt-wifi.json'))['admin/wifi'].depends.uci,
+    { wireless: { '@wifi-device': true } }, 'hidden without a radio');
+
+  const search = async (t) => {
+    const { $, window } = await mount('admin/settings/overview', true, t);
+    const q = $('#u-snav-q');
+    q.value = 'wifi';
+    q.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return $('#u-snav-list a[href$="/admin/wifi"]');
+  };
+  assert.ok(await search(tree));
+  assert.equal(await search(menu(true)), null);
+});
+
+test('Parental Controls and Admins are placed without duplicates', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'admins', title: 'Admins', satisfied: true, children: [] });
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] },
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] }
+  ] });
+  const { $, routes } = await mount('admin/settings/parental', true, tree);
+  const parental = $('#u-railtop a[data-label="Parental Controls"]');
+  assert.ok(parental);
+  assert.ok(parental.classList.contains('active'));
+  assert.equal($('#u-railtop a[data-label="Admins"]'), null);
+  assert.equal(routes('#u-snav-list a').includes('admin/settings/parental'), false);
+  assert.ok(routes('#u-snav-list a').includes('admin/admins'));
+
+  const plain = menu(true);
+  for (const [ name, title ] of [ ['dashboard', 'Dashboard'], ['topology', 'Topology'], ['devices', 'Devices'], ['clients', 'Client Devices'], ['timeline', 'Timeline'], ['insights', 'Insights'] ])
+    plain.children[0].children.push({ name, title, satisfied: true, children: [] });
+  const absent = await mount('admin/dashboard', true, plain);
+  assert.equal(absent.$('#u-railtop a[data-label="Parental Controls"]'), null);
+  const labels = [...absent.window.document.querySelectorAll('#u-railtop a')].map((a) => a.getAttribute('data-label'));
+  assert.deepEqual(labels, ['Dashboard', 'Topology', 'Client Devices', 'Devices', 'Timeline', 'Insights']);
+});
+
 test('settings search finds parental controls and AdGuard Home by keyword and reports no results', async () => {
   const tree = menu(true);
   tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
@@ -470,9 +520,9 @@ test('settings search keywords lead to the right installed pages and skip missin
     { name: 'storage', title: 'Log Storage', satisfied: true, children: [] },
     { name: 'management', title: 'Management', satisfied: true, children: [] },
     { name: 'policy', title: 'Policy Engine', satisfied: true, children: [] },
-    { name: 'profiles', title: 'Wi-Fi Optimization', satisfied: true, children: [] },
-    { name: 'wifi', title: 'WiFi', satisfied: true, children: [] }
+    { name: 'profiles', title: 'Wi-Fi Optimization', satisfied: true, children: [] }
   ] });
+  tree.children[0].children.push({ name: 'wifi', title: 'WiFi', satisfied: true, children: [] });
   const { $, window } = await mount('admin/settings/overview', true, tree);
   const input = $('#u-snav-q');
   const search = value => {
@@ -505,4 +555,99 @@ test('settings search keywords lead to the right installed pages and skip missin
   missingInput.value = 'adult';
   missingInput.dispatchEvent(new missing.window.Event('input', { bubbles: true }));
   assert.equal(missing.$('#u-snav-empty').textContent, 'No settings found');
+});
+
+function fullSettingsTree() {
+  const tree = menu(true);
+  const admin = tree.children[0];
+  admin.children.push({ name: 'admins', title: 'Admins', satisfied: true, children: [] });
+  admin.children.push({ name: 'ports', title: 'Hardware', satisfied: true, children: [] });
+  admin.children.push({ name: 'wifi', title: 'WiFi', satisfied: true, readonly: false, children: [
+    { name: 'chanai', title: 'Channel AI', satisfied: true, children: [] }
+  ] });
+  admin.children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] },
+    { name: 'networks', title: 'Networks', satisfied: true, children: [] },
+    { name: 'internet', title: 'Internet', satisfied: true, children: [] },
+    { name: 'multiwan', title: 'WAN Failover', satisfied: true, children: [] },
+    { name: 'policy', title: 'Firewall', satisfied: true, children: [
+      { name: 'zones', title: 'Zones', satisfied: true, children: [] },
+      { name: 'objects', title: 'Objects', satisfied: true, children: [] },
+      { name: 'table', title: 'Rules', satisfied: true, children: [] },
+      { name: 'routing', title: 'Routes', satisfied: true, children: [] }
+    ] },
+    { name: 'management', title: 'Management', satisfied: true, children: [] },
+    { name: 'accesspoints', title: 'Access Points', satisfied: true, children: [] },
+    { name: 'activity', title: 'DNS Activity', satisfied: true, children: [] },
+    { name: 'protection', title: 'AdGuard Home', satisfied: true, children: [] },
+    { name: 'storage', title: 'Storage & Cloud', satisfied: true, children: [] },
+    { name: 'profiles', title: 'WiFi Optimization', satisfied: true, children: [] },
+    { name: 'vpn', title: 'VPN', satisfied: true, children: [] },
+    { name: 'addons', title: 'Add-ons', satisfied: true, children: [] },
+    { name: 'notify', title: 'Notifications', satisfied: true, children: [] },
+    { name: 'parental', title: 'Parental Controls', satisfied: true, children: [] }
+  ] });
+  return tree;
+}
+
+test('settings navigation follows the decided groups and order, with Overview alone', async () => {
+  const { $ } = await mount('admin/settings/overview', true, fullSettingsTree());
+  const list = $(side);
+  assert.equal(list.children[0].textContent.trim(), 'Overview');
+  assert.equal(list.children[0].classList.contains('u-snav-cap'), false);
+  const labels = [...list.querySelectorAll('a, button')].map((el) => el.textContent.trim()).filter(Boolean);
+  assert.deepEqual(labels, [ 'Overview', 'Internet', 'Networks', 'Access Points', 'WAN Failover', 'WiFi Optimization', 'AdGuard Home',
+    'DNS Activity', 'VPN', 'Firewall', 'Zones', 'Objects', 'Rules', 'Routes', 'Management', 'Admins', 'Notifications',
+    'Storage & Cloud', 'Hardware', 'Add-ons', 'Advanced (LuCI)' ]);
+  const caps = [...list.querySelectorAll('.u-snav-cap')].map((el) => el.textContent.trim());
+  assert.deepEqual(caps, [ 'Network', 'Security', 'System' ]);
+});
+
+test('WAN Failover sits under Network only when the add-on is installed', async () => {
+  const without = fullSettingsTree();
+  without.children[0].children.find((n) => n.name == 'settings').children =
+    without.children[0].children.find((n) => n.name == 'settings').children.filter((n) => n.name != 'multiwan');
+  const absent = await mount('admin/settings/overview', true, without);
+  assert.equal([...absent.$(side).querySelectorAll('a')].some((a) => a.textContent.trim() == 'WAN Failover'), false);
+  assert.deepEqual(JSON.parse(read('usr/share/luci/menu.d/easywrt.json'))['admin/settings/multiwan'].depends.fs,
+    { '/usr/sbin/cortex-multiwan': 'executable' });
+  const present = await mount('admin/settings/overview', true, fullSettingsTree());
+  const links = [...present.$(side).querySelectorAll('a')];
+  const wan = links.find((a) => a.textContent.trim() == 'WAN Failover');
+  assert.ok(wan);
+  assert.match(wan.getAttribute('href'), /admin\/settings\/internet#multiwan$/);
+  const labels = [...present.$(side).children].map((li) => li.textContent.trim()).filter(Boolean);
+  assert.ok(labels.indexOf('WAN Failover') > labels.indexOf('Access Points'));
+  assert.ok(labels.indexOf('WAN Failover') < labels.indexOf('WiFi Optimization'));
+});
+
+test('every sidebar and settings entry has its own icon', async () => {
+  const { window } = await mount('admin/settings/overview', true, fullSettingsTree());
+  const hrefs = [...window.document.querySelectorAll('#u-railtop a use, #u-snav-list a use')]
+    .map((u) => u.getAttribute('href').split('#i-')[1]);
+  assert.ok(hrefs.length > 15);
+  assert.equal(new Set(hrefs).size, hrefs.length, hrefs.join(', '));
+});
+
+test('Firewall children are indented, footer has model and version, and the active page scrolls into view', async () => {
+  const css = read('www/luci-static/easywrt/cascade.css');
+  assert.match(css, /\.u-snav-kids \.u-snav-i \{ padding-left: 28px; \}/);
+  assert.match(header, /u-snav-model[^>]*>\{\{ entityencode\(boardinfo\.model/);
+  const { $, scrolled } = await mount('admin/settings/addons', true, fullSettingsTree());
+  const active = $(side + ' a.active');
+  assert.equal(active.textContent.trim(), 'Add-ons');
+  assert.ok(scrolled.some((s) => s.el === active));
+  assert.equal($(side + ' .u-snav-model'), null);
+});
+
+test('empty groups and their headings are hidden', async () => {
+  const tree = menu(true);
+  tree.children[0].children.push({ name: 'settings', title: 'Settings', satisfied: true, children: [
+    { name: 'overview', title: 'Overview', satisfied: true, children: [] },
+    { name: 'internet', title: 'Internet', satisfied: true, children: [] }
+  ] });
+  const { $ } = await mount('admin/settings/overview', true, tree);
+  const text = $(side).textContent;
+  assert.match(text, /Network/);
+  assert.doesNotMatch(text, /Security|System/);
 });

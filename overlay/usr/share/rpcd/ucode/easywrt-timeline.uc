@@ -4,14 +4,20 @@
 import { snapshot, range } from 'cortex.timeline';
 
 let bus;
+const optionalCache = {};
 
 function optional(name) {
+	if (optionalCache[name]) return optionalCache[name];
 	try {
 		let load = loadstring("import * as mod from '" + name + "'; return mod;");
 		if (type(load) != 'function') return null;
 		let mod = load();
-		return type(mod) == 'object' ? mod : null;
-	} catch (e) { return null; }
+		if (type(mod) == 'object') {
+			optionalCache[name] = mod;
+			return mod;
+		}
+	} catch (e) {}
+	return null;
 }
 
 function state(req) {

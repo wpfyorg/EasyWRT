@@ -141,7 +141,7 @@ export const TAG = '# cortex-speedtest';
 export const INTERVALS = [ 'daily', 'weekly', 'hours' ];
 export const HOURS = [ 1, 2, 3, 4, 6, 8, 12 ];
 export const DEFAULT_TIME = '03:00';
-export const SCHEDULE_DEFAULTS = { enabled: false, interval: 'daily', hours: 6, time: DEFAULT_TIME, weekday: 0 };
+export const SCHEDULE_DEFAULTS = { enabled: false, interval: 'daily', hours: 6, time: DEFAULT_TIME, weekday: 0, server: '' };
 /* the engine's defaults (uci cortex-speedtest.engine) */
 export const ENGINE_DEFAULTS = { streams: 4, duration: 10, mode: 'userspace' };
 export const ENGINE_MODES = [ 'userspace' ];
@@ -155,14 +155,15 @@ export const HISTORY_MAX = 100;
    cortex-speedtest and cortex-update */
 export const router_seed = common.router_seed, spread = common.spread, parse_time = common.parse_time;
 
-/* validated schedule: { enabled, interval, hours, time, weekday } or error string */
+/* validated schedule: { enabled, interval, hours, time, weekday, server } or error string */
 export function check_schedule(s) {
 	const out = {
 		enabled: s?.enabled === true || s?.enabled == '1',
 		interval: s?.interval ?? SCHEDULE_DEFAULTS.interval,
 		hours: +(s?.hours ?? SCHEDULE_DEFAULTS.hours),
 		time: s?.time ?? SCHEDULE_DEFAULTS.time,
-		weekday: +(s?.weekday ?? SCHEDULE_DEFAULTS.weekday)
+		weekday: +(s?.weekday ?? SCHEDULE_DEFAULTS.weekday),
+		server: s?.server == null ? '' : '' + s.server
 	};
 
 	if (!(out.interval in INTERVALS))
@@ -173,6 +174,8 @@ export function check_schedule(s) {
 		return { error: 'time', message: 'time must be HH:MM' };
 	if (out.interval == 'weekly' && !(out.weekday >= 0 && out.weekday <= 6))
 		return { error: 'weekday', message: 'weekday must be 0 (Sunday) to 6' };
+	if (out.server != '' && !match(out.server, /^[0-9]+$/))
+		return { error: 'server', message: 'server must be a speedtest.net server id' };
 
 	return out;
 };
