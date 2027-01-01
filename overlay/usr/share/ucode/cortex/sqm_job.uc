@@ -18,12 +18,6 @@ const OPS = [ 'autorate-apply', 'autorate-disable', 'autorate-recover',
 
 let tmp_seq = 0;
 let id_seq = 0;
-let job_lock_fd = null;
-
-function popen_cmd(cmd) {
-	let prefix = job_lock_fd != null ? 'exec ' + job_lock_fd + '>&-; ' : '';
-	return fs.popen(prefix + cmd, 'r');
-}
 
 function job_dir(create) {
 	let st = fs.lstat(JOB_DIR);
@@ -47,7 +41,7 @@ function proc_alive(pid) {
 		let m = match(raw, /\) ([A-Z]) /);
 		return !m || (m[1] != 'Z' && m[1] != 'X');
 	}
-	let p = popen_cmd('kill -0 ' + pid + ' >/dev/null 2>&1');
+	let p = fs.popen('kill -0 ' + pid + ' >/dev/null 2>&1', 'r');
 	if (!p) return false;
 	return p.close() == 0;
 }
@@ -140,19 +134,16 @@ function job_reap_locked() {
 }
 
 function run_locked(lock, fn) {
-	let prev = job_lock_fd;
-	job_lock_fd = lock.fileno ? lock.fileno() : null;
 	let result;
 	try { result = fn(); }
 	catch (e) { result = { ok: false, error: 'job' }; }
-	job_lock_fd = prev;
 	lock.close();
 	return result;
 }
 
 function job_lock(fn) {
 	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
-	let lock = fs.open(JOB_DIR, 'r');
+	let lock = fs.open(JOB_DIR, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
 		return busy_result(job_read());
@@ -164,7 +155,7 @@ function job_lock_wait(fn) {
 	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
 	let lock = null;
 	for (let i = 0; i < 600; i++) {
-		lock = fs.open(JOB_DIR, 'r');
+		lock = fs.open(JOB_DIR, 're');
 		if (lock && lock.lock('xn')) break;
 		if (lock) lock.close();
 		lock = null;
@@ -221,7 +212,7 @@ function router_busy() {
 export const job_status = function() {
 	let job = null;
 	if (job_dir(false)) {
-		let lock = fs.open(JOB_DIR, 'r');
+		let lock = fs.open(JOB_DIR, 're');
 		if (lock && lock.lock('xn')) {
 			try { job = job_reap_locked(); }
 			catch (e) { job = job_read(); }
@@ -279,9 +270,9 @@ function start_runner(job) {
 	let del = shq(sprintf('%J', { name: JOB_SERVICE }));
 	let cmd = { name: JOB_SERVICE, instances: { run: { command: [ JOB_HELPER, '__job', job.id ] } } };
 	let set = shq(sprintf('%J', cmd));
-	let p = popen_cmd('ubus call service delete ' + del + ' >/dev/null 2>&1');
+	let p = fs.popen('ubus call service delete ' + del + ' >/dev/null 2>&1', 'r');
 	if (p) p.close();
-	p = popen_cmd('ubus call service set ' + set + ' >/dev/null 2>&1');
+	p = fs.popen('ubus call service set ' + set + ' >/dev/null 2>&1', 'r');
 	return p ? p.close() == 0 : false;
 }
 

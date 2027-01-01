@@ -37,11 +37,8 @@ const ACTIONS = [ 'enable', 'update', 'disable' ];
 const MAX_RATE_KBIT = 10000000;
 const MAX_QUEUES = 32;
 
-let config_lock_fd = null;
-
 function sh(cmd) {
-	let prefix = config_lock_fd != null ? 'exec ' + config_lock_fd + '>&-; ' : '';
-	let p = fs.popen(prefix + cmd, 'r');
+	let p = fs.popen(cmd, 'r');
 	if (!p) return { rc: -1, out: '' };
 	let out = p.read('all') ?? '';
 	let rc = p.close();
@@ -689,17 +686,14 @@ function section_for(list, sid) {
 }
 
 function with_lock(fn) {
-	let lock = fs.open(CONFIG_DIR, 'r');
+	let lock = fs.open(CONFIG_DIR, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock', reason: 'Could not lock Smart Queue settings.' };
 	}
-	let prev = config_lock_fd;
-	config_lock_fd = lock.fileno ? lock.fileno() : null;
 	let result;
 	try { result = fn(); }
 	catch (e) { result = { ok: false, error: 'unexpected', reason: 'Check the queue and restore the previous settings if needed.' }; }
-	config_lock_fd = prev;
 	lock.close();
 	return result;
 }
