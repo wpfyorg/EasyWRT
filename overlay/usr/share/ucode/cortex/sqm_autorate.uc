@@ -385,6 +385,8 @@ function sqm_queue_for(wan, iface, sqm_owned) {
 		return { ok: false, requirement: 'Smart Queue settings changed outside EasyWRT. Review them in native LuCI first.' };
 	if (scalar(found.enabled) != '1')
 		return { ok: false, requirement: 'Turn on Smart Queues for this connection first.' };
+	if (!parse_stored_kbit(scalar(found.download)) || !parse_stored_kbit(scalar(found.upload)))
+		return { ok: false, requirement: 'Set both download and upload speeds on the Smart Queue first.' };
 	if (scalar(found.qdisc) != 'cake')
 		return { ok: false, requirement: 'Smart Queue must use CAKE.' };
 	if (scalar(found.interface) != iface)

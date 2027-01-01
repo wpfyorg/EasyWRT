@@ -117,6 +117,17 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(r['can_apply'])
         self.assertTrue(any('Smart Queues' in b for b in r['blockers']), r)
 
+    def test_enable_requires_both_sqm_directions_shaped(self):
+        for dl, ul in (('0', '18'), ('90', '0')):
+            r = self.fx.run('review', 'update', {'wan': 'wan', 'download': dl, 'upload': ul})
+            self.assertTrue(r['can_apply'], r)
+            a = self.fx.run('apply', 'update', {'wan': 'wan', 'download': dl, 'upload': ul,
+                                                'base': r['base'], 'confirm': True})
+            self.assertTrue(a['ok'], a)
+            r = self.review('enable', opts())
+            self.assertFalse(r['can_apply'], r)
+            self.assertTrue(any('download and upload' in b for b in r['blockers']), r)
+
     def test_validation_rejects_bad_numbers_and_injection(self):
         bad_values = [
             '90; touch /tmp/ew_pwn', '$(id)', '`id`', '90\nul_if=evil',
