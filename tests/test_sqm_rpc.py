@@ -241,7 +241,8 @@ sys.exit(0)
             "const SQM_QOS_PATH = '/usr/lib/sqm/piece_of_cake.qos';": f"const SQM_QOS_PATH = {str(self.root / 'usr/lib/sqm/piece_of_cake.qos')!r};",
             "const MODULE_DIRS = '/lib/modules';": f"const MODULE_DIRS = {str(self.root / 'lib/modules')!r};",
         }
-        src = rewrite(SQM.read_text(), mapping)
+        src = rewrite(SQM.read_text(), mapping).replace(
+            "'/etc/init.d/easywrt-cake-autorate'", repr(str(self.our_init)))
         (self.mod / 'cortex/sqm.uc').write_text(src)
         scan_mapping = {
             "const EXTERNAL_INIT = '/etc/init.d/cake-autorate';": f"const EXTERNAL_INIT = {str(self.autorate_init)!r};",
@@ -981,6 +982,20 @@ class SqmRpcTest(unittest.TestCase):
         st2 = self.fx.run('status')
         self.assertEqual(st2['configured']['queues'][0]['observed']['ifb'], 'ifb4pppoe-wan_f')
         self.assertEqual(st2['configured']['queues'][0]['autorate']['instance'], 'ftth')
+
+    def test_sqm_reload_reports_autorate_restart_failure(self):
+        self.fx.write_our_init()
+        (self.fx.rcd / 'S97easywrt-cake-autorate').write_text('')
+        self.fx.our_init.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + (sys.argv[1] if len(sys.argv) > 1 else '') + '\\n')\n"
+            "sys.exit(1 if len(sys.argv) > 1 and sys.argv[1] == 'restart' else 0)\n")
+        self.fx.our_init.chmod(0o755)
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15'})
+        a = self.fx.run('apply', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15',
+                                            'base': r['base'], 'confirm': True})
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
 
     def test_autorate_init_directory_ignored_and_instance_cap(self):
         self.fx.autorate_init.mkdir()

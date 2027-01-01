@@ -614,18 +614,18 @@ function snapshot_before(label) {
 }
 
 function restart_managed_autorate() {
-	if (!fs.access('/etc/init.d/easywrt-cake-autorate', 'x')) return;
+	if (!fs.access('/etc/init.d/easywrt-cake-autorate', 'x')) return true;
 	let enabled = false;
 	for (let n in (fs.lsdir(RC_DIR) ?? []))
 		if (match(n, /^S[0-9]+easywrt-cake-autorate$/)) enabled = true;
-	if (!enabled) return;
-	sh("'/etc/init.d/easywrt-cake-autorate' restart >/dev/null 2>&1");
+	if (!enabled) return true;
+	return sh("'/etc/init.d/easywrt-cake-autorate' restart >/dev/null 2>&1").rc == 0;
 }
 
 function reload_service() {
 	let r = init_call('restart');
-	if (r.ok) restart_managed_autorate();
-	return r.ok;
+	if (!r.ok) return false;
+	return restart_managed_autorate();
 }
 
 function verify_after(action, sid, iface, download) {
