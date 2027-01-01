@@ -30,7 +30,6 @@ const OPKG = '/bin/opkg';
 const OPKG_ALT = '/usr/bin/opkg';
 const OPKG_LOCK = '/var/lock/opkg.lock';
 const APK_LOCK = '/lib/apk/db/lock';
-const ADDON_LOCK = '/var/lock/easywrt-addons.lock';
 const INSTALL_PKG = 'openssl-util';
 const INSTALL_MIN_KB = 4096;
 const INSTALL_FILE = DIR + '/install.json';
@@ -1226,9 +1225,7 @@ function install_finish(job, ok, error, step) {
 	install_write(job);
 }
 
-function install_execute(job) {
-	if (update.native_lock_busy(OPKG_LOCK) || update.native_lock_busy(APK_LOCK) || update.native_lock_busy(ADDON_LOCK))
-		return { ok: false, error: 'busy', step: 'check' };
+function install_run(job) {
 	let kind = update.package_kind({ apk: APK, opkg: OPKG, opkg2: OPKG_ALT });
 	if (!kind) return { ok: false, error: 'unsupported', step: 'check' };
 	let free = update.free_kb(update.storage_path({}));
@@ -1263,6 +1260,22 @@ function install_execute(job) {
 	return { ok: false, error: 'install', step: 'verify' };
 }
 
+function install_execute(job) {
+	if (update.native_lock_busy(OPKG_LOCK) || update.native_lock_busy(APK_LOCK))
+		return { ok: false, error: 'busy', step: 'check' };
+	let ucfg = update.config();
+	let token = 'addon:' + current_pid() + ':';
+	if (!update.lock_acquire_or_recover(ucfg, token))
+		return { ok: false, error: 'busy', step: 'check' };
+	let result;
+	try {
+		result = install_run(job);
+	} catch (e) {
+		result = { ok: false, error: 'install', step: job.step };
+	}
+	update.lock_release(ucfg, token);
+	return result;
+}
 function backup_install_start() {
 	if (backup_available()) return { ok: true, available: true, job: null };
 	let ucfg = update.config();

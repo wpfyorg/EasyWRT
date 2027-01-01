@@ -65,3 +65,88 @@ class LineBreakValidation(unittest.TestCase):
         src = (ROOT / 'overlay/usr/sbin/cortex-speedtest').read_text()
         self.assertIn("has_linebreak(server)", src)
         self.assertIn('--server ${shq(server)}', src)
+
+
+class CloudInstallLock(unittest.TestCase):
+    @unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+    def test_install_holds_addon_lock_while_installing(self):
+        import tempfile
+        for exe in BUILDS:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                mod = tmp / 'mod' / 'cortex'
+                mod.mkdir(parents=True)
+                (mod / 'common.uc').write_text((CORTEX / 'common.uc').read_text())
+                (mod / 'update.uc').write_text('''
+                    import * as fs from 'fs';
+                    function note(s) {
+                        let f = fs.open(getenv('LOCK_LOG'), 'a');
+                        f.write(s + '\\n');
+                        f.close();
+                    }
+                    export function config() { return { lock: getenv('LOCK_PATH') }; }
+                    export function native_lock_busy() { return false; }
+                    export function package_kind() { note('kind'); return null; }
+                    export function lock_acquire_or_recover(cfg, token) {
+                        note('acquire:' + token);
+                        let f = fs.open(cfg.lock, 'a');
+                        if (!f) return false;
+                        let ok = f.lock('xn');
+                        f.close();
+                        return ok;
+                    }
+                    export function lock_release(cfg, token) { note('release:' + token); return true; }
+                ''')
+                cloud = (CORTEX / 'cloud.uc').read_text()
+                cloud = cloud.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{tmp / 'cloud'}';")
+                cloud = cloud.replace("st.uid != 0 || ", "")
+                (mod / 'cloud.uc').write_text(cloud)
+                cdir = tmp / 'cloud'
+                cdir.mkdir()
+                (cdir / 'install.json').write_text(json.dumps({'id': '11111111-2222-4333-8444-555555555555', 't0': 1, 'done': False, 'ok': None, 'pid': None, 'step': 'starting'}))
+                (cdir / 'install.json').chmod(0o600)
+                log = tmp / 'log'
+                script = tmp / 'probe.uc'
+                script.write_text('''
+                    import { backup_install_run } from 'cortex.cloud';
+                    backup_install_run({ id: '11111111-2222-4333-8444-555555555555' });
+                    print('ok');
+                '''.replace("import { backup_install_run }", "import * as fs from 'fs';\nimport { backup_install_run }"))
+                env = dict(os.environ, LOCK_LOG=str(log), LOCK_PATH=str(tmp / 'addons.lock'))
+                res = subprocess.run(
+                    [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(tmp / 'mod' / '*.uc'), str(script)],
+                    capture_output=True, text=True, timeout=15, env=env)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), 'ok')
+                job = json.loads((cdir / 'install.json').read_text())
+                self.assertEqual(job['error'], 'unsupported')
+                lines = log.read_text().splitlines()
+                self.assertTrue(lines[0].startswith('acquire:addon:'), lines)
+                self.assertEqual(lines[1], 'kind')
+                self.assertTrue(lines[2].startswith('release:addon:'), lines)
+
+    @unittest.skipUnless(BUILDS, 'requires local ucode with fs.so')
+    def test_update_exports_addon_lock(self):
+        import tempfile
+        for exe in BUILDS:
+            with tempfile.TemporaryDirectory() as tmp:
+                mod = Path(tmp) / 'mod' / 'cortex'
+                mod.mkdir(parents=True)
+                (mod / 'update.uc').write_text((CORTEX / 'update.uc').read_text())
+                script = Path(tmp) / 'probe.uc'
+                script.write_text('''
+                    import * as update from 'cortex.update';
+                    let cfg = update.config();
+                    let a = update.lock_acquire_or_recover(cfg, 'addon:1:');
+                    let b = update.lock_acquire_or_recover(cfg, 'addon:2:');
+                    let r = update.lock_release(cfg, 'addon:1:');
+                    let c = update.lock_acquire_or_recover(cfg, 'addon:2:');
+                    update.lock_release(cfg, 'addon:2:');
+                    print(sprintf('%J', { a: a, b: b, r: r, c: c }));
+                ''')
+                env = dict(os.environ, EASYWRT_UPDATE_LOCK=str(Path(tmp) / 'addons.lock'))
+                res = subprocess.run(
+                    [str(exe), '-L', str(exe.parent / '*.so'), '-L', str(Path(tmp) / 'mod' / '*.uc'), str(script)],
+                    capture_output=True, text=True, timeout=15, env=env)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(json.loads(res.stdout), {'a': True, 'b': False, 'r': True, 'c': True})
