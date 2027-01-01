@@ -42,15 +42,16 @@ if (op == '__job') {
 
 if (op == '__boot') {
 	if (fs.lstat(BOOT_MARK)) exit(0);
-	try { fs.writefile(BOOT_MARK, '1'); } catch (e) {}
+	let ok = true;
 	for (let svc in [ 'autorate', 'sqm' ]) {
 		let tx = read_tx(svc);
 		if (!tx || tx.state == 'applied') continue;
 		try {
-			if (svc == 'autorate') autorate.recover({ confirm: true });
-			else sqm.recover({ confirm: true });
-		} catch (e) {}
+			let r = svc == 'autorate' ? autorate.recover({ confirm: true }) : sqm.recover({ confirm: true });
+			if (!r || r.ok !== true || r.partial === true) ok = false;
+		} catch (e) { ok = false; }
 	}
+	if (ok) try { fs.writefile(BOOT_MARK, '1'); } catch (e) {}
 	exit(0);
 }
 
