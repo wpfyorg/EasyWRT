@@ -452,7 +452,7 @@ print(sprintf('%J', {
         now = int(time.time())
         day = now // 86400 * 86400
         old = old_event(now - 3600, 'WAN up')
-        new = old_event(now, 'Connected')
+        new = old_event(now + 1, 'Connected')
         seed_events(self.fx.ram_dir / 'events.json', [old])
         seed_events(self.fx.etc_dir / 'events.json', [old])
         self.fx.log_fixture.write_text('')
@@ -1299,6 +1299,57 @@ print(sprintf('%J', [ store.switchCheck(), store.restore({{ events: history.merg
         self.assertEqual(self.fx.run_expr(
             "import * as store from 'cortex.analyticsstore'; print(sprintf('%J', store.switchCheck()));"),
             {'error': 'conflict'})
+
+
+    def test_clear_boundary_excludes_old_log_events_and_keeps_later_ones(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        now = int(time.time())
+        old_t, new_t = now - 100, now + 100
+        def line(t, action):
+            stamp = time.strftime('%a %b %e %H:%M:%S %Y', time.gmtime(t))
+            if action == 'Connected':
+                return f'{stamp} daemon.info hostapd: wlan0: AP-STA-CONNECTED aa:bb:cc:dd:ee:ff signal -55 dBm'
+            return f"{stamp} daemon.notice netifd: Interface 'wan' is up"
+        self.fx.log_fixture.write_text(line(old_t, 'Connected') + '\n' + line(new_t, 'WAN up') + '\n')
+        out = self.fx.run_expr("""
+import * as s from 'cortex.analyticsstore';
+import * as t from 'cortex.timeline';
+let before = map(t.recent(), e => e.action);
+let cleared = s.clear(false);
+let after = map(t.recent(), e => e.action);
+print(sprintf('%J', { before: before, cleared: cleared, after: after }));
+""")
+        self.assertIn('Connected', out['before'])
+        self.assertEqual(out['cleared'], {'ok': True})
+        self.assertNotIn('Connected', out['after'])
+        self.assertIn('WAN up', out['after'])
+
+    def test_device_state_first_boundary_and_state_cutoff(self):
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        marker(self.fx.etc_dir / 'events.enabled')
+        hist = self.fx.etc_dir / 'history.json'
+        hist.write_text('{"days": 7}')
+        hist.chmod(0o600)
+        now = int(time.time())
+        old_t = now - 40 * 86400
+        mac = 'aa:bb:cc:dd:ee:ff'
+        client = {'name': 'Phone', 'online': True, 'ip': '192.168.1.2', 'since': old_t}
+        states = {'v': 1, 'first': old_t, 'last': now,
+                  'key': {'clients': {mac: client}, 'aps': {}},
+                  'd': [{'t': now - 3600, 'c': {mac: {'name': 'Phone', 'online': False, 'ip': '192.168.1.2', 'since': old_t}}, 'a': {}}]}
+        seed_events(self.fx.ram_dir / 'states.json', states)
+        out = self.fx.run_expr(f"""
+import * as d from 'cortex.devicestate';
+let cap = d.capture({now});
+let s = d.state({{time: {old_t + 10}}});
+print(sprintf('%J', {{ cap: cap, first: s.first, clients: length(s.clients) }}));
+""")
+        self.assertTrue(out['cap'])
+        self.assertGreaterEqual(out['first'], now - 7 * 86400)
+        self.assertEqual(out['clients'], 0)
 
 
 

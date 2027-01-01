@@ -9,6 +9,7 @@ const dir = '/etc/easywrt-analytics';
 const service = '/etc/init.d/easywrt-analytics';
 const flags = [ 'events', 'regions', 'usb' ];
 const allowedDays = [ 7, 30, 90 ];
+const summaryDays = [ 1, 7, 30, 90 ];
 const maxLookup = 256;
 const stopWait = 5000;
 const trafficDir = '/etc/easywrt/nlbwmon';
@@ -334,6 +335,18 @@ function configureLocked(args) {
 			sampler = acquireSamplerLock();
 			if (!sampler) return rollback('service', stopped);
 		}
+		// Check a new storage target before changing markers or writing to it.
+		if (switching) {
+			let chk = null;
+			try {
+				chk = storeMod && type(storeMod.switchCheck) == 'function' ?
+					storeMod.switchCheck(next.usb ? 'usb' : 'flash') : null;
+			} catch (e) { chk = null; }
+			if (!chk || chk.ok !== true) {
+				let code = chk && (chk.error == 'conflict' || chk.error == 'usb') ? chk.error : 'storage';
+				return rollback(code, stopped);
+			}
+		}
 		for (let name in flags) {
 			if (next[name] !== old[name] && !setFlag(name, next[name]))
 				return rollback('write', stopped);
@@ -344,6 +357,27 @@ function configureLocked(args) {
 			catch (e) { ok = false; }
 			if (!ok) return rollback('write', stopped);
 			if (lowering) {
+				// Load saved history into RAM while the sampler is stopped, so
+				// history present only on flash is pruned too.
+				let mergers = {};
+				let mergeMods = [
+					[ 'events', 'cortex.eventhistory' ],
+					[ 'regions', 'cortex.regional' ],
+					[ 'states', 'cortex.devicestate' ]
+				];
+				for (let item in mergeMods) {
+					let mod = optional(item[1]);
+					if (mod && type(mod.merge) == 'function') mergers[item[0]] = mod.merge;
+				}
+				let loaded = null;
+				try {
+					loaded = storeMod && type(storeMod.restore) == 'function' ?
+						storeMod.restore(mergers) : null;
+				} catch (e) { loaded = null; }
+				if (!loaded || loaded.ok !== true) {
+					let code = loaded && loaded.error == 'usb' ? 'usb' : 'storage';
+					return rollback(code, stopped);
+				}
 				let jobs = [
 					[ 'cortex.eventhistory', 'prune' ],
 					[ 'cortex.regional', 'prune' ],
@@ -365,15 +399,11 @@ function configureLocked(args) {
 					let code = cp && cp.error == 'usb' ? 'usb' : 'storage';
 					return rollback(code, stopped);
 				}
-			}
-		}
-		if (switching) {
-			let chk = null;
-			try { chk = storeMod && type(storeMod.switchCheck) == 'function' ? storeMod.switchCheck() : null; }
-			catch (e) { chk = null; }
-			if (!chk || chk.ok !== true) {
-				let code = chk && (chk.error == 'conflict' || chk.error == 'usb') ? chk.error : 'storage';
-				return rollback(code, stopped);
+				let verified = null;
+				try {
+					verified = type(storeMod.verify) == 'function' ? storeMod.verify() : { ok: false };
+				} catch (e) { verified = null; }
+				if (!verified || verified.ok !== true) return rollback('storage', stopped);
 			}
 		}
 		if (sampler) { sampler.close(); sampler = null; }
@@ -484,7 +514,9 @@ function clearLocked() {
 		return status();
 	}
 	let code = result && type(result.error) == 'string' ? result.error : 'storage';
-	return { error: code };
+	let out = { error: code };
+	if (result && result.untouched === true) out.untouched = true;
+	return out;
 }
 
 function clearSync() {
@@ -508,7 +540,7 @@ function clearHistory(req) {
 
 function summary(req) {
 	let days = req?.args?.days;
-	if (type(days) != 'int' || index(allowedDays, days) < 0) return { error: 'invalid' };
+	if (type(days) != 'int' || index(summaryDays, days) < 0) return { error: 'invalid' };
 	try { return regional.summary(days); } catch (e) { return { error: 'unavailable' }; }
 }
 

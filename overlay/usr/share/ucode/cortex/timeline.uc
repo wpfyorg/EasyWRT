@@ -729,13 +729,21 @@ function enrich_events(events) {
 	return events;
 };
 
+function clear_boundary() {
+	const mod = store_module();
+	if (!mod || type(mod.clearBoundary) != 'function') return 0;
+	try { return int(mod.clearBoundary()) || 0; } catch (e) { return 0; }
+};
+
 function collect(from, to, include_admins) {
 	const log = read_log();
 	const module = installed();
 	const persistent = module && marker();
+	const boundary = clear_boundary();
 	let all = [];
 	const seen = {};
 	const add = (e) => {
+		if (boundary && e.time <= boundary) return;
 		if (from != null && (e.time < from || e.time > to)) return;
 		if (!include_admins && e.source == 'easywrt-admins') return;
 		const k = key(e);
@@ -791,7 +799,12 @@ export function range(from, to, opts) {
 };
 
 export function recent() {
-	return read_log().events;
+	let list = read_log().events;
+	let boundary = clear_boundary();
+	if (!boundary) return list;
+	let out = [];
+	for (let e in list) if (e.time > boundary) push(out, e);
+	return out;
 };
 
 export function snapshot(opts) {

@@ -27,6 +27,8 @@ const RESERVE_BYTES = 65536;
 const KEYS = ['regions', 'events', 'states'];
 const HISTORY_FILE = 'history.json';
 const CLEAR_FILE = 'clear.json';
+const DRIVE_CLEAR_FILE = 'drive-clear.json';
+const CLEAR_BOUNDARY_FILE = 'cleared.json';
 const CLEAR_MAX = 64;
 const CLEAR_TTL = 600;
 const ALLOWED_DAYS = [7, 30, 90];
@@ -425,8 +427,10 @@ function clearPreflight(usbMode) {
 			fst = fs.lstat(unsavedPath(key));
 			if (fst && !privateFile(fst, unsavedMax(key))) return { error: 'storage' };
 		}
-		let ms = fs.lstat(FLASH_DIR + '/' + CLEAR_FILE);
-		if (ms && !privateFile(ms, CLEAR_MAX)) return { error: 'storage' };
+		for (let name in [ CLEAR_FILE, DRIVE_CLEAR_FILE, CLEAR_BOUNDARY_FILE ]) {
+			let ms = fs.lstat(FLASH_DIR + '/' + name);
+			if (ms && !privateFile(ms, CLEAR_MAX)) return { error: 'storage' };
+		}
 	}
 	if (!usbMode) return { ok: true };
 	let t = usbTarget(false);
@@ -460,7 +464,93 @@ function removeClearMarker() {
 	return !!fs.unlink(path);
 }
 
+function driveClearRead() {
+	let dir = fs.lstat(FLASH_DIR);
+	if (!dir) return { ok: true, none: true };
+	if (!private(dir)) return { ok: false };
+	let st = fs.lstat(FLASH_DIR + '/' + DRIVE_CLEAR_FILE);
+	if (!st) return { ok: true, none: true };
+	if (!privateFile(st, CLEAR_MAX)) return { ok: false };
+	try {
+		let v = json(fs.readfile(FLASH_DIR + '/' + DRIVE_CLEAR_FILE, CLEAR_MAX + 1));
+		if (type(v) != 'object' || !v || v.usb !== true) return { ok: false };
+		if (exists(v, 't') && type(v.t) != 'int') return { ok: false };
+		return { ok: true, marker: { t: type(v.t) == 'int' && v.t > 0 ? v.t : 0 } };
+	} catch (e) { return { ok: false }; }
+}
+
+function driveClearWrite(t) {
+	if (!private(fs.lstat(FLASH_DIR))) return false;
+	return atomicWrite(FLASH_DIR, DRIVE_CLEAR_FILE,
+		sprintf('%J', { usb: true, t: int(t || 0) }), CLEAR_MAX);
+}
+
+function removeDriveMarker() {
+	return unlinkPrivate(FLASH_DIR + '/' + DRIVE_CLEAR_FILE, CLEAR_MAX);
+}
+
+function boundaryRead() {
+	let dir = fs.lstat(FLASH_DIR);
+	if (!private(dir)) return 0;
+	let st = fs.lstat(FLASH_DIR + '/' + CLEAR_BOUNDARY_FILE);
+	if (!privateFile(st, CLEAR_MAX)) return 0;
+	try {
+		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_BOUNDARY_FILE, CLEAR_MAX + 1));
+		if (type(v) == 'object' && v && type(v.t) == 'int' && v.t > 0) return v.t;
+	} catch (e) {}
+	return 0;
+}
+
+function boundaryWrite(t) {
+	if (!private(fs.lstat(FLASH_DIR))) return false;
+	return atomicWrite(FLASH_DIR, CLEAR_BOUNDARY_FILE,
+		sprintf('%J', { t: int(t || 0) }), CLEAR_MAX);
+}
+
+function boundaryAtLeast(t) {
+	let b = boundaryRead();
+	if (b >= t) return true;
+	return boundaryWrite(t);
+}
+
+export function clearBoundary() {
+	return boundaryRead();
+};
+
+function finishDriveClearOn(t) {
+	let d = driveClearRead();
+	if (!d.ok) return { error: 'storage' };
+	if (d.none) return { ok: true };
+	let r = clearUsbTarget(t);
+	if (r != 'ok') return { error: r };
+	if (!removeDriveMarker()) return { error: 'storage' };
+	system([ 'sync' ]);
+	return { ok: true };
+}
+
+function finishDriveClear() {
+	let d = driveClearRead();
+	if (!d.ok) return { error: 'storage' };
+	if (d.none) return { ok: true };
+	let t = usbTarget(false);
+	if (t.error) return { deferred: true };
+	let r = clearUsbTarget(t);
+	if (t.fd) t.fd.close();
+	if (r != 'ok') return { error: r };
+	if (!removeDriveMarker()) return { error: 'storage' };
+	system([ 'sync' ]);
+	return { ok: true };
+}
+
 function expireClear() {
+	let c = clearRead();
+	let m = c.ok && c.marker ? c.marker : null;
+	if (m && m.usb) {
+		let d = driveClearRead();
+		if (!d.ok) return { error: 'storage' };
+		if (d.none && !driveClearWrite(m.t || time())) return { error: 'storage' };
+	}
+	if (m && m.ram && !boundaryAtLeast(m.t || time())) return { error: 'storage' };
 	let p = pendingRead();
 	if (p.ok) {
 		let changed = false;
@@ -470,6 +560,9 @@ function expireClear() {
 	}
 	if (!removeClearMarker()) return { error: 'storage' };
 	system([ 'sync' ]);
+	// A drive-bound deletion stays pending until the drive is usable again.
+	let done = finishDriveClear();
+	if (done.error) return { error: done.error };
 	return { ok: true, expired: true };
 }
 
@@ -479,7 +572,15 @@ function expireClear() {
 function recoverClear() {
 	let c = clearRead();
 	if (!c.ok) return { error: 'storage' };
-	if (c.none) return { ok: true };
+	if (c.none) {
+		let d = driveClearRead();
+		if (!d.ok) return { error: 'storage' };
+		if (!d.none) {
+			let done = finishDriveClear();
+			if (done.error) return { error: done.error };
+		}
+		return { ok: true };
+	}
 	storeGeneration++;
 	let m = c.marker, now = time();
 	if (type(m.t) != 'int' || m.t <= 0) {
@@ -494,6 +595,7 @@ function recoverClear() {
 		return { error: local.error };
 	}
 	if (!m.ram) {
+		if (!boundaryAtLeast(m.t)) return { error: 'storage' };
 		if (!clearLocal()) {
 			if (expired) return expireClear();
 			return { error: 'storage' };
@@ -503,6 +605,8 @@ function recoverClear() {
 			m.ram = true;
 			system([ 'sync' ]);
 		}
+	} else if (!boundaryAtLeast(m.t)) {
+		return { error: 'storage' };
 	}
 	let usbT = null;
 	if (m.usb) {
@@ -517,11 +621,12 @@ function recoverClear() {
 		let r = clearUsbTarget(usbT);
 		if (usbT?.fd) usbT.fd.close();
 		if (r != 'ok') return { error: r };
+		if (!removeDriveMarker()) return { error: 'storage' };
 	}
 	if (!removeClearMarker()) return { error: 'storage' };
 	system([ 'sync' ]);
 	return { ok: true };
-}
+};
 
 export function markPending() {
 	let rec = recoverClear();
@@ -559,7 +664,7 @@ export function clear() {
 	let pre = clearPreflight(usbMode);
 	if (pre.error) {
 		if (pre.usb?.fd) pre.usb.fd.close();
-		return { error: pre.error };
+		return { error: pre.error, untouched: true };
 	}
 	let dir = fs.lstat(FLASH_DIR);
 	if (!dir) {
@@ -579,6 +684,10 @@ export function clear() {
 		return { error: 'storage' };
 	}
 	storeGeneration++;
+	if (!boundaryAtLeast(t)) {
+		if (pre.usb?.fd) pre.usb.fd.close();
+		return { error: 'storage' };
+	}
 	system([ 'sync' ]);
 	if (!clearLocal()) {
 		if (pre.usb?.fd) pre.usb.fd.close();
@@ -596,6 +705,7 @@ export function clear() {
 		if (pre.usb?.fd) pre.usb.fd.close();
 		if (r != 'ok') return { error: r };
 	}
+	if (usbMode && !removeDriveMarker()) return { error: 'storage' };
 	if (!removeClearMarker()) return { error: 'storage' };
 	system([ 'sync' ]);
 	return { ok: true };
@@ -688,7 +798,26 @@ function changed() {
 	return (st ? 'usb' : 'flash') != pinned;
 }
 
-function target() {
+function target(want) {
+	if (want == 'flash') {
+		let st = fs.lstat(FLASH_DIR);
+		if (!st) return { skipped: 'disabled' };
+		if (!private(st)) return { error: 'directory' };
+		let fd = fs.open(FLASH_DIR, 'r');
+		if (!fd) return { error: 'directory' };
+		if (!fd.lock('x')) { fd.close(); return { error: 'lock' }; }
+		let after = fs.lstat(FLASH_DIR);
+		if (!private(after) || after.inode != st.inode ||
+		    after.dev.major + ':' + after.dev.minor != st.dev.major + ':' + st.dev.minor) {
+			fd.close();
+			return { error: 'directory' };
+		}
+		return { mode: 'flash', path: FLASH_DIR, fd, interval: 86400 };
+	}
+	if (want == 'usb') {
+		if (!private(fs.lstat(FLASH_DIR))) return { error: 'directory' };
+		return usbTarget();
+	}
 	if (pinned == 'marker') return { error: 'marker' };
 	let st = null;
 	if (pinned == 'usb') {
@@ -734,6 +863,10 @@ export function checkpoint(force) {
 	let t = target();
 	if (t.skipped) return { ok: true, skipped: t.skipped };
 	if (t.error) return { error: t.error };
+	if (t.mode == 'usb') {
+		let fd = finishDriveClearOn(t);
+		if (fd.error) { if (t.fd) t.fd.close(); return { error: fd.error }; }
+	}
 	let result = { ok: true };
 	try {
 		if (changed()) result = { error: 'changed' };
@@ -774,14 +907,18 @@ export function checkpoint(force) {
 
 // Before switching storage, refuse when the new target already holds history
 // that differs from live RAM. Missing keys can be restored without overwriting.
-export function switchCheck() {
+export function switchCheck(want) {
 	let rec = recoverClear();
 	if (rec.error) return { error: 'pending' };
 	let c = clearRead();
 	if (!c.ok || c.marker) return { error: 'pending' };
-	let t = target();
+	let t = target(want);
 	if (t.skipped) return { ok: true };
 	if (t.error) return { error: t.error };
+	if (t.mode == 'usb') {
+		let fd = finishDriveClearOn(t);
+		if (fd.error) { if (t.fd) t.fd.close(); return { error: fd.error }; }
+	}
 	let result = { ok: true }, pending = pendingRead();
 	try {
 		for (let key in KEYS) {
@@ -823,7 +960,7 @@ export function clockOk() {
 	let up = 0;
 	try {
 		let raw = fs.readfile('/proc/uptime', 32);
-		if (type(raw) == 'string') up = +split(raw, ' ')[0];
+		if (type(raw) == 'string') up = int(+split(raw, ' ')[0]);
 	} catch (e) {}
 	if (!(up >= 0)) up = 0;
 	// Without an RTC the first minutes after boot cannot tell a wrong clock
@@ -834,11 +971,13 @@ export function clockOk() {
 		let st = fs.lstat(path);
 		if (privateFile(st, 128)) {
 			let v = json(fs.readfile(path, 129));
-			if (type(v) == 'object' && v && type(v.wall) == 'int' && type(v.up) == 'int') last = v;
+			if (type(v) == 'object' && v && type(v.wall) == 'int' &&
+			    (type(v.up) == 'int' || (type(v.up) == 'double' && v.up == v.up &&
+			     v.up < 1/0 && v.up > -(1/0)))) last = v;
 		}
 	} catch (e) {}
-	if (last && up >= last.up) {
-		let expected = last.wall + (up - last.up);
+	if (last && up >= int(last.up)) {
+		let expected = last.wall + (up - int(last.up));
 		let drift = now - expected;
 		if (drift < 0) drift = -drift;
 		if (drift > 300) {
@@ -868,6 +1007,37 @@ function loadSaved(path, st, max) {
 	return val;
 }
 
+// Check that the target holds exactly the live RAM history after a prune.
+export function verify() {
+	let rec = recoverClear();
+	if (rec.error) return { error: 'pending' };
+	let c = clearRead();
+	if (!c.ok || c.marker) return { error: 'pending' };
+	if (changed()) return { error: 'changed' };
+	let t = target();
+	if (t.skipped) return { ok: true };
+	if (t.error) return { error: t.error };
+	let result = { ok: true };
+	try {
+		for (let key in KEYS) {
+			let max = keyMax(key, t.mode);
+			let path = t.path + '/' + key + '.json';
+			let st = fs.lstat(path), ram = read(key);
+			if (!st) {
+				if (ram != null) { result = { error: 'write' }; break; }
+				continue;
+			}
+			let saved = loadSaved(path, st, max);
+			if (saved == null || ram == null || encode(saved, max) != encode(ram, max)) {
+				result = { error: 'write' };
+				break;
+			}
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	if (t.fd) t.fd.close();
+	return result;
+};
+
 export function restore(mergers) {
 	let rec = recoverClear();
 	if (rec.error) return { error: rec.error };
@@ -875,6 +1045,10 @@ export function restore(mergers) {
 	let t = target();
 	if (t.skipped) return { ok: true, skipped: t.skipped };
 	if (t.error) return { error: t.error };
+	if (t.mode == 'usb') {
+		let fd = finishDriveClearOn(t);
+		if (fd.error) { if (t.fd) t.fd.close(); return { error: fd.error }; }
+	}
 	let result = { ok: true };
 	try {
 		if (changed()) result = { error: 'changed' };

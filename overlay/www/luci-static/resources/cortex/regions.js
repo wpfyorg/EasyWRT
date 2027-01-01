@@ -305,8 +305,10 @@ function collectionSettings(status, refresh) {
 		} }, [ _('Use this drive again') ]);
 		actionRow.append(btn);
 	}
-	function clearError(code) {
-		if (code === 'usb') return _('Connect the drive first. Nothing was deleted.');
+	function clearError(code, untouched) {
+		if (code === 'usb') return untouched
+			? _('Connect the drive first. Nothing was deleted.')
+			: _('Clearing history is incomplete. Connect the drive and check stored history before trying again.');
 		if (code === 'restart') return _('History was cleared, but collection could not be restarted. Reload to check that recording runs.');
 		if (code === 'service') return _('Collection could not be stopped, so history was not cleared. Try again.');
 		if (code === 'lock' || code === 'busy') return _('Another settings change is in progress. Try again.');
@@ -365,7 +367,7 @@ function collectionSettings(status, refresh) {
 				setClearMsg(_('History cleared.'), 'ok');
 				notifyRefresh(status);
 			} else {
-				setClearMsg(clearError(result?.error), 'error');
+				setClearMsg(clearError(result?.error, result?.untouched === true), 'error');
 				if (result?.error === 'restart') {
 								clearConfirm.hidden = true;
 					clearButton.hidden = false;
@@ -396,7 +398,7 @@ function collectionSettings(status, refresh) {
 		const usbRow = form.check('usb', '', saved.usb, _('Use the approved USB drive instead of router storage'), { toggle: true, help: _('Keeps history on the drive instead of router flash.') });
 		const dayRow = form.select('days', _('Keep history for'), String(saved.days), [
 			[ '7', _('7 days') ], [ '30', _('30 days') ], [ '90', _('90 days') ]
-		], { help: _('Choosing fewer days deletes older history when you save.') });
+		], { help: _('7 and 30 days delete older history when you save. At 90 days, events and device states are limited by size, not age.') });
 		const daySelect = dayRow.ctl?.tagName === 'SELECT' ? dayRow.ctl : dayRow.ctl?.querySelector?.('select');
 		const dayWarn = E('div', { class: 'u-fhelp u-reg-warn', role: 'status' });
 		const updateDayWarn = () => {

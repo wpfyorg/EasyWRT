@@ -449,7 +449,7 @@ test('collection settings: lower days warning, inline clear and timeout', { time
 	responder = async () => {
 		const method = calls.at(-1).opts.method;
 		if (method === 'access') return { access: true };
-		if (method === 'clear') return { error: 'usb' };
+		if (method === 'clear') return { error: 'usb', untouched: true };
 		return base;
 	};
 	clearBtn.click();
@@ -458,6 +458,15 @@ test('collection settings: lower days warning, inline clear and timeout', { time
 	go.click();
 	await tick(); await tick();
 	assert.match(text(box), /Connect the drive first\. Nothing was deleted\./);
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear') return { error: 'usb' };
+		return base;
+	};
+	go.click();
+	await tick(); await tick();
+	assert.match(text(box), /Clearing history is incomplete\. Connect the drive and check stored history before trying again\./);
 	const cancel = [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
 	cancel.click();
 	assert.equal(confirm.hidden, true);

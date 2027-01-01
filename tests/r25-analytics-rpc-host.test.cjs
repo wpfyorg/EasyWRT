@@ -233,6 +233,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
     fs.writeFileSync(path.join(fx.ram, 'regions.json'), JSON.stringify(state), { mode: 0o600 });
     const summary = fx.call('summary', { days: 7 });
     assert.equal(summary.available, true);
+    assert.equal(fx.call('summary', { days: 1 }).available, true);
     assert.ok(Array.isArray(summary.regions));
     const us = summary.regions.find(r => r.code === 'US');
     assert.ok(us);
@@ -479,5 +480,62 @@ test('analytics RPC fails closed when the old sampler does not exit in time', as
     assert.ok(actions.includes('enable') && actions.includes('restart'));
     assert.equal(fs.existsSync(h.done), false);
     await waitForFile(h.done);
+  } finally { fx.cleanup(); }
+});
+
+
+test('analytics RPC lowering days prunes flash-only history after restoring it', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const old = now - 40 * 86400, fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.dir, 'events.json'),
+      JSON.stringify([ { time: old, action: 'Old' }, { time: fresh, action: 'Fresh' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.dir, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `import * as store from 'cortex.analyticsstore';
+export function merge(saved, live) { return type(live) == 'array' ? live : saved; };
+export function prune() {
+ let list = store.read('events');
+ if (type(list) != 'array') return true;
+ let out = [], cutoff = time() - 30 * 86400;
+ for (let e in list) if (e.time >= cutoff) push(out, e);
+ return store.write('events', out);
+};
+`);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/devicestate.uc'),
+      `export function merge(saved, live) { return type(live) == 'object' ? live : saved; };
+export function pruneHistory() { return true; };
+`);
+    const result = fx.call('configure', { events: true, days: 30 });
+    assert.equal(result.days, 30);
+    assert.equal(result.events, true);
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.dir, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action), [ 'Fresh' ]);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC checks a switch destination before lowering days writes to it', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: fresh, action: 'Live' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.ram, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.point, 'events.json'),
+      JSON.stringify([ { time: fresh, action: 'Other' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.point, 'events.json'), 0o600);
+    const result = fx.call('configure', { events: true, usb: true, days: 30 });
+    assert.deepEqual(result, { error: 'conflict' });
+    assert.equal(fs.existsSync(path.join(fx.dir, 'history.json')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'events.enabled')), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8')),
+      [ { time: fresh, action: 'Other' } ]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.ram, 'events.json'), 'utf8')),
+      [ { time: fresh, action: 'Live' } ]);
   } finally { fx.cleanup(); }
 });

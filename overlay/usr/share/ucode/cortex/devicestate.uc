@@ -445,13 +445,18 @@ function historyDays() {
 	return d == 7 || d == 30 || d == 90 ? d : 90;
 }
 
-function limitAge(doc, now) {
+function retentionCutoff(now) {
 	let days = historyDays();
-	if (days >= 90) return { doc, changed: false };
+	if (days >= 90) return 0;
 	let trusted = true;
 	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
-	if (!trusted) return { doc, changed: false };
-	let cutoff = now - days * 86400;
+	return trusted ? now - days * 86400 : 0;
+}
+
+function limitAge(doc, now) {
+	let cutoff = retentionCutoff(now);
+	if (!cutoff) return { doc, changed: false };
+	let first = type(doc.first) == 'int' ? doc.first : cutoff;
 	let list = type(doc.d) == 'array' ? doc.d : [];
 	let idx = 0;
 	while (idx < length(list)) {
@@ -462,10 +467,11 @@ function limitAge(doc, now) {
 		applyDelta(doc.key, item);
 		idx++;
 	}
-	if (!idx) return { doc, changed: false };
+	let changed = idx > 0 || first < cutoff;
+	if (!changed) return { doc, changed: false };
 	doc.d = slice(list, idx);
-	if (length(doc.d)) doc.first = cutoff;
-	else doc.first = doc.last = cutoff;
+	doc.first = cutoff;
+	if (type(doc.last) != 'int' || doc.last < cutoff) doc.last = cutoff;
 	return { doc, changed: true };
 }
 
@@ -654,7 +660,9 @@ export function state(args) {
 	let doc = readDoc();
 	if (!doc) return { time: t != null ? t : now, first: null, last: null, clients: [], aps: [] };
 	let q = t != null ? t : doc.last;
-	let s = q < doc.first ? { clients: {}, aps: {} } : stateAt(doc, q);
+	let cutoff = retentionCutoff(now);
+	let floor = max(doc.first, cutoff);
+	let s = q < floor ? { clients: {}, aps: {} } : stateAt(doc, q);
 	let clients = [];
 	for (let mac, c in s.clients) {
 		push(clients, {
@@ -667,7 +675,7 @@ export function state(args) {
 	let aps = [];
 	for (let id, a in s.aps) push(aps, { id, name: a.name, online: !!a.online });
 	sort(aps, (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-	return { time: t != null ? t : doc.last, first: doc.first, last: doc.last, clients, aps };
+	return { time: t != null ? t : doc.last, first: floor, last: doc.last, clients, aps };
 };
 
 export function changes(args) {

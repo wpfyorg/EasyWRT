@@ -221,6 +221,7 @@ test('analytics RPC validates summary days and bounds geoip lookups', (t) => {
   const fx = fixture();
   try {
     assert.deepEqual(fx.call('summary', { days: 7 }), { days: 7, rows: [ { region: 'US', n: 7 } ] });
+    assert.deepEqual(fx.call('summary', { days: 1 }), { days: 1, rows: [ { region: 'US', n: 1 } ] });
     for (const days of [ 0, 2, 31, '7' ]) assert.deepEqual(fx.call('summary', { days }), { error: 'invalid' });
 
     const ok = fx.call('lookup', { ips: [ '8.8.8.8', '1.1.1.1', '9.9.9.9', 'not-an-ip', '8.8.8.8' ] });
