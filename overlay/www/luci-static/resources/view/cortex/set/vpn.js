@@ -18,12 +18,15 @@
  */
 
 return view.extend({
-	load() {
-		return Promise.all([
-			set.useStyles(), uci.load([ 'network', 'firewall', 'dhcp' ]), wg.missing(), wg.instances(), set.ifaces(),
+	async load() {
+		const missing = await wg.missing();
+		const [ styles, uciLoaded, ifaces, known, restart, tables, writable ] = await Promise.all([
+			set.useStyles(), uci.load([ 'network', 'firewall', 'dhcp' ]), set.ifaces(),
 			data.knownClients ? data.knownClients().catch(() => []) : [], wg.needsRestart ? wg.needsRestart() : false, wg.loadTables ? wg.loadTables() : null,
 			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'vpn' ]) : true
 		]);
+		const live = missing.length ? {} : await wg.instances();
+		return [ styles, uciLoaded, missing, live, ifaces, known, restart, tables, writable ];
 	},
 
 	render([ , , missing, live, ifaces, known, restart, , writable ]) {
@@ -50,12 +53,16 @@ return view.extend({
 		const servers = wg.servers();
 		const clients = [].concat(...servers.map((s) => wg.peers(s['.name']).map((p) => ({ p, srv: s['.name'] }))));
 		const ready = !this.missing.length;
+		this.ready = ready;
 
 		dom.content(this.root, [
 			this.writable ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
-			ready ? '' : set.info(E('span', { 'data-tip': _('Packages: %s').format(this.missing.join(', ')) }, [
-				_('VPN needs an extra package to work. Open Management to install it, then restart the router.'), ' ',
-				E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Open Management') ])
+			ready ? '' : set.info(E('div', {}, [
+				E('div', {}, [
+					_('VPN needs an extra package to work. Open Management to install it, then restart the router.'), ' ',
+					E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Open Management') ])
+				]),
+				E('span', { class: 'u-muted', style: 'font-size:12px' }, [ _('Packages: %s').format(this.missing.join(', ')) ])
 			])),
 			ready && this.restart ? set.info(_('WireGuard is installed but not running yet. VPN tunnels stay down until you restart the router.')) : '',
 			this.privateIp ? set.info(this.reachText()) : '',
@@ -71,7 +78,7 @@ return view.extend({
 					[ _('Firewall Zone'), (s) => this.zoneLabel(set.zoneOf(s['.name'])?.name) ],
 					[ _('Clients'), (s) => String(wg.peers(s['.name']).length) ]
 				], servers, this.writable ? (s) => this.editServer(s) : null, _('No VPN servers yet.'))
-			], [ this.writable ? [ _('Create New'), () => this.editServer(null) ] : null ]),
+			], [ !this.writable ? null : ready ? [ _('Create New'), () => this.editServer(null) ] : [ _('Install WireGuard'), L.url('admin/settings/management') ] ]),
 			servers.length ? set.box(_('Clients'), 'users', [
 				set.table([
 					[ _('Name'), (r) => set.status(r.p.disabled != '1', r.p.description || _('Unnamed')) ],
@@ -90,7 +97,7 @@ return view.extend({
 					[ _('Endpoint'), (s) => this.clientEndpoint(s), 'hide-sm' ],
 					[ _('Last Handshake'), (s) => this.clientHandshake(s), 'hide-sm' ]
 				], wg.clientIfaces(), this.writable ? (s) => this.editClient(s) : null, _('No VPN clients yet.'))
-			], [ this.writable ? [ _('Import VPN'), () => this.editClient(null) ] : null ]) : ''
+			], [ this.writable && ready ? [ _('Import VPN'), () => this.editClient(null) ] : null ]) : ''
 		]);
 	},
 
@@ -109,7 +116,7 @@ return view.extend({
 	},
 
 	editServer(s) {
-		if (!this.writable) return;
+		if (!this.writable || !this.ready) return;
 		const name = s?.['.name'];
 		const f = new set.Form();
 		const zone = s ? set.zoneOf(name)?.name || '' : 'lan';
@@ -307,7 +314,7 @@ return view.extend({
 	},
 
 	editClient(s) {
-		if (!this.writable) return;
+		if (!this.writable || !this.ready) return;
 		const f = new set.Form();
 		const title = s ? (s.cortex_name || s['.name']) : _('Import VPN Client');
 		const devices = this.clientDevices();

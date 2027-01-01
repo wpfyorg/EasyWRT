@@ -47,23 +47,28 @@ test('without WireGuard packages the page names them and offers no way to create
 	};
 	const run = async (missing) => {
 		const links = [];
+		let instanceCalls = 0;
 		const set = { useStyles: async () => {}, ifaces: async () => [], wans: () => [], info: (n) => E('p', {}, n), table: () => '',
 			box: (title, icon, body, l) => { links.push(...l.filter(Boolean)); return E('div', {}, [ title, body ]); } };
 		const env = { view: { extend: (o) => o }, dom: { content: (el, kids) => el.append(...kids) }, uci: { load: async () => {} }, ui: {}, set,
-			data: { isPrivate4: () => false }, cui: {}, wg: { missing: async () => missing, instances: async () => ({}), servers: () => [], peers: () => [] },
+			data: { isPrivate4: () => false }, cui: {}, wg: { missing: async () => missing, instances: async () => { instanceCalls++; return {}; }, servers: () => [], peers: () => [] },
 			L: { url: (p) => `/${p}`, toArray: (v) => v || [] }, E, _: (s) => s };
 		const page = Function(...Object.keys(env), read(owned[3]))(...Object.values(env));
-		return { links, node: page.render(await page.load()) };
+		return { links, instanceCalls: () => instanceCalls, node: page.render(await page.load()) };
 	};
 
 	const without = await run([ 'luci-proto-wireguard', 'wireguard-tools' ]);
 	assert.match(without.node.textContent, /VPN needs an extra package to work/);
-	assert.equal(without.node.querySelector('[data-tip]').getAttribute('data-tip'), 'Packages: luci-proto-wireguard, wireguard-tools');
-	assert.equal(without.node.querySelector('a').getAttribute('href'), '/admin/settings/management');
+	assert.match(without.node.textContent, /Packages: luci-proto-wireguard, wireguard-tools/);
+	assert.equal(without.node.querySelector('[data-tip]'), null);
+	assert.equal(without.instanceCalls(), 0);
 	assert.equal(without.links.length, 1);
-	assert.equal(without.links[0][0], 'Create New');
+	assert.deepEqual(without.links[0], [ 'Install WireGuard', '/admin/settings/management' ]);
+	assert.equal(without.node.querySelector('a').getAttribute('href'), '/admin/settings/management');
 
 	const ready = await run([]);
 	assert.doesNotMatch(ready.node.textContent, /VPN needs/);
 	assert.equal(ready.links.length, 1);
+	assert.equal(ready.links[0][0], 'Create New');
+	assert.equal(ready.instanceCalls(), 1);
 });
