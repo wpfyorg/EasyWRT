@@ -325,6 +325,19 @@ class MultiAPPollingRpcTest(unittest.TestCase):
         self.assertFalse((ap / 'proof').exists())
         self.assertIn('pair ' + ID, self.poll_log.read_text())
 
+    def test_first_list_after_boot_creates_cache_and_wakes_polling(self):
+        self.cache.rmdir()
+        self.add_enrolled(MAC, ID)
+        out = self.run_rpc('list', light=False)
+        self.assertEqual([ap['id'] for ap in out['aps']], [ID])
+        self.assertTrue(self.cache.is_dir())
+        self.assertEqual(self.cache.stat().st_mode & 0o777, 0o700)
+        for _ in range(50):
+            if self.poll_log.exists() and self.poll_log.read_text().strip():
+                break
+            time.sleep(0.02)
+        self.assertIn('cycle', self.poll_log.read_text())
+
     def test_explicit_disabled_is_preserved_on_first_enrollment(self):
         ap = self.add_pending(MAC, ID)
         marker = self.base / 'poll-disabled'
