@@ -192,10 +192,11 @@ function isSchoolNights(r) {
 return view.extend({
 	load() {
 		return Promise.all([
+			set.useStyles().catch(() => null),
 			callStatus().catch(() => null),
 			set.leases().catch(() => ({ dhcp_leases: [] })),
 			routeWritable().catch(() => true)
-		]).then(([ status, leases, writable ]) => ({ status, leases: (leases && leases.dhcp_leases) || [], writable }));
+		]).then(([ , status, leases, writable ]) => ({ status, leases: (leases && leases.dhcp_leases) || [], writable }));
 	},
 
 	render(loaded) {
