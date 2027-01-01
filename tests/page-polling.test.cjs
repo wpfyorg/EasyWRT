@@ -127,6 +127,35 @@ test('a save during a running poll starts a fresh request and old answers do not
   assert.equal(boardCalls, 2, 'fresh answer stayed cached');
 });
 
+test('a save during a poll does not join stale hints and old answers stay out of the cache', async () => {
+  let releaseOld;
+  const oldHints = new Promise((resolve) => { releaseOld = resolve; });
+  let calls = 0;
+  const h = loadData({
+    'luci-rpc.getHostHints': () => (++calls === 1 ? oldHints : { 'aa:bb:cc:dd:ee:01': { name: 'new' } })
+  });
+  const pollP = h.data.load(true, { bandwidth: false });
+  while (calls === 0) await new Promise((r) => setImmediate(r));
+  await h.data.load(false, { bandwidth: false });
+  assert.equal(calls, 2, 'fresh load did not join the old poll');
+  releaseOld({ 'aa:bb:cc:dd:ee:01': { name: 'old' } });
+  await pollP;
+  const cached = await h.data.hints(true);
+  assert.equal(cached['aa:bb:cc:dd:ee:01'].name, 'new', 'old poll did not overwrite the fresh hints');
+  assert.equal(calls, 2, 'fresh hints stayed cached');
+});
+
+test('data.load and data.ports share one ports request', async () => {
+  let release;
+  const h = loadData({ 'luci.getBuiltinEthernetPorts': () => new Promise((resolve) => { release = resolve; }) });
+  const loadP = h.data.load(true, { bandwidth: false });
+  while (h.count('luci.getBuiltinEthernetPorts') === 0) await new Promise((r) => setImmediate(r));
+  const portsP = h.data.ports();
+  release([]);
+  await Promise.all([ loadP, portsP ]);
+  assert.equal(h.count('luci.getBuiltinEthernetPorts'), 1, 'concurrent callers share ports');
+});
+
 test('saving an alias invalidates identity immediately and lite polls are not cached', async () => {
   const h = loadData({
     'session.access': { access: true },

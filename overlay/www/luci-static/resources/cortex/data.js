@@ -88,8 +88,8 @@ const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices
 const callWireless = rpc.declare({ object: 'luci-rpc', method: 'getWirelessDevices', expect: { '': {} } });
 const callWirelessSafe = rpc.declare({ object: 'easywrt.wireless', method: 'status', expect: { '': {} } });
 function readWireless() {
-	return shared('wireless', callWireless).catch(() => ({})).then((w) =>
-		Object.keys(w || {}).length ? w : shared('wireless-safe', callWirelessSafe));
+	return sharedField('wireless', 'wireless', callWireless).catch(() => ({})).then((w) =>
+		Object.keys(w || {}).length ? w : sharedField('wireless', 'wireless-safe', callWirelessSafe));
 }
 const callIwinfo = rpc.declare({ object: 'iwinfo', method: 'info', params: [ 'device' ], expect: { '': {} } });
 const callHints = rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } });
@@ -267,6 +267,7 @@ const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(S
 
 const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
+const sharedField = (name, key, fn) => shared(key + '@' + (snapshotEpochs.get(name) || 0), fn);
 
 function snapshotField(name, read, polling, fallback) {
 	const cached = snapshotCache.get(name);
@@ -932,14 +933,14 @@ return baseclass.extend({
 	},
 
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
-	ports: () => quiet(shared('ports', callPorts), []),
+	ports: () => quiet(sharedField('ports', 'ports', callPorts), []),
 	radios: () => quiet(readWireless(), {}),
 	info: () => quiet(shared('info', callInfo), {}),
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
 	netDevices: () => quiet(shared('devices', callDevices), {}),
-	leases: (polling = false) => snapshotField('leases', () => shared('leases', callLeases), polling, {}),
-	hints: (polling = false) => snapshotField('hints', () => shared('hints', callHints), polling, {}),
+	leases: (polling = false) => snapshotField('leases', () => sharedField('leases', 'leases', callLeases), polling, {}),
+	hints: (polling = false) => snapshotField('hints', () => sharedField('hints', 'hints', callHints), polling, {}),
 	exec: (cmd, args) => callExec(cmd, args),
 	/* cortex.isp status, or dflt when it fails */
 	isp: (dflt) => quiet(callIsp(), dflt),
@@ -1076,6 +1077,7 @@ return baseclass.extend({
 			raw = upP.then((up) => {
 				if (up !== null && wirelessUp !== up) {
 					snapshotCache.delete('wireless');
+					snapshotEpochs.set('wireless', (snapshotEpochs.get('wireless') || 0) + 1);
 					wirelessUp = up;
 				}
 				return snapshotField('wireless', read, true, {});
@@ -1185,7 +1187,7 @@ return baseclass.extend({
 			this.wireless(polling, devicesP),
 			this.hints(polling),
 			this.leases(polling),
-			snapshotField('ports', callPorts, polling, []),
+			snapshotField('ports', () => sharedField('ports', 'ports', callPorts), polling, []),
 			snapshotField('netcfg', () => callUci('network'), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
 			identP
