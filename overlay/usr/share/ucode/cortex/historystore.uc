@@ -16,7 +16,7 @@ function defaults() {
 		pending_settings: false, last_attempt: 0, last_ok: 0, last_error: null,
 		fail_count: 0, next_attempt: 0, keep_days: null, server_days: null,
 		server_enabled: null, server_used: 0, pieces: {}, last_restore: 0,
-		last_size: 0, pass_salt: null, pass_check: null
+		last_size: 0, pass_salt: null, pass_check: null, boot_id: null
 	};
 }
 
@@ -55,6 +55,7 @@ function clean(raw) {
 	for (let k in [ 'server_used', 'last_size' ])
 		if (type(raw[k]) == 'int' && raw[k] >= 0) out[k] = raw[k];
 	if (type(raw.pass_salt) == 'string' && match(raw.pass_salt, /^[0-9a-f]{32}$/)) out.pass_salt = raw.pass_salt;
+	if (type(raw.boot_id) == 'string' && match(raw.boot_id, /^[0-9a-f-]{36}$/)) out.boot_id = raw.boot_id;
 	if (type(raw.pass_check) == 'string' && match(raw.pass_check, /^[0-9a-f]{64}$/)) out.pass_check = raw.pass_check;
 	if (type(raw.pieces) == 'object' && raw.pieces && type(raw.pieces) != 'array') {
 		for (let k, p in raw.pieces) {
@@ -65,7 +66,8 @@ function clean(raw) {
 			out.pieces[k] = {
 				sha256: p.sha256,
 				plain: type(p.plain) == 'string' && match(p.plain, /^[0-9a-f]{64}$/) ? p.plain : null,
-				size: p.size, kind: p.kind, day: p.day
+				size: p.size, kind: p.kind, day: p.day,
+				count: type(p.count) == 'int' && p.count >= 0 ? p.count : null
 			};
 		}
 	}

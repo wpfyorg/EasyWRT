@@ -226,6 +226,7 @@ class CloudHistoryTest(unittest.TestCase):
             ("const HISTORY_PLAIN = 4 * 1024 * 1024;", "const HISTORY_PLAIN = 262144;"),
             ('/tmp/easywrt-cloud-', str(base / 'ram-')),
             ('/proc/sys/kernel/random/uuid', str(base / 'id')),
+            ('/proc/sys/kernel/random/boot_id', str(base / 'boot_id')),
             ('st.uid == 0', f'st.uid == {os.getuid()}'),
             ('st.uid != 0', f'st.uid != {os.getuid()}'),
         ]:
@@ -299,6 +300,7 @@ export function merge(a, b) {
 };
 ''')
         (base / 'id').write_text('12345678-1234-1234-1234-123456789abc')
+        (base / 'boot_id').write_text('11111111-1111-1111-1111-111111111111')
         conf = etc / 'config.json'
         conf.write_text(json.dumps({'provider': 'easywrt', 'token': token}))
         conf.chmod(0o600)
@@ -941,6 +943,148 @@ esac
                     'let c = h.load(); c.days = 30; c.pending_settings = false; h.save(c); '
                     'let r = h.load(); print(sprintf("%J", {days: r.days, pending: r.pending_settings}));')
         self.assertEqual(out, {'days': 7, 'pending': True})
+
+
+        # 22. Off with a shorter day limit sends only settings, never a piece.
+        action('history_settings', {'enabled': False, 'days': 90})
+        reset_attempt()
+        store.requests.clear()
+        sync()
+        r_off = action('history_settings', {'enabled': False, 'days': 7})
+        self.assertFalse(r_off.get('enabled'), r_off)
+        self.assertTrue(state()['pending_settings'])
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertEqual(res.get('skipped'), 'off', res)
+        settings = [r for r in store.requests if r['path'].endswith('/settings')]
+        self.assertEqual(len(settings), 1)
+        self.assertFalse(store.enabled)
+        self.assertEqual(store.days, 7)
+        self.assertFalse(state()['pending_settings'])
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        # Clear pending while off: clear then settings(false), still no upload.
+        action('history_settings', {'enabled': False, 'days': 30})
+        self.assertTrue(clear_epoch())
+        write_data({'events': [], 'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertEqual(res.get('skipped'), 'off', res)
+        paths = [(r['method'], r['path']) for r in store.requests]
+        self.assertIn(('POST', '/v1/history-store/clear'), paths)
+        self.assertIn(('POST', '/v1/history-store/settings'), paths)
+        self.assertFalse(store.enabled)
+        self.assertEqual(store.days, 30)
+        self.assertFalse(state()['pending_clear'])
+        self.assertFalse(state()['pending_settings'])
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+
+        # 23. Local size-limit trim never replaces a larger cloud piece.
+        r_en = action('history_settings', {'enabled': True, 'days': 90})
+        self.assertTrue(r_en.get('enabled'), r_en)
+        write_data({'events': [{'time': now - 30 - i, 'id': f'trim{i}', 'kind': 'x'} for i in range(3)],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        today = time.strftime('%Y%m%d', time.gmtime(now))
+        key = ('events', today)
+        self.assertIn(key, store.pieces)
+        fuller = store.pieces[key]
+        write_data({'events': [{'time': now - 30, 'id': 'trim0', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertEqual(store.pieces[key], fuller)
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        write_data({'events': [{'time': now - 30 - i, 'id': f'trim{i}', 'kind': 'x'} for i in range(4)],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertNotEqual(store.pieces[key], fuller)
+        self.assertEqual(len([r for r in store.requests if r['method'] == 'PUT']), 1)
+
+        # 24. First sync after a new boot restores the cloud day before uploading.
+        self.assertTrue(clear_epoch())
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        self.assertEqual(store.pieces, {})
+        write_data({'events': [{'time': now - 40, 'id': 'old1', 'kind': 'x'},
+                               {'time': now - 35, 'id': 'old2', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        (base / 'boot_id').write_text('22222222-2222-2222-2222-222222222222')
+        write_data({'events': [{'time': now - 20, 'id': 'new1', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('ok'), (res, state()))
+        ids = sorted(e['id'] for e in json.loads(datafile.read_text())['events'])
+        self.assertEqual(ids, ['new1', 'old1', 'old2'])
+        self.assertTrue([r for r in store.requests if r['method'] == 'PUT'])
+        # Wipe again and restore from the cloud to prove the uploaded piece has all three.
+        write_data({'events': [], 'states': None, 'regions': None})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        ids = sorted(e['id'] for e in json.loads(datafile.read_text())['events'])
+        self.assertEqual(ids, ['new1', 'old1', 'old2'])
+
+        # Network failure during that restore uploads nothing and retries next run.
+        (base / 'boot_id').write_text('33333333-3333-3333-3333-333333333333')
+        write_data({'events': [{'time': now - 10, 'id': 'new2', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        (base / 'down').write_text('1')
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('error'), res)
+        self.assertFalse([r for r in store.requests if r['method'] == 'PUT'])
+        self.assertNotEqual(state().get('boot_id'), '33333333-3333-3333-3333-333333333333')
+        (base / 'down').unlink()
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('ok'), (res, state()))
+        ids = sorted(e['id'] for e in json.loads(datafile.read_text())['events'])
+        self.assertEqual(ids, ['new1', 'new2', 'old1', 'old2'])
+
+        # A damaged piece does not stop the others; the error is reported.
+        write_data({'events': [{'time': now - 45, 'id': 'old1', 'kind': 'x'},
+                               {'time': now - 44, 'id': 'old2', 'kind': 'x'},
+                               {'time': now - 43, 'id': 'new1', 'kind': 'x'},
+                               {'time': now - 42, 'id': 'new2', 'kind': 'x'},
+                               {'time': now - 30, 'id': 'keepme', 'kind': 'x'}],
+                    'states': {'first': now - 60, 'key': {'clients': {}, 'aps': {}},
+                               'd': [{'t': now - 60, 'c': {}, 'a': {}}]},
+                    'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        self.assertTrue(sync().get('ok'))
+        states_key = ('states', today)
+        self.assertIn(states_key, store.pieces)
+        good_states = store.pieces[states_key]
+        bad_states = bytearray(good_states)
+        bad_states[-1] ^= 0xff
+        store.pieces[states_key] = bytes(bad_states)
+        (base / 'boot_id').write_text('44444444-4444-4444-4444-444444444444')
+        write_data({'events': [{'time': now - 5, 'id': 'after', 'kind': 'x'}],
+                    'states': None, 'regions': None})
+        reset_attempt()
+        store.requests.clear()
+        res = sync()
+        self.assertTrue(res.get('ok'), (res, state()))
+        ids = sorted(e['id'] for e in json.loads(datafile.read_text())['events'])
+        self.assertIn('after', ids)
+        self.assertIn('keepme', ids)
+        self.assertEqual(state()['last_error'], 'damaged')
+        store.pieces[states_key] = good_states
 
         # 7. Secrets never appear in process arguments or logs.
         args_log = (base / 'curlargs').read_text() if (base / 'curlargs').exists() else ''
