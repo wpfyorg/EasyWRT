@@ -695,7 +695,7 @@ export function lock_release(cfg, token) {
 		sleep(10);
 	}
 	return false;
-}
+};
 
 function lock_remove_stale_raw(cfg) {
 	if (!lock_is_stale(cfg)) return false;
@@ -718,7 +718,7 @@ export function lock_acquire_or_recover(cfg, token) {
 		if (lock_remove_stale_raw(cfg) && lock_acquire_raw(cfg, token)) return true;
 		return false;
 	});
-}
+};
 
 export function job_view(cfg, job) {
 	if (type(job) != 'object') return null;
