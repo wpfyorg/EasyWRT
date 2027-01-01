@@ -8,7 +8,7 @@ import * as regional from 'cortex.regional';
 const dir = '/etc/easywrt-analytics';
 const service = '/etc/init.d/easywrt-analytics';
 const flags = [ 'events', 'regions', 'usb' ];
-const allowedDays = [ 1, 7, 30, 90 ];
+const allowedDays = [ 7, 30, 90 ];
 const maxLookup = 256;
 const stopWait = 5000;
 const trafficDir = '/etc/easywrt/nlbwmon';
@@ -16,6 +16,7 @@ const trafficHelper = '/usr/libexec/easywrt-traffic-persist';
 const watchdogInit = '/etc/init.d/easywrt-nlbwmon-watchdog';
 const logreadBin = '/sbin/logread';
 const uciBin = 'uci';
+const jobHelper = '/usr/libexec/easywrt-analytics-job';
 let seq = 0;
 
 function optional(name) {
@@ -237,9 +238,14 @@ function status() {
 		regions: state.regions,
 		usb: state.usb,
 		days: state.days,
+		driveApproved: false,
 		geoip: geoipAvailable(),
 		running: serviceRunning()
 	};
+	try {
+		let mod = optional('cortex.analyticsstore');
+		if (mod && type(mod.driveApproved) == 'function') out.driveApproved = mod.driveApproved() === true;
+	} catch (e) {}
 	let stored = storedInfo(state.usb);
 	if (stored) out.stored = stored;
 	if (providersAvailable()) out.providers = true;
@@ -294,14 +300,25 @@ function configureLocked(args) {
 	if (next.usb && !old.usb && !usbReady()) return { error: 'usb' };
 	let switching = next.usb !== old.usb, stopped = false, sampler = null;
 	let daysChanged = next.days !== old.days;
+	let lowering = daysChanged && next.days < old.days;
+	let storeMod = optional('cortex.analyticsstore');
+	let hadRetention = false;
+	try {
+		if (storeMod && type(storeMod.hasRetention) == 'function')
+			hadRetention = storeMod.hasRetention() === true;
+	} catch (e) {}
 	function rollback(code, restart) {
 		// Restore the markers before allowing any sampler to start.
 		let restored = restore(old);
 		if (daysChanged) {
-			let mod = optional('cortex.analyticsstore');
 			try {
-				if (!mod || type(mod.setRetention) != 'function' || mod.setRetention(old.days) !== true)
-					restored = false;
+				if (hadRetention) {
+					if (!storeMod || type(storeMod.setRetention) != 'function' ||
+					    storeMod.setRetention(old.days) !== true) restored = false;
+				} else {
+					if (!storeMod || type(storeMod.removeRetention) != 'function' ||
+					    storeMod.removeRetention() !== true) restored = false;
+				}
 			} catch (e) { restored = false; }
 		}
 		if (sampler) { sampler.close(); sampler = null; }
@@ -309,7 +326,7 @@ function configureLocked(args) {
 		return { error: code };
 	}
 	try {
-		if (switching) {
+		if (switching || lowering) {
 			if (active(old) || serviceRunning()) {
 				if (system([service, 'stop']) != 0) return { error: 'service' };
 				stopped = true;
@@ -322,23 +339,44 @@ function configureLocked(args) {
 				return rollback('write', stopped);
 		}
 		if (daysChanged) {
-			let mod = optional('cortex.analyticsstore');
 			let ok = false;
-			try { ok = mod && type(mod.setRetention) == 'function' && mod.setRetention(next.days) === true; }
+			try { ok = storeMod && type(storeMod.setRetention) == 'function' && storeMod.setRetention(next.days) === true; }
 			catch (e) { ok = false; }
 			if (!ok) return rollback('write', stopped);
+			if (lowering) {
+				let jobs = [
+					[ 'cortex.eventhistory', 'prune' ],
+					[ 'cortex.regional', 'prune' ],
+					[ 'cortex.devicestate', 'pruneHistory' ]
+				];
+				for (let item in jobs) {
+					let mod = optional(item[0]);
+					if (!mod || type(mod[item[1]]) != 'function') continue;
+					let pruned = false;
+					try { pruned = mod[item[1]]() === true; } catch (e) { pruned = false; }
+					if (!pruned) return rollback('write', stopped);
+				}
+				let cp = null;
+				try {
+					cp = storeMod && type(storeMod.checkpoint) == 'function' ?
+						storeMod.checkpoint(true) : null;
+				} catch (e) { cp = null; }
+				if (!cp || cp.ok !== true) {
+					let code = cp && cp.error == 'usb' ? 'usb' : 'storage';
+					return rollback(code, stopped);
+				}
+			}
 		}
 		if (switching) {
-			let mod = optional('cortex.analyticsstore'), chk = null;
-			try { chk = mod && type(mod.switchCheck) == 'function' ? mod.switchCheck() : null; }
+			let chk = null;
+			try { chk = storeMod && type(storeMod.switchCheck) == 'function' ? storeMod.switchCheck() : null; }
 			catch (e) { chk = null; }
 			if (!chk || chk.ok !== true) {
 				let code = chk && (chk.error == 'conflict' || chk.error == 'usb') ? chk.error : 'storage';
 				return rollback(code, stopped);
 			}
-			sampler.close();
-			sampler = null;
 		}
+		if (sampler) { sampler.close(); sampler = null; }
 		if (!runService(next)) return rollback('service', true);
 	} catch (e) {
 		return rollback('write', true);
@@ -346,20 +384,48 @@ function configureLocked(args) {
 	return status();
 }
 
-function configure(req) {
-	let args = req?.args ?? {};
-	if (!requested(args, snapshot())) return { error: 'invalid' };
+function configureSync(args) {
 	if (!ensureDir()) return { error: 'write' };
 	// Lock a separate file so checkpoint can lock the state directory during restart.
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
-	if (!locked) { lock.close(); return { error: 'lock' }; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'busy' }; }
 	let result;
 	try { result = configureLocked(args); } catch (e) { result = { error: 'write' }; }
 	lock.close();
 	return result;
+}
+
+function replyLater(req, method, args, run) {
+	let bus = null;
+	try { bus = require('ubus').connect(); } catch (e) { bus = null; }
+	if (type(req?.reply) != 'function' || !bus || type(bus.defer) != 'function' ||
+	    !fs.access(jobHelper, 'x')) {
+		if (bus) try { bus.disconnect(); } catch (e) {}
+		return run();
+	}
+	let started = bus.defer('file', 'exec', { command: jobHelper, params: [ method, json(args) ] },
+		(rc, res) => {
+			let out = null;
+			if (!rc && res?.code === 0) try { out = json(res.stdout); } catch (e) {}
+			req.reply(out ?? { error: 'storage' });
+			try { bus.disconnect(); } catch (e) {}
+		});
+	if (!started) {
+		try { bus.disconnect(); } catch (e) {}
+		return { error: 'busy' };
+	}
+	return started;
+}
+
+function configure(req) {
+	let args = req?.args ?? {};
+	if (!requested(args, snapshot())) return { error: 'invalid' };
+	if (type(req?.reply) == 'function')
+		return replyLater(req, 'configure', args, () => configureSync(args));
+	return configureSync(args);
 }
 
 function approveDriveLocked() {
@@ -384,8 +450,8 @@ function approveDrive() {
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
-	if (!locked) { lock.close(); return { error: 'lock' }; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'busy' }; }
 	let result;
 	try { result = approveDriveLocked(); } catch (e) { result = { error: 'storage' }; }
 	lock.close();
@@ -407,30 +473,37 @@ function clearLocked() {
 			}
 		}
 		if (!result) {
-			try { result = mod.clear(state.usb === true); }
+			try { result = mod.clear(); }
 			catch (e) { result = { error: 'storage' }; }
 		}
 	} catch (e) { result = { error: 'storage' }; }
 	if (sampler) { sampler.close(); sampler = null; }
-	if (stop && !runService(state)) return { error: 'service' };
-	if (!result || result.ok !== true) {
-		let code = result && type(result.error) == 'string' ? result.error : 'storage';
-		return { error: code };
+	let restartOk = !stop || runService(state);
+	if (result && result.ok === true) {
+		if (!restartOk) return { error: 'restart' };
+		return status();
 	}
-	return status();
+	let code = result && type(result.error) == 'string' ? result.error : 'storage';
+	return { error: code };
 }
 
-function clearHistory() {
+function clearSync() {
 	if (!ensureDir()) return { error: 'write' };
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
-	if (!locked) { lock.close(); return { error: 'lock' }; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'busy' }; }
 	let result;
 	try { result = clearLocked(); } catch (e) { result = { error: 'storage' }; }
 	lock.close();
 	return result;
+}
+
+function clearHistory(req) {
+	if (type(req?.reply) == 'function')
+		return replyLater(req, 'clear', {}, clearSync);
+	return clearSync();
 }
 
 function summary(req) {
@@ -491,6 +564,17 @@ function geoipDownload() {
 	let code = 'import { download } from "cortex.geoip"; download();';
 	system(`(/usr/bin/ucode -e '${code}' </dev/null >/dev/null 2>&1 &) >/dev/null 2>&1`);
 	return { ok: true };
+}
+
+if (type(global.ARGV) == 'array' && length(global.ARGV) >= 3 && global.ARGV[0] == '__job') {
+	let method = global.ARGV[1], args = {};
+	try { args = json(global.ARGV[2]); } catch (e) {}
+	let result;
+	if (method == 'configure') result = configureSync(args);
+	else if (method == 'clear') result = clearSync();
+	else result = { error: 'invalid' };
+	print(sprintf('%J', result));
+	exit(0);
 }
 
 return { 'easywrt.analytics': {

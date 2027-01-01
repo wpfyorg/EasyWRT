@@ -63,6 +63,7 @@ class Sandbox:
         (self.root / 'etc').mkdir(parents=True, exist_ok=True)
         (self.root / 'tmp').mkdir(parents=True, exist_ok=True)
         self.proc.mkdir(parents=True, exist_ok=True)
+        (self.root / 'proc/uptime').write_text('5000.00 20.00\n')
         self.logread.parent.mkdir(parents=True, exist_ok=True)
         (self.root / 'sys/class/block').mkdir(parents=True, exist_ok=True)
 

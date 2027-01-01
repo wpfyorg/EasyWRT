@@ -96,7 +96,7 @@ function trimBytes(list, max) {
 function historyDays() {
 	let d = 90;
 	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
-	return d == 1 || d == 7 || d == 30 || d == 90 ? d : 90;
+	return d == 7 || d == 30 || d == 90 ? d : 90;
 }
 
 function combine(saved, live) {
@@ -120,12 +120,14 @@ function combine(saved, live) {
 	sort(out, (a, b) => a.time - b.time);
 	const days = historyDays();
 	const now = time();
-	const dayCutoff = days < 90 ? now - days * 86400 : 0;
+	let trusted = true;
+	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
+	const dayCutoff = trusted && days < 90 ? now - days * 86400 : 0;
 	const cutoff = now - 86400;
 	const kept = [];
 	for (let ev in out) {
 		if (dayCutoff && ev.time < dayCutoff) continue;
-		if (ev.time >= cutoff || index(OLD_DETAIL, ev.action) < 0) push(kept, ev);
+		if (!trusted || ev.time >= cutoff || index(OLD_DETAIL, ev.action) < 0) push(kept, ev);
 	}
 	const keep = length(kept) > MAX_EVENTS ? slice(kept, -MAX_EVENTS) : kept;
 	return trimBytes(keep, type(store.limit) == 'function' ? store.limit('events') : MAX_BYTES);
@@ -133,6 +135,13 @@ function combine(saved, live) {
 
 export function merge(saved, live) {
 	return type(saved) == 'array' ? combine(saved, live) : null;
+};
+
+export function prune() {
+	const loaded = history();
+	const keep = combine(loaded, []);
+	if (sprintf('%J', loaded) != sprintf('%J', keep)) return store.write('events', keep);
+	return true;
 };
 
 export function capture(events) {

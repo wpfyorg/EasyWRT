@@ -98,15 +98,26 @@ const trafficSwitch = rpc.declare({ object: 'easywrt.analytics', method: 'traffi
 
 // Collection changes stop and start the sampler, which can take longer than
 // LuCI's default RPC timeout. Give these calls room without retrying them.
+// Overlapping calls share one counter so the first to finish cannot lower the
+// timeout while another is still waiting.
+const longCalls = new WeakMap();
 function longCall(fn) {
 	const env = typeof L != 'undefined' ? L.env : null;
-	const previous = env?.rpctimeout;
+	let state = env ? longCalls.get(env) : null;
+	if (env && !state) {
+		state = { count: 0, previous: env.rpctimeout };
+		longCalls.set(env, state);
+	}
+	if (env) {
+		state.count++;
+		env.rpctimeout = Math.max(state.previous ?? 20, 120);
+	}
 	const restore = () => {
-		if (!env) return;
-		if (previous === undefined) delete env.rpctimeout;
-		else env.rpctimeout = previous;
+		if (!env || --state.count > 0) return;
+		if (state.previous === undefined) delete env.rpctimeout;
+		else env.rpctimeout = state.previous;
+		longCalls.delete(env);
 	};
-	if (env) env.rpctimeout = Math.max(previous ?? 20, 120);
 	let out;
 	try { out = fn(); } catch (e) { restore(); throw e; }
 	return Promise.resolve(out).finally(restore);
@@ -173,18 +184,41 @@ function collectionSettings(status, refresh) {
 	const settings = E('div', {});
 	const trafficBox = E('div', { class: 'u-traffic-persist' });
 	const trafficHead = E('div', { class: 'u-fhead', hidden: true });
+	const clearArea = E('div', { class: 'u-reg-clear-area', hidden: true });
 	const box = E('div', {}, [ note, actionRow, stored, settings, trafficHead, trafficBox ]);
 	if (typeof status?.events !== 'boolean') {
 		note.textContent = _('Collection settings are unavailable.');
 		return box;
 	}
-	let canApprove = false;
+	let canApprove = false, canClear = false, clearBusy = false, clearOpen = false, escGuard = null;
+	const clearDesc = E('p', { class: 'u-reg-note' });
+	const clearMsg = E('p', { class: 'u-reg-note', role: 'status' });
+	const clearButton = E('button', { type: 'button', class: 'btn cbi-button-negative important', click: () => {
+		if (clearBusy) return;
+		clearOpen = true;
+		clearConfirm.hidden = false;
+		clearButton.hidden = true;
+		clearMsg.textContent = '';
+	} }, [ _('Clear history') ]);
+	const clearCancel = E('button', { type: 'button', class: 'btn', click: () => {
+		if (clearBusy) return;
+		clearOpen = false;
+		clearConfirm.hidden = true;
+		clearButton.hidden = false;
+		clearMsg.textContent = '';
+	} }, [ _('Cancel') ]);
+	const clearGo = E('button', { type: 'button', class: 'btn cbi-button-negative important', click: () => runClear() }, [ _('Clear history') ]);
+	const clearConfirm = E('div', { class: 'u-reg-clear-confirm', hidden: true }, [
+		E('p', { class: 'u-reg-note' }, [ _('This cannot be undone.') ]),
+		E('div', { class: 'button-row' }, [ clearCancel, clearGo ])
+	]);
+	clearArea.append(clearDesc, clearButton, clearConfirm, clearMsg);
 	function renderStored(s) {
 		const u = s?.stored;
 		if (!u || typeof u !== 'object') { stored.textContent = ''; return; }
 		const parts = [];
 		const add = (label, v) => {
-			if (Number.isFinite(Number(v))) parts.push(_('%s: %s').format(label, data.fmtBytes(Number(v))));
+			if (typeof v === 'number' && Number.isFinite(v) && v >= 0) parts.push(_('%s: %s').format(label, data.fmtBytes(v)));
 		};
 		add(_('Router memory'), u.ram);
 		add(_('Router storage'), u.flash);
@@ -222,6 +256,7 @@ function collectionSettings(status, refresh) {
 		renderStored(s);
 	}
 	function renderAction(s) {
+		renderClear(s);
 		while (actionRow.firstChild) actionRow.removeChild(actionRow.firstChild);
 		if (!canApprove || !(s.usb && s.usbReady === false && s.usbState === 'unapproved')) return;
 		const btn = E('button', { type: 'button', class: 'btn', click: async () => {
@@ -251,52 +286,81 @@ function collectionSettings(status, refresh) {
 		actionRow.append(btn);
 	}
 	function clearError(code) {
-		if (code === 'usb') return _('Some history could not be cleared because the approved USB drive is missing or not ready. Connect it and try again. History in memory and on the router was cleared.');
+		if (code === 'usb') return _('Connect the drive first. Nothing was deleted.');
+		if (code === 'restart') return _('History was cleared, but collection could not be restarted. Reload to check that recording runs.');
 		if (code === 'service') return _('Collection could not be stopped, so history was not cleared. Try again.');
-		if (code === 'lock') return _('Another settings change is in progress. Try again.');
+		if (code === 'lock' || code === 'busy') return _('Another settings change is in progress. Try again.');
 		if (code === 'unavailable') return _('Clearing history is not available on this router.');
 		return _('Could not clear all history. Check router storage and try again.');
 	}
-	function openClear() {
-		const msg = E('p', { class: 'u-reg-note', role: 'status' });
-		let busy = false;
-		const cancel = E('button', { type: 'button', class: 'btn', click: () => { if (!busy) ui.hideModal(); } }, [ _('Cancel') ]);
-		const go = E('button', { type: 'button', class: 'btn cbi-button-negative important', click: async () => {
-			if (busy) return;
-			busy = true;
-			go.disabled = true;
-			cancel.disabled = true;
-			msg.textContent = _('Clearing history…');
-			try {
-				const result = await longCall(clearHistory);
-				if (result && typeof result.events === 'boolean') {
-					status = result;
-					ui.hideModal();
-					describe(status);
-					renderAction(status);
-					if (typeof refresh === 'function') refresh(status);
-				} else {
-					msg.textContent = clearError(result?.error);
-					busy = false;
-					go.disabled = false;
-					cancel.disabled = false;
+	function guardEscape(on) {
+		const win = box.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+		if (!win) return;
+		if (on && !escGuard) {
+			escGuard = (ev) => {
+				if (ev.key !== 'Escape') return;
+				ev.preventDefault();
+				ev.stopImmediatePropagation?.();
+				ev.stopPropagation();
+			};
+			win.addEventListener('keydown', escGuard, true);
+		} else if (!on && escGuard) {
+			win.removeEventListener('keydown', escGuard, true);
+			escGuard = null;
+		}
+	}
+	function setClearBusy(busy) {
+		clearBusy = busy;
+		if (busy) box.dataset.busy = '1'; else delete box.dataset.busy;
+		clearButton.disabled = busy;
+		clearGo.disabled = busy;
+		clearCancel.disabled = busy;
+		guardEscape(busy);
+	}
+	function renderClear(s) {
+		if (!canClear) { clearArea.hidden = true; return; }
+		clearArea.hidden = false;
+		const usb = s?.usb === true;
+		const missing = usb && s.usbReady === false;
+		let text = usb
+			? _('This deletes recorded timeline events, regional traffic history, device states and history on the approved USB drive, and keeps collection settings, country data, drive approval and traffic totals.')
+			: _('This deletes recorded timeline events, regional traffic history and device states, and keeps collection settings, country data, drive approval and traffic totals.');
+		if (usb && missing) text += ' ' + _('Connect the drive first.');
+		else if (!usb && s?.driveApproved === true) text += ' ' + _('History on the approved USB drive is not deleted.');
+		clearDesc.textContent = text;
+	}
+	async function runClear() {
+		if (clearBusy) return;
+		setClearBusy(true);
+		clearMsg.textContent = _('Clearing history…');
+		try {
+			const result = await longCall(clearHistory);
+			if (result && typeof result.events === 'boolean') {
+				status = result;
+				describe(status);
+				renderAction(status);
+				renderClear(status);
+				clearOpen = false;
+				clearConfirm.hidden = true;
+				clearButton.hidden = false;
+				clearMsg.textContent = _('History cleared.');
+				if (typeof refresh === 'function') refresh(status);
+			} else {
+				clearMsg.textContent = clearError(result?.error);
+				if (result?.error === 'restart') {
+					clearOpen = false;
+					clearConfirm.hidden = true;
+					clearButton.hidden = false;
 				}
-			} catch {
-				msg.textContent = clearError(null);
-				busy = false;
-				go.disabled = false;
-				cancel.disabled = false;
 			}
-		} }, [ _('Clear history') ]);
-		set.openModal(_('Clear history?'), [
-			E('p', {}, [ _('This deletes the recorded timeline events, regional traffic history and device states.') ]),
-			E('p', {}, [ _('These stay: collection settings, downloaded country data, USB drive approval and nlbwmon traffic totals.') ]),
-			E('p', {}, [ _('This cannot be undone.') ]),
-			msg,
-			E('div', { class: 'button-row' }, [ cancel, go ])
-		]);
+		} catch {
+			clearMsg.textContent = clearError(null);
+		} finally {
+			setClearBusy(false);
+		}
 	}
 	describe(status);
+	renderClear(status);
 	access('ubus', 'easywrt.analytics', 'configure').then(reply => {
 		if (reply !== true && reply?.access !== true) return;
 		canApprove = true;
@@ -357,13 +421,17 @@ function collectionSettings(status, refresh) {
 			} catch (e) { revert(); note.textContent = _('Could not verify the change. Reload before retrying.'); }
 			finally { save.disabled = false; form.node.querySelectorAll('input, select').forEach(el => { el.disabled = false; }); }
 		} }, [ _('Save settings') ]);
-		const clear = E('button', { type: 'button', class: 'btn', click: openClear }, [ _('Clear history') ]);
 		settings.append(
 			form.node,
 			E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
 			save
 		);
-		box.append(E('div', { class: 'button-row' }, [ clear ]));
+	}).catch(() => {});
+	access('ubus', 'easywrt.analytics', 'clear').then(reply => {
+		if (reply !== true && reply?.access !== true) return;
+		canClear = true;
+		if (!clearArea.parentNode) box.insertBefore(clearArea, trafficHead);
+		renderClear(status);
 	}).catch(() => {});
 
 	function drawTraffic(t) {

@@ -201,7 +201,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, geoip: false, running: false, stored: { ram: 0, flash: 0 } });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, driveApproved: true, geoip: false, running: false, stored: { ram: 0, flash: 0 } });
     assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
     assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);
@@ -302,9 +302,17 @@ test('analytics RPC serializes concurrent configure writes including service cha
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup({ delay: 0.25 });
   try {
+    const configure = async (args) => {
+      for (let i = 0; i < 40; i++) {
+        const r = await fx.callAsync('configure', args);
+        if (r?.error === 'busy') { await new Promise((resolve) => setTimeout(resolve, 50)); continue; }
+        return r;
+      }
+      throw new Error('configure stayed busy');
+    };
     const [ a, b ] = await Promise.all([
-      fx.callAsync('configure', { events: true }),
-      fx.callAsync('configure', { regions: true })
+      configure({ events: true }),
+      configure({ regions: true })
     ]);
     assert.equal(a.events, true);
     assert.equal(b.regions, true);

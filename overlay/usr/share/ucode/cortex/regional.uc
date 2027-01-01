@@ -702,24 +702,26 @@ function cleanBucket(raw, ipcache) {
 function historyDays() {
 	let d = 90;
 	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
-	return d == 1 || d == 7 || d == 30 || d == 90 ? d : 90;
+	return d == 7 || d == 30 || d == 90 ? d : 90;
 }
 
 function cleanState(raw, now) {
 	let hourNow = int(now / HOUR) * HOUR;
 	let dayNow = int(now / DAY) * DAY;
 	let days = historyDays();
+	let trusted = true;
+	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
 	let dropped = false;
 	let state = { v: 1, since: 0, hourly: {}, daily: {}, trimmed: false };
 	let ipcache = {};
 	if (type(raw) == 'object' && raw && type(raw) != 'array') {
-		if (type(raw.since) == 'int' && raw.since > 0 && raw.since <= now + 60) state.since = raw.since;
+		if (type(raw.since) == 'int' && raw.since > 0 && (!trusted || raw.since <= now + 60)) state.since = raw.since;
 		if (raw.trimmed === true) state.trimmed = true;
 		if (type(raw.hourly) == 'object' && raw.hourly && type(raw.hourly) != 'array') {
 			for (let k, b in raw.hourly) {
 				let t = +k;
 				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
-				if (t < hourNow - (HOURS - 1) * HOUR || t > hourNow) { dropped = true; continue; }
+				if (trusted && t < hourNow - (HOURS - 1) * HOUR) { dropped = true; continue; }
 				state.hourly['' + int(t)] = cleanBucket(b, ipcache);
 			}
 		}
@@ -727,7 +729,7 @@ function cleanState(raw, now) {
 			for (let k, b in raw.daily) {
 				let t = +k;
 				if (t != t || t < 0 || t != int(t)) { dropped = true; continue; }
-				if (t < dayNow - (days - 1) * DAY || t > dayNow) { dropped = true; continue; }
+				if (trusted && t < dayNow - (days - 1) * DAY) { dropped = true; continue; }
 				state.daily['' + int(t)] = cleanBucket(b, ipcache);
 			}
 		}
@@ -748,6 +750,15 @@ function cleanState(raw, now) {
 	compactState(state, hourNow, dayNow);
 	return { state: state, dropped: dropped };
 }
+
+export function prune() {
+	let raw = loadState();
+	if (!raw) return true;
+	let now = time();
+	let c = cleanState(raw, now);
+	if (sprintf('%J', c.state) != sprintf('%J', raw)) return saveState(c.state);
+	return true;
+};
 
 function fileStamp(key) {
 	if (dirty || type(store.stamp) != 'function') return null;

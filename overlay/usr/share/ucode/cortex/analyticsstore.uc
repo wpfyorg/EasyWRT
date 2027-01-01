@@ -28,7 +28,8 @@ const KEYS = ['regions', 'events', 'states'];
 const HISTORY_FILE = 'history.json';
 const CLEAR_FILE = 'clear.json';
 const CLEAR_MAX = 64;
-const ALLOWED_DAYS = [1, 7, 30, 90];
+const CLEAR_TTL = 600;
+const ALLOWED_DAYS = [7, 30, 90];
 let storeGeneration = 0;
 
 export function generation() {
@@ -311,6 +312,19 @@ export function setRetention(days) {
 	return ok;
 };
 
+export function hasRetention() {
+	let st = fs.lstat(FLASH_DIR + '/' + HISTORY_FILE);
+	return !!st && privateFile(st, 64);
+};
+
+export function removeRetention() {
+	let path = FLASH_DIR + '/' + HISTORY_FILE;
+	let st = fs.lstat(path);
+	if (!st) return true;
+	if (!privateFile(st, 64)) return false;
+	return !!fs.unlink(path);
+};
+
 function fileSize(path, max) {
 	let st = fs.lstat(path);
 	return privateFile(st, max) ? st.size : null;
@@ -362,13 +376,16 @@ function clearRead() {
 	if (!privateFile(st, CLEAR_MAX)) return { ok: false };
 	try {
 		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_FILE, CLEAR_MAX + 1));
-		if (type(v) != 'object' || !v || type(v.usb) != 'bool' || type(v.ram) != 'bool') return { ok: false };
-		return { ok: true, marker: v };
+		if (type(v) != 'object' || !v || type(v.usb) != 'bool') return { ok: false };
+		if (exists(v, 'ram') && type(v.ram) != 'bool') return { ok: false };
+		if (exists(v, 't') && type(v.t) != 'int') return { ok: false };
+		return { ok: true, marker: { usb: v.usb, ram: v.ram === true, t: type(v.t) == 'int' ? v.t : 0 } };
 	} catch (e) { return { ok: false }; }
 }
 
-function clearWrite(usb, ram) {
-	return atomicWrite(FLASH_DIR, CLEAR_FILE, sprintf('%J', { usb: !!usb, ram: !!ram }), CLEAR_MAX);
+function clearWrite(usb, ram, t) {
+	return atomicWrite(FLASH_DIR, CLEAR_FILE,
+		sprintf('%J', { usb: !!usb, ram: !!ram, t: int(t || 0) }), CLEAR_MAX);
 }
 
 function clearLocal() {
@@ -389,25 +406,50 @@ function clearLocal() {
 	return ok;
 }
 
-// Delete only the three history files on the approved drive. Never touch an
-// unapproved or changed drive; usbTarget validates the approval and device.
-function clearUsb() {
-	let t = usbTarget(true);
-	if (t.mode != 'usb') {
-		if (t.fd) t.fd.close();
-		return 'usb';
+function clearPreflight(usbMode) {
+	let dirs = [ RAM_DIR, FLASH_DIR ];
+	for (let path in dirs) {
+		let st = fs.lstat(path);
+		if (!st) continue;
+		if (!private(st) || !fs.access(path, 'w')) return { error: 'storage' };
 	}
+	if (fs.lstat(RAM_DIR)) for (let name in [ 'events.json', 'regions.json', 'states.json', 'pending.json', 'kept.json' ]) {
+		let fst = fs.lstat(RAM_DIR + '/' + name);
+		let max = name == 'states.json' ? MAX_STATES_USB : MAX_BYTES;
+		if (fst && !privateFile(fst, max)) return { error: 'storage' };
+	}
+	if (fs.lstat(FLASH_DIR)) {
+		for (let key in KEYS) {
+			let fst = fs.lstat(FLASH_DIR + '/' + key + '.json');
+			if (fst && !privateFile(fst, keyMax(key, 'flash'))) return { error: 'storage' };
+			fst = fs.lstat(unsavedPath(key));
+			if (fst && !privateFile(fst, unsavedMax(key))) return { error: 'storage' };
+		}
+		let ms = fs.lstat(FLASH_DIR + '/' + CLEAR_FILE);
+		if (ms && !privateFile(ms, CLEAR_MAX)) return { error: 'storage' };
+	}
+	if (!usbMode) return { ok: true };
+	let t = usbTarget(false);
+	if (t.error) return { error: t.error == 'lock' ? 'lock' : 'usb' };
+	for (let key in KEYS) {
+		let fst = fs.lstat(t.path + '/' + key + '.json');
+		if (fst && !privateFile(fst, keyMax(key, 'usb'))) {
+			if (t.fd) t.fd.close();
+			return { error: 'storage' };
+		}
+	}
+	if (!fs.access(t.path, 'w')) {
+		if (t.fd) t.fd.close();
+		return { error: 'usb' };
+	}
+	return { ok: true, usb: t };
+}
+
+function clearUsbTarget(t) {
 	let ok = true;
 	for (let key in KEYS)
 		if (!unlinkPrivate(t.path + '/' + key + '.json', keyMax(key, 'usb'))) ok = false;
-	if (t.fd) t.fd.close();
 	return ok ? 'ok' : 'storage';
-}
-
-function pendingClear() {
-	let entries = {};
-	for (let key in KEYS) entries[key] = 'clear';
-	return pendingWrite(entries);
 }
 
 function removeClearMarker() {
@@ -415,37 +457,69 @@ function removeClearMarker() {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, CLEAR_MAX)) return false;
-	if (!fs.unlink(path)) return false;
-	system([ 'sync' ]);
-	return true;
+	return !!fs.unlink(path);
 }
 
-// Finish an interrupted clear. The marker is written before any history is
-// deleted, so a crash can only leave work to repeat, never old history behind.
+function expireClear() {
+	let p = pendingRead();
+	if (p.ok) {
+		let changed = false;
+		for (let key in keys(p.entries))
+			if (p.entries[key] == 'clear') { delete p.entries[key]; changed = true; }
+		if (changed) pendingWrite(p.entries);
+	}
+	if (!removeClearMarker()) return { error: 'storage' };
+	system([ 'sync' ]);
+	return { ok: true, expired: true };
+}
+
+// Finish an interrupted clear. A marker left by a power cut can always finish
+// when its files are usable, and expires after CLEAR_TTL instead of blocking
+// saves forever. An absent drive is not rewritten or synced on every try.
 function recoverClear() {
 	let c = clearRead();
 	if (!c.ok) return { error: 'storage' };
 	if (c.none) return { ok: true };
 	storeGeneration++;
-	let m = c.marker;
-	if (!m.ram) {
-		if (!clearLocal()) return { error: 'storage' };
-		if (!clearWrite(m.usb, true)) return { error: 'storage' };
+	let m = c.marker, now = time();
+	if (type(m.t) != 'int' || m.t <= 0) {
+		m.t = now;
+		if (!clearWrite(m.usb, !!m.ram, m.t)) return { error: 'storage' };
 		system([ 'sync' ]);
-		m.ram = true;
+	}
+	let expired = now - m.t > CLEAR_TTL;
+	let local = clearPreflight(false);
+	if (local.error) {
+		if (expired) return expireClear();
+		return { error: local.error };
+	}
+	if (!m.ram) {
+		if (!clearLocal()) {
+			if (expired) return expireClear();
+			return { error: 'storage' };
+		}
+		if (m.usb) {
+			if (!clearWrite(true, true, m.t)) return { error: 'storage' };
+			m.ram = true;
+			system([ 'sync' ]);
+		}
+	}
+	let usbT = null;
+	if (m.usb) {
+		let pre = clearPreflight(true);
+		if (pre.error) {
+			if (expired) return expireClear();
+			return { error: pre.error == 'usb' ? 'usb' : pre.error };
+		}
+		usbT = pre.usb;
 	}
 	if (m.usb) {
-		let r = clearUsb();
-		if (r == 'usb') {
-			if (!pendingClear()) return { error: 'storage' };
-			system([ 'sync' ]);
-			return { ok: true, pending: true };
-		}
-		if (r != 'ok') return { error: 'storage' };
-		if (!clearWrite(false, true)) return { error: 'storage' };
-		system([ 'sync' ]);
+		let r = clearUsbTarget(usbT);
+		if (usbT?.fd) usbT.fd.close();
+		if (r != 'ok') return { error: r };
 	}
 	if (!removeClearMarker()) return { error: 'storage' };
+	system([ 'sync' ]);
 	return { ok: true };
 }
 
@@ -465,32 +539,62 @@ export function markPending() {
 	return pendingWrite(p.entries);
 };
 
-// Keep the parts of a scan identity that survive a reboot or re-enumeration.
-// This matches the persisted approval written by storage.uc.
-export function clear(requireUsb) {
+// Sampler processes pin their storage mode at startup so a marker change
+// during an asynchronous stop cannot redirect an in-flight checkpoint.
+export function pin() {
+	if (pinned) return pinned;
+	let st = fs.lstat(USB_MARKER);
+	if (st && !privateFile(st, 128)) pinned = 'marker';
+	else pinned = st ? 'usb' : 'flash';
+	if (pinned == 'usb' && privateFile(fs.lstat(APPROVAL), 512)) {
+		try { pinnedDrive = json(fs.readfile(APPROVAL, 513))?.identity; } catch (e) {}
+	}
+	return pinned;
+};
+
+export function clear() {
 	let rec = recoverClear();
 	if (rec.error) return { error: rec.error };
+	let usbMode = pin() == 'usb';
+	let pre = clearPreflight(usbMode);
+	if (pre.error) {
+		if (pre.usb?.fd) pre.usb.fd.close();
+		return { error: pre.error };
+	}
 	let dir = fs.lstat(FLASH_DIR);
 	if (!dir) {
-		if (!fs.mkdir(FLASH_DIR, 0o700) || !fs.chmod(FLASH_DIR, 0o700)) return { error: 'storage' };
+		if (!fs.mkdir(FLASH_DIR, 0o700) || !fs.chmod(FLASH_DIR, 0o700)) {
+			if (pre.usb?.fd) pre.usb.fd.close();
+			return { error: 'storage' };
+		}
 		dir = fs.lstat(FLASH_DIR);
 	}
-	if (!private(dir)) return { error: 'storage' };
-	let checkUsb = requireUsb || privateFile(fs.lstat(APPROVAL), 512);
-	if (!clearWrite(checkUsb, false)) return { error: 'storage' };
+	if (!private(dir)) {
+		if (pre.usb?.fd) pre.usb.fd.close();
+		return { error: 'storage' };
+	}
+	let t = time();
+	if (!clearWrite(usbMode, false, t)) {
+		if (pre.usb?.fd) pre.usb.fd.close();
+		return { error: 'storage' };
+	}
 	storeGeneration++;
 	system([ 'sync' ]);
-	if (!clearLocal()) return { error: 'storage' };
-	if (!clearWrite(checkUsb, true)) return { error: 'storage' };
-	system([ 'sync' ]);
-	if (checkUsb) {
-		let r = clearUsb();
-		if (r == 'usb') {
-			if (!pendingClear()) return { error: 'storage' };
-			system([ 'sync' ]);
-			return { error: 'usb' };
+	if (!clearLocal()) {
+		if (pre.usb?.fd) pre.usb.fd.close();
+		return { error: 'storage' };
+	}
+	if (usbMode) {
+		// Local history is already gone. Mark that before touching the drive,
+		// so a retry after a power cut does not erase events recorded since.
+		if (!clearWrite(true, true, t)) {
+			if (pre.usb?.fd) pre.usb.fd.close();
+			return { error: 'storage' };
 		}
-		if (r != 'ok') return { error: 'storage' };
+		system([ 'sync' ]);
+		let r = clearUsbTarget(pre.usb);
+		if (pre.usb?.fd) pre.usb.fd.close();
+		if (r != 'ok') return { error: r };
 	}
 	if (!removeClearMarker()) return { error: 'storage' };
 	system([ 'sync' ]);
@@ -508,6 +612,10 @@ function approvalRecord() {
 		return a;
 	} catch (e) { return null; }
 }
+
+export function driveApproved() {
+	return approvalRecord() != null;
+};
 
 // Everything the status RPC shows, from one drive scan.
 export function usbInfo() {
@@ -570,19 +678,6 @@ export function usbStatus() {
 	return info;
 };
 
-// Sampler processes pin their storage mode at startup so a marker change
-// during an asynchronous stop cannot redirect an in-flight checkpoint.
-export function pin() {
-	if (pinned) return pinned;
-	let st = fs.lstat(USB_MARKER);
-	if (st && !privateFile(st, 128)) pinned = 'marker';
-	else pinned = st ? 'usb' : 'flash';
-	if (pinned == 'usb' && privateFile(fs.lstat(APPROVAL), 512)) {
-		try { pinnedDrive = json(fs.readfile(APPROVAL, 513))?.identity; } catch (e) {}
-	}
-	return pinned;
-};
-
 export function limit(key) {
 	return keyMax(key, pin() == 'usb' ? 'usb' : 'flash');
 };
@@ -624,6 +719,8 @@ function target() {
 }
 
 export function checkpoint(force) {
+	let rec = recoverClear();
+	if (rec.error) return { error: 'pending' };
 	let c = clearRead();
 	if (!c.ok || c.marker) return { error: 'pending' };
 	if (changed()) return { error: 'changed' };
@@ -678,6 +775,8 @@ export function checkpoint(force) {
 // Before switching storage, refuse when the new target already holds history
 // that differs from live RAM. Missing keys can be restored without overwriting.
 export function switchCheck() {
+	let rec = recoverClear();
+	if (rec.error) return { error: 'pending' };
 	let c = clearRead();
 	if (!c.ok || c.marker) return { error: 'pending' };
 	let t = target();
@@ -715,6 +814,48 @@ function clockUnset(st) {
 	let up = fs.readfile('/proc/uptime', 32);
 	return !!up && +split(up, ' ')[0] < 600 && st.mtime > time() + 60;
 }
+
+// Never prune history by age when the wall clock looks unset or has jumped
+// relative to the monotonic uptime clock. A suspicious jump stays untrusted
+// until the wall clock agrees with the last trusted monotonic baseline again.
+export function clockOk() {
+	let now = time();
+	let up = 0;
+	try {
+		let raw = fs.readfile('/proc/uptime', 32);
+		if (type(raw) == 'string') up = +split(raw, ' ')[0];
+	} catch (e) {}
+	if (!(up >= 0)) up = 0;
+	// Without an RTC the first minutes after boot cannot tell a wrong clock
+	// from the real time, so never prune by age until it has settled.
+	if (up < 600) return false;
+	let path = RAM_DIR + '/clock.json', last = null;
+	try {
+		let st = fs.lstat(path);
+		if (privateFile(st, 128)) {
+			let v = json(fs.readfile(path, 129));
+			if (type(v) == 'object' && v && type(v.wall) == 'int' && type(v.up) == 'int') last = v;
+		}
+	} catch (e) {}
+	if (last && up >= last.up) {
+		let expected = last.wall + (up - last.up);
+		let drift = now - expected;
+		if (drift < 0) drift = -drift;
+		if (drift > 300) {
+			if (last.bad !== true) {
+				last.bad = true;
+				ramWrite('clock.json', encode(last, 128), 128);
+			}
+			return false;
+		}
+		if (last.bad === true) {
+			if (!ramWrite('clock.json', encode({ wall: now, up: up }, 128), 128)) return false;
+		}
+		return true;
+	}
+	if (!ramWrite('clock.json', encode({ wall: now, up: up }, 128), 128)) return false;
+	return true;
+};
 
 function loadSaved(path, st, max) {
 	if (!privateFile(st, max)) return null;

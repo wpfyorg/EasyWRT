@@ -442,12 +442,15 @@ function diff(mac, p, c, t) {
 function historyDays() {
 	let d = 90;
 	try { if (type(store.retentionDays) == 'function') d = store.retentionDays(); } catch (e) {}
-	return d == 1 || d == 7 || d == 30 || d == 90 ? d : 90;
+	return d == 7 || d == 30 || d == 90 ? d : 90;
 }
 
 function limitAge(doc, now) {
 	let days = historyDays();
 	if (days >= 90) return { doc, changed: false };
+	let trusted = true;
+	try { if (type(store.clockOk) == 'function') trusted = store.clockOk() === true; } catch (e) { trusted = false; }
+	if (!trusted) return { doc, changed: false };
 	let cutoff = now - days * 86400;
 	let list = type(doc.d) == 'array' ? doc.d : [];
 	let idx = 0;
@@ -488,6 +491,15 @@ export function prune(doc, limit) {
 		}
 		doc.last = length(doc.d) ? doc.d[length(doc.d) - 1].t : doc.first;
 	}
+};
+
+export function pruneHistory() {
+	let doc = readDoc();
+	if (!doc) return true;
+	let r = limitAge(doc, int(time()));
+	if (!r.changed) return true;
+	doc = prune(r.doc, store.limit('states'));
+	return store.write('states', doc);
 };
 
 export function capture(now) {

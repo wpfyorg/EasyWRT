@@ -257,7 +257,7 @@ return view.extend({
 			return this.regional?.refresh();
 		});
 		ui.showModal(_('Collection settings'), [ form,
-			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => ui.hideModal() }, [ _('Close') ]) ]) ]);
+			E('div', { 'class': 'button-row' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => { if (form.dataset.busy !== '1') ui.hideModal(); } }, [ _('Close') ]) ]) ]);
 	},
 
 	drawSide() {

@@ -382,84 +382,135 @@ test('collection settings describe missing drive, pending and last save', async 
 });
 
 
-test('collection settings: lower days warning and clear timeout', { timeout: 5000 }, async () => {
+test('collection settings: lower days warning, inline clear and timeout', { timeout: 5000 }, async () => {
 	const base = { events: true, regions: false, usb: false, days: 30, geoip: true, running: false, access: true };
-	let modal = null;
-	const oldOpen = set.openModal, oldHide = ui.hideModal;
-	set.openModal = (title, content) => { modal = { title, content }; };
-	ui.hideModal = () => { modal = null; };
-	try {
-		let releaseClear;
-		responder = async () => {
-			const method = calls.at(-1).opts.method;
-			if (method === 'access') return { access: true };
-			if (method === 'clear') return new Promise((resolve) => { releaseClear = resolve; });
-			return base;
-		};
-		const box = mod.collectionSettings({ ...base });
-		await tick();
-		const select = box.querySelector('select');
-		assert.equal(select.value, '30');
-		select.value = '7';
-		select.dispatchEvent(new dom.window.Event('change'));
-		assert.match(text(box), /Saving will delete history older than 7 days\. This cannot be undone\./);
-		select.value = '90';
-		select.dispatchEvent(new dom.window.Event('change'));
-		assert.doesNotMatch(text(box), /Saving will delete history older than/);
-		select.value = '7';
-		select.dispatchEvent(new dom.window.Event('change'));
+	let releaseClear;
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear') return new Promise((resolve) => { releaseClear = resolve; });
+		return base;
+	};
+	const box = mod.collectionSettings({ ...base });
+	await tick();
+	const select = box.querySelector('select');
+	assert.equal(select.value, '30');
+	select.value = '7';
+	select.dispatchEvent(new dom.window.Event('change'));
+	assert.match(text(box), /Saving will delete history older than 7 days\. This cannot be undone\./);
+	select.value = '90';
+	select.dispatchEvent(new dom.window.Event('change'));
+	assert.doesNotMatch(text(box), /Saving will delete history older than/);
+	select.value = '7';
+	select.dispatchEvent(new dom.window.Event('change'));
 
-		responder = async () => {
-			const method = calls.at(-1).opts.method;
-			if (method === 'access') return { access: true };
-			if (method === 'configure') return { error: 'usb' };
-			return base;
-		};
-		saveButton(box).click();
-		await tick(); await tick();
-		assert.equal(select.value, '30');
-		assert.doesNotMatch(text(box), /Saving will delete history older than/);
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'configure') return { error: 'usb' };
+		return base;
+	};
+	saveButton(box).click();
+	await tick(); await tick();
+	assert.equal(select.value, '30');
+	assert.doesNotMatch(text(box), /Saving will delete history older than/);
 
-		responder = async () => {
-			const method = calls.at(-1).opts.method;
-			if (method === 'access') return { access: true };
-			if (method === 'clear') return new Promise((resolve) => { releaseClear = resolve; });
-			return base;
-		};
-		global.L = { env: { rpctimeout: 15 } };
-		const clearBtn = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Clear history');
-		for (let i = 0; i < 5; i++) {
-			clearBtn.click();
-			assert.ok(modal);
-			const go = modal.content.flatMap((n) => [...n.querySelectorAll('button')]).find((b) => b.textContent === 'Clear history');
-			go.click();
-			assert.equal(global.L.env.rpctimeout, 120);
-			releaseClear({ ...base });
-			await tick(); await tick();
-			assert.equal(global.L.env.rpctimeout, 15);
-			assert.equal(modal, null);
-		}
-
-		responder = async () => {
-			const method = calls.at(-1).opts.method;
-			if (method === 'access') return { access: true };
-			if (method === 'clear') return { error: 'usb' };
-			return base;
-		};
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear') return new Promise((resolve) => { releaseClear = resolve; });
+		return base;
+	};
+	global.L = { env: { rpctimeout: 15 } };
+	const clearBtn = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Clear history' && !b.closest('[hidden]'));
+	for (let i = 0; i < 5; i++) {
 		clearBtn.click();
-		const go = modal.content.flatMap((n) => [...n.querySelectorAll('button')]).find((b) => b.textContent === 'Clear history');
+		const confirm = clearBtn.parentElement.querySelector('.u-reg-clear-confirm');
+		assert.equal(confirm.hidden, false);
+		const go = [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Clear history');
 		go.click();
+		assert.equal(global.L.env.rpctimeout, 120);
+		assert.equal(box.dataset.busy, '1');
+		releaseClear({ ...base });
 		await tick(); await tick();
-		assert.ok(modal);
-		assert.match(modal.content.map((n) => n.textContent).join(' '), /approved USB drive is missing or not ready/);
-		const cancel = modal.content.flatMap((n) => [...n.querySelectorAll('button')]).find((b) => b.textContent === 'Cancel');
-		cancel.click();
-		assert.equal(modal, null);
-	} finally {
-		set.openModal = oldOpen;
-		ui.hideModal = oldHide;
-		delete global.L;
+		assert.equal(global.L.env.rpctimeout, 15);
+		assert.equal(box.dataset.busy, undefined);
+		assert.equal(confirm.hidden, true);
 	}
+
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear') return { error: 'usb' };
+		return base;
+	};
+	clearBtn.click();
+	const confirm = clearBtn.parentElement.querySelector('.u-reg-clear-confirm');
+	const go = [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Clear history');
+	go.click();
+	await tick(); await tick();
+	assert.match(text(box), /Connect the drive first\. Nothing was deleted\./);
+	const cancel = [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Cancel');
+	cancel.click();
+	assert.equal(confirm.hidden, true);
+	delete global.L;
+});
+
+test('collection settings: restart failure is reported separately and clear is gated on clear permission', { timeout: 5000 }, async () => {
+	const base = { events: true, regions: false, usb: false, days: 30, geoip: true, running: true, access: true };
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: calls.at(-1).args[2] === 'clear' ? false : true };
+		if (method === 'clear') return { error: 'restart' };
+		return base;
+	};
+	const box = mod.collectionSettings({ ...base });
+	await tick();
+	assert.equal([...box.querySelectorAll('button')].some((b) => b.textContent === 'Clear history'), false);
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear') return { error: 'restart' };
+		return base;
+	};
+	const box2 = mod.collectionSettings({ ...base });
+	await tick();
+	const clearBtn = [...box2.querySelectorAll('button')].find((b) => b.textContent === 'Clear history' && !b.closest('[hidden]'));
+	clearBtn.click();
+	const confirm = clearBtn.parentElement.querySelector('.u-reg-clear-confirm');
+	const go = [...confirm.querySelectorAll('button')].find((b) => b.textContent === 'Clear history');
+	go.click();
+	await tick(); await tick();
+	assert.match(text(box2), /History was cleared, but collection could not be restarted/);
+	assert.doesNotMatch(text(box2), /history was not cleared/i);
+});
+
+test('collection settings: overlapping long calls keep the timeout until the last finishes', { timeout: 5000 }, async () => {
+	const base = { events: true, regions: false, usb: false, days: 30, geoip: true, running: true, access: true };
+	const releases = [];
+	responder = async () => {
+		const method = calls.at(-1).opts.method;
+		if (method === 'access') return { access: true };
+		if (method === 'clear' || method === 'configure') return new Promise((resolve) => { releases.push(resolve); });
+		return base;
+	};
+	global.L = { env: { rpctimeout: 15 } };
+	const box = mod.collectionSettings({ ...base });
+	await tick();
+	const clearBtn = [...box.querySelectorAll('button')].find((b) => b.textContent === 'Clear history' && !b.closest('[hidden]'));
+	clearBtn.click();
+	const go = [...clearBtn.parentElement.querySelector('.u-reg-clear-confirm').querySelectorAll('button')].find((b) => b.textContent === 'Clear history');
+	go.click();
+	saveButton(box).click();
+	assert.equal(global.L.env.rpctimeout, 120);
+	assert.equal(releases.length, 2);
+	releases.shift()({ ...base });
+	await tick(); await tick();
+	assert.equal(global.L.env.rpctimeout, 120);
+	releases.shift()({ ...base });
+	await tick(); await tick();
+	assert.equal(global.L.env.rpctimeout, 15);
+	delete global.L;
 });
 
 test('regions r25: country data download and attribution', { timeout: 10000 }, async () => {

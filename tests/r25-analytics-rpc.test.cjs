@@ -55,7 +55,8 @@ function fixture({ usbInfo = true } = {}) {
     `'use strict'; import * as fs from 'fs';\n` +
     `export function usbReady() { return trim(fs.readfile('${usb}', 64) || '') != ''; }\n` +
     (usbInfo ? `export function usbInfo() { let raw = fs.readfile('${tmp}/usbinfo.json', 1024); return raw ? json(raw) : {}; }\n` : '') +
-    `export function switchCheck() { return { ok: true }; };\n`);
+    `export function switchCheck() { return { ok: true }; };\n` +
+    `export function clear() { fs.writefile('${tmp}/cleared', '1'); return { ok: true }; };\n`);
 
   let source = fs.readFileSync(backendPath, 'utf8');
   source = rewrite(source, {
@@ -105,7 +106,7 @@ test('analytics RPC status reports flags, geoip and running state', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = fixture();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, geoip: true, running: true });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, driveApproved: false, geoip: true, running: true });
     fs.writeFileSync(fx.running, '0');
     assert.equal(fx.call('status').running, false);
   } finally { fx.cleanup(); }
@@ -118,16 +119,16 @@ test('analytics RPC reports pending and saved state when the store provides it',
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, days: 90, geoip: true, running: true, usbReady: true
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: true, saved: 1700003600 }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, days: 90, geoip: true, running: true, usbReady: true,
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true,
       pending: true, saved: 1700003600
     });
     fs.writeFileSync(path.join(fx.tmp, 'usbinfo.json'), JSON.stringify({ pending: false, saved: 'bad' }));
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, days: 90, geoip: true, running: true, usbReady: true,
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true,
       pending: false
     });
   } finally { fx.cleanup(); }
@@ -140,8 +141,23 @@ test('analytics RPC still works when the store lacks usbInfo', (t) => {
     fs.mkdirSync(fx.dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '');
     assert.deepEqual(fx.call('status'), {
-      events: false, regions: false, usb: true, days: 90, geoip: true, running: true, usbReady: true
+      events: false, regions: false, usb: true, days: 90, driveApproved: false, geoip: true, running: true, usbReady: true
     });
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC clear runs the clear method, restarts the recorder and reports restart failure', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = fixture();
+  try {
+    let result = fx.call('clear');
+    assert.equal(typeof result.events, 'boolean');
+    assert.equal(fs.existsSync(path.join(fx.tmp, 'cleared')), true);
+    assert.deepEqual(fx.actions().slice(-2), [ 'stop', 'disable' ]);
+    fs.writeFileSync(path.join(fx.tmp, 'cleared'), '0');
+    fs.writeFileSync(fx.fail, 'disable');
+    result = fx.call('clear');
+    assert.deepEqual(result, { error: 'restart' });
   } finally { fx.cleanup(); }
 });
 
