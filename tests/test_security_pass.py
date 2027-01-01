@@ -51,6 +51,7 @@ class PrivateDirCentralTest(unittest.TestCase):
             self.assertIn("from 'cortex.common'", text, path.name)
 
 
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
 class IspCacheTest(unittest.TestCase):
     def fixture(self, tmp):
         mod = tmp / 'mod'

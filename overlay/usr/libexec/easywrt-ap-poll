@@ -8,7 +8,7 @@ report=/usr/libexec/easywrt-ap-report.uc
 if [ -e "$cache" ] || [ -L "$cache" ]; then
     [ -d "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ] || exit 1
 else
-    mkdir -m 700 "$cache" 2>/dev/null || exit 1
+    mkdir -m 700 "$cache" 2>/dev/null
     [ -d "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ] || exit 1
 fi
 chmod 700 "$cache" || exit 1
