@@ -8,9 +8,11 @@
 // Licensed to the public under the Apache License 2.0.
 'use strict';
 
+import { has_linebreak } from 'cortex.common';
+
 export const NETDEV = /^[A-Za-z0-9._-]{1,15}$/;
 
 export function valid_netdev(s) {
 	/* some ucode builds let ^ and $ match at a line break */
-	return type(s) == 'string' && index(s, '\n') < 0 && match(s, NETDEV) != null;
+	return type(s) == 'string' && !has_linebreak(s) && match(s, NETDEV) != null;
 };
