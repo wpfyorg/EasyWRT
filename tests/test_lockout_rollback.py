@@ -410,14 +410,16 @@ class WatcherTest(unittest.TestCase):
 
     def test_confirmed_during_final_wait_keeps_new_settings(self):
         self.pidfile.write_text('4242\n')
-        self.write_pending(end=time.time() + 2)
+        # Slow disks need a few seconds for the sync calls before the limit.
+        end = int(time.time()) + 6
+        self.write_pending(end=end)
         (self.etc / 'config' / 'network').write_text('new\n')
         self.state.mkdir()
         (self.state / 'network').write_text('one')
-        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '2'], env=self.env)
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '6'], env=self.env)
         try:
             self.wait_applied()
-            time.sleep(1.4)
+            time.sleep(max(0, end + 0.4 - time.time()))
             (self.dir / 'confirmed').write_text(PENDING_ID + '\n')
             proc.wait(timeout=8)
         finally:

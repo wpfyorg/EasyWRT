@@ -1892,9 +1892,3 @@ return view.extend({
 	handleReset: null
 });
 
-function boardText(board) {
-	const rel = board?.release;
-	if (!rel) return '';
-	if (typeof rel === 'string') return rel;
-	return rel.description || rel.version || '';
-}
