@@ -453,7 +453,7 @@ return view.extend({
 		for (const [ id, name ] of Object.entries(FEATURE_NAMES)) {
 			if (!this.featureVisible(id))
 				continue;
-			if ((id === 'protection' || id === 'protection_pairing' || id === 'vpn' || id === 'wifi_qr') && !Object.prototype.hasOwnProperty.call(missing, id))
+			if ((id === 'protection' || id === 'protection_pairing' || id === 'vpn' || id === 'wifi_qr' || id === 'wol') && !Object.prototype.hasOwnProperty.call(missing, id))
 				continue;
 			const absent = missing[id];
 			const hasMissing = Array.isArray(absent) && absent.length > 0;

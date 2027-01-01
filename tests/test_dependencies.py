@@ -51,7 +51,7 @@ PATHS = [
     '/www/luci-static/resources/view/cortex/set/wifi.js',
     '/www/luci-static/resources/uqr.js',
 ]
-KEYS = {'live', 'clients', 'activity', 'history', 'measurements', 'channels', 'protection', 'protection_pairing', 'vpn', 'wol'}
+KEYS = {'live', 'clients', 'activity', 'history', 'measurements', 'channels', 'protection', 'protection_pairing', 'vpn'}
 PAIRING = {'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'}
 STAT_SCRIPT = """#!/bin/sh
 [ "$1" = "-c" ] && [ "$2" = "%u:%a" ] || exit 1
@@ -205,10 +205,10 @@ class DependenciesTest(unittest.TestCase):
                 self.assertEqual(missing['clients'], [])
                 self.remove('/usr/bin/etherwake')
                 missing = self.run_deps(exe, lib)['missing']
-                self.assertEqual(missing['wol'], ['etherwake'])
+                self.assertNotIn('wol', missing)
                 self.add('/usr/sbin/etherwake', True)
                 missing = self.run_deps(exe, lib)['missing']
-                self.assertEqual(missing['wol'], [])
+                self.assertNotIn('wol', missing)
 
     def test_non_executable_tool_is_missing(self):
         for exe in BINS:

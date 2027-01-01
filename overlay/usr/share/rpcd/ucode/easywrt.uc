@@ -10,8 +10,7 @@ const features = {
     measurements: ['ucode-mod-socket', 'curl'],
     channels: ['ucode-mod-uloop', 'ucode-mod-nl80211'],
     protection: ['ucode-mod-socket'],
-    protection_pairing: ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl'],
-    wol: ['etherwake']
+    protection_pairing: ['python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl']
 };
 const modules = {
     'ucode-mod-uloop': 'uloop',
