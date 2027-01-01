@@ -706,6 +706,31 @@ function shell_quote(s) {
 	return "'" + replace(s ?? '', /'/g, "'\\''") + "'";
 };
 
+/* Run a command in its own process group and kill the whole group on timeout.
+   A plain system() timeout only kills the direct child, leaving tar or other
+   helpers writing while rollback runs. */
+function run_argv_timeout(argv, timeout) {
+	if (!(timeout > 0)) return system(argv, 0);
+	let cmd = '';
+	for (let a in argv) cmd += (length(cmd) ? ' ' : '') + shell_quote(a);
+	let seconds = int((timeout + 999) / 1000);
+	if (seconds < 1) seconds = 1;
+	let script =
+		'set -m\n' +
+		cmd + ' &\n' +
+		'child=$!\n' +
+		'(sleep ' + seconds + '; kill -KILL -$child 2>/dev/null) &\n' +
+		'watchdog=$!\n' +
+		'wait $child\n' +
+		'rc=$?\n' +
+		'kill -KILL -$watchdog 2>/dev/null\n' +
+		'wait $watchdog 2>/dev/null\n' +
+		'kill -KILL -$child 2>/dev/null\n' +
+		'while kill -0 -$child 2>/dev/null; do sleep 0.05; done\n' +
+		'exit $rc\n';
+	return system(['/bin/sh', '-c', script], 0);
+};
+
 function run_capture(argv, max_bytes) {
 	let p = null;
 	try { p = fs.popen(argv, 'r'); } catch (e) { p = null; }
@@ -933,11 +958,11 @@ export function restore(args, opts) {
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
 	let timeout = type(opts.restore_timeout) == 'int' && opts.restore_timeout >= 0
 		? opts.restore_timeout : cmd_timeout(opts, 60000);
-	let rc = system(argv, timeout);
+	let rc = run_argv_timeout(argv, timeout);
 	if (rc !== 0) {
 		cleanup();
 		let rollback = build_restore_argv(opts, fresh_path);
-		let rolled_back = !!(rollback && system(rollback, timeout) === 0);
+		let rolled_back = !!(rollback && run_argv_timeout(rollback, timeout) === 0);
 		lock.close();
 		return { ok: false, error: 'restore_failed', rolled_back, backup_id: fresh.snapshot.id };
 	}
