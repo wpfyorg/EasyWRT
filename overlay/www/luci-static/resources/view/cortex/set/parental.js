@@ -6,7 +6,6 @@
 'require cortex.set as set';
 'require cortex.data as data';
 'require poll';
-'require tools.widgets as widgets';
 'require cortex.ui as cui';
 'require cortex.marks as marks';
 
@@ -919,7 +918,7 @@ return view.extend({
 			let closeDrawer = null;
 			let busy = false;
 			const err = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
-			const body = E('div', { 'class': 'ew-parental-drawer ew-parental-wizard' });
+			const body = E('div', { 'class': 'ew-parental-drawer' });
 
 			function listChoices() {
 				const builtin = lists().filter((l) => l.builtin);
@@ -1421,7 +1420,7 @@ return view.extend({
 			}
 			out.push(tabsBar());
 			out.push(E('div', {
-				'class': 'ew-parental-panel', 'role': 'tabpanel', 'id': 'ew-parental-panel-' + state.tab,
+				'role': 'tabpanel', 'id': 'ew-parental-panel-' + state.tab,
 				'aria-labelledby': 'ew-parental-tab-' + state.tab
 			}, [ state.tab === 'lists' ? listsTab() : (state.tab === 'rules' ? rulesTab() : peopleTab()) ]));
 			return out;
