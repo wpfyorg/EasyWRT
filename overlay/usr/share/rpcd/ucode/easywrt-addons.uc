@@ -499,7 +499,20 @@ const ADDONS = [
 			WWW + '/cortex/sqm.js',
 			RPCD + '/acl.d/easywrt-sqm.json',
 			RPCD + '/ucode/easywrt-sqm.uc',
-			'/usr/share/ucode/cortex/sqm.uc'
+			RPCD + '/acl.d/easywrt-autorate.json',
+			RPCD + '/ucode/easywrt-autorate.uc',
+			'/usr/share/ucode/cortex/sqm.uc',
+			'/usr/share/ucode/cortex/sqm_autorate.uc',
+			'/usr/share/ucode/cortex/sqm_job.uc',
+			'/usr/share/ucode/cortex/autorate_scan.uc',
+			'/etc/init.d/easywrt-cake-autorate',
+			'/usr/libexec/easywrt-cake-autorate',
+			'/usr/libexec/easywrt-autorate-rpc',
+			'/usr/lib/easywrt-cake-autorate/LICENCE.md',
+			'/usr/lib/easywrt-cake-autorate/README.easywrt.md',
+			'/usr/lib/easywrt-cake-autorate/cake-autorate.sh',
+			'/usr/lib/easywrt-cake-autorate/defaults.sh',
+			'/usr/lib/easywrt-cake-autorate/lib.sh'
 		],
 		route: 'admin/settings/internet',
 		dependencies: []

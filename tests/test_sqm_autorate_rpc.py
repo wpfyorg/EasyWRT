@@ -291,9 +291,14 @@ class SqmAutorateTest(unittest.TestCase):
         import sys
         self.enable()
         self.fx.our_init.write_text(
-            f"#!{sys.executable}\nimport sys\n"
-            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + (sys.argv[1] if len(sys.argv) > 1 else '') + '\\n')\n"
-            "sys.exit(1 if len(sys.argv) > 1 and sys.argv[1] == 'restart' else 0)\n")
+            f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+            f"running = Path({str(self.fx.our_init_running)!r})\n"
+            "action = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + action + '\\n')\n"
+            "if action == 'stop':\n    running.unlink(missing_ok=True)\n"
+            "elif action == 'restart':\n    running.write_text('1')\n    sys.exit(1)\n"
+            "elif action == 'running':\n    sys.exit(0 if running.exists() else 1)\n"
+            "sys.exit(0)\n")
         self.fx.our_init.chmod(0o755)
         self.fx.init_log.write_text('')
         r = self.review('update', opts(dl=('30', '80', '100'), ul=('6', '16', '25')))
@@ -557,7 +562,7 @@ class SqmAutorateTest(unittest.TestCase):
         # interface/device linebreak must be rejected too
         self.fx.network_config.write_text(
             "config interface 'wan'\n\toption proto 'dhcp'\n"
-            "\toption device 'eth0\\nul_if=evil'\n")
+            "\toption device 'eth0\rul_if=evil'\n")
         r = self.review('enable', opts())
         self.assertFalse(r['can_apply'], r)
         self.assertTrue(r['blockers'], r)
@@ -600,8 +605,11 @@ class SqmAutorateTest(unittest.TestCase):
         acl = json.loads(ACL.read_text())['easywrt-autorate']
         self.assertNotIn('file', acl.get('write', {}))
         self.assertTrue((OVERLAY / 'usr/libexec/easywrt-autorate-rpc').is_file())
-        self.assertTrue((OVERLAY / 'etc/init.d/easywrt-autorate-job').is_file())
-        self.assertIn('USE_PROCD=1', (OVERLAY / 'etc/init.d/easywrt-autorate-job').read_text())
+        self.assertFalse((OVERLAY / 'etc/init.d/easywrt-autorate-job').exists())
+        helper = (OVERLAY / 'usr/libexec/easywrt-autorate-rpc').read_text()
+        self.assertIn('__job', helper)
+        self.assertIn('job_claim', helper)
+        self.assertIn('__boot', INIT.read_text())
 
     def test_helper_rejects_invalid_or_oversized_payload(self):
         import subprocess

@@ -1,10 +1,13 @@
 #!/usr/bin/ucode
 'use strict';
+import * as fs from 'fs';
 import * as autorate from 'cortex.sqm_autorate';
 import * as sqm from 'cortex.sqm';
+import { read_tx } from 'cortex.service_ownership';
 import { job_claim, job_finish } from 'cortex.sqm_job';
 
 const JOB_MAX = 65536;
+const BOOT_MARK = '/tmp/easywrt-sqm-boot-settled';
 
 function run_job(job) {
 	let p = job.options ?? {};
@@ -25,8 +28,11 @@ function parse_payload(raw) {
 	return payload;
 }
 
-let job = job_claim();
-if (job) {
+let op = ARGV[0] ?? '';
+
+if (op == '__job') {
+	let job = job_claim(ARGV[1] ?? null);
+	if (!job || job.state != 'running') exit(0);
 	let result;
 	try { result = run_job(job); }
 	catch (e) { result = { ok: false, error: 'failed' }; }
@@ -34,7 +40,20 @@ if (job) {
 	exit(0);
 }
 
-let op = ARGV[0];
+if (op == '__boot') {
+	if (fs.lstat(BOOT_MARK)) exit(0);
+	try { fs.writefile(BOOT_MARK, '1'); } catch (e) {}
+	for (let svc in [ 'autorate', 'sqm' ]) {
+		let tx = read_tx(svc);
+		if (!tx || tx.state == 'applied') continue;
+		try {
+			if (svc == 'autorate') autorate.recover({ confirm: true });
+			else sqm.recover({ confirm: true });
+		} catch (e) {}
+	}
+	exit(0);
+}
+
 let payload = parse_payload(ARGV[1] ?? '{}');
 if (payload == null) {
 	print(sprintf('%J', { ok: false, error: 'payload', reason: 'Invalid request.' }));

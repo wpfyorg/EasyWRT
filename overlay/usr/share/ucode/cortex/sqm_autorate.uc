@@ -505,11 +505,29 @@ function sync_generated(owned_wans) {
 	for (let fname in (fs.lsdir(CONF_DIR) ?? [])) {
 		let m = !has_linebreak(fname) && match(fname, /^config\.(ew_[A-Za-z0-9_]{1,32})\.sh$/);
 		if (!m || expected[fname]) continue;
+		// Keep the state marker so the supervisor can still find an in-memory child.
 		fs.unlink(CONF_DIR + '/' + fname);
-		fs.unlink(RUN_DIR + '/' + m[1] + '.state');
-		fs.unlink(RUN_DIR + '/' + m[1] + '.error');
 	}
 	return { ok: true };
+}
+
+function instance_stopped(inst) {
+	let st = fs.lstat(RUN_DIR + '/' + inst + '.pid');
+	if (!st) return true;
+	let pid = int(trim(fs.readfile(RUN_DIR + '/' + inst + '.pid', 32) ?? ''), 10);
+	if (!(pid > 0)) return true;
+	let raw = fs.readfile('/proc/' + pid + '/stat', 4096);
+	if (raw == null) return true;
+	let m = match(raw, /\) ([A-Z]) /);
+	return !m || m[1] == 'Z' || m[1] == 'X';
+}
+
+function wait_instance_stopped(inst) {
+	for (let i = 0; i < 30; i++) {
+		if (instance_stopped(inst)) return true;
+		sh('sleep 0.2');
+	}
+	return instance_stopped(inst);
 }
 
 function generated_ok(view) {
@@ -901,13 +919,9 @@ function restore_previous(tx, expected_hash) {
 	let sync = sync_generated(prev_wans);
 	if (!sync.ok) return { ok: false, error: sync.error };
 	if (!set_service_enabled(tx.prev_service_enabled)) return { ok: false, error: 'service' };
-	if (tx.prev_service_enabled) {
-		if (!restart_sqm()) return { ok: false, error: 'service' };
-		if (!init_call('restart').ok) return { ok: false, error: 'service' };
-	} else {
-		if (!init_call('stop').ok) return { ok: false, error: 'service' };
-		if (!restart_sqm()) return { ok: false, error: 'service' };
-	}
+	if (!init_call('stop').ok || !wait_service_stopped()) return { ok: false, error: 'service' };
+	if (!restart_sqm()) return { ok: false, error: 'service' };
+	if (tx.prev_service_enabled && !init_call('restart').ok) return { ok: false, error: 'service' };
 	return { ok: true };
 }
 
@@ -993,6 +1007,7 @@ function apply_locked(action, options) {
 	if (!sync.ok) return failed(sync.error, after_hash);
 	if (active) {
 		if (!set_service_enabled(true) || !init_call('restart').ok) return failed('service', after_hash);
+		if (action == 'disable' && !wait_instance_stopped(rv.instance)) return failed('service', after_hash);
 	} else {
 		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false) || !restart_sqm())
 			return failed('service', after_hash);

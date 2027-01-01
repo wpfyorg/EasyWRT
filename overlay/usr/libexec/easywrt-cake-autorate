@@ -60,18 +60,42 @@ pgid_leader() {
 
 restore_fixed() {
 	[ -x "$SQM_INIT" ] || return 0
-	local rp end
+	local rp end reap
 	end=$(( $(now_sec) + 6 ))
-	"$SQM_INIT" restart >/dev/null 2>&1 &
+	if command -v setsid >/dev/null 2>&1; then
+		setsid "$SQM_INIT" restart >/dev/null 2>&1 &
+	else
+		"$SQM_INIT" restart >/dev/null 2>&1 &
+	fi
 	rp=$!
 	while proc_running "$rp" && [ "$(now_sec)" -lt "$end" ]; do
 		nap
 	done
 	if proc_running "$rp"; then
-		kill -TERM "$rp" 2>/dev/null
-		kill -KILL "$rp" 2>/dev/null
+		if pgid_leader "$rp"; then
+			kill -TERM -"$rp" 2>/dev/null || kill -TERM "$rp" 2>/dev/null
+		else
+			kill -TERM "$rp" 2>/dev/null
+		fi
+		reap=$(( $(now_sec) + 1 ))
+		while proc_running "$rp" && [ "$(now_sec)" -lt "$reap" ]; do
+			nap
+		done
+		if proc_running "$rp"; then
+			if pgid_leader "$rp"; then
+				kill -KILL -"$rp" 2>/dev/null || kill -KILL "$rp" 2>/dev/null
+			else
+				kill -KILL "$rp" 2>/dev/null
+			fi
+		fi
 	fi
-	wait "$rp" 2>/dev/null
+	reap=$(( $(now_sec) + 1 ))
+	while proc_running "$rp" && [ "$(now_sec)" -lt "$reap" ]; do
+		nap
+	done
+	if ! proc_running "$rp"; then
+		wait "$rp" 2>/dev/null
+	fi
 }
 
 write_state() {
@@ -146,7 +170,7 @@ start_instance() {
 }
 
 stop_instance() {
-	local inst="$1" pid="$2" now limit
+	local inst="$1" pid="$2" now limit reap
 	valid_pid "$pid" || {
 		rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
 		write_state "$inst" stopped
@@ -172,7 +196,21 @@ stop_instance() {
 			kill -KILL "$pid" 2>/dev/null
 		fi
 	fi
-	wait "$pid" 2>/dev/null
+	reap=$(( $(now_sec) + 1 ))
+	[ -n "$STOP_DEADLINE" ] && [ "$reap" -gt "$STOP_DEADLINE" ] && reap=$STOP_DEADLINE
+	[ "$reap" -lt "$(now_sec)" ] && reap=$(now_sec)
+	while proc_running "$pid" && [ "$(now_sec)" -lt "$reap" ]; do
+		nap
+	done
+	if proc_running "$pid"; then
+		if pgid_leader "$pid"; then
+			kill -KILL -"$pid" 2>/dev/null
+		else
+			kill -KILL "$pid" 2>/dev/null
+		fi
+	else
+		wait "$pid" 2>/dev/null
+	fi
 	rm -f "$RUN_DIR/$inst.pid" 2>/dev/null
 	write_state "$inst" stopped
 	clear_error "$inst"
