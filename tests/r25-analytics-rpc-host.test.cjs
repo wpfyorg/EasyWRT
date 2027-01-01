@@ -235,7 +235,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
   if (!hasUcode) return t.skip('ucode build unavailable');
   const fx = setup();
   try {
-    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, geoip: false, running: false });
+    assert.deepEqual(fx.call('status'), { events: false, regions: false, usb: false, days: 90, driveApproved: true, geoip: false, running: false, stored: { ram: 0, flash: 0 } });
     assert.deepEqual(fx.call('geoip_status'), { present: false, size: null, download: fx.call('geoip_status').download, job: null });
     assert.ok(fx.call('geoip_status').download > 0);
     geoIndex(fx.dir);
@@ -267,6 +267,7 @@ test('analytics RPC uses real geoip and regional modules', (t) => {
     fs.writeFileSync(path.join(fx.ram, 'regions.json'), JSON.stringify(state), { mode: 0o600 });
     const summary = fx.call('summary', { days: 7 });
     assert.equal(summary.available, true);
+    assert.equal(fx.call('summary', { days: 1 }).available, true);
     assert.ok(Array.isArray(summary.regions));
     const us = summary.regions.find(r => r.code === 'US');
     assert.ok(us);
@@ -516,6 +517,145 @@ test('analytics RPC fails closed when the old sampler does not exit in time', as
     assert.ok(actions.includes('enable') && actions.includes('restart'));
     assert.equal(fs.existsSync(h.done), false);
     await waitForFile(h.done);
+  } finally { fx.cleanup(); }
+});
+
+
+test('analytics RPC lowering days prunes flash-only history after restoring it', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const old = now - 40 * 86400, fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.dir, 'events.json'),
+      JSON.stringify([ { time: old, action: 'Old' }, { time: fresh, action: 'Fresh' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.dir, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `import * as store from 'cortex.analyticsstore';
+export function merge(saved, live) { return type(live) == 'array' ? live : saved; };
+export function prune() {
+ let list = store.read('events');
+ if (type(list) != 'array') return true;
+ let out = [], cutoff = time() - 30 * 86400;
+ for (let e in list) if (e.time >= cutoff) push(out, e);
+ return store.write('events', out);
+};
+`);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/devicestate.uc'),
+      `export function merge(saved, live) { return type(live) == 'object' ? live : saved; };
+export function pruneHistory() { return true; };
+`);
+    const result = fx.call('configure', { events: true, days: 30 });
+    assert.equal(result.days, 30);
+    assert.equal(result.events, true);
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.dir, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action), [ 'Fresh' ]);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC changes storage and lowers days in one save', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const on = fx.call('configure', { events: true, usb: true, days: 30 });
+    assert.equal(on.error, undefined, JSON.stringify(on));
+    assert.equal(on.events, true);
+    assert.equal(on.usb, true);
+    assert.equal(on.days, 30);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fx.dir, 'history.json'), 'utf8')).days, 30);
+    const off = fx.call('configure', { events: true, usb: false, days: 7 });
+    assert.equal(off.error, undefined, JSON.stringify(off));
+    assert.equal(off.events, true);
+    assert.equal(off.usb, false);
+    assert.equal(off.days, 7);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(fx.dir, 'history.json'), 'utf8')).days, 7);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC lowering days merges unsaved drive history before checkpointing', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const identity = 'drive-1:200000:ext4:11111111-2222-3333-4444-555555555555';
+    fs.writeFileSync(path.join(fx.dir, 'usb.enabled'), '1\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(fx.dir, 'events.enabled'), '1\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: now - 3600, action: 'Live' } ]), { mode: 0o600 });
+    const unsaved = path.join(fx.dir, 'unsaved-events.json');
+    fs.writeFileSync(unsaved,
+      JSON.stringify({ drive: identity, pending: false, data: [ { time: now - 3600, action: 'Kept' } ] }),
+      { mode: 0o600 });
+    fs.utimesSync(unsaved, 1, 1);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `export function merge(saved, live) {\n` +
+      ` let out = [];\n` +
+      ` if (type(live) == 'array') for (let e in live) push(out, e);\n` +
+      ` if (type(saved) == 'array') for (let e in saved) push(out, e);\n` +
+      ` return out;\n` +
+      `};\n`);
+    const result = fx.call('configure', { days: 30 });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.equal(result.days, 30);
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action).sort(), [ 'Kept', 'Live' ]);
+    assert.equal(fs.existsSync(unsaved), false);
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC lowering days accepts an older stored copy of the same history', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const older = now - 2 * 3600, fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: older, action: 'Old' }, { time: fresh, action: 'Fresh' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.ram, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.dir, 'events.json'),
+      JSON.stringify([ { time: older, action: 'Old' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.dir, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/eventhistory.uc'),
+      `export function merge(saved, live) { return type(live) == 'array' ? live : saved; };\n` +
+      `export function prune() { return true; };\n`);
+    fs.writeFileSync(path.join(fx.mod, 'cortex/devicestate.uc'),
+      `export function merge(saved, live) { return type(live) == 'object' ? live : saved; };\n` +
+      `export function pruneHistory() { return true; };\n`);
+    const result = fx.call('configure', { events: true, days: 30 });
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    assert.equal(result.days, 30);
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
+    const saved = JSON.parse(fs.readFileSync(path.join(fx.dir, 'events.json'), 'utf8'));
+    assert.deepEqual(saved.map(e => e.action), [ 'Old', 'Fresh' ]);
+    fs.unlinkSync(path.join(fx.tmp, 'connect-timeout'));
+    const cleared = fx.call('clear');
+    assert.equal(typeof cleared.events, 'boolean');
+    assert.equal(fs.readFileSync(path.join(fx.tmp, 'connect-timeout'), 'utf8'), '130');
+  } finally { fx.cleanup(); }
+});
+
+test('analytics RPC checks a switch destination before lowering days writes to it', (t) => {
+  if (!hasUcode) return t.skip('ucode build unavailable');
+  const fx = setup();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = now - 3600;
+    fs.writeFileSync(path.join(fx.ram, 'events.json'),
+      JSON.stringify([ { time: fresh, action: 'Live' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.ram, 'events.json'), 0o600);
+    fs.writeFileSync(path.join(fx.point, 'events.json'),
+      JSON.stringify([ { time: fresh, action: 'Other' } ]), { mode: 0o600 });
+    fs.chmodSync(path.join(fx.point, 'events.json'), 0o600);
+    const result = fx.call('configure', { events: true, usb: true, days: 30 });
+    assert.deepEqual(result, { error: 'conflict' });
+    assert.equal(fs.existsSync(path.join(fx.dir, 'history.json')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'usb.enabled')), false);
+    assert.equal(fs.existsSync(path.join(fx.dir, 'events.enabled')), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.point, 'events.json'), 'utf8')),
+      [ { time: fresh, action: 'Other' } ]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.ram, 'events.json'), 'utf8')),
+      [ { time: fresh, action: 'Live' } ]);
   } finally { fx.cleanup(); }
 });
 

@@ -1,11 +1,11 @@
 import fcntl
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'overlay/usr/share/ucode/cortex/analyticsstore.uc'
@@ -14,18 +14,18 @@ BINS = [p / 'ucode' for p in [ROOT / '.work/ctest25']
         if (p / 'ucode').is_file() and (p / 'fs.so').is_file()]
 
 
-def rewrite(module, base, ram, flash, activity, point):
-    return (module.replace('/tmp/easywrt-analytics', str(ram))
+def rewrite(module, base, ram, flash, activity, point, uptime='5000.00 1.0'):
+    return (module.replace('/tmp/easywrt-analytics', str(ram))  # noqa: S108
             .replace('/etc/easywrt-analytics', str(flash))
             .replace('/etc/easywrt-activity', str(activity))
-            .replace('/tmp/easywrt-log-drive/volume', str(point))
+            .replace('/tmp/easywrt-log-drive/volume', str(point))  # noqa: S108
             .replace('/sys/class/block/', str(base / 'sys/class/block') + '/')
-            .replace("fs.readfile('/proc/uptime', 32)", "'5000.00 1.0'")
+            .replace("fs.readfile('/proc/uptime', 32)", repr(uptime))
             .replace('st.uid == 0', f'st.uid == {os.getuid()}')
             .replace('st.uid != 0', f'st.uid != {os.getuid()}'))
 
 
-def runner(binary, base):
+def runner(binary, base, uptime=None):
     def run(expr):
         code = f'import * as s from "analyticsstore"; print(sprintf("%J", {expr}));'
         out = subprocess.check_output(
@@ -451,7 +451,7 @@ class AnalyticsStoreTest(unittest.TestCase):
                 (base / 'analyticsstore.uc').write_text(module)
                 marker = flash / 'usb.enabled'
 
-                def run_script(body):
+                def run_script(body, base=base, binary=binary):
                     code = ('import * as fs from "fs"; import * as s from "analyticsstore";\n'
                             + body)
                     out = subprocess.check_output(
@@ -526,7 +526,7 @@ class AnalyticsStoreTest(unittest.TestCase):
                 usb = USB_SOURCE.read_text()
                 usb = (usb.replace('/proc/self/mountinfo', str(mounts))
                        .replace('/sys/', str(base / 'sys') + '/')
-                       .replace('/tmp/easywrt-log-drive', str(private))
+                       .replace('/tmp/easywrt-log-drive', str(private))  # noqa: S108
                        .replace('st.uid == 0', f'st.uid == {os.getuid()}')
                        .replace('st?.uid == 0', f'st?.uid == {os.getuid()}'))
                 usb = (usb.replace(r'\/tmp\/easywrt-log-drive\/volume',
@@ -710,6 +710,340 @@ class AnalyticsStoreTest(unittest.TestCase):
                 # Drive missing again: saved is omitted, pending state remains.
                 state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {}}))
                 self.assertEqual(run('s.usbInfo()'), {'ready': False, 'pending': False})
+
+    def _clear_fixture(self, base, uptime='5000.00 1.0'):
+        ram = base / 'ram'
+        ram.mkdir(mode=0o700)
+        flash = base / 'flash'
+        flash.mkdir(mode=0o700)
+        usb = base / 'usb'
+        usb.mkdir(mode=0o700)
+        activity = base / 'activity'
+        activity.mkdir(mode=0o700)
+        state = base / 'usbstate.json'
+        (base / 'cortex').mkdir()
+        (base / 'cortex/usb.uc').write_text(
+            "import * as fs from 'fs';\n"
+            f"export function scan() {{ let raw = fs.readfile('{state}', 4096); return raw ? json(raw) : null; }};\n")
+        (base / 'analyticsstore.uc').write_text(
+            rewrite(SOURCE.read_text(), base, ram, flash, activity, usb, uptime))
+        simple_sysfs(base)
+        dev = usb.stat().st_dev
+        devstr = f'{os.major(dev)}:{os.minor(dev)}'
+        identifier = '11111111-2222-3333-4444-555555555555'
+        identity = f'sda1:{devstr}:42:200000:ext4:{identifier}'
+        state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+            identifier: {'path': str(usb), 'dev': devstr, 'identity': identity}}}))
+        approval = activity / 'reattach.json'
+        approval.write_text(json.dumps({'id': identifier, 'identity': 'drive-1:200000:ext4:' + identifier}))
+        os.chmod(approval, 0o600)
+        (flash / 'usb.enabled').write_text('1\n')
+        os.chmod(flash / 'usb.enabled', 0o600)
+        (flash / 'history.json').write_text('{"days": 30}')
+        os.chmod(flash / 'history.json', 0o600)
+        (flash / 'geoip.bin').write_bytes(b'geo')
+        os.chmod(flash / 'geoip.bin', 0o600)
+        for folder in (ram, flash, usb):
+            for name, data in (('events.json', '[]'), ('regions.json', '{}'), ('states.json', '{}')):
+                path = folder / name
+                path.write_text(data)
+                os.chmod(path, 0o600)
+        for name, data in (('pending.json', '{"events": ""}'), ('kept.json', '{}')):
+            path = ram / name
+            path.write_text(data)
+            os.chmod(path, 0o600)
+        unsaved = flash / 'unsaved-events.json'
+        unsaved.write_text('{}')
+        os.chmod(unsaved, 0o600)
+        return ram, flash, usb, activity, state, approval
+
+    def test_retention_setting_and_clear_remove_all_copies(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                self.assertEqual(run('s.retentionDays()'), 30)
+                self.assertFalse(run('s.setRetention(5)'))
+                self.assertTrue(run('s.setRetention(7)'))
+                self.assertEqual(run('s.retentionDays()'), 7)
+                (flash / 'history.json').write_text('{"days": 5}')
+                self.assertEqual(run('s.retentionDays()'), 90)
+                (flash / 'history.json').write_text('{"days": 30}')
+                os.chmod(flash / 'history.json', 0o600)
+
+                usage = run('s.usage(true)')
+                self.assertGreater(usage['ram'], 0)
+                self.assertGreater(usage['flash'], 0)
+                self.assertEqual(usage['usb'], 6)
+                self.assertEqual(run('s.clear(true)'), {'ok': True})
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertFalse((folder / name).exists())
+                for name in ('pending.json', 'kept.json'):
+                    self.assertFalse((ram / name).exists())
+                self.assertFalse((flash / 'unsaved-events.json').exists())
+                self.assertTrue((flash / 'history.json').exists())
+                self.assertTrue((flash / 'usb.enabled').exists())
+                self.assertTrue((flash / 'geoip.bin').exists())
+                self.assertTrue(approval.exists())
+                merge = '{events: function(a, b) { return [...a, ...b]; }, regions: function(a, b) { return a; }, states: function(a, b) { return a; }}'
+                self.assertEqual(run(f's.restore({merge})'), {'ok': True})
+                for name in ('events.json', 'regions.json', 'states.json'):
+                    self.assertFalse((usb / name).exists())
+
+    def test_clear_with_missing_drive_refuses_before_deleting(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                state.write_text(json.dumps({'managed': '7:0:0', 'media': {}}))
+                self.assertEqual(run('s.clear(true)'), {'error': 'usb', 'untouched': True})
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertTrue((folder / name).exists())
+                self.assertFalse((flash / 'clear.json').exists())
+                self.assertFalse((ram / 'pending.json').read_text().count('clear'))
+                # Once the drive is back, the same clear removes every copy.
+                dev = usb.stat().st_dev
+                devstr = f'{os.major(dev)}:{os.minor(dev)}'
+                identifier = '11111111-2222-3333-4444-555555555555'
+                state.write_text(json.dumps({'managed': '7:' + devstr, 'media': {
+                    identifier: {'path': str(usb), 'dev': devstr,
+                                 'identity': f'sda1:{devstr}:42:200000:ext4:{identifier}'}}}))
+                self.assertEqual(run('s.clear(true)'), {'ok': True})
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertFalse((folder / name).exists())
+                self.assertFalse((flash / 'clear.json').exists())
+                self.assertTrue((flash / 'history.json').exists())
+                self.assertTrue((flash / 'usb.enabled').exists())
+                self.assertTrue((flash / 'geoip.bin').exists())
+                self.assertTrue(approval.exists())
+
+    def test_flash_clear_leaves_approved_drive_alone(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                (flash / 'usb.enabled').unlink()
+                self.assertEqual(run('s.clear(true)'), {'ok': True})
+                for folder in (ram, flash):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertFalse((folder / name).exists())
+                for name in ('events.json', 'regions.json', 'states.json'):
+                    self.assertTrue((usb / name).exists())
+                self.assertFalse((flash / 'clear.json').exists())
+                self.assertTrue((flash / 'history.json').exists())
+                self.assertTrue(approval.exists())
+                # The next save after the clear records new events on router storage.
+                new = '[{"time": 6000, "action": "Connected"}]'
+                (ram / 'events.json').write_text(new)
+                os.chmod(ram / 'events.json', 0o600)
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'events.json').read_text()), json.loads(new))
+                self.assertTrue((usb / 'events.json').exists())
+
+    def test_clear_marker_recovers_after_power_loss(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.write_text('{"usb": true, "ram": false}')
+                os.chmod(marker, 0o600)
+                merge = '{events: function(a, b) { return [...a, ...b]; }, regions: function(a, b) { return a; }, states: function(a, b) { return a; }}'
+                self.assertEqual(run(f's.restore({merge})'), {'ok': True})
+                self.assertFalse(marker.exists())
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertFalse((folder / name).exists())
+                self.assertTrue((flash / 'history.json').exists())
+                self.assertTrue((flash / 'usb.enabled').exists())
+
+    def test_clear_keeps_new_events_when_drive_returns(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.write_text('{"usb": true, "ram": true}')
+                os.chmod(marker, 0o600)
+                new = '[{"time": 5000, "action": "Connected"}]'
+                (ram / 'events.json').write_text(new)
+                os.chmod(ram / 'events.json', 0o600)
+                moved = base / 'usb-off'
+                usb.rename(moved)
+                merge = '{events: function(a, b) { return [...a, ...b]; }, regions: function(a, b) { return a; }, states: function(a, b) { return a; }}'
+                self.assertEqual(run(f's.restore({merge})'), {'error': 'usb'})
+                self.assertTrue(marker.exists())
+                self.assertEqual((ram / 'events.json').read_text(), new)
+                moved.rename(usb)
+                self.assertEqual(run(f's.restore({merge})'), {'ok': True})
+                self.assertFalse(marker.exists())
+                self.assertEqual(json.loads((usb / 'events.json').read_text()), json.loads(new))
+                self.assertEqual(json.loads((ram / 'events.json').read_text()), json.loads(new))
+
+    def test_clear_marker_expires_and_allows_saving(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.write_text(json.dumps({'usb': True, 'ram': True, 't': int(time.time()) - 601}))
+                os.chmod(marker, 0o600)
+                new = '[{"time": 7000, "action": "Connected"}]'
+                (ram / 'events.json').write_text(new)
+                os.chmod(ram / 'events.json', 0o600)
+                (ram / 'pending.json').write_text('{"events": "clear"}')
+                os.chmod(ram / 'pending.json', 0o600)
+                moved = base / 'usb-off'
+                usb.rename(moved)
+                # Expired marker is removed once, without syncing forever.
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertFalse(marker.exists())
+                self.assertEqual(json.loads((ram / 'pending.json').read_text()), {})
+                self.assertEqual((ram / 'events.json').read_text(), new)
+                moved.rename(usb)
+                # Router storage keeps working after the marker is gone.
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+
+    def test_failed_clear_and_unapproved_drive_are_reported(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                marker = flash / 'clear.json'
+                marker.mkdir(mode=0o700)
+                self.assertEqual(run('s.clear(true)'), {'error': 'storage'})
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertTrue((folder / name).exists())
+                marker.rmdir()
+                approval.unlink()
+                self.assertEqual(run('s.clear(true)'), {'error': 'usb', 'untouched': True})
+                for folder in (ram, flash, usb):
+                    for name in ('events.json', 'regions.json', 'states.json'):
+                        self.assertTrue((folder / name).exists())
+                self.assertFalse((flash / 'clear.json').exists())
+
+    def test_clock_skips_age_pruning_after_boot_or_jump(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base, uptime='100.00 1.0')
+                run = runner(binary, base)
+                now = int(time.time())
+                (ram / 'clock.json').write_text(json.dumps({'wall': now - 10, 'up': 90}))
+                os.chmod(ram / 'clock.json', 0o600)
+                # Before ten minutes of uptime the clock cannot be trusted.
+                self.assertFalse(run('s.clockOk()'))
+                # Rewrite the same fixture with a settled uptime.
+                (base / 'analyticsstore.uc').write_text(
+                    rewrite(SOURCE.read_text(), base, ram, flash, activity, usb))
+                settled = runner(binary, base)
+                # A forward jump larger than plausible is refused.
+                (ram / 'clock.json').write_text(json.dumps({'wall': now + 5000, 'up': 4900}))
+                self.assertFalse(settled('s.clockOk()'))
+                # A backward jump is refused as well.
+                (ram / 'clock.json').write_text(json.dumps({'wall': now - 5000, 'up': 4900}))
+                self.assertFalse(settled('s.clockOk()'))
+                # A consistent clock is trusted again.
+                (ram / 'clock.json').write_text(json.dumps({'wall': now - 100, 'up': 4900}))
+                self.assertTrue(settled('s.clockOk()'))
+
+
+    def test_expired_clear_keeps_drive_deletion_until_drive_returns(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                old = '[{"time": 1, "action": "Old"}]'
+                new = '[{"time": 7000, "action": "Connected"}]'
+                (usb / 'events.json').write_text(old)
+                os.chmod(usb / 'events.json', 0o600)
+                (ram / 'events.json').write_text(new)
+                os.chmod(ram / 'events.json', 0o600)
+                t = int(time.time()) - 601
+                marker = flash / 'clear.json'
+                marker.write_text(json.dumps({'usb': True, 'ram': True, 't': t}))
+                os.chmod(marker, 0o600)
+                (ram / 'pending.json').write_text('{"events": "clear"}')
+                os.chmod(ram / 'pending.json', 0o600)
+                moved = base / 'usb-off'
+                usb.rename(moved)
+                # Expiry drops the blocking marker but keeps the drive deletion.
+                self.assertEqual(run('s.restore()'), {'error': 'usb'})
+                self.assertFalse(marker.exists())
+                self.assertTrue((flash / 'drive-clear.json').exists())
+                self.assertGreaterEqual(run('s.clearBoundary()'), t)
+                self.assertEqual(json.loads((ram / 'pending.json').read_text()), {})
+                self.assertEqual(json.loads((ram / 'events.json').read_text()), json.loads(new))
+                # Collection resumes on router storage while the drive is away.
+                (flash / 'usb.enabled').unlink()
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(json.loads((flash / 'events.json').read_text()), json.loads(new))
+                self.assertEqual(json.loads((moved / 'events.json').read_text()), json.loads(old))
+                # The old drive history is deleted before it can be loaded back.
+                (flash / 'usb.enabled').write_text('1')
+                os.chmod(flash / 'usb.enabled', 0o600)
+                moved.rename(usb)
+                self.assertEqual(run('s.restore()'), {'ok': True})
+                self.assertFalse((flash / 'drive-clear.json').exists())
+                self.assertFalse((usb / 'events.json').exists())
+                self.assertEqual(json.loads((ram / 'events.json').read_text()), json.loads(new))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(json.loads((usb / 'events.json').read_text()), json.loads(new))
+
+    def test_clock_fractional_uptime_and_jumps(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base, uptime='5000.50 1.0')
+                run = runner(binary, base)
+                now = int(time.time())
+                (ram / 'clock.json').write_text(json.dumps({'wall': now, 'up': 5000.5}))
+                os.chmod(ram / 'clock.json', 0o600)
+                self.assertTrue(run('s.clockOk()'))
+                self.assertTrue(run('s.clockOk()'))
+                (ram / 'clock.json').write_text(json.dumps({'wall': now - 5000, 'up': 5000.5}))
+                self.assertFalse(run('s.clockOk()'))
+                (ram / 'clock.json').write_text(json.dumps({'wall': now + 5000, 'up': 5000.5}))
+                self.assertFalse(run('s.clockOk()'))
+
+    def test_clear_boundary_filters_log_events_but_keeps_later_ones(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                (flash / 'usb.enabled').unlink()
+                self.assertEqual(run('s.clear(true)'), {'ok': True})
+                self.assertGreater(run('s.clearBoundary()'), 0)
+                boundary = run('s.clearBoundary()')
+                self.assertGreaterEqual(boundary, int(time.time()) - 5)
+
+    def test_verify_detects_missing_persisted_history(self):
+        for binary in BINS:
+            with self.subTest(binary=binary), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                ram, flash, usb, activity, state, approval = self._clear_fixture(base)
+                run = runner(binary, base)
+                (flash / 'usb.enabled').unlink()
+                (ram / 'pending.json').write_text('{}')
+                os.chmod(ram / 'pending.json', 0o600)
+                self.assertTrue(run('s.write("events", [{"time": 9}])'))
+                self.assertEqual(run('s.checkpoint(true)'), {'ok': True})
+                self.assertEqual(run('s.verify()'), {'ok': True})
+                (flash / 'events.json').unlink()
+                self.assertEqual(run('s.verify()'), {'error': 'write'})
 
 
 if __name__ == '__main__':

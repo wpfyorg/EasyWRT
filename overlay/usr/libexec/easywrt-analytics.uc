@@ -84,12 +84,7 @@ let lastEventsStamp;
 
 function eventDigest(events) {
 	if (type(events) != 'array') return null;
-	let n = length(events);
-	if (!n) return '0';
-	let a = events[0], b = events[n - 1];
-	return sprintf('%d|%d|%s|%s|%s|%s|%d|%s|%s|%s|%s', n,
-		a.time, a.category, a.device, a.action, a.detail,
-		b.time, b.category, b.device, b.action, b.detail);
+	return sprintf('%J', events);
 }
 
 while (!stopping && enabled()) {
