@@ -582,21 +582,50 @@ function legacy_to_model(legacy, opts) {
 		push(out.legacy_windows, { id: w.id, profile: pid, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
 			enabled: w.enabled !== false });
 	}
-	/* a paused whole-network profile with no schedule still needs a target rule */
+	/* A paused whole-network profile needs a rule to carry the manual block. */
+	let synth = {};
+	for (let p in (legacy?.profiles ?? [])) {
+		if ((p.scope ?? 'network') != 'network') continue;
+		let pid = clean_model_id(p.id);
+		let rid = unique_id(fit_id('r_', pid, '_pause'), ruleIds);
+		ruleIds[rid] = true;
+		synth[pid] = rid;
+		push(out.rules, { id: rid, name: p.name ?? '', who: 'network', person: '', macs: [],
+			network: p.network ?? '', what: 'internet', lists: [],
+			always: true, days: [], start: '', end: '', enabled: false, legacy_profile: pid });
+	}
 	let now = opts.now ?? 0;
 	let pauses = opts.pauses ?? {}, allows = opts.allows ?? {};
-	for (let k, v in pauses) if (type(v) == 'int' && v > now) out.pauses[k] = v;
-	for (let k, v in allows) if (type(v) == 'int' && v > now) out.allows[k] = v;
-	for (let p in (legacy?.profiles ?? [])) {
-		if (!(type(pauses[p.id]) == 'int' && pauses[p.id] > now)) continue;
-		let has = filter(out.rules, (r) => r.legacy_profile == p.id);
-		if (length(has)) continue;
-		let rid = unique_id(fit_id('r_', p.id, '_all'), ruleIds);
-		ruleIds[rid] = true;
-		push(out.rules, { id: rid, name: p.name ?? '', who: (p.scope == 'person' || p.scope == 'devices') ? 'person' : 'network',
-			person: (p.scope == 'person' || p.scope == 'devices') ? fit_id('p_', p.id, '') : '', macs: [],
-			network: p.scope == 'network' ? p.network : '', what: 'internet', lists: [],
-			always: true, days: [], start: '', end: '', enabled: false, legacy_profile: p.id });
+	let byPid = {};
+	for (let p in (legacy?.profiles ?? [])) byPid[clean_model_id(p.id)] = p;
+	let ruleKeys = function(pid) {
+		let keys = [];
+		for (let r in out.rules) if (r.legacy_profile == pid) push(keys, 'rule:' + r.id);
+		return keys;
+	};
+	for (let k, v in pauses) {
+		if (type(v) != 'int' || v <= now) continue;
+		let p = byPid[k];
+		if (!p) continue;
+		let scope = p.scope ?? 'network';
+		let target = (scope == 'person' || scope == 'devices') ? 'person:' + fit_id('p_', k, '') : 'rule:' + synth[k];
+		out.pauses[target] = v;
+		out.pause_set[target] = now;
+		let up = clock(true)[0];
+		if (type(up) == 'int' && up >= 0) out.pause_uptime[target] = up;
+		let braw = read_regular('/proc/sys/kernel/random/boot_id', 128);
+		if (type(braw) == 'string') {
+			let bv = trim(braw);
+			if (length(bv) && !common.has_linebreak(bv)) out.pause_boot[target] = bv;
+		}
+	}
+	for (let k, v in allows) {
+		if (type(v) != 'int' || v <= now) continue;
+		let p = byPid[k];
+		if (!p) continue;
+		let scope = p.scope ?? 'network';
+		let targets = (scope == 'person' || scope == 'devices') ? [ 'person:' + fit_id('p_', k, '') ] : ruleKeys(k);
+		for (let t in targets) out.allows[t] = v;
 	}
 	return out;
 };
@@ -718,14 +747,14 @@ function render_legacy_v1(config) {
 	return join('\n', out) + (length(body) ? '\n' + body : '\n');
 };
 
-function render_v2_sections(model, v1Checksum, v1PrevChecksum) {
+function render_v2_sections(model, v1Checksum, modelChecksum) {
 	let out = [];
 	push(out, "config policy 'main'");
 	push(out, "\toption enabled '" + (model.enabled ? '1' : '0') + "'");
 	push(out, "\toption version '1'");
 	push(out, "\toption schema '2'");
 	if (v1Checksum != null) push(out, '\toption v1_sha256 ' + uci_quote(v1Checksum));
-	if (type(v1PrevChecksum) == 'string' && length(v1PrevChecksum)) push(out, '\toption v1_prev_sha256 ' + uci_quote(v1PrevChecksum));
+	if (modelChecksum != null) push(out, '\toption model_sha256 ' + uci_quote(modelChecksum));
 	for (let person in (model.people ?? [])) {
 		push(out, '');
 		push(out, 'config person ' + uci_quote(person.id));
@@ -791,8 +820,10 @@ function render_config_model(model) {
 	return out;
 };
 
-function render_people_text(model, v1Text, prevChecksum) {
-	return render_v2_sections(model, sha256_text(v1Text ?? ''), prevChecksum);
+function render_people_text(model, v1Text) {
+	let v1Checksum = sha256_text(v1Text ?? '');
+	let base = render_v2_sections(model, v1Checksum, null);
+	return render_v2_sections(model, v1Checksum, sha256_text(base));
 };
 
 function v1_from_model(model) {
@@ -1270,14 +1301,14 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 		legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
 	if (!over && !forReconcile) {
 		let v1Text = v1_from_model(config);
-		let peopleText = render_people_text(config, v1Text, sha256_text(''));
+		let peopleText = render_people_text(config, v1Text);
 		if (length(v1Text) > MAX_CONFIG || length(peopleText) > MAX_CONFIG)
 			push(blockers, blocker('config_size', 'The configuration is too large.'));
 	}
 	return { ok: length(blockers) == 0, blockers: blockers, notes: notes, config: config };
 };
 
-function current_uptime() {
+function up_secs() {
 	let v = clock(true)[0];
 	return type(v) == 'int' ? v : 0;
 };
@@ -1295,7 +1326,7 @@ function pending_pause_remaining(config, target, now, set) {
 	let boot = type(config?.pause_boot?.[target]) == 'string' ? config.pause_boot[target] : '';
 	let elapsed = 0;
 	if (type(up) == 'int' && up >= 0) {
-		let curBoot = current_boot_id(), curUp = current_uptime();
+		let curBoot = current_boot_id(), curUp = up_secs();
 		let sameBoot = boot && curBoot ? boot == curBoot : true;
 		if (sameBoot && curUp >= up) elapsed = curUp - up;
 		else if (!sameBoot || curUp < up) elapsed = curUp;
@@ -1316,6 +1347,21 @@ function pause_state(config, target, now, pauses) {
 	if (type(set) == 'int' && set > 0 && exp > 0) {
 		let left = exp - set;
 		if (left < 0) left = 0;
+		if (type(config?.pause_uptime?.[target]) == 'int' && config.pause_uptime[target] >= 0) {
+			if (now >= exp) return { active: false, expires: 0 };
+			let up = config.pause_uptime[target];
+			let boot = type(config?.pause_boot?.[target]) == 'string' ? config.pause_boot[target] : '';
+			let curBoot = current_boot_id(), curUp = up_secs();
+			let elapsed = 0;
+			if (type(curUp) == 'int') {
+				let sameBoot = boot && curBoot ? boot == curBoot : true;
+				if (sameBoot && curUp >= up) elapsed = curUp - up;
+				else if (!sameBoot || curUp < up) elapsed = curUp;
+			}
+			left = left - elapsed;
+			if (left <= 0) return { active: false, expires: 0 };
+			return { active: true, expires: now + left };
+		}
 		let cap = now + left;
 		let e = exp < cap ? exp : cap;
 		return { active: e > now, expires: e };
@@ -1339,8 +1385,12 @@ function normalize_pending_pauses(model, now) {
 		} else if (now >= 1577836800) {
 			model.pauses[target] = st.expires;
 			model.pause_set[target] = now;
-			if (model.pause_boot) delete model.pause_boot[target];
-			if (model.pause_uptime) delete model.pause_uptime[target];
+			if (model.pause_uptime) model.pause_uptime[target] = up_secs();
+			if (model.pause_boot) {
+				let b = current_boot_id();
+				if (length(b)) model.pause_boot[target] = b;
+				else delete model.pause_boot[target];
+			}
 			changed = true;
 		}
 	}
@@ -1405,36 +1455,31 @@ export function evaluate_model(config, now, pauses, allows) {
 		if (!pst.active) continue;
 		exp = pst.expires;
 		let bare = replace(target, /^(person|rule):/, '');
-		let rule = null, person = null, lp = null;
+		let rule = null, person = null;
 		if (match(target, /^rule:/)) rule = filter(config?.rules ?? [], (r) => r.id == bare)[0];
-		else if (match(target, /^person:/)) person = filter(config?.people ?? [], (p) => p.id == bare || (p.legacy_profile != '' && p.legacy_profile == bare) || p.id == 'p_' + bare)[0];
-		else {
-			lp = filter(config?.legacy_profiles ?? [], (p) => p.id == bare)[0];
-			if (!lp) person = filter(config?.people ?? [], (p) => p.id == bare || (p.legacy_profile != '' && p.legacy_profile == bare) || p.id == 'p_' + bare)[0];
-			if (!lp && !person) rule = filter(config?.rules ?? [], (r) => r.id == bare || (r.legacy_profile != '' && r.legacy_profile == bare))[0];
-		}
+		else if (match(target, /^person:/)) person = filter(config?.people ?? [], (p) => p.id == bare)[0];
+		else continue;
 		if (rule) {
 			let key = rule_target_key_for_legacy(rule, config);
-			let rp = rule.who == 'person' ? filter(config?.people ?? [], (p) => p.id == rule.person || (rule.legacy_profile != '' && p.legacy_profile == rule.legacy_profile))[0] : null;
+			let rp = rule.who == 'person' ? filter(config?.people ?? [], (p) => p.id == rule.person)[0] : null;
 			add(key, { name: rule.name, network: rule.who == 'network' ? rule.network : (rp?.legacy_network ?? ''),
 				scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? (rp?.legacy_network ? 'devices' : 'person') : 'devices'),
 				macs: rule.who == 'devices' ? rule.macs : (rp?.macs ?? []) }, 'manual', exp, false);
 		} else if (person) {
 			add(person.legacy_profile || bare, { name: person.name, scope: person.legacy_network ? 'devices' : 'person', network: person.legacy_network ?? '', macs: person.macs }, 'manual', exp, false);
-		} else if (lp) {
-			add(bare, { name: lp.name, network: lp.network, scope: lp.scope ?? 'network', macs: lp.macs ?? [] }, 'manual', exp, false);
 		}
 	}
 	for (let ar in activeRules) {
 		let r = ar.rule;
 		let key = rule_target_key_for_legacy(r, config);
-		let allowTargets = [ r.id, 'rule:' + r.id ];
-		if (r.legacy_profile) { push(allowTargets, r.legacy_profile); push(allowTargets, 'rule:' + r.legacy_profile); }
-		if (r.who == 'person') { push(allowTargets, r.person); push(allowTargets, 'person:' + r.person); }
 		let allowed = false;
-		for (let at in allowTargets) if (target_allowed(at, now, allows)) allowed = true;
+		if (!r.always) {
+			let allowTargets = [ 'rule:' + r.id ];
+			if (r.who == 'person') push(allowTargets, 'person:' + r.person);
+			for (let at in allowTargets) if (target_allowed(at, now, allows)) allowed = true;
+		}
 		if (allowed) continue;
-		let person = r.who == 'person' ? filter(config?.people ?? [], (p) => p.id == r.person || (r.legacy_profile != '' && p.legacy_profile == r.legacy_profile))[0] : null;
+		let person = r.who == 'person' ? filter(config?.people ?? [], (p) => p.id == r.person)[0] : null;
 		let meta = { name: r.name, network: r.who == 'network' ? r.network : (person?.legacy_network ?? ''),
 			scope: r.who == 'network' ? 'network' : (r.who == 'person' ? (person?.legacy_network ? 'devices' : 'person') : 'devices'),
 			macs: r.who == 'devices' ? r.macs : (person?.macs ?? []) };
@@ -1493,7 +1538,7 @@ export function parse_config_text(text) {
 	let out = { enabled: false, profiles: [], windows: [] };
 	let people = [], lists = [], rules = [], pauses = {}, allows = {}, pause_set = {}, pause_boot = {}, pause_uptime = {};
 	let legacy_profiles = [], legacy_windows = [];
-	let has_v2 = false, policy_schema = '', v1_sha256 = '', v1_prev_sha256 = '';
+	let has_v2 = false, policy_schema = '', v1_sha256 = '', model_sha256 = '';
 	for (let s in sections) {
 		let o = s.options ?? {};
 		if (s.type == 'policy') {
@@ -1502,7 +1547,7 @@ export function parse_config_text(text) {
 				out.policy_seen = true;
 				policy_schema = type(o.schema) == 'string' ? o.schema : '';
 				v1_sha256 = type(o.v1_sha256) == 'string' ? o.v1_sha256 : '';
-				v1_prev_sha256 = type(o.v1_prev_sha256) == 'string' ? o.v1_prev_sha256 : '';
+				model_sha256 = type(o.model_sha256) == 'string' ? o.model_sha256 : '';
 				out.policy_unknown = keys(o);
 			}
 		} else if (s.type == 'profile') {
@@ -1574,7 +1619,7 @@ export function parse_config_text(text) {
 		let legacy = model_to_legacy(model);
 		let res = { schema: 2, enabled: model.enabled, people: people, lists: lists, rules: rules,
 			pauses: pauses, allows: allows, pause_set: pause_set, pause_boot: pause_boot, pause_uptime: pause_uptime,
-			v1_sha256: v1_sha256, v1_prev_sha256: v1_prev_sha256,
+			v1_sha256: v1_sha256, model_sha256: model_sha256,
 			profiles: legacy.profiles, windows: legacy.windows,
 			legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
 		if (type(out.unknown) == 'array') res.unknown = out.unknown;
@@ -1589,17 +1634,21 @@ function legacy_runtime_overrides(now) {
 	if (raw == null) return out;
 	let doc;
 	try { doc = json(raw); } catch (e) { return out; }
-	if (type(doc) != 'object' || doc.schema != SCHEMA) return out;
+	if (type(doc) != 'object' || doc.schema != SCHEMA || type(doc.pauses) != 'object') return out;
+	let mono = clock(true)[0];
+	let elapsed = mono - (doc.monotonic ?? 0);
+	if (elapsed < 0 || type(doc.saved) != 'int') return out;
 	for (let kind in [ 'pauses', 'allows' ]) {
 		let mapObj = doc[kind];
 		if (type(mapObj) != 'object' || mapObj == null) continue;
-		for (let k, v in mapObj)
-			if (type(v) == 'int' && v > now && valid_target(k))
-				out[kind][k] = v;
+		for (let k, v in mapObj) {
+			let left = type(v) == 'int' ? v - doc.saved - elapsed : 0;
+			if (valid_target(k) && left > 0 && left <= MAX_PAUSE_MINUTES * 60)
+				out[kind][k] = now + left;
+		}
 	}
 	return out;
 };
-
 function migrate_legacy_preview(parsed, opts) {
 	opts = opts ?? {};
 	let legacyRt = legacy_runtime_overrides(opts.now ?? time());
@@ -1649,12 +1698,6 @@ function is_legacy_file(text, parsed) {
 	return hasPolicy;
 };
 
-function legacy_model_from_v1(v1Text, v1Parsed, currentModel, now) {
-	let mp = migrate_legacy_preview(v1Parsed, { now: now, pauses: {} });
-	if (!mp.ok) return null;
-	return currentModel ? preserve_v2(mp.model, currentModel) : mp.model;
-};
-
 function attach_legacy_fields(model, v1Text) {
 	let out = clone_doc(model);
 	out.pause_set = type(out.pause_set) == 'object' && out.pause_set ? out.pause_set : {};
@@ -1686,55 +1729,6 @@ function attach_legacy_fields(model, v1Text) {
 	return out;
 };
 
-function preserve_v2(imported, current) {
-	let out = clone_doc(imported);
-	let haveP = {}, haveL = {}, haveR = {};
-	for (let p in (out.people ?? [])) haveP[p.id] = true;
-	for (let l in (out.lists ?? [])) haveL[l.id] = true;
-	for (let r in (out.rules ?? [])) haveR[r.id] = true;
-	for (let p in (current?.people ?? [])) if (!p.legacy_profile && !haveP[p.id]) push(out.people, clone_doc(p));
-	for (let l in (current?.lists ?? [])) if (!l.legacy_profile && !haveL[l.id]) push(out.lists, clone_doc(l));
-	for (let r in (current?.rules ?? [])) if (!r.legacy_profile && !haveR[r.id]) push(out.rules, clone_doc(r));
-	out.pauses = clone_doc(current?.pauses ?? {});
-	out.allows = clone_doc(current?.allows ?? {});
-	out.pause_set = clone_doc(current?.pause_set ?? {});
-	out.pause_boot = clone_doc(current?.pause_boot ?? {});
-	out.pause_uptime = clone_doc(current?.pause_uptime ?? {});
-	return out;
-};
-
-function merge_models_strict(a, b) {
-	let out = clone_doc(a);
-	out.people = clone_doc(a.people ?? []); out.lists = clone_doc(a.lists ?? []); out.rules = clone_doc(a.rules ?? []);
-	let pid = {}, lid = {}, rid = {};
-	for (let x in out.people) pid[x.id] = true;
-	for (let x in out.lists) lid[x.id] = true;
-	for (let x in out.rules) rid[x.id] = true;
-	for (let x in (b.people ?? [])) {
-		if (!pid[x.id]) { push(out.people, clone_doc(x)); pid[x.id] = true; continue; }
-		let cur = filter(out.people, (y) => y.id == x.id)[0];
-		for (let m in (x.macs ?? [])) if (index(cur.macs ?? [], m) < 0) push(cur.macs, m);
-	}
-	for (let x in (b.lists ?? [])) {
-		if (!lid[x.id]) { push(out.lists, clone_doc(x)); lid[x.id] = true; continue; }
-		let cur = filter(out.lists, (y) => y.id == x.id)[0];
-		for (let d in (x.domains ?? [])) if (index(cur.domains ?? [], d) < 0) push(cur.domains, d);
-	}
-	for (let x in (b.rules ?? [])) {
-		if (!rid[x.id]) { push(out.rules, clone_doc(x)); rid[x.id] = true; continue; }
-		let cur = filter(out.rules, (y) => y.id == x.id)[0];
-		if (sprintf('%J', cur) != sprintf('%J', x)) {
-			let id = x.id;
-			for (let n = 2; rid[id]; n++) {
-				let sfx = '_u' + n;
-				id = substr(x.id, 0, 32 - length(sfx)) + sfx;
-			}
-			let c = clone_doc(x); c.id = id; push(out.rules, c); rid[id] = true;
-		}
-	}
-	return out;
-};
-
 function read_state() {
 	let raw = read_private(STATE_PATH, 4096);
 	if (raw == null) return null;
@@ -1750,62 +1744,44 @@ function load_context() {
 	let v1Parsed = v1Raw == null ? null : parse_config_text(v1Raw);
 	let peopleParsed = peopleRaw == null ? null : parse_config_text(peopleRaw);
 	let ctx = { v1Raw: v1Raw, peopleRaw: peopleRaw, mode: 'absent',
-		parsed: { enabled: false, profiles: [], windows: [] }, importable: false, drift_extra: false, strict_conflict: false };
+		parsed: { enabled: false, profiles: [], windows: [] }, drift_extra: false, importOld: false, rewriteV1: false };
 	if (peopleRaw != null) {
 		if (!peopleParsed || peopleParsed.schema != 2) {
 			ctx.mode = 'mixed'; ctx.parsed = v1Parsed ?? ctx.parsed; ctx.drift_extra = true;
 			return ctx;
 		}
-		if (v1Raw == null) {
-			ctx.mode = 'mixed'; ctx.parsed = attach_legacy_fields(peopleParsed, null); ctx.drift_extra = true;
-			return ctx;
-		}
-		let v1Ok = is_legacy_file(v1Raw, v1Parsed);
-		let checksum = peopleParsed.v1_sha256 ?? '';
-		let prev = peopleParsed.v1_prev_sha256 ?? '';
-		let pSha = sha256_text(peopleRaw), actualV = sha256_text(v1Raw);
-		let state = read_state();
-		if (v1Ok && checksum === actualV) {
-			if (state && type(state.model_generation) == 'string' && state.model_generation !== pSha) {
-				ctx.mode = 'mixed'; ctx.parsed = attach_legacy_fields(peopleParsed, v1Raw); ctx.drift_extra = true;
-				return ctx;
-			}
-			ctx.mode = 'model';
-			ctx.parsed = attach_legacy_fields(peopleParsed, v1Raw);
-			return ctx;
-		}
 		let currentModel = attach_legacy_fields(peopleParsed, v1Raw);
-		if (state && state.model_generation === pSha && state.generation === actualV) {
-			// Both files are the ones this state recorded; the model is current.
+		if (v1Raw == null) {
+			ctx.mode = 'model'; ctx.rewriteV1 = true; ctx.parsed = attach_legacy_fields(peopleParsed, null);
+			return ctx;
+		}
+		if (!is_legacy_file(v1Raw, v1Parsed)) {
+			ctx.mode = 'mixed'; ctx.parsed = currentModel; ctx.drift_extra = true;
+			return ctx;
+		}
+		let vSha = sha256_text(v1Raw);
+		let storedV = peopleParsed.v1_sha256 ?? '';
+		let storedM = peopleParsed.model_sha256 ?? '';
+		if (storedV && storedV === vSha) {
 			ctx.mode = 'model'; ctx.parsed = currentModel;
 			return ctx;
 		}
-		if (v1Ok) {
+		let base = render_v2_sections(peopleParsed, storedV, null);
+		let peopleUnchanged = !!(storedV && storedM && storedM === sha256_text(base));
+		if (peopleUnchanged) {
 			let mp = migrate_legacy_preview(v1Parsed, { now: time(), pauses: {} });
 			if (mp.ok) {
-				let ours = !state || state.model_generation == null || state.model_generation === pSha;
-				let interrupted = type(prev) == 'string' && length(prev) && prev === actualV;
-				if (ours && !interrupted) {
-					// Both files were committed; the v1 file was then changed by an older version.
-					ctx.mode = 'mixed'; ctx.importable = true;
-					ctx.currentModel = currentModel;
-					ctx.parsed = attach_legacy_fields(preserve_v2(mp.model, peopleParsed), v1Raw);
-					return ctx;
-				}
-				// The save was interrupted or both files disagree: apply both until the next save.
-				ctx.mode = 'model'; ctx.strict_conflict = true;
-				ctx.parsed = attach_legacy_fields(merge_models_strict(currentModel, mp.model), v1Raw);
+				ctx.mode = 'import'; ctx.importOld = true; ctx.parsed = attach_legacy_fields(mp.model, v1Raw);
 				return ctx;
 			}
+			ctx.mode = 'mixed'; ctx.parsed = currentModel; ctx.drift_extra = true;
+			return ctx;
 		}
-		ctx.mode = 'mixed';
-		ctx.parsed = currentModel;
-		ctx.drift_extra = true;
+		ctx.mode = 'model'; ctx.rewriteV1 = true; ctx.parsed = attach_legacy_fields(peopleParsed, null);
 		return ctx;
 	}
 	if (v1Raw != null) {
-		ctx.mode = 'legacy';
-		ctx.parsed = v1Parsed;
+		ctx.mode = 'legacy'; ctx.parsed = v1Parsed;
 		return ctx;
 	}
 	return ctx;
@@ -2120,7 +2096,7 @@ function cron_present(path) {
 
 function default_runtime() {
 	return { schema: SCHEMA, last_ok: null, last_error: null, active: [],
-		generation: null, updated: 0, migration_failed_key: null, migration_failed_at: null };
+		generation: null, updated: 0 };
 };
 
 function read_runtime() {
@@ -2138,21 +2114,31 @@ function read_runtime() {
 	out.active = type(doc.active) == 'array' ? doc.active : [];
 	out.generation = type(doc.generation) == 'string' ? doc.generation : null;
 	out.updated = type(doc.updated) == 'int' ? doc.updated : 0;
-	out.migration_failed_key = type(doc.migration_failed_key) == 'string' ? doc.migration_failed_key : null;
-	out.migration_failed_at = type(doc.migration_failed_at) == 'int' ? doc.migration_failed_at : null;
+	for (let k in [ 'pauses', 'allows' ]) if (type(doc[k]) == 'object' && doc[k]) out[k] = doc[k];
+	if (type(doc.saved) == 'int') out.saved = doc.saved;
+	if (type(doc.monotonic) == 'int') out.monotonic = doc.monotonic;
 	return out;
 };
 
 function write_runtime(st) {
 	if (!ensure_runtime_dir()) return false;
-	let now = time();
 	let out = {};
-	for (let k, v in st) {
-		if (k == '_wall' || k == '_mono' || k == 'pauses' || k == 'allows' || k == 'saved' || k == 'monotonic') continue;
-		out[k] = v;
+	for (let k, v in st) if (k != '_wall' && k != '_mono') out[k] = v;
+	if (st.pauses != null || st.allows != null || st.saved != null || st.monotonic != null) {
+		let wall = time(), mono = clock(true)[0];
+		let w1 = type(st._wall) == 'int' ? st._wall : wall;
+		let m1 = type(st._mono) == 'int' ? st._mono : mono;
+		let adjust = (wall - w1) - (mono - m1);
+		for (let kind in [ 'pauses', 'allows' ]) {
+			out[kind] = {};
+			for (let id, exp in (st[kind] ?? {}))
+				out[kind][id] = type(exp) == 'int' ? exp + adjust : exp;
+		}
+		out.saved = wall;
+		out.monotonic = mono;
 	}
 	out.schema = SCHEMA;
-	out.updated = now;
+	out.updated = time();
 	return atomic_write(RUNTIME_PATH, sprintf('%J', out), 0o600);
 };
 function clear_runtime() {
@@ -2209,12 +2195,6 @@ function config_owned() {
 	let pp = parse_config_text(pr), vp = parse_config_text(vr);
 	if (pp?.schema != 2) return false;
 	if (!is_legacy_file(vr, vp)) return false;
-	let pSha = sha256_text(pr), vSha = sha256_text(vr);
-	let checksum = pp.v1_sha256 ?? '', prev = pp.v1_prev_sha256 ?? '';
-	if (checksum === vSha) {
-		if (state && type(state.model_generation) == 'string' && state.model_generation !== pSha) return false;
-		return true;
-	}
 	return true;
 };
 /* -------------------------------------------------------------------------
@@ -2593,40 +2573,7 @@ export function status() {
 	}
 	let pausesUse = parsed.schema == 2 ? (parsed.pauses ?? {}) : {};
 	let allowsUse = parsed.schema == 2 ? (parsed.allows ?? {}) : {};
-	let states = [];
-	if (ctx.mode == 'mixed' && ctx.importable && ctx.currentModel) {
-		let byKey = {}, order = [];
-		let addStates = function(list) {
-			for (let x in list) {
-				let differs = function(g) {
-					return g.scope != (x.scope ?? 'network') || (g.network ?? '') != (x.network ?? '') ||
-						join(g.macs ?? [], ',') != join(x.macs ?? [], ',');
-				};
-				let key = x.profile;
-				if (byKey[key] && differs(byKey[key])) {
-					let alt = key + '#' + (x.name ?? 'state'), n = 2;
-					while (byKey[alt] && differs(byKey[alt])) { alt = key + '#' + (x.name ?? 'state') + '_' + n; n++; }
-					key = alt;
-				}
-				let g = byKey[key];
-				if (!g) {
-					g = { profile: key, name: x.name ?? '', network: x.network ?? '', scope: x.scope ?? 'network',
-						macs: x.macs ?? [], reasons: [], manual_expires: x.manual_expires, schedule: !!x.schedule };
-					byKey[key] = g; push(order, g);
-				}
-				for (let r in (x.reasons ?? [])) if (index(g.reasons, r) < 0) push(g.reasons, r);
-				if (x.schedule) g.schedule = true;
-				if (type(x.manual_expires) == 'int' && (type(g.manual_expires) != 'int' || x.manual_expires > g.manual_expires))
-					g.manual_expires = x.manual_expires;
-				if (!length(g.macs) && length(x.macs ?? [])) g.macs = x.macs;
-			}
-		};
-		addStates(evaluate(parsed, now, pausesUse, allowsUse));
-		addStates(evaluate(ctx.currentModel, now, ctx.currentModel.pauses ?? {}, ctx.currentModel.allows ?? {}));
-		states = order;
-	} else {
-		states = evaluate(parsed, now, pausesUse, allowsUse);
-	}
+	let states = evaluate(parsed, now, pausesUse, allowsUse);
 	let members = device_memberships(parsed, networks, now, pausesUse, allowsUse, states);
 	let warnings = map(lockout_blockers(parsed, {}), (b) => {
 		let name = filter(parsed.profiles ?? [], (p) => p.id == b.profile)[0]?.name ?? b.profile;
@@ -2742,6 +2689,7 @@ function reconcile_model(parsed, opts) {
 	opts = opts ?? {};
 	let now = time();
 	let rt = read_runtime();
+	delete rt.pauses; delete rt.allows; delete rt.saved; delete rt.monotonic;
 	if (!parsed.enabled) {
 		let del = delete_table();
 		if (!del.ok) {
@@ -2793,7 +2741,6 @@ function reconcile_model(parsed, opts) {
 		return { ok: false, error: 'cron' };
 	}
 	rt.last_ok = now; rt.last_error = null; rt.active = map(states, (x) => x.profile);
-	rt.migration_failed_key = null; rt.migration_failed_at = null;
 	rt.generation = current_generation();
 	rt.updated = now;
 	if (!write_runtime(rt)) return { ok: false, error: 'runtime' };
@@ -2836,8 +2783,9 @@ function reconcile_inner(parsed, opts) {
 		write_runtime(rt);
 		return { ok: false, error: code, blockers: val.blockers };
 	}
-	let states = evaluate(val.config, now, {}, {});
-	let members = device_memberships(val.config, networks, now, {}, {}, states);
+	let ov = legacy_runtime_overrides(now);
+	let states = evaluate(val.config, now, ov.pauses, ov.allows);
+	let members = device_memberships(val.config, networks, now, ov.pauses, ov.allows, states);
 	let applied = apply_table(members);
 	if (!applied.ok) {
 		if (!cron_update(true, opts).ok) {
@@ -2903,6 +2851,14 @@ function rollback_files(tx) {
 		return true;
 	};
 	if (!fix(PEOPLE_PATH, tx.had_people) || !fix(CONFIG_PATH, tx.had_v1)) return { ok: false, error: 'rollback' };
+	if (tx.had_runtime != null) {
+		if (tx.had_runtime && type(tx.runtime_raw) == 'string') {
+			if (!ensure_runtime_dir() || !atomic_write(RUNTIME_PATH, tx.runtime_raw, 0o600)) return { ok: false, error: 'rollback' };
+		} else if (!tx.had_runtime) {
+			let rs = fs.lstat(RUNTIME_PATH);
+			if (rs && (rs.type != 'file' || !fs.unlink(RUNTIME_PATH))) return { ok: false, error: 'rollback' };
+		}
+	}
 	return { ok: true };
 };
 
@@ -2912,7 +2868,8 @@ function restore_after_failure(tx, backup, backup_existed, error, before) {
 	if (!backup_existed && fs.lstat(backup)) { try { fs.unlink(backup); } catch (e) {} }
 	let ctx = load_context();
 	let on = tx.boot && ctx.parsed?.enabled === true;
-	let restored = set_boot(on) && write_runtime(before);
+	let restored = set_boot(on);
+	if (restored && !tx.had_runtime) restored = write_runtime(before);
 	if (restored && on) {
 		let rr = reconcile_effective(ctx, {});
 		if (!rr.ok) {
@@ -2920,7 +2877,18 @@ function restore_after_failure(tx, backup, backup_existed, error, before) {
 			restored = error == 'nft_validate' && (!st.exists || st.owned) && cron_present();
 		}
 	} else if (restored && error != 'collision') restored = cleanup_disabled().ok;
+	if (restored && tx.had_runtime && type(tx.runtime_raw) == 'string')
+		restored = ensure_runtime_dir() && atomic_write(RUNTIME_PATH, tx.runtime_raw, 0o600);
 	return !!restored;
+};
+
+function keep_before(path, text) {
+	if (text == null || fs.lstat(path)) return true;
+	return !!atomic_write(path, text, 0o600);
+}
+
+function log_notice(msg) {
+	system([ 'logger', '-t', 'easywrt-parental', msg ]);
 };
 
 function save_model_files(model, gen, oldV1, oldPeople, opts) {
@@ -2929,18 +2897,21 @@ function save_model_files(model, gen, oldV1, oldPeople, opts) {
 	normalize_pending_pauses(model, time());
 	let before = read_runtime();
 	let v1Text = v1_from_model(model), v1Hash = sha256_text(v1Text);
-	let oldV1Hash = oldV1 == null ? '' : sha256_text(oldV1);
-	let peopleText = render_people_text(model, v1Text, oldV1Hash), after = sha256_text(peopleText);
+	let peopleText = render_people_text(model, v1Text), after = sha256_text(peopleText);
+	if (length(v1Text) > MAX_CONFIG || length(peopleText) > MAX_CONFIG) return { ok: false, error: 'config_size' };
 	if (!after || !config_owned() || current_generation() !== gen) return { ok: false, error: 'drift' };
 	if (read_tx('parental')) return { ok: false, error: 'recovery' };
 	dns_clear_removal();
 	let paths = [];
 	if (oldV1 != null) push(paths, CONFIG_PATH);
 	if (oldPeople != null) push(paths, PEOPLE_PATH);
+	let rst = fs.lstat(RUNTIME_PATH);
+	let had_runtime = !!(rst && rst.type == 'file');
+	let runtime_raw = had_runtime ? read_private(RUNTIME_PATH, 8192) : null;
 	let snap = length(paths) ? snapshot('parental', opts.label ?? 'before edit', paths) : { ok: true };
 	if (!snap.ok) return { ok: false, error: 'snapshot' };
 	let tx = { generation: gen, snapshot: snap.id, after: after, after_v1: v1Hash,
-		had_v1: oldV1 != null, had_people: oldPeople != null,
+		had_v1: oldV1 != null, had_people: oldPeople != null, had_runtime: had_runtime, runtime_raw: runtime_raw,
 		boot: system([ INIT, 'enabled' ]) == 0 };
 	if (!begin_tx('parental', tx).ok) {
 		if (snap.id) delete_snapshot('parental', snap.id);
@@ -2958,6 +2929,14 @@ function save_model_files(model, gen, oldV1, oldPeople, opts) {
 		}
 		if (!error && opts.backup && oldV1 != null && !backup_existed) {
 			if (!atomic_write(backup, oldV1, 0o600)) error = 'backup';
+		}
+		if (!error && opts.before_v1 && oldV1 != null && !fs.lstat(CONFIG_PATH + '.before')) {
+			if (!keep_before(CONFIG_PATH + '.before', oldV1)) error = 'backup';
+			else log_notice('kept the previous old config as ' + CONFIG_PATH + '.before');
+		}
+		if (!error && opts.before_people && oldPeople != null && !fs.lstat(PEOPLE_PATH + '.before')) {
+			if (!keep_before(PEOPLE_PATH + '.before', oldPeople)) error = 'backup';
+			else log_notice('kept the previous people config as ' + PEOPLE_PATH + '.before');
 		}
 		if (!error && !set_boot(model.enabled)) error = 'startup';
 		if (!error && !write_state(after, model.enabled)) error = 'state';
@@ -3126,48 +3105,55 @@ function override(args, mode) {
 		if (!config_owned() || ctx.drift_extra === true) return { ok: false, error: 'drift' };
 		let config = clone_doc(ctx.parsed);
 		if (!config.enabled || system([ INIT, 'enabled' ]) != 0) return { ok: false, error: 'not_enabled' };
+		if (config.schema != 2) {
+			let mp = migrate_legacy_preview(config, { now: time(), pauses: {} });
+			if (!mp.ok) return { ok: false, error: mp.blockers[0]?.code ?? 'invalid', blockers: mp.blockers };
+			config = clone_doc(mp.model);
+		}
 		let key = null, keys = [], pseudo = null;
 		let addKey = function(k) {
 			if (type(k) != 'string' || !length(k)) return;
 			if (index(keys, k) < 0) push(keys, k);
 		};
-		if (config.schema == 2) {
-			let bare = replace(raw, /^(person|rule):/, '');
-			let prefix = match(raw, /^person:/) ? 'person' : (match(raw, /^rule:/) ? 'rule' : '');
-			let rule = null, person = null, lp = null;
-			if (prefix == 'rule') rule = filter(config.rules ?? [], (r) => r.id == bare)[0];
-			else if (prefix == 'person') person = filter(config.people ?? [], (p) => p.id == bare || (p.legacy_profile != '' && p.legacy_profile == bare) || p.id == 'p_' + bare)[0];
-			else {
-				lp = filter(config.legacy_profiles ?? [], (x) => x.id == raw)[0];
-				if (!lp) person = filter(config.people ?? [], (p) => p.id == bare || (p.legacy_profile != '' && p.legacy_profile == bare) || p.id == 'p_' + bare)[0];
-				if (!lp && !person) rule = filter(config.rules ?? [], (r) => r.id == bare || (r.legacy_profile != '' && r.legacy_profile == bare))[0];
-			}
-			if (person) {
-				if (!person) return { ok: false, error: 'not_found' };
-				let legacy = raw == person.legacy_profile || bare == person.legacy_profile;
-				key = legacy ? (raw == person.legacy_profile ? raw : bare) : 'person:' + person.id;
-				addKey(raw); addKey(key); addKey(person.id); addKey(person.legacy_profile); addKey('person:' + person.id);
-				pseudo = { id: key, name: person.name, network: person.legacy_network ?? '',
-					scope: person.legacy_network ? 'devices' : 'person', macs: person.macs ?? [] };
-			} else if (rule) {
-				key = (rule.legacy_profile != '' && raw == rule.legacy_profile) ? raw : 'rule:' + rule.id;
-				addKey(raw); addKey(key); addKey(rule.id); addKey('rule:' + rule.id); addKey(rule.legacy_profile); addKey('rule:' + rule.legacy_profile);
-				let p = rule.who == 'person' ? filter(config.people ?? [], (x) => x.id == rule.person || (rule.legacy_profile != '' && x.legacy_profile == rule.legacy_profile))[0] : null;
-				pseudo = { id: key, name: rule.name, network: rule.who == 'network' ? rule.network : (p?.legacy_network ?? ''),
-					scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? 'person' : 'devices'),
-					macs: rule.who == 'devices' ? (rule.macs ?? []) : (p?.macs ?? []) };
-			} else if (lp) {
-				key = raw; addKey(raw); pseudo = lp;
-				let mp = filter(config.people ?? [], (x) => x.legacy_profile == lp.id || x.id == lp.id || x.id == 'p_' + lp.id)[0];
-				if (mp) { addKey(mp.id); addKey('person:' + mp.id); addKey(mp.legacy_profile); addKey('person:' + mp.legacy_profile); }
-			} else return { ok: false, error: 'not_found' };
+		let personPseudo = function(person, k) {
+			return { id: k, name: person.name, network: person.legacy_network ?? '',
+				scope: person.legacy_network ? 'devices' : 'person', macs: person.macs ?? [] };
+		};
+		let rulePseudo = function(rule, k) {
+			let p = rule.who == 'person' ? filter(config.people ?? [], (x) => x.id == rule.person)[0] : null;
+			return { id: k, name: rule.name, network: rule.who == 'network' ? rule.network : (p?.legacy_network ?? ''),
+				scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? (p?.legacy_network ? 'devices' : 'person') : 'devices'),
+				macs: rule.who == 'devices' ? (rule.macs ?? []) : (p?.macs ?? []) };
+		};
+		let pref = '', bare = raw;
+		let pm = match(raw, /^(person|rule):(.+)$/);
+		if (pm) { pref = pm[1]; bare = pm[2]; }
+		if (pref == 'person') {
+			let person = filter(config.people ?? [], (x) => x.id == bare)[0];
+			if (!person) return { ok: false, error: 'not_found' };
+			key = 'person:' + person.id; addKey(key); pseudo = personPseudo(person, key);
+		} else if (pref == 'rule') {
+			let rule = filter(config.rules ?? [], (x) => x.id == bare)[0];
+			if (!rule) return { ok: false, error: 'not_found' };
+			key = 'rule:' + rule.id; addKey(key); pseudo = rulePseudo(rule, key);
 		} else {
-			let profile = filter(config.profiles ?? [], (p) => p.id == raw)[0];
-			if (!profile) return { ok: false, error: 'not_found' };
-			key = raw; addKey(key); pseudo = profile;
-			let mp = migrate_legacy_preview(config, { now: time(), pauses: {} });
-			if (!mp.ok) return { ok: false, error: mp.blockers[0]?.code ?? 'invalid', blockers: mp.blockers };
-			config = clone_doc(mp.model);
+			let lp = filter(config.legacy_profiles ?? [], (x) => x.id == raw)[0];
+			let person = lp ? filter(config.people ?? [], (x) => x.legacy_profile == raw)[0] : null;
+			let rules = lp && !person ? filter(config.rules ?? [], (x) => x.legacy_profile == raw) : [];
+			if (lp && person) {
+				key = 'person:' + person.id; addKey(key); pseudo = personPseudo(person, key);
+			} else if (lp && length(rules)) {
+				for (let r in rules) addKey('rule:' + r.id);
+				let synth = filter(rules, (r) => r.who == 'network' && r.what == 'internet' && r.always && r.enabled === false)[0];
+				key = 'rule:' + (synth ?? rules[0]).id;
+				pseudo = rulePseudo(synth ?? rules[0], key);
+			} else {
+				let pp = filter(config.people ?? [], (x) => x.id == raw)[0];
+				let rr = filter(config.rules ?? [], (x) => x.id == raw)[0];
+				if (pp) { key = 'person:' + pp.id; addKey(key); pseudo = personPseudo(pp, key); }
+				else if (rr) { key = 'rule:' + rr.id; addKey(key); pseudo = rulePseudo(rr, key); }
+				else return { ok: false, error: 'not_found' };
+			}
 		}
 		if (mode == 'pause') {
 			let blockers = lockout_blockers({ profiles: [ pseudo ] }, { caller_ip: args.caller_ip });
@@ -3184,20 +3170,21 @@ function override(args, mode) {
 		for (let k in keys) delete config.allows[k];
 		let now = time();
 		if (minutes) {
-			if (isAllow) config.allows[key] = now + minutes * 60;
-			else if (mode == 'pause') {
+			if (mode == 'pause') {
 				if (now < 1577836800) {
 					config.pauses[key] = 0;
 					config.pause_set[key] = -(minutes * 60);
 					config.pause_boot[key] = current_boot_id();
-					config.pause_uptime[key] = current_uptime();
+					config.pause_uptime[key] = up_secs();
 				} else {
 					config.pauses[key] = now + minutes * 60;
 					config.pause_set[key] = now;
 					delete config.pause_boot[key];
 					delete config.pause_uptime[key];
 				}
-			} else config.allows[key] = now + minutes * 60;
+			} else {
+				for (let k in keys) config.allows[k] = now + minutes * 60;
+			}
 		}
 		let gen = current_generation();
 		let backup = ctx.peopleRaw == null && ctx.v1Raw != null && ctx.mode == 'legacy' && ctx.parsed?.schema != 2 && length(ctx.parsed?.profiles ?? []) > 0;
@@ -3205,7 +3192,7 @@ function override(args, mode) {
 		if (!rr.ok) return { ok: false, error: rr.error, rollback: rr.rollback ?? 'unverified' };
 		let s = state_response(true);
 		s.still_paused = false;
-		for (let k in keys) if (index(s.paused, k) >= 0) s.still_paused = true;
+		for (let k in keys) if (s.pauses && type(s.pauses[k]) == 'int' && s.pauses[k] > time()) s.still_paused = true;
 		return s;
 	});
 };
@@ -3267,7 +3254,11 @@ export function reconcile() {
 				return { ok: false, error: 'cron' };
 			return { ok: true, enabled: false };
 		}
-		if (ctx.mode == 'model' && ctx.strict_conflict !== true && ctx.parsed?.schema == 2) {
+		if (ctx.mode == 'model' && ctx.parsed?.schema == 2) {
+			if (ctx.rewriteV1) {
+				return save_model_files(ctx.parsed, current_generation(), ctx.v1Raw, ctx.peopleRaw,
+					{ label: 'before rewrite', before_v1: true });
+			}
 			let now = time();
 			let work = clone_doc(ctx.parsed);
 			if (now >= 1577836800 && normalize_pending_pauses(work, now)) {
@@ -3277,36 +3268,18 @@ export function reconcile() {
 				ctx.parsed = work;
 			}
 		}
-		if (ctx.mode == 'mixed') {
-			if (!ctx.importable) return { ok: false, error: 'drift' };
-			let vp = parse_config_text(ctx.v1Raw);
-			let mp = migrate_legacy_preview(vp, { now: time(), pauses: {} });
-			if (!mp.ok) return { ok: false, error: mp.blockers[0]?.code ?? 'invalid', blockers: mp.blockers };
-			let model = preserve_v2(mp.model, ctx.currentModel);
-			let val = validate_model(model, read_networks(NETWORK_CONFIG), offload_status(), model.enabled === true, false);
+		if (ctx.mode == 'import') {
+			let val = validate_model(ctx.parsed, read_networks(NETWORK_CONFIG), offload_status(), ctx.parsed.enabled === true, false);
 			if (!val.ok) return { ok: false, error: val.blockers[0]?.code ?? 'invalid', blockers: val.blockers };
-			return save_model_files(val.config, current_generation(), ctx.v1Raw, ctx.peopleRaw, { label: 'before import' });
+			return save_model_files(val.config, current_generation(), ctx.v1Raw, ctx.peopleRaw,
+				{ label: 'before import', before_people: true });
 		}
+		if (ctx.mode == 'mixed') return { ok: false, error: 'drift' };
 		let parsed = ctx.parsed;
 		if (ctx.mode == 'legacy' && parsed.schema != 2 && length(parsed.profiles ?? [])) {
-			let rt = read_runtime();
-			let key = sha256_file(CONFIG_PATH) + '|' + (offload_status().active ? '1' : '0');
-			if (rt.migration_failed_key != key) {
-				let mp = migrate_legacy_preview(parsed, { now: time(), pauses: {} });
-				if (mp.ok) {
-					let mr = migrate_model(ctx.v1Raw, mp.model, sha256_file(CONFIG_PATH));
-					if (!mr.ok) {
-						let cur = read_runtime();
-						cur.migration_failed_key = key;
-						cur.migration_failed_at = time();
-						write_runtime(cur);
-					}
-					return mr;
-				}
-				rt.migration_failed_key = key;
-				rt.migration_failed_at = time();
-				write_runtime(rt);
-			}
+			let mp = migrate_legacy_preview(parsed, { now: time(), pauses: {} });
+			if (!mp.ok) return { ok: false, error: mp.blockers[0]?.code ?? 'invalid', blockers: mp.blockers };
+			return migrate_model(ctx.v1Raw, mp.model, sha256_file(CONFIG_PATH));
 		}
 		return reconcile_effective(ctx, {});
 	});

@@ -367,10 +367,20 @@ else if (op == 'compare_migration') {
 			if ((p.scope == 'devices' || p.scope == 'person') && p.dns && p.dns != 'off') push(out, p);
 		return out;
 	};
+	let canon = function(mapObj, config) {
+		let out = {};
+		for (let key, exp in (mapObj ?? {})) {
+			let person = filter(config.people ?? [], (p) => p.legacy_profile == key)[0];
+			if (person) { out['person:' + person.id] = exp; continue; }
+			for (let r in (config.rules ?? [])) if (r.legacy_profile == key) out['rule:' + r.id] = exp;
+		}
+		return out;
+	};
+	let newPauses = canon(pauses, newC), newAllows = canon(allows, newC);
 	let bad = null, count = 0;
 	for (let t = start; t <= end; t += step) {
 		let mo = old_members(oldC, nets, t, pauses, allows);
-		let mn = p.device_memberships(newC, nets, t, pauses, allows);
+		let mn = p.device_memberships(newC, nets, t, newPauses, newAllows);
 		let mk = (x) => x.device + '|' + (type(x.profiles) == 'array' ? join(',', x.profiles) : '') + '|' + x.timeout + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '');
 		let so = sort(map(mo, mk)), sn = sort(map(mn, mk));
 		if (sprintf('%J', so) != sprintf('%J', sn)) { bad = { t: t, kind: 'members', old: so, new: sn }; break; }
@@ -379,7 +389,7 @@ else if (op == 'compare_migration') {
 		if (sprintf('%J', dpo) != sprintf('%J', dpn)) { bad = { t: t, kind: 'dns', old: dpo, new: dpn }; break; }
 		let ek = (x) => x.profile + '|' + (x.name == null ? '' : x.name) + '|' + (x.network == null ? '' : x.network) + '|' + (x.scope == null ? '' : x.scope) + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '') + '|' + (type(x.reasons) == 'array' ? join(',', x.reasons) : '') + '|' + (x.manual_expires == null ? '' : x.manual_expires) + '|' + (x.schedule == null ? '' : x.schedule);
 		let eo = sort(map(old_eval(oldC, t, pauses, allows), ek));
-		let en = sort(map(p.evaluate(newC, t, pauses, allows), ek));
+		let en = sort(map(p.evaluate(newC, t, newPauses, newAllows), ek));
 		if (sprintf('%J', eo) != sprintf('%J', en)) { bad = { t: t, kind: 'eval', old: eo, new: en }; break; }
 		count++;
 	}
@@ -1008,16 +1018,34 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(len(states), 2, states)
         self.assertEqual(sorted(x['scope'] for x in states), ['devices', 'network'])
 
-    def test_pause_prefers_legacy_profile_over_rule_with_same_name(self):
+    def test_pause_uses_rule_key_not_legacy_profile_name(self):
         model = {'schema': 2, 'enabled': True, 'people': [], 'lists': [],
                  'legacy_profiles': [{'id': 'r_school', 'name': 'School', 'scope': 'network',
                                       'network': 'guest', 'macs': [], 'dns': ''}],
                  'rules': [{'id': 'r_school', 'who': 'network', 'network': 'kids',
                             'what': 'internet', 'always': True, 'enabled': True}]}
-        states = self.fx.run('evaluate_model', model, 1000, {'r_school': 2000}, {})
+        states = self.fx.run('evaluate_model', model, 1000, {'rule:r_school': 2000}, {})
         by_network = {x['network']: x for x in states}
-        self.assertIn('manual', by_network['guest']['reasons'])
+        self.assertIn('manual', by_network['kids']['reasons'])
+        self.assertNotIn('guest', by_network)
+
+    def test_legacy_profile_id_is_never_a_pause_or_allow_target(self):
+        import datetime
+        model = {'schema': 2, 'enabled': True, 'people': [], 'lists': [],
+                 'rules': [{'id': 'r_school', 'who': 'network', 'network': 'kids',
+                            'what': 'internet', 'always': False, 'days': ['mon'],
+                            'start': '08:00', 'end': '15:00', 'enabled': True,
+                            'legacy_profile': 'kids'}]}
+        now = int(datetime.datetime(2026, 1, 5, 9, 0, tzinfo=datetime.timezone.utc).timestamp())
+        active = self.fx.run('evaluate_model', model, now, {'kids': now + 600}, {'kids': now + 600})
+        by_network = {x['network']: x for x in active}
+        self.assertIn('schedule', by_network['kids']['reasons'])
         self.assertNotIn('manual', by_network['kids']['reasons'])
+        allowed = self.fx.run('evaluate_model', model, now, {}, {'rule:r_school': now + 600})
+        self.assertNotIn('kids', {x['network']: x for x in allowed if x['reasons']})
+        paused = self.fx.run('evaluate_model', model, now, {'rule:r_school': now + 600}, {})
+        by_network = {x['network']: x for x in paused}
+        self.assertIn('manual', by_network['kids']['reasons'])
 
 
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
@@ -1102,10 +1130,10 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.fx.apply_draft()
         args = {'profile': 'kids', 'minutes': 15, 'confirm': True}
         allowed = self.fx.run('resume', args)
-        self.assertIn('kids', allowed['allows'])
+        self.assertIn('rule:r_kids_pause', allowed['allows'])
         self.assertFalse(allowed['still_paused'])
         paused = self.fx.run('pause', args)
-        self.assertNotIn('kids', paused['allows'])
+        self.assertNotIn('rule:r_kids_pause', paused['allows'])
         self.assertTrue(paused['still_paused'])
 
     def test_manual_pause_and_resume(self):
@@ -1122,7 +1150,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIn('"br-lan.20" timeout', self.fx.table_text())
         people = self.fx.people_path.read_text()
         self.assertIn("config pause", people)
-        self.assertIn('option target "kids"', people)
+        self.assertIn('option target "rule:r_kids_pause"', people)
         rt = json.loads(self.fx.runtime_path.read_text())
         self.assertNotIn('pauses', rt)
         self.assertEqual(stat.S_IMODE(self.fx.people_path.stat().st_mode), 0o600)
@@ -1167,7 +1195,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(self.fx.apply_draft(draft)['ok'])
         st = self.fx.run('status')
         self.assertIn('kids', st['paused'])
-        self.assertIn('kids', st['allows'])
+        self.assertIn('rule:r_kids_pause', st['allows'])
         r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
         self.assertTrue(r['ok'], r)
         self.assertEqual(r['paused'], [])
@@ -1485,7 +1513,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         r = self.fx.run('reconcile', env=env)
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
 
@@ -1505,7 +1533,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         r = self.fx.run('reconcile', env=env)
         self.assertEqual(r['error'], 'nft_apply')
         st = self.fx.run('status')
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
 
@@ -1780,12 +1808,12 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
         self.assertIn('kids', st['paused'])
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertGreater(left, 1790)
         self.assertLessEqual(left, 1800)
         (self.fx.root / 'clock-mono').write_text('1005')
         st = self.fx.run('status')
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertGreater(left, 0)
         self.assertLessEqual(left, 800)
         (self.fx.root / 'clock-wall').write_text(str(wall))
@@ -1793,7 +1821,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
         self.assertIn('kids', st['paused'])
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertGreater(left, 0)
         self.assertLessEqual(left, 800)
         self.assertIn('option until "' + str(wall + left) + '"', self.fx.people_path.read_text())
@@ -1814,6 +1842,10 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(self.fx.people_path.exists())
 
     def test_migration_keeps_active_legacy_runtime_pause_and_allow(self):
+        wall = 1800000000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('100')
+        self.fx.write_module(fake_clock=True)
         self.write_legacy_config(self.fx.run('render_config', {
             'enabled': True,
             'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
@@ -1821,15 +1853,191 @@ class ParentalRuntimeTest(unittest.TestCase):
             'windows': []}))
         self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
         self.fx.runtime_path.parent.chmod(0o700)
-        until = int(time.time()) + 600
+        until = wall + 600
         self.fx.runtime_path.write_text(json.dumps({'schema': 1, 'pauses': {'kids': until},
-                                                    'allows': {}}))
+                                                    'allows': {'kids': wall + 300},
+                                                    'saved': wall, 'monotonic': 100}))
         self.fx.runtime_path.chmod(0o600)
         r = self.fx.run('reconcile')
         self.assertTrue(r['ok'], r)
         self.assertIn('kids', r['paused'])
         model = self.fx.run('parse_config', self.fx.people_path.read_text())
-        self.assertEqual(model['pauses']['kids'], until)
+        self.assertEqual(model['pauses']['rule:r_kids_pause'], until)
+        self.assertEqual(model['pause_set']['rule:r_kids_pause'], wall)
+        self.assertEqual(model['allows']['rule:r_kids_pause'], wall + 300)
+
+    def test_legacy_runtime_without_timer_or_after_restart_is_not_kept(self):
+        wall = 1800000000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('100')
+        self.fx.write_module(fake_clock=True)
+        self.write_legacy_config(self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': []}))
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        for doc in ({'schema': 1, 'pauses': {'kids': wall + 600}, 'allows': {}},
+                    {'schema': 1, 'pauses': {'kids': wall + 600}, 'allows': {},
+                     'saved': wall, 'monotonic': 200}):
+            self.fx.runtime_path.write_text(json.dumps(doc))
+            self.fx.runtime_path.chmod(0o600)
+            r = self.fx.run('reconcile')
+            self.assertTrue(r['ok'], r)
+            self.assertNotIn('kids', r['paused'])
+            self.assertNotIn('rule:r_kids_pause', r['allows'])
+            self.fx.people_path.unlink(missing_ok=True)
+            self.write_legacy_config(self.fx.run('render_config', {
+                'enabled': True,
+                'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                              'macs': [], 'dns': ''}],
+                'windows': []}))
+
+    def test_legacy_pause_converted_by_uptime_and_clock_step_cannot_extend_or_revive(self):
+        wall = 1800000000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('1000')
+        self.fx.write_module(fake_clock=True)
+        self.write_legacy_config(self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': []}))
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kids': wall + 1800}, 'allows': {},
+            'saved': wall, 'monotonic': 1000}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        model = self.fx.run('parse_config', self.fx.people_path.read_text())
+        self.assertEqual(model['pauses']['rule:r_kids_pause'], wall + 1800)
+        self.assertEqual(model['pause_set']['rule:r_kids_pause'], wall)
+        (self.fx.root / 'clock-wall').write_text(str(wall - 1000))
+        st = self.fx.run('status')
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
+        self.assertGreater(left, 0)
+        self.assertLessEqual(left, 1800)
+        (self.fx.root / 'clock-mono').write_text('2801')
+        st = self.fx.run('status')
+        self.assertNotIn('kids', st['paused'])
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        st = self.fx.run('status')
+        self.assertNotIn('kids', st['paused'])
+
+    def test_failed_migration_leaves_legacy_runtime_untouched_and_retry_keeps_pause(self):
+        wall = 1800000000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text('100')
+        self.fx.write_module(fake_clock=True)
+        self.write_legacy_config(self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': []}))
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kids': wall + 600}, 'allows': {},
+            'saved': wall, 'monotonic': 100}))
+        self.fx.runtime_path.chmod(0o600)
+        old_v1 = self.fx.config_path.read_text()
+        old_runtime = self.fx.runtime_path.read_text()
+        r = self.fx.run('reconcile', env={'PARENTAL_TEST_FAIL_VALIDATE': '1'})
+        self.assertFalse(r['ok'])
+        self.assertEqual(self.fx.config_path.read_text(), old_v1)
+        self.assertEqual(self.fx.runtime_path.read_text(), old_runtime)
+        self.assertFalse(self.fx.people_path.exists())
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertIn('kids', r['paused'])
+        model = self.fx.run('parse_config', self.fx.people_path.read_text())
+        self.assertEqual(model['pauses']['rule:r_kids_pause'], wall + 600)
+
+    def test_both_changed_people_wins_and_previous_old_file_is_kept_once(self):
+        legacy = self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': [{'id': 'w_kids', 'profile': 'kids', 'days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                         'start': '22:00', 'end': '07:00'}]})
+        self.write_legacy_config(legacy)
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
+        v1 = self.fx.config_path.read_text().replace('22:00', '23:00')
+        self.fx.config_path.write_text(v1)
+        people = self.fx.people_path.read_text().replace('22:00', '21:00')
+        self.fx.people_path.write_text(people)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        model = self.fx.run('parse_config', self.fx.people_path.read_text())
+        self.assertIn('21:00', [w['start'] for w in model['windows']])
+        rewritten = self.fx.config_path.read_text()
+        self.assertIn('21:00', rewritten)
+        self.assertNotIn('23:00', rewritten)
+        before = self.fx.config_path.parent / 'easywrt_parental.before'
+        self.assertEqual(before.read_text(), v1)
+        self.assertEqual(stat.S_IMODE(before.stat().st_mode), 0o600)
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
+        self.assertEqual(before.read_text(), v1)
+
+    def test_old_change_replaces_whole_people_file_and_keeps_previous_once(self):
+        legacy = self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''},
+                         {'id': 'guest', 'name': 'Guest', 'network': 'guest', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': [{'id': 'w_kids', 'profile': 'kids', 'days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                         'start': '22:00', 'end': '07:00'},
+                        {'id': 'w_guest', 'profile': 'guest', 'days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                         'start': '20:00', 'end': '06:00'}]})
+        self.write_legacy_config(legacy)
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
+        old_people = self.fx.people_path.read_text()
+        before = self.fx.config_path.parent / 'easywrt_people.before'
+        self.assertFalse(before.exists())
+        v1 = self.fx.config_path.read_text().replace('20:00', '19:00')
+        self.fx.config_path.write_text(v1)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(before.read_text(), old_people)
+        self.assertEqual(stat.S_IMODE(before.stat().st_mode), 0o600)
+        model = self.fx.run('parse_config', self.fx.people_path.read_text())
+        self.assertIn('19:00', [w['start'] for w in model['windows']])
+        v1b = self.fx.config_path.read_text().replace('19:00', '18:00')
+        self.fx.config_path.write_text(v1b)
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
+        self.assertEqual(before.read_text(), old_people)
+
+    def test_unchanged_old_and_people_files_do_nothing(self):
+        self.write_legacy_config(self.fx.run('render_config', {
+            'enabled': True,
+            'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids', 'scope': 'network',
+                          'macs': [], 'dns': ''}],
+            'windows': [{'id': 'w_kids', 'profile': 'kids', 'days': ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
+                         'start': '22:00', 'end': '07:00'}]}))
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
+        old_v1 = self.fx.config_path.read_text()
+        old_people = self.fx.people_path.read_text()
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.config_path.read_text(), old_v1)
+        self.assertEqual(self.fx.people_path.read_text(), old_people)
+        self.assertFalse((self.fx.config_path.parent / 'easywrt_parental.before').exists())
+        self.assertFalse((self.fx.config_path.parent / 'easywrt_people.before').exists())
+        edited = old_people.replace('22:00', '21:00')
+        self.fx.people_path.write_text(edited)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.people_path.read_text(), edited)
+        self.assertEqual(self.fx.config_path.read_text(), old_v1)
 
     def test_two_files_old_module_accepts_v1_and_blocks_same_devices(self):
         legacy = {
@@ -1898,10 +2106,10 @@ class ParentalRuntimeTest(unittest.TestCase):
             r = self.fx.run('reconcile')
             self.assertTrue(r['ok'], r)
             st = self.fx.run('status')
-            self.assertIn('teens', st['pauses'])
+            self.assertNotIn('person:p_teens', st['pauses'])
             imported = self.fx.run('parse_config', self.fx.config_path.read_text())
             self.assertEqual(imported['windows'][0]['start'], '23:00')
-            self.assertIn("option until", self.fx.people_path.read_text())
+            self.assertNotIn("option until", self.fx.people_path.read_text())
             model = self.fx.run('parse_config', self.fx.people_path.read_text())
             at_wed = int(time.mktime((2026, 1, 7, 23, 30, 0, 0, 0, -1))) - time.timezone
             states = self.fx.run('evaluate_model', model, int(__import__('datetime').datetime(2026, 1, 7, 23, 30, tzinfo=__import__('datetime').timezone.utc).timestamp()), {}, {})
@@ -1912,7 +2120,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         finally:
             module.write_text(current_source)
 
-    def test_disagreeing_files_apply_stricter_until_next_save(self):
+    def test_people_file_wins_when_checksums_missing_and_old_file_rewritten(self):
         draft = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids', 'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
                                         'start': '22:00', 'end': '07:00', 'enabled': True}])
         text = self.fx.run('render_config', draft)
@@ -1941,25 +2149,20 @@ class ParentalRuntimeTest(unittest.TestCase):
         mon22 = int(datetime.datetime(2026, 1, 5, 22, 30, tzinfo=datetime.timezone.utc).timestamp())
         mon15 = int(datetime.datetime(2026, 1, 5, 15, 0, tzinfo=datetime.timezone.utc).timestamp())
         self.assertTrue(self.fx.run('evaluate_model', m, mon10, {}, {}))
-        self.assertTrue(self.fx.run('evaluate_model', m, mon22, {}, {}))
+        self.assertFalse(self.fx.run('evaluate_model', m, mon22, {}, {}))
         self.assertFalse(self.fx.run('evaluate_model', m, mon15, {}, {}))
         r = self.fx.run('reconcile')
         self.assertTrue(r['ok'], r)
-        self.assertEqual(self.fx.config_path.read_text(), old_v1)
+        self.assertNotEqual(self.fx.config_path.read_text(), old_v1)
+        self.assertEqual((self.fx.config_path.parent / 'easywrt_parental.before').read_text(), old_v1)
+        self.assertEqual(stat.S_IMODE((self.fx.config_path.parent / 'easywrt_parental.before').stat().st_mode), 0o600)
+        v1 = self.fx.run('parse_config', self.fx.config_path.read_text())
+        self.assertEqual(sorted(w['start'] for w in v1['windows']), ['10:00'])
         r = self.fx.run('pause', {'profile': 'kids', 'minutes': 5, 'confirm': True})
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
         self.assertFalse(st['drift'], st)
-        v1 = self.fx.run('parse_config', self.fx.config_path.read_text())
-        starts = sorted(w['start'] for w in v1['windows'])
-        self.assertIn('10:00', starts)
-        self.assertIn('22:00', starts)
-        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
-        self.assertTrue(r['ok'], r)
-        v1 = self.fx.run('parse_config', self.fx.config_path.read_text())
-        self.assertIn('10:00', [w['start'] for w in v1['windows']])
-        self.assertIn('22:00', [w['start'] for w in v1['windows']])
-        self.assertTrue(self.fx.run('reconcile')['ok'])
+        self.assertEqual(self.fx.run('reconcile')['ok'], True)
 
     def test_pause_stays_on_flash_after_reboot_and_with_unset_clock(self):
         wall, mono = 1800000000, 1000
@@ -1998,7 +2201,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
         self.assertIn('kids', st['paused'])
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['rule:r_kids_pause'] - st['time']
         self.assertGreater(left, 0)
         self.assertLessEqual(left, 1300)
         r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
@@ -2368,11 +2571,13 @@ class ParentalDnsTest(unittest.TestCase):
         (self.fx.root / 'etc/easywrt-parental/dns-removed').unlink()
         access.write_text(saved)
         access.chmod(0o600)
-        self.assertTrue(self.fx.run('reconcile')['ok'])
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
         self.assertTrue(self.fx.run('status')['cron']['present'])
         self.assertTrue(self.fx.run('dns_sync', {})['ok'])
         self.assertEqual(srv.clients, [])
-        self.assertTrue(self.fx.run('reconcile')['ok'])
+        _r = self.fx.run('reconcile')
+        self.assertTrue(_r['ok'], _r)
         self.assertFalse(self.fx.run('status')['cron']['present'])
 
     def test_old_result_is_not_reported_as_applied(self):
