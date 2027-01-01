@@ -13,9 +13,6 @@
 			]
 		},
 		"write": {
-			"file": {
-				"/usr/libexec/easywrt-autorate-rpc *": [ "exec" ]
-			},
 			"ubus": {
 				"easywrt.autorate": [
 					"review",

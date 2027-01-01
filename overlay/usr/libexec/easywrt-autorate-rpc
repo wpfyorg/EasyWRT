@@ -1,14 +1,49 @@
 #!/usr/bin/ucode
 'use strict';
-import { apply, disable, recover } from 'cortex.sqm_autorate';
+import * as autorate from 'cortex.sqm_autorate';
+import * as sqm from 'cortex.sqm';
+import { job_claim, job_finish } from 'cortex.sqm_job';
+
+const JOB_MAX = 65536;
+
+function run_job(job) {
+	let p = job.options ?? {};
+	if (job.op == 'autorate-apply') return autorate.apply(p.action, p.options ?? {});
+	if (job.op == 'autorate-disable') return autorate.disable(p.options ?? {});
+	if (job.op == 'autorate-recover') return autorate.recover(p.options ?? {});
+	if (job.op == 'sqm-apply') return sqm.apply(p.action, p.options ?? {});
+	if (job.op == 'sqm-disable') return sqm.disable(p.options ?? {});
+	if (job.op == 'sqm-recover') return sqm.recover(p.options ?? {});
+	return { ok: false, error: 'invalid_action' };
+}
+
+function parse_payload(raw) {
+	if (type(raw) != 'string' || length(raw) > JOB_MAX) return null;
+	let payload;
+	try { payload = json(raw); } catch (e) { return null; }
+	if (type(payload) != 'object' || payload == null || type(payload) == 'array') return null;
+	return payload;
+}
+
+let job = job_claim();
+if (job) {
+	let result;
+	try { result = run_job(job); }
+	catch (e) { result = { ok: false, error: 'failed' }; }
+	job_finish(job.id, result);
+	exit(0);
+}
 
 let op = ARGV[0];
-let payload = {};
-try { payload = json(ARGV[1] ?? '{}') ?? {}; } catch (e) { payload = {}; }
+let payload = parse_payload(ARGV[1] ?? '{}');
+if (payload == null) {
+	print(sprintf('%J', { ok: false, error: 'payload', reason: 'Invalid request.' }));
+	exit(0);
+}
 let result;
-if (op == 'apply') result = apply(payload.action, payload.options ?? {});
-else if (op == 'disable') result = disable(payload.options ?? {});
-else if (op == 'recover') result = recover(payload.options ?? {});
+if (op == 'apply') result = autorate.apply(payload.action, payload.options ?? {});
+else if (op == 'disable') result = autorate.disable(payload.options ?? {});
+else if (op == 'recover') result = autorate.recover(payload.options ?? {});
 else exit(1);
 print(sprintf('%J', result));
 exit(0);

@@ -9,8 +9,9 @@ import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
 	restore_snapshot, begin_tx, update_tx, finish_tx, read_tx, TX_DIR
 } from 'cortex.service_ownership';
-import { autorate_state, ifb_name, autorate_for_iface, external_instances } from 'cortex.autorate_scan';
+import { autorate_state, ifb_name, autorate_for_iface, external_instances, external_running } from 'cortex.autorate_scan';
 import { has_linebreak } from 'cortex.common';
+import { job_status } from 'cortex.sqm_job';
 
 const SERVICE = 'autorate';
 const CONFIG_DIR = '/etc/config';
@@ -315,8 +316,8 @@ function wait_service_stopped() {
 }
 
 function restart_sqm() {
-	if (!fs.access(SQM_INIT, 'x')) return;
-	sh(shq(SQM_INIT) + ' restart >/dev/null 2>&1');
+	if (!fs.access(SQM_INIT, 'x')) return true;
+	return sh(shq(SQM_INIT) + ' restart >/dev/null 2>&1').rc == 0;
 }
 
 function config_mode() {
@@ -388,6 +389,8 @@ function sqm_queue_for(wan, iface, sqm_owned) {
 		return { ok: false, requirement: 'Smart Queue settings changed outside EasyWRT. Review them in native LuCI first.' };
 	if (scalar(found.enabled) != '1')
 		return { ok: false, requirement: 'Turn on Smart Queues for this connection first.' };
+	if (!parse_stored_kbit(scalar(found.download)) || !parse_stored_kbit(scalar(found.upload)))
+		return { ok: false, requirement: 'Set both download and upload speeds on the Smart Queue first.' };
 	if (scalar(found.qdisc) != 'cake')
 		return { ok: false, requirement: 'Smart Queue must use CAKE.' };
 	if (scalar(found.interface) != iface)
@@ -624,6 +627,7 @@ export const status = function() {
 	else if (!length(pkgs.missing) && any_enabled && !our_running) problem = 'not_running';
 	let tx = read_tx(SERVICE);
 	let recoverable = !!(tx && (tx.snapshot || tx.had_config === false) && recovery_matches(tx, file_state(CONFIG_PATH)));
+	let j = job_status();
 	return {
 		ok: true,
 		service: SERVICE,
@@ -641,7 +645,9 @@ export const status = function() {
 		problem: problem,
 		recoverable: recoverable,
 		base: current_base(entry, null, null, null),
-		restore_wan: recoverable ? tx.wan : null
+		restore_wan: recoverable ? tx.wan : null,
+		busy: j.busy,
+		job: j.job
 	};
 };
 
@@ -713,6 +719,8 @@ export const review = function(action, options) {
 			let ext_match = external_match(iface, ext);
 			if (ext_match)
 				add_blocker(blockers, 'cake-autorate is already installed for ' + iface + ' (' + ext_match.instance + '). Turn it off or remove it first.');
+			else if (external_running())
+				add_blocker(blockers, 'Another cake-autorate is already running. Turn it off or remove it first.');
 			for (let e in ext) if (e.instance == instance)
 				add_blocker(blockers, 'The cake-autorate instance name ' + instance + ' is already in use.');
 			for (let v in active) {
@@ -725,7 +733,8 @@ export const review = function(action, options) {
 				add_blocker(blockers, 'Automatic speed is off for this connection.');
 			if (action == 'enable' && before && before.enabled)
 				add_blocker(blockers, 'Automatic speed is already on for this connection.');
-		}
+		} else if (before?.enabled && external_running())
+			add_blocker(blockers, 'Another cake-autorate is already running. Turn it off before changing Smart Queue speeds.');
 	}
 	if (action == 'enable' || action == 'update') {
 		let rates = {};
@@ -893,11 +902,12 @@ function restore_previous(tx, expected_hash) {
 	if (!sync.ok) return { ok: false, error: sync.error };
 	if (!set_service_enabled(tx.prev_service_enabled)) return { ok: false, error: 'service' };
 	if (tx.prev_service_enabled) {
+		if (!restart_sqm()) return { ok: false, error: 'service' };
 		if (!init_call('restart').ok) return { ok: false, error: 'service' };
 	} else {
 		if (!init_call('stop').ok) return { ok: false, error: 'service' };
+		if (!restart_sqm()) return { ok: false, error: 'service' };
 	}
-	restart_sqm();
 	return { ok: true };
 }
 
@@ -984,8 +994,8 @@ function apply_locked(action, options) {
 	if (active) {
 		if (!set_service_enabled(true) || !init_call('restart').ok) return failed('service', after_hash);
 	} else {
-		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false)) return failed('service', after_hash);
-		restart_sqm();
+		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false) || !restart_sqm())
+			return failed('service', after_hash);
 	}
 	let verify = verify_after(action, rv.section, rv.instance, action != 'disable');
 	if (!verify.ok) return failed(verify.error, after_hash);
@@ -1013,6 +1023,10 @@ function apply_locked(action, options) {
 	};
 }
 
+export const apply_unlocked = function(action, options) {
+	return apply_locked(action, options);
+};
+
 export const apply = function(action, options) {
 	return with_lock(() => apply_locked(action, options));
 };
@@ -1025,6 +1039,8 @@ function recover_locked(options) {
 	options = (type(options) == 'object' && options) ? options : {};
 	if (options.confirm !== true)
 		return fail_result('recover', options, [ 'Confirm restoring the previous Automatic speed settings.' ], [], [], { error: 'confirmation_required' });
+	if (external_running())
+		return fail_result('recover', options, [ 'Another cake-autorate is already running. Turn it off before restoring Automatic speed.' ], [], [], { error: 'conflict' });
 	let tx = read_tx(SERVICE);
 	if (!tx || !(tx.snapshot || tx.had_config === false))
 		return fail_result('recover', options, [ 'No saved Automatic speed change is available to restore.' ], [], [], { error: 'missing' });

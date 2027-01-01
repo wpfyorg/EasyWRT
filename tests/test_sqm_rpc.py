@@ -55,6 +55,12 @@ class Fixture:
         self.our_conf_dir = self.etc / 'easywrt-cake-autorate'
         self.our_run_dir = self.root / 'var/run/easywrt-cake-autorate'
         self.autorate_config = self.config / 'easywrt-autorate'
+        self.job_dir = self.root / 'tmp/easywrt-sqm-jobs'
+        self.job_helper = self.root / 'usr/libexec/easywrt-autorate-rpc'
+        self.job_init = self.initd / 'easywrt-autorate-job'
+        self.job_dir.mkdir(parents=True, exist_ok=True)
+        self.job_dir.chmod(0o700)
+        self.job_helper.parent.mkdir(parents=True, exist_ok=True)
         self.tc_state = self.root / 'tc-state'
         self.tc_log = self.root / 'tc.log'
         self.init_log = self.root / 'init.log'
@@ -62,6 +68,7 @@ class Fixture:
         self.tc = self.root / 'bin/tc'
         self.tc.parent.mkdir(parents=True, exist_ok=True)
         self.write_scripts()
+        self.write_job_scripts()
         self.write_network()
         self.write_modules()
         self.harness = self.root / 'harness.uc'
@@ -157,6 +164,26 @@ elif 'filter' in args:
 """)
         self.tc.chmod(0o755)
 
+    def write_job_scripts(self):
+        exe = str(BIN or 'ucode')
+        helper = str(OVERLAY / 'usr/libexec/easywrt-autorate-rpc')
+        mod = str(self.mod / '*.uc')
+        so = str((BIN.parent / '*.so') if BIN else self.root / '*.so')
+        self.job_helper.write_text(f"""#!{sys.executable}
+import os, subprocess, sys
+subprocess.call([{exe!r}, '-L', {so!r}, '-L', {mod!r}, {helper!r}] + sys.argv[1:])
+""")
+        self.job_helper.chmod(0o755)
+        self.job_init.write_text(f"""#!{sys.executable}
+import subprocess, sys
+if len(sys.argv) > 1 and sys.argv[1] == 'start':
+    subprocess.Popen([{str(self.job_helper)!r}, '__job'],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+sys.exit(0)
+""")
+        self.job_init.chmod(0o755)
+
     def write_our_init(self):
         self.our_init.write_text(f"""#!{sys.executable}
 import sys
@@ -232,6 +259,7 @@ sys.exit(0)
             "const NETWORK_CONFIG = '/etc/config/network';": f"const NETWORK_CONFIG = {str(self.network_config)!r};",
             "const FIREWALL_CONFIG = '/etc/config/firewall';": f"const FIREWALL_CONFIG = {str(self.firewall_config)!r};",
             "const SQM_INIT = '/etc/init.d/sqm';": f"const SQM_INIT = {str(self.sqm_init)!r};",
+            "const INIT = '/etc/init.d/easywrt-cake-autorate';": f"const INIT = {str(self.our_init)!r};",
             "const RC_DIR = '/etc/rc.d';": f"const RC_DIR = {str(self.rcd)!r};",
             "const AUTORATE_INIT = '/etc/init.d/cake-autorate';": f"const AUTORATE_INIT = {str(self.autorate_init)!r};",
             "const AUTORATE_DIRS = [ '/root/cake-autorate', '/etc/cake-autorate', '/usr/lib/cake-autorate' ];": f"const AUTORATE_DIRS = [ {str(self.autorate_root_dir)!r}, {str(self.autorate_etc_dir)!r}, {str(self.autorate_lib_dir)!r} ];",
@@ -241,6 +269,9 @@ sys.exit(0)
             "const FPING_PATHS = [ '/usr/bin/fping', '/sbin/fping', '/bin/fping', '/usr/sbin/fping' ];": f"const FPING_PATHS = [ {str(self.root / 'usr/bin/fping')!r} ];",
             "const SQM_QOS_PATH = '/usr/lib/sqm/piece_of_cake.qos';": f"const SQM_QOS_PATH = {str(self.root / 'usr/lib/sqm/piece_of_cake.qos')!r};",
             "const MODULE_DIRS = '/lib/modules';": f"const MODULE_DIRS = {str(self.root / 'lib/modules')!r};",
+            "const JOB_DIR = '/tmp/easywrt-sqm-jobs';": f"const JOB_DIR = {str(self.job_dir)!r};",
+            "const JOB_HELPER = '/usr/libexec/easywrt-autorate-rpc';": f"const JOB_HELPER = {str(self.job_helper)!r};",
+            "const JOB_INIT = '/etc/init.d/easywrt-autorate-job';": f"const JOB_INIT = {str(self.job_init)!r};",
         }
         src = rewrite(SQM.read_text(), mapping)
         (self.mod / 'cortex/sqm.uc').write_text(src)
@@ -264,6 +295,8 @@ sys.exit(0)
         })
         ar_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_autorate.uc').read_text(), ar_mapping)
         (self.mod / 'cortex/sqm_autorate.uc').write_text(ar_src)
+        job_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_job.uc').read_text(), ar_mapping)
+        (self.mod / 'cortex/sqm_job.uc').write_text(job_src)
 
     def write_autorate_init(self, running=True, enabled=True):
         code = 0 if running else 1
@@ -304,12 +337,27 @@ sys.exit(0)
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         return proc
 
+    def settle(self, op, result):
+        if not (isinstance(result, dict) and result.get('pending')):
+            return result
+        import time
+        for _ in range(400):
+            st = self.run('status' if op != 'status' else op)
+            job = st.get('job') or {}
+            if job.get('state') in ('done', 'failed'):
+                res = job.get('result') or {}
+                if isinstance(res, dict) and 'status' not in res:
+                    res['status'] = st
+                return res
+            time.sleep(0.02)
+        raise AssertionError(f'{op} job did not finish: {st}')
+
     def run(self, op, *args):
         proc = self.start(op, *args)
         out, err = proc.communicate(timeout=20)
         if proc.returncode != 0:
             raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
-        return json.loads(out.strip().splitlines()[-1])
+        return self.settle(op, json.loads(out.strip().splitlines()[-1]))
 
     def start_autorate(self, op, *args):
         cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
@@ -322,7 +370,20 @@ sys.exit(0)
         out, err = proc.communicate(timeout=20)
         if proc.returncode != 0:
             raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
-        return json.loads(out.strip().splitlines()[-1])
+        result = json.loads(out.strip().splitlines()[-1])
+        if not (isinstance(result, dict) and result.get('pending')):
+            return result
+        import time
+        for _ in range(400):
+            st = self.run_autorate('status')
+            job = st.get('job') or {}
+            if job.get('state') in ('done', 'failed'):
+                res = job.get('result') or {}
+                if isinstance(res, dict) and 'status' not in res:
+                    res['status'] = st
+                return res
+            time.sleep(0.02)
+        raise AssertionError(f'{op} job did not finish: {st}')
 
     def install_packages(self, skip=()):
         files = {
@@ -995,6 +1056,20 @@ class SqmRpcTest(unittest.TestCase):
         self.assertEqual(len(st2['autorate']['instances']), 32)
         self.assertTrue(st2['autorate']['installed'])
         self.assertFalse(st2['autorate']['running'])
+
+    def test_sqm_reload_reports_autorate_restart_failure(self):
+        self.fx.write_our_init()
+        (self.fx.rcd / 'S97easywrt-cake-autorate').write_text('')
+        self.fx.our_init.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + (sys.argv[1] if len(sys.argv) > 1 else '') + '\\n')\n"
+            "sys.exit(1 if len(sys.argv) > 1 and sys.argv[1] == 'restart' else 0)\n")
+        self.fx.our_init.chmod(0o755)
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15'})
+        a = self.fx.run('apply', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15',
+                                            'base': r['base'], 'confirm': True})
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
 
     def test_linebreak_names_are_rejected(self):
         for bad in ('wan\n', 'wan\r', 'wan\noption enabled 1'):
