@@ -3,11 +3,11 @@
 'require dom';
 'require ui';
 'require rpc';
-'require set';
-'require data';
+'require cortex.set as set';
+'require cortex.data as data';
 'require poll';
 'require tools.widgets as widgets';
-'require cortex.set.ui as cui';
+'require cortex.ui as cui';
 
 const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status', params: [], expect: {} });
 const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ], expect: {} });
