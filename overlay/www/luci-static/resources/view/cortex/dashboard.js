@@ -378,7 +378,7 @@ return view.extend({
 		this.healthCard = E('section', { 'class': 'u-box u-router-health' });
 		this.trends = [[], []];
 		this.refreshHealth(snap.info);
-		data.poll(() => this.refreshHealth(), 3);
+		data.poll(() => this.refreshHealth(), 15);
 		this.draw();
 		const afterLatency = () => {
 			if (this.latency?.st) this.latSt = this.latency.st;
@@ -734,7 +734,7 @@ return view.extend({
 	},
 
 	async refreshHealth(info = null) {
-		const [stat, got] = await Promise.all([L.resolveDefault(readHealth(), {}), info ? Promise.resolve(info) : L.resolveDefault(data.info(), this.snap.info)]);
+		const [stat, got] = await Promise.all([L.resolveDefault(readHealth(), {}), info ? Promise.resolve(info) : L.resolveDefault(data.info(true), this.snap.info)]);
 		info ||= got;
 		const prev = this.cpuTicks, mem = info?.memory;
 		this.cpuTicks = stat;

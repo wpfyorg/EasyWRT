@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require dom';
-'require poll';
 'require cortex.data as data';
 // Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
@@ -702,7 +701,7 @@ return baseclass.extend({
 		load();
 
 		/* polled while on the page; a view that re-attaches a kept card calls resume() */
-		let polling = false;
+		let polling = false, handle = null;
 		const fn = () => {
 			if (node.isConnected) {
 				node.dataset.shown = '1';
@@ -710,7 +709,8 @@ return baseclass.extend({
 			}
 
 			if (node.dataset.shown) {
-				poll.remove(fn);
+				handle?.stop();
+				handle = null;
 				polling = false;
 			}
 
@@ -718,7 +718,7 @@ return baseclass.extend({
 		};
 		const resume = () => {
 			if (opts.poll && !polling) {
-				poll.add(fn, opts.poll);
+				handle = data.poll(fn, opts.poll);
 				polling = true;
 			}
 		};

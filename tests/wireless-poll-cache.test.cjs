@@ -106,16 +106,16 @@ test('wireless() falls back to iwinfo.info only when an interface has no iwinfo'
 	h.dom.window.close();
 });
 
-test('polling reuses getWirelessDevices within 60 s, keeps assoclist fresh, refetches when an interface changes up', async () => {
+test('polling reuses getWirelessDevices within 30 s, keeps assoclist fresh, refetches when an interface changes up', async () => {
 	const h = loadData();
 	const tick = async (t) => { h.setNow(t); return h.data.wireless(true, Promise.resolve(h.devices)); };
 	await tick(0);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 1);
 	assert.equal(h.count('iwinfo.info'), 0);
-	for (const t of [ 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000 ]) await tick(t);
-	assert.equal(h.count('luci-rpc.getWirelessDevices'), 1, 'cached for 60 s of polling');
-	assert.equal(h.count('iwinfo.assoclist'), 4 * 12, 'assoclist runs every tick');
-	await tick(60000);
+	for (const t of [ 5000, 10000, 15000, 20000, 25000 ]) await tick(t);
+	assert.equal(h.count('luci-rpc.getWirelessDevices'), 1, 'cached for 30 s of polling');
+	assert.equal(h.count('iwinfo.assoclist'), 4 * 6, 'assoclist runs every tick');
+	await tick(30000);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 2, 'refetched after TTL');
 
 	// interface goes down: next tick refetches at once
@@ -123,20 +123,20 @@ test('polling reuses getWirelessDevices within 60 s, keeps assoclist fresh, refe
 	const w = h.makeWireless();
 	w.radio0.interfaces = w.radio0.interfaces.filter((x) => x.ifname !== 'wlan0');
 	h.setWireless(w);
-	await tick(65000);
+	await tick(35000);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 3, 'up-set change bypasses TTL');
 	const assocAfterDown = h.count('iwinfo.assoclist');
-	assert.equal(assocAfterDown, 4 * 13 + 3, 'down interface gets no assoclist');
+	assert.equal(assocAfterDown, 4 * 7 + 3, 'down interface gets no assoclist');
 
 	// interface comes back up: next tick refetches again
 	h.devices.wlan0.up = true;
 	h.setWireless(h.makeWireless());
-	await tick(70000);
+	await tick(40000);
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 4, 'up-set change back bypasses TTL');
 	assert.equal(h.count('iwinfo.assoclist'), assocAfterDown + 4);
 
 	// non-polling load (page open / after saving Wi-Fi settings) always refetches
-	h.setNow(71000);
+	h.setNow(41000);
 	await h.data.wireless(false, Promise.resolve(h.devices));
 	assert.equal(h.count('luci-rpc.getWirelessDevices'), 5, 'non-polling load stays fresh');
 	h.dom.window.close();

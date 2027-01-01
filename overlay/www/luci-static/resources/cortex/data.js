@@ -28,11 +28,12 @@ const shared = (key, fn) => inflight[key] ??= Promise.resolve().then(fn).finally
 
 /* The last full clientid list and the token it was fetched at. Polls ask
    only for rates + token and reuse the list until the token changes. */
-let identCache = null, identEpoch = 0;
+let identCache = null, identEpoch = 0, identLiteCache = null;
 
 function invalidateIdent() {
 	identEpoch++;
 	identCache = null;
+	identLiteCache = null;
 }
 
 function fetchIdent() {
@@ -51,11 +52,16 @@ function loadIdent(polling) {
 		return fetchIdent();
 
 	const cache = identCache;
+	if (identLiteCache && identLiteCache.epoch === identEpoch && Date.now() - identLiteCache.time < 20000)
+		return Promise.resolve({ ...cache.data, rates: identLiteCache.rates, now: identLiteCache.now });
 
 	return quiet(shared('ident.lite', () => callIdentLite(1)), null).then((lite) => {
-		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache)
+		if (!lite || lite.token == null || lite.token !== cache.token || identCache !== cache) {
+			identLiteCache = null;
 			return fetchIdent();
+		}
 
+		identLiteCache = { epoch: identEpoch, time: Date.now(), rates: lite.rates, now: lite.now };
 		return { ...cache.data, rates: lite.rates, now: lite.now };
 	});
 }
@@ -261,13 +267,14 @@ let wirelessUp = null;
 
 function snapshotField(name, read, polling, fallback) {
 	const cached = snapshotCache.get(name);
-	if (polling && cached && Date.now() - cached.time < 60000)
+	if (polling && cached && Date.now() - cached.time < 30000)
 		return Promise.resolve(cached.value);
 
-	return read().then((value) => {
+	const key = 'snap:' + name;
+	return (inflight[key] ??= Promise.resolve().then(read).then((value) => {
 		snapshotCache.set(name, { time: Date.now(), value });
 		return value;
-	}).catch(() => fallback);
+	}).catch(() => fallback).finally(() => { delete inflight[key]; }));
 }
 
 /* Per-session memory (bridge names and member port numbers), so the bridge
@@ -906,7 +913,7 @@ return baseclass.extend({
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
 	ports: () => quiet(shared('ports', callPorts), []),
 	radios: () => readWireless(),
-	info: () => quiet(shared('info', callInfo), {}),
+	info: (polling = false) => snapshotField('info', () => shared('info', callInfo), polling, {}),
 	devStatus(name) { return quiet(callDevStatus(name), null); },
 	/* luci-rpc network devices and DHCP leases, file.exec (raw: the caller handles errors) */
 	netDevices: () => quiet(shared('devices', callDevices), {}),
@@ -1150,8 +1157,8 @@ return baseclass.extend({
 		const devicesP = this.netDevices();
 
 		return Promise.all([
-			snapshotField('board', callBoard, polling, {}),
-			this.info(),
+			snapshotField('board', () => shared('board', callBoard), polling, {}),
+			this.info(polling),
 			quiet(shared('ifaces', callIfaces), []),
 			devicesP,
 			this.wireless(polling, devicesP),
