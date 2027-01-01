@@ -20,6 +20,7 @@ const callDependencies = rpc.declare({ object: 'easywrt', method: 'dependencies'
 const callFeatureReview = rpc.declare({ object: 'easywrt.addons', method: 'feature_review', params: [ 'feature' ], reject: true });
 const callFeatureApply = rpc.declare({ object: 'easywrt.addons', method: 'feature_apply', params: [ 'feature', 'confirm' ], reject: true });
 const callJobStatus = rpc.declare({ object: 'easywrt.addons', method: 'job_status', params: [ 'id' ], reject: true });
+const callPeriods = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ], nobatch: true });
 
 function cleanText(value) {
 	return typeof value === 'string' ? value.trim() : '';
@@ -170,7 +171,10 @@ return baseclass.extend({
 	   permission check times out on a busy rpcd, so a refusal is retried
 	   twice before it is reported as denied. */
 	runState(args, timeoutMs = READ_TIMEOUT, retries = 2) {
-		return Promise.resolve().then(() => withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR)).then(
+		return this.answers(timeoutMs).then((ok) => {
+			if (!ok) throw new Error(READ_TIMEOUT_ERROR);
+			return withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR);
+		}).then(
 			(data) => data == null ? { ok: false, data: null, denied: false, absent: false, timeout: false, error: 'empty' } :
 				{ ok: true, data, denied: false, absent: false, timeout: false, error: '' },
 			(error) => {
@@ -182,7 +186,21 @@ return baseclass.extend({
 			}
 		);
 	},
-	periods(timeoutMs) { return this.run([ 'periods' ], timeoutMs); },
+	/* one small read over ubus at a time, shared by everything on the page */
+	ask(timeoutMs = READ_TIMEOUT) {
+		this.asking ??= Promise.resolve().then(() => callPeriods(ACTION, [ 'periods' ]))
+			.finally(() => { this.asking = null; });
+		return withTimeout(this.asking, timeoutMs, READ_TIMEOUT_ERROR);
+	},
+	/* exec_direct holds one of the router's three script slots for up to a
+	   minute when nlbwmon hangs, which blocks every page. So only start it
+	   when nlbwmon answers; any other failure is left to the real call. */
+	answers(timeoutMs) {
+		return this.ask(timeoutMs).then(() => true, (e) => String(e?.message) !== READ_TIMEOUT_ERROR);
+	},
+	periods(timeoutMs) {
+		return this.ask(timeoutMs).then((res) => res?.code === 0 ? JSON.parse(res.stdout) : null).catch(() => null);
+	},
 	periodsState(timeoutMs) { return this.runState([ 'periods' ], timeoutMs); },
 	/* the protocols file: absent, denied and empty stay distinct */
 	namesState(timeoutMs = READ_TIMEOUT) {

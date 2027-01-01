@@ -223,7 +223,7 @@ return view.extend({
 		const cfgs = nlbwModule ? data.loadOpt([ 'nlbwmon' ]) : Promise.resolve([]);
 		const sqmP = sqmModule ? Promise.resolve().then(() => sqmModule.load()).catch(() => false) : Promise.resolve(false);
 		return Promise.all([ data.useStyles(), data.load(),
-			nlbwModule ? nlbwModule.periods().catch(() => null) : null,
+			null,
 			/* one load of the optional configs (one uci changes request, not three) */
 			cfgs.then((h) => {
 				if (!nlbwModule || h.indexOf('nlbwmon') < 0) return null;
@@ -272,6 +272,15 @@ return view.extend({
 		this.installBlocked = false;
 		this.monthly = /^\d+$/.test(String(interval || '')) && +interval > 0;
 		this.periodStart = dashw.period(periods, interval);
+		if (this.nlbwMod?.periods) {
+			Promise.resolve().then(() => this.nlbwMod.periods()).then((p) => {
+				const start = dashw.period(p, this.interval);
+				if (start && start !== this.periodStart) {
+					this.periodStart = start;
+					this.draw();
+				}
+			}).catch(() => {});
+		}
 		this.cloudUse = cloudUse;
 		this.dev = uplinkDev(snap);
 		this.names = protos;
