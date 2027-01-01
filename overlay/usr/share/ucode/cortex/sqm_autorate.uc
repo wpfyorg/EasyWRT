@@ -75,8 +75,11 @@ const REFLECTORS = {
 	note: 'cake-autorate picks 6 of these reflectors at random and pings each about 3 times a second while traffic is active (about 20 pings a second in total). It stops pinging after 60 seconds of idle traffic.'
 };
 
+let config_lock_fd = null;
+
 function sh(cmd) {
-	let p = fs.popen(cmd, 'r');
+	let prefix = config_lock_fd != null ? 'exec ' + config_lock_fd + '>&-; ' : '';
+	let p = fs.popen(prefix + cmd, 'r');
 	if (!p) return { rc: -1, out: '' };
 	let out = p.read('all') ?? '';
 	let rc = p.close();
@@ -931,9 +934,12 @@ function with_lock(fn) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock', reason: 'Could not lock Automatic speed settings.' };
 	}
+	let prev = config_lock_fd;
+	config_lock_fd = lock.fileno ? lock.fileno() : null;
 	let result;
 	try { result = fn(); }
 	catch (e) { result = { ok: false, error: 'unexpected', reason: 'Check Automatic speed and restore the previous settings if needed.' }; }
+	config_lock_fd = prev;
 	lock.close();
 	return result;
 }

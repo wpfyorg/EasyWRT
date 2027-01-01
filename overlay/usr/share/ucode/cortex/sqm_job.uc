@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 
 const JOB_DIR = '/tmp/easywrt-sqm-jobs';
+const JOB_UID = 0;
 const JOB_FILE = JOB_DIR + '/job.json';
 const JOB_HELPER = '/usr/libexec/easywrt-autorate-rpc';
 const JOB_SERVICE = 'easywrt-sqm-job';
@@ -17,6 +18,12 @@ const OPS = [ 'autorate-apply', 'autorate-disable', 'autorate-recover',
 
 let tmp_seq = 0;
 let id_seq = 0;
+let job_lock_fd = null;
+
+function popen_cmd(cmd) {
+	let prefix = job_lock_fd != null ? 'exec ' + job_lock_fd + '>&-; ' : '';
+	return fs.popen(prefix + cmd, 'r');
+}
 
 function job_dir(create) {
 	let st = fs.lstat(JOB_DIR);
@@ -24,7 +31,7 @@ function job_dir(create) {
 		if (!create) return false;
 		return !!(fs.mkdir(JOB_DIR, 0o700) && fs.chmod(JOB_DIR, 0o700));
 	}
-	return st.type == 'directory' && !(st.mode & 0o077);
+	return st.type == 'directory' && st.uid == JOB_UID && !(st.mode & 0o077);
 }
 
 function current_pid() {
@@ -40,7 +47,7 @@ function proc_alive(pid) {
 		let m = match(raw, /\) ([A-Z]) /);
 		return !m || (m[1] != 'Z' && m[1] != 'X');
 	}
-	let p = fs.popen('kill -0 ' + pid + ' >/dev/null 2>&1', 'r');
+	let p = popen_cmd('kill -0 ' + pid + ' >/dev/null 2>&1');
 	if (!p) return false;
 	return p.close() == 0;
 }
@@ -48,7 +55,7 @@ function proc_alive(pid) {
 function job_read() {
 	if (!job_dir(false)) return null;
 	let st = fs.lstat(JOB_FILE);
-	if (!st || st.type != 'file' || st.nlink != 1 || (st.mode & 0o077)) return null;
+	if (!st || st.type != 'file' || st.uid != JOB_UID || st.nlink != 1 || (st.mode & 0o077)) return null;
 	let raw = fs.readfile(JOB_FILE, JOB_MAX + 1);
 	if (raw == null || length(raw) > JOB_MAX) return null;
 	let job;
@@ -63,7 +70,9 @@ function job_write(job) {
 	if (length(raw) > JOB_MAX) return false;
 	fs.unlink(path);
 	if (fs.writefile(path, raw) !== length(raw)) return false;
-	if (!fs.chmod(path, 0o600) || !fs.rename(path, JOB_FILE)) { fs.unlink(path); return false; }
+	let st = fs.lstat(path);
+	if (!st || st.type != 'file' || st.uid != JOB_UID || st.nlink != 1 ||
+	    !fs.chmod(path, 0o600) || !fs.rename(path, JOB_FILE)) { fs.unlink(path); return false; }
 	return true;
 }
 
@@ -130,6 +139,17 @@ function job_reap_locked() {
 	return job;
 }
 
+function run_locked(lock, fn) {
+	let prev = job_lock_fd;
+	job_lock_fd = lock.fileno ? lock.fileno() : null;
+	let result;
+	try { result = fn(); }
+	catch (e) { result = { ok: false, error: 'job' }; }
+	job_lock_fd = prev;
+	lock.close();
+	return result;
+}
+
 function job_lock(fn) {
 	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
 	let lock = fs.open(JOB_DIR, 'r');
@@ -137,11 +157,22 @@ function job_lock(fn) {
 		if (lock) lock.close();
 		return busy_result(job_read());
 	}
-	let result;
-	try { result = fn(); }
-	catch (e) { result = { ok: false, error: 'job' }; }
-	lock.close();
-	return result;
+	return run_locked(lock, fn);
+}
+
+function job_lock_wait(fn) {
+	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
+	let lock = null;
+	for (let i = 0; i < 600; i++) {
+		lock = fs.open(JOB_DIR, 'r');
+		if (lock && lock.lock('xn')) break;
+		if (lock) lock.close();
+		lock = null;
+		let p = fs.popen('sleep 0.05 2>/dev/null || sleep 1', 'r');
+		if (p) p.close();
+	}
+	if (!lock) return { ok: false, error: 'busy' };
+	return run_locked(lock, fn);
 }
 
 function lock_busy(path) {
@@ -205,7 +236,7 @@ export const job_status = function() {
 };
 
 export const job_claim = function(expected_id) {
-	return job_lock(() => {
+	return job_lock_wait(() => {
 		let job = job_read();
 		if (!job || job.state != 'starting') return null;
 		if (expected_id != null && job.id != expected_id) return null;
@@ -218,7 +249,7 @@ export const job_claim = function(expected_id) {
 };
 
 export const job_finish = function(id, result) {
-	return job_lock(() => {
+	return job_lock_wait(() => {
 		let job = job_read();
 		if (!job || job.id != id) return { ok: false, error: 'job' };
 		let copy = copy_result(result) ?? { ok: false, error: 'failed' };
@@ -248,9 +279,9 @@ function start_runner(job) {
 	let del = shq(sprintf('%J', { name: JOB_SERVICE }));
 	let cmd = { name: JOB_SERVICE, instances: { run: { command: [ JOB_HELPER, '__job', job.id ] } } };
 	let set = shq(sprintf('%J', cmd));
-	let p = fs.popen('ubus call service delete ' + del + ' >/dev/null 2>&1', 'r');
+	let p = popen_cmd('ubus call service delete ' + del + ' >/dev/null 2>&1');
 	if (p) p.close();
-	p = fs.popen('ubus call service set ' + set + ' >/dev/null 2>&1', 'r');
+	p = popen_cmd('ubus call service set ' + set + ' >/dev/null 2>&1');
 	return p ? p.close() == 0 : false;
 }
 
