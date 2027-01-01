@@ -1307,6 +1307,19 @@ class SqmRpcTest(unittest.TestCase):
         import time
         r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '90', 'upload': '18'})
         self.assertTrue(r['can_apply'], r)
+
+        def lock_free():
+            fd = os.open(self.fx.config, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                return True
+            except OSError:
+                return False
+            finally:
+                os.close(fd)
+
+        self.assertTrue(lock_free(), 'config directory locked before the job')
         marker = self.fx.root / 'restart-child.pid'
         self.fx.sqm_init.write_text(
             f"#!{sys.executable}\nimport subprocess, sys\n"
@@ -1337,12 +1350,7 @@ class SqmRpcTest(unittest.TestCase):
                 time.sleep(0.02)
             else:
                 self.fail('job did not finish')
-            fd = os.open(self.fx.config, os.O_RDONLY)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
+            self.assertTrue(lock_free(), 'config directory stayed locked by the child')
         finally:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(child, signal.SIGKILL)
