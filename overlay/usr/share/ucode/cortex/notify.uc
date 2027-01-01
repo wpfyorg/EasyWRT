@@ -357,6 +357,18 @@ function deliver(st, cfg, mono) {
 	}
 }
 
+// The marker lives in /tmp: never follow a link or reuse another user's file.
+function marker_on() {
+	let st = fs.lstat(AP_ALERT_MARKER);
+
+	if (st) return st.type == 'file' && st.uid == 0;
+	let f = fs.open(AP_ALERT_MARKER, 'wx', 0o600);
+	if (!f) return false;
+	f.write('1\n');
+	f.close();
+	return true;
+}
+
 // One daemon cycle. Returns false when there is nothing to run for.
 export function tick(now, mono) {
 	let cfg = config();
@@ -366,7 +378,7 @@ export function tick(now, mono) {
 	}
 	// Tell the AP poller to keep its 15 s cadence while AP offline alerts are on.
 	if (cfg.events.ap_offline) {
-		if (!fs.access(AP_ALERT_MARKER)) fs.writefile(AP_ALERT_MARKER, '1\n');
+		marker_on();
 	} else {
 		fs.unlink(AP_ALERT_MARKER);
 	}

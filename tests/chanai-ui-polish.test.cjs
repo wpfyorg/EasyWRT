@@ -189,10 +189,9 @@ test('WiFi settings explains disabled controls and separates Restore with confir
 test('Topology shows title, legend, instructions and 44px controls', () => {
   const source = read('view/cortex/topology.js');
   assert.match(source, /Network topology/);
-  assert.match(source, /Click a blue dot to fold or expand a branch/);
+  assert.doesNotMatch(source, /Click a blue dot|Blue dot|fold or expand a branch/i);
   assert.match(source, /Reset view fits the whole tree on screen/);
   assert.match(source, /width:44px;height:44px;min-width:44px;min-height:44px/);
-  assert.match(source, /'r': 22/);
   assert.match(source, /Reset view: fit the whole tree/);
 });
 

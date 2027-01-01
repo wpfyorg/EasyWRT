@@ -202,7 +202,7 @@ test('an opted-in collector without a snapshot can be resumed without resetting 
   }
 });
 
-test('DNS Activity guidance follows the selected source rather than the AdGuard capability flag', async () => {
+test('DNS Activity shows the AdGuard log note only for AdGuard and no dnsmasq lecture', async () => {
   const adguard = activityView({ source: 'adguard', adguard: false });
   const adguardRoot = adguard.view.render(await adguard.view.load());
   assert.match(adguardRoot.textContent, /Counts update when AdGuard Home writes its log/);
@@ -210,6 +210,6 @@ test('DNS Activity guidance follows the selected source rather than the AdGuard 
 
   const dnsmasq = activityView({ source: 'dnsmasq', adguard: true });
   const dnsmasqRoot = dnsmasq.view.render(await dnsmasq.view.load());
-  assert.match(dnsmasqRoot.textContent, /Enable dnsmasq query logging/);
+  assert.doesNotMatch(dnsmasqRoot.textContent, /Enable dnsmasq query logging/);
   assert.doesNotMatch(dnsmasqRoot.textContent, /Counts update when AdGuard Home writes its log/);
 });

@@ -180,6 +180,7 @@ function normalizeEntry(raw) {
 	return {
 		id,
 		name: str(raw.name) || id,
+		package: str(raw.package) || null,
 		summary: str(raw.summary),
 		installed,
 		available,
@@ -230,8 +231,8 @@ function normalizeAdguardState(raw) {
 
 function normalizeReview(raw, pkg, kind) {
 	const src = raw && typeof raw === 'object' ? raw : {};
-	const operation = [ 'install', 'remove' ].includes(str(src.operation))
-		? str(src.operation) : kind === 'remove' ? 'remove' : 'install';
+	const operation = [ 'install', 'remove', 'repair' ].includes(str(src.operation))
+		? str(src.operation) : kind === 'remove' ? 'remove' : kind === 'repair' ? 'repair' : 'install';
 	const items = Array.isArray(src.items) ? src.items.filter((x) => x && typeof x === 'object').map((x) => ({
 		id: str(x.id) || null,
 		name: str(x.name) || str(x.id) || _('Add-on'),
@@ -268,7 +269,7 @@ function fmtKb(kb) {
 }
 
 function actionLabel(action) {
-	return { install: _('Install'), update: _('Update'), remove: _('Remove'), setup: _('Set up'), open: _('Open'), unavailable: _('Unavailable') }[action] || '';
+	return { install: _('Install'), update: _('Update'), remove: _('Remove'), repair: _('Repair'), setup: _('Set up'), open: _('Open'), unavailable: _('Unavailable') }[action] || '';
 }
 
 function guidanceContent(text) {
@@ -423,17 +424,25 @@ return view.extend({
 			caps.install !== false && caps.package_manager !== false && caps.writable !== false;
 	},
 
+	repairReason(p, fallback) {
+		let reason = p.reason || fallback;
+		if (p.state === 'broken' && !this.readOnly) return reason;
+		if (this.readOnly)
+			return reason.replace(/Choose Repair to restore the add-on\./g, _('Ask an admin to repair it.'));
+		return reason.replace(/Choose Repair to restore the add-on\./g, _('Update EasyWRT to restore it.'));
+	},
+
 	stateInfo(p) {
 		const caps = this.inv.capabilities;
 		const version = p.version ? [ p.version ] : [];
 		if (p.state === 'broken') {
-			const reason = p.reason || _('Integration files are incomplete. Repair or reinstall the add-on before changing it.');
-			return { text: [ _('Needs repair'), ...version, reason ].join(' · '), cls: 'u-warn' };
+			const reason = this.repairReason(p, _('Integration files are incomplete. Choose Repair to restore the add-on.'));
+			return { text: [ _('Needs repair'), ...version, reason ].join(' · '), cls: 'u-warn', detail: p.package ? _('Package: %s').format(p.package) : null };
 		}
 		if (p.installed) {
 			const parts = [ _('Installed'), ...version ];
 			if (p.action === 'unavailable')
-				return { text: [ ...parts, p.reason || _('Integration not available') ].join(' · '), cls: 'u-warn' };
+				return { text: [ ...parts, this.repairReason(p, _('Integration not available')) ].join(' · '), cls: 'u-warn' };
 			if (p.action === 'setup')
 				return { text: [ ...parts, _('Setup needed') ].join(' · '), cls: 'u-warn' };
 			if (p.update_available)
@@ -454,7 +463,13 @@ return view.extend({
 	actionsFor(p) {
 		const busy = !!this.busy;
 		const nodes = [];
-		if (p.state === 'broken' || p.action === 'unavailable') return nodes;
+		if (p.state === 'broken') {
+			if (!this.readOnly)
+				nodes.push(E('button', { type: 'button', class: 'btn', 'data-action': 'repair', disabled: busy ? '' : null,
+					click: (ev) => this.startReview(p, 'repair', ev.currentTarget) }, [ _('Repair') ]));
+			return nodes;
+		}
+		if (p.action === 'unavailable') return nodes;
 		if (p.installed) {
 			const href = routeHref(p.route);
 			if (href) {
@@ -502,10 +517,12 @@ return view.extend({
 		const details = E('div', { style: 'display:flex;flex-direction:column;gap:4px;flex:1 1 240px;min-width:0' }, [
 			E('strong', { style: 'font-size:15px;font-weight:600;color:var(--u-t1)' }, [ p.name ]),
 			p.summary ? E('span', { style: 'font-size:13px;color:var(--u-t2)' }, [ p.summary ]) : '',
-			E('span', { class: state.cls, style: 'font-size:12px' }, [ state.text ]),
-			p.installed && p.missing.length
-				? E('span', { class: 'u-warn', style: 'font-size:12px' }, [ data.icon('triangle-alert'), ' ', _('Needs %s to work.').format(p.missing.join(', ')) ]) : '',
-			p.remove_guidance && p.installed && p.can_remove !== true
+			E('span', { class: state.cls, style: 'font-size:12px', 'data-tip': state.detail || null }, [ state.text ]),
+			p.installed && p.missing.length ? [
+				E('span', { class: 'u-warn', style: 'font-size:12px' }, [ data.icon('triangle-alert'), ' ', _('Needs extra packages to work.') ]),
+				E('span', { class: 'u-muted', style: 'font-size:12px' }, [ _('Packages: %s').format(p.missing.join(', ')) ])
+			] : '',
+			p.remove_guidance && p.installed && p.can_remove !== true && p.remove_guidance !== p.reason && !state.text.includes(p.remove_guidance)
 				? E('span', { class: 'u-warn', style: 'font-size:12px' }, guidanceContent(p.remove_guidance)) : ''
 		]);
 		return E('div', { class: 'ew-addon', 'data-addon': p.id,
@@ -600,9 +617,9 @@ return view.extend({
 		this.busy = { phase: 'review', pkg, kind };
 		this.draw();
 		try {
-			const feature = kind === 'remove' ? null : FEATURE_BY_ADDON[pkg.id];
+			const feature = kind === 'remove' || kind === 'repair' ? null : FEATURE_BY_ADDON[pkg.id];
 			const featureReq = feature ? callFeatureReview(feature).catch(() => ({ ok: false, __error: true })) : null;
-			const raw = await callReview([ pkg.id ], kind === 'remove' ? 'remove' : 'install');
+			const raw = await callReview([ pkg.id ], kind === 'remove' ? 'remove' : kind === 'repair' ? 'repair' : 'install');
 			const review = normalizeReview(raw, pkg, kind);
 			if (feature)
 				review.featureReview = await featureReq;
@@ -651,6 +668,7 @@ return view.extend({
 
 	showReview(pkg, kind, review) {
 		const removing = kind === 'remove';
+		const repairing = kind === 'repair';
 		const fr = review.featureReview || null;
 		const plan = !removing && review.hasPackagePlan;
 		const planned = plan ? review.packages.map((p) => p.name) : [];
@@ -660,7 +678,7 @@ return view.extend({
 			? (str(fr.reason) || (fr.blockers && fr.blockers[0]) || _('Its OpenWrt packages cannot be installed right now.'))
 			: null;
 		const allowed = review.ok !== false && review.can_apply === true;
-		const title = removing ? _('Review removal') : _('Review install');
+		const title = removing ? _('Review removal') : repairing ? _('Review repair') : _('Review install');
 		const subtitle = _('%s · EasyWRT add-on').format(pkg.name);
 		const status = E('div', { role: 'status', tabindex: '-1', class: 'u-muted', style: 'margin-top:12px;font-size:13px' });
 		const optionalBoxes = [];
@@ -671,7 +689,7 @@ return view.extend({
 		const confirm = E('button', { type: 'button', class: 'btn primary', disabled: allowed ? null : '', click: () => {
 			const optional = optionalBoxes.filter((b) => b.checked).map((b) => b.getAttribute('data-package'));
 			this.applyReview(pkg, kind, review, { confirm, cancel, status, optional });
-		} }, [ removing ? _('Remove %s').format(pkg.name) : _('Install %s').format(pkg.name) ]);
+		} }, [ removing ? _('Remove %s').format(pkg.name) : repairing ? _('Repair %s').format(pkg.name) : _('Install %s').format(pkg.name) ]);
 
 		const items = (review.items.length ? review.items : [ {
 			id: pkg.id, name: pkg.name, action: kind, reason: pkg.reason || ''
@@ -726,7 +744,7 @@ return view.extend({
 		const body = E('div', {}, [
 			E('div', { class: 'u-muted', style: 'font-size:13px;margin:-8px 0 16px' }, [ subtitle ]),
 			E('strong', { style: 'display:block;font-size:13px;color:var(--u-t1);margin-bottom:4px' },
-				[ removing ? _('Packages to remove') : _('Packages to install') ]),
+				[ removing ? _('Packages to remove') : repairing ? _('Packages to reinstall') : _('Packages to install') ]),
 			E('div', {}, itemNodes),
 			review.blockers.length ? list(_('Blockers'), review.blockers, 'u-warn') : '',
 			review.warnings.length ? list(_('Warnings'), review.warnings, 'u-warn') : '',
@@ -766,7 +784,7 @@ return view.extend({
 		this.applying = true;
 		this.actionOutcome = null;
 		confirm.disabled = cancel.disabled = true;
-		const busy = kind === 'remove' ? _('Removing %s…').format(pkg.name) : _('Installing %s…').format(pkg.name);
+		const busy = kind === 'remove' ? _('Removing %s…').format(pkg.name) : kind === 'repair' ? _('Repairing %s…').format(pkg.name) : _('Installing %s…').format(pkg.name);
 		const showFailure = (reason) => {
 			status.className = 'u-bad';
 			status.setAttribute('role', 'alert');
@@ -781,7 +799,7 @@ return view.extend({
 		this.draw();
 		try {
 			const ids = review.ids && review.ids.length ? review.ids : [ pkg.id ];
-			const operation = review.operation === 'remove' ? 'remove' : 'install';
+			const operation = [ 'remove', 'repair' ].includes(review.operation) ? review.operation : 'install';
 			const usePlan = operation === 'install' && review.hasPackagePlan === true;
 			const beforeRoutes = this.routeSignature();
 			let removeWarnings = [];
@@ -859,10 +877,12 @@ return view.extend({
 			const changed = routesChanged();
 			const adguard = pkg.id === 'adguard';
 			const outcome = {
-				title: kind === 'remove'
+				title: kind === 'repair' ? _('%s repaired').format(pkg.name)
+					: kind === 'remove'
 					? (adguard ? _('%s integration removed').format(pkg.name) : _('%s removed').format(pkg.name))
 					: (adguard ? _('%s integration installed').format(pkg.name) : _('%s installed').format(pkg.name)),
-				text: kind === 'remove'
+				text: kind === 'repair' ? _('The add-on was repaired on the router.')
+					: kind === 'remove'
 					? (adguard
 						? _('The add-on files were removed. Any existing service and its settings were left unchanged.')
 						: _('The add-on was removed from the router.')) +

@@ -2623,6 +2623,7 @@ body.cx-blank {
 	}
 
 	.u-setbar .cx-icon { width: 16px; height: 16px; }
+	.u-setbar ~ #view :is(.ew-head, .ew-opt-head, .ew-adm-head) { padding-left: 36px; }
 	body.u-k-set #maincontent { padding-left: 16px; }
 
 	.cbi-page-actions { margin: 16px -12px -24px; padding: 8px 12px; }
@@ -2790,6 +2791,9 @@ body.cx-blank {
 }
 
 @media (max-width: 420px) {
+	.u-appname { margin: 0 8px; }
+	.u-setpw { white-space: nowrap; }
+
 	/* twelve rail icons fit a 390 px strip */
 	#u-rail ul { gap: 0; }
 	#u-railbot { margin-left: 0; }

@@ -1,7 +1,12 @@
 #!/usr/bin/ucode
 'use strict';
 import * as fs from 'fs';
-import { create, restore, DEFAULT_SYSUPGRADE } from 'cortex.backup';
+import { create, restore, inspect, run_restore_job, recover_pending, DEFAULT_SYSUPGRADE } from 'cortex.backup';
+
+if (ARGV[0] == 'inspect') {
+	print(sprintf('%J', inspect({ id: ARGV[1] })));
+	exit(0);
+}
 
 // sysupgrade uses one global list, even when writing to different archives.
 const lock = fs.open('/var/lock/easywrt-backup.lock', 'ae', 0600);
@@ -13,6 +18,15 @@ if (ARGV[0] == 'create') {
 if (ARGV[0] == 'restore') {
 	print(sprintf('%J', busy ? { ok: false, error: 'busy' } : restore({ id: ARGV[1] })));
 	exit(0);
+}
+if (ARGV[0] == 'restore-job') {
+	print(sprintf('%J', run_restore_job(ARGV[1], ARGV[2], { lock_busy: busy })));
+	exit(0);
+}
+if (ARGV[0] == 'recover') {
+	let result = busy ? { ok: false, error: 'busy' } : recover_pending();
+	print(sprintf('%J', result));
+	exit(result?.recovered === true ? 0 : (result?.none === true ? 2 : (result?.exhausted === true ? 3 : 1)));
 }
 if (length(ARGV) || busy) exit(1);
 

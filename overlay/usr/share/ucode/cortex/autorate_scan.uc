@@ -226,3 +226,7 @@ export function autorate_for_iface(ar, iface, obs_ifb) {
 export function external_instances() {
 	return external_state().instances;
 };
+
+export function external_running() {
+	return external_state().running;
+};

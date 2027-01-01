@@ -169,7 +169,9 @@ SQM = {
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
     'usr/share/ucode/cortex/sqm.uc',
     'etc/init.d/easywrt-cake-autorate',
+    'etc/hotplug.d/iface/99-easywrt-cake-autorate',
     'usr/libexec/easywrt-cake-autorate',
+    'usr/libexec/easywrt-autorate-rpc',
     'usr/lib/easywrt-cake-autorate/LICENCE.md',
     'usr/lib/easywrt-cake-autorate/README.easywrt.md',
     'usr/lib/easywrt-cake-autorate/cake-autorate.sh',
@@ -179,6 +181,7 @@ SQM = {
     'usr/share/rpcd/ucode/easywrt-autorate.uc',
     'usr/share/ucode/cortex/autorate_scan.uc',
     'usr/share/ucode/cortex/sqm_autorate.uc',
+    'usr/share/ucode/cortex/sqm_job.uc',
 }
 PARENTAL = {
     'etc/init.d/easywrt-parental',
@@ -344,6 +347,7 @@ class PilotNativeTest(unittest.TestCase):
                 self.assertFalse(set(left) & set(right))
         self.assertEqual(owned | set(core), expected)
         self.assertIn('usr/share/ucode/cortex/service_ownership.uc', core)
+        self.assertIn('usr/share/ucode/cortex/common.uc', core)
         self.assertIn('usr/libexec/easywrt-addons-job', core)
         self.assertNotIn('usr/share/ucode/cortex/adguard_lifecycle.uc', core)
         self.assertNotIn('usr/share/ucode/cortex/dns_lifecycle.uc', core)

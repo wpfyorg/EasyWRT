@@ -9,6 +9,16 @@ import tempfile
 import time
 import unittest
 
+PRIVATE_DIR = (
+    "function private_dir(path) {\n"
+    " let st = fs.lstat(path);\n"
+    " if (!st) { fs.mkdir(path, 0o700); st = fs.lstat(path); }\n"
+    f" if (!st || st.type != 'directory' || st.uid != {os.getuid()}) return false;\n"
+    " if ((st.mode & 0o077) != 0 && !fs.chmod(path, 0o700)) return false;\n"
+    " st = fs.lstat(path);\n"
+    f" return !!st && st.type == 'directory' && st.uid == {os.getuid()} && (st.mode & 0o077) == 0;\n"
+    "}")
+
 ROOT = Path(__file__).resolve().parents[1]
 SHARE = ROOT / 'overlay/usr/share'
 LIB = ROOT / 'overlay/usr/libexec'
@@ -266,6 +276,7 @@ class MultiAPPollingRpcTest(unittest.TestCase):
             'esac\n')
         self.poll.chmod(0o700)
         source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+        source = source.replace("import { private_dir } from 'cortex.common';", PRIVATE_DIR)
         source = source.replace('/etc/easywrt-aps', str(self.base))
         source = source.replace('/tmp/easywrt-aps', str(self.cache))
         source = source.replace('/usr/libexec/easywrt-ap-poll', str(self.poll))
@@ -313,6 +324,19 @@ class MultiAPPollingRpcTest(unittest.TestCase):
         self.assertTrue((ap / 'key').is_file())
         self.assertFalse((ap / 'proof').exists())
         self.assertIn('pair ' + ID, self.poll_log.read_text())
+
+    def test_first_list_after_boot_creates_cache_and_wakes_polling(self):
+        self.cache.rmdir()
+        self.add_enrolled(MAC, ID)
+        out = self.run_rpc('list', light=False)
+        self.assertEqual([ap['id'] for ap in out['aps']], [ID])
+        self.assertTrue(self.cache.is_dir())
+        self.assertEqual(self.cache.stat().st_mode & 0o777, 0o700)
+        for _ in range(50):
+            if self.poll_log.exists() and self.poll_log.read_text().strip():
+                break
+            time.sleep(0.02)
+        self.assertIn('cycle', self.poll_log.read_text())
 
     def test_explicit_disabled_is_preserved_on_first_enrollment(self):
         ap = self.add_pending(MAC, ID)

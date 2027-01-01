@@ -636,6 +636,37 @@ test('internet.js and embedded speedtest/latency/multiwan settings enforce read-
 	assert.equal(h.rpcMutations.length, 0);
 });
 
+test('internet.js read-only Smart Queues cell offers View and opens the drawer read-only', async () => {
+	const h = createHarness({
+		url: 'https://router.test/admin/settings/internet',
+		menuTree: makeMenuTree(['admin', 'settings', 'internet'], { satisfied: true, readonly: true }),
+		optionalModules: {}
+	});
+	const seen = [];
+	const wanform = {
+		have: { sqm: true },
+		sqm: {
+			extras: () => ({ configured: true, configuredEnabled: true, autorate: null }),
+			direct(s, n, speed, readonly) {
+				seen.push([ n, readonly ]);
+				return {
+					node: h.env.E('div', {}, [ 'Smart Queues' ]),
+					autoNode: h.env.E('div', {}, [ 'Automatic speed' ]),
+					rebuildSqm() {},
+					stopAutorate() {}
+				};
+			},
+			refreshStatus: async () => ({ ok: true })
+		}
+	};
+	const view = h.load('view/cortex/set/internet', { wan: { wans: () => [], meta: () => ({}), protoLabel: () => 'DHCP', downWhy: () => '', baseDev: (d) => d || 'wan', vid: () => null, ip: () => '' }, wanform, chart: { line: () => h.env.E('div') }, vui: {} });
+	const ctx = { writable: false, sqmAvailable: true, speedForWan: () => null, list() {} };
+	view.openSqm.call(ctx, { '.name': 'wan', proto: 'dhcp', device: 'wan' });
+	assert.equal(h.drawerCalls.length, 1);
+	assert.match(h.drawerCalls[0].title, /Smart Queues/);
+	assert.deepEqual(seen, [[ 'wan', true ]]);
+});
+
 test('repeater box and WAN subnet clash box offer no write actions to read-only sessions', () => {
 	const h = createHarness({});
 	const repeater = {

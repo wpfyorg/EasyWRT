@@ -333,7 +333,9 @@ return view.extend({
 					: x.configuredEnabled ? _('On') : _('Off');
 				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
 					E('span', {}, [ state ]),
-					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ x.configured ? _('Edit') : _('Set up') ]) : ''
+					E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [
+						this.writable ? (x.configured ? _('Edit') : _('Set up')) : _('View')
+					])
 				]);
 			}
 			if (this.sqmMissing)
@@ -466,12 +468,23 @@ return view.extend({
 	},
 
 	openSqm(s) {
-		if (!this.writable || !s) return;
+		if (!s) return;
 		const n = s['.name'];
 		const title = data.netLabel(n) + ' · ' + _('Smart Queues');
-		if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
-			const f = wanform.sqm.direct(s, n, this.speedForWan(s));
-			cui.drawer(title, () => f.node, () => this.list());
+		const canSee = this.sqmAvailable && wanform.have?.sqm && wanform.sqm;
+		if (!this.writable && !canSee) return;
+		if (canSee) {
+			const speed = this.speedForWan(s);
+			const body = E('div');
+			let current = null, gone = false;
+			const f = wanform.sqm.direct(s, n, speed, !this.writable, () => {
+				Promise.resolve(wanform.sqm.refreshStatus()).then(() => {
+					if (!gone && current === f) current.rebuildSqm?.();
+				}).catch(() => {});
+			});
+			current = f;
+			body.replaceChildren(f.node, f.autoNode || '');
+			cui.drawer(title, () => body, () => { gone = true; current?.stopAutorate?.(); this.list(); });
 			return;
 		}
 		if (this.sqmMissing) {

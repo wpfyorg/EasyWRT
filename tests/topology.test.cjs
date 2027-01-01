@@ -377,11 +377,18 @@ test('batman-adv next hops chain through APs and end at a wired gateway AP or th
 });
 
 
-test('junction tap area stays unpainted while the visible dot keeps the focus ring', () => {
-	assert.match(source, /'r': 22[^\n]*'class': 'u-junc-hit'|'class': 'u-junc-hit'[^\n]*'r': 22/);
-	assert.match(source, /'r': 10[^\n]*'class': 'u-junc-dot'|'class': 'u-junc-dot'[^\n]*'r': 10/);
-	assert.match(appCss, /\.u-junc-hit\s*\{[^}]*fill:\s*transparent[^}]*pointer-events:\s*all/);
-	assert.doesNotMatch(appCss, /\.u-junc\s+circle\s*\{[^}]*fill:/);
-	assert.doesNotMatch(appCss, /\.u-junc:(?:hover|focus)[^,{]*\s+circle\b/);
-	assert.match(appCss, /\.u-junc:focus-visible\s+\.u-junc-dot\s*\{[^}]*stroke:/);
+test('topology shows every branch and has no fold controls or saved fold state', async () => {
+	assert.doesNotMatch(source, /u-junc|cortex\.topo\.folded|fold or expand|Blue dot/i);
+	assert.doesNotMatch(appCss, /\.u-junc/);
+	const view = await topology();
+	const root = view.tree();
+	view.layout(root, 0, 0);
+	let branched = 0;
+	const walk = (n) => {
+		assert.deepEqual((n.shown || []).map((k) => k.id), (n.children || []).map((k) => k.id));
+		if ((n.children || []).length > 1) branched++;
+		(n.children || []).forEach(walk);
+	};
+	walk(root);
+	assert.ok(branched > 0, 'the tree has branches and all of them stay shown');
 });

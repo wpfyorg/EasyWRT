@@ -38,14 +38,18 @@ file=$name-$version.apk
 mkdir "$work/files" "$work/check"
 tar xzf dist/easywrt-files.tar.gz -C "$work/files"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1704067200}
+pre_upgrade=$work/deactivate-upgrade.sh
+{ printf '#!/bin/sh\nEASYWRT_PACKAGE_UPGRADE=1\nexport EASYWRT_PACKAGE_UPGRADE\n'; sed '1d' packaging/deactivate.sh; } > "$pre_upgrade"
+chmod +x "$pre_upgrade"
 "$apk" mkpkg --no-xattrs --compression deflate -F "$work/files" -o "$work/$file" \
     -I "name:$name" -I "version:$version" -I arch:noarch \
     -I 'description:EasyWRT for LuCI; recognition based on lookout by Rohit Meshram (https://github.com/TheRohit/lookout)' -I 'depends:luci-base luci-mod-status luci-theme-bootstrap luci-app-package-manager rpcd-mod-ucode uhttpd-mod-ubus usign' \
     -s post-install:packaging/activate.sh -s post-upgrade:packaging/activate.sh \
+    -s pre-upgrade:"$pre_upgrade" \
     -s pre-deinstall:packaging/deactivate.sh -s post-deinstall:packaging/removed.sh
 "$apk" verify --allow-untrusted "$work/$file"
 "$apk" adbdump "$work/$file" > "$work/info"
-for line in "name: $name" "version: $version" 'arch: noarch' '- luci-base' '- luci-app-package-manager' 'post-install:' 'post-upgrade:' 'pre-deinstall:'; do
+for line in "name: $name" "version: $version" 'arch: noarch' '- luci-base' '- luci-app-package-manager' 'post-install:' 'post-upgrade:' 'pre-upgrade:' 'pre-deinstall:'; do
     grep -F -- "$line" "$work/info"
 done
 if grep -E 'xattrs:| (user|group): ' "$work/info" | grep -v ': root$'; then exit 1; fi
