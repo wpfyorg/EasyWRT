@@ -1345,8 +1345,19 @@ export function backup_install_run(args) {
 	return true;
 };
 
+// True when nobody holds the lock right now.
+function lock_free(path) {
+	let f = fs.open(path, 'a', 0o600);
+	if (!f) return !fs.lstat(path);
+	let free = !!f.lock('xn');
+	f.close();
+	return free;
+};
+
 function history_spawn(op) {
 	if (index([ 'sync', 'delete', 'restore' ], op) < 0) return { error: 'invalid' };
+	// Starting a job ends the former one, which may be a restore that has stopped the recorder.
+	if (!lock_free(HISTORY_LOCK)) return { error: 'busy' };
 	let doc = {
 		name: 'easywrt-cloud-history-job',
 		instances: {
@@ -1727,6 +1738,8 @@ function history_sync_run(c, hs, st, tmp, now) {
 };
 
 function history_sync_locked(c, hs, st) {
+	// A clear that is still running has raised the epoch but not yet removed the local history.
+	if (st.pending_clear && !lock_free(ANALYTICS_LOCK)) return { error: 'busy' };
 	if (!st.enabled && !st.pending_clear) return { ok: true, skipped: 'off' };
 	let now = time();
 	let urgent = (st.pending_clear || st.pending_settings) && !st.fail_count;

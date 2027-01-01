@@ -504,9 +504,18 @@ esac
         self.assertTrue(st['pending_clear'])
         self.assertEqual(st['epoch'], after['epoch'])
         self.assertFalse(list(base.glob('ram-*')))
+        # While the clear still removes local data, the sync does not run at all.
+        (base / 'down').unlink()
+        reset_attempt()
+        store.requests.clear()
+        with open(base / 'analytics.lock', 'a+') as lockf:
+            fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(sync().get('error'), 'busy')
+        self.assertEqual(store.requests, [])
+        self.assertTrue(state()['pending_clear'])
+
         # "Reboot": a fresh process still holds the pending clear and sends it first,
         # even when the clock is not set, but it sends no uploads.
-        (base / 'down').unlink()
         (base / 'clock.json').write_text(json.dumps({'ok': False}))
         reset_attempt()
         store.requests.clear()
@@ -778,6 +787,9 @@ esac
         with open(base / 'lock', 'a+') as lockf:
             fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertEqual(action('history_settings', {'enabled': False, 'days': 30}).get('error'), 'busy')
+            # A new job would end the running one, possibly with the recorder stopped.
+            for name in ('history_sync', 'history_delete', 'history_restore'):
+                self.assertEqual(action(name).get('error'), 'busy', name)
             fcntl.flock(lockf, fcntl.LOCK_UN)
 
         # 19. Clear is sent even while storage is off; no uploads follow.
