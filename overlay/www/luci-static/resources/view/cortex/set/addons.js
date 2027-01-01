@@ -316,7 +316,7 @@ return view.extend({
 		this.adguardState = normalizeAdguardState(Array.isArray(result) ? result[3] : null);
 		if (!document.getElementById('ew-addons-mobile-style'))
 			document.head.append(E('style', { id: 'ew-addons-mobile-style' },
-				[ '@media (max-width: 768px) { .ew-addons { padding-top: 60px; } }' ]));
+				[ '@media (max-width: 768px) { .ew-addons { padding-top: 60px; } .ew-addons .btn { height: auto; min-height: 44px; max-width: 100%; white-space: normal; line-height: 1.4; } }' ]));
 		this.root = E('div', { class: 'u-set ew-addons' });
 		this.filter = 'installed';
 		this.busy = null;
@@ -518,10 +518,10 @@ return view.extend({
 			E('strong', { style: 'font-size:15px;font-weight:600;color:var(--u-t1)' }, [ p.name ]),
 			p.summary ? E('span', { style: 'font-size:13px;color:var(--u-t2)' }, [ p.summary ]) : '',
 			E('span', { class: state.cls, style: 'font-size:12px', 'data-tip': state.detail || null }, [ state.text ]),
-			p.installed && p.missing.length ? [
+			...(p.installed && p.missing.length ? [
 				E('span', { class: 'u-warn', style: 'font-size:12px' }, [ data.icon('triangle-alert'), ' ', _('Needs extra packages to work.') ]),
 				E('span', { class: 'u-muted', style: 'font-size:12px' }, [ _('Packages: %s').format(p.missing.join(', ')) ])
-			] : '',
+			] : []),
 			p.remove_guidance && p.installed && p.can_remove !== true && p.remove_guidance !== p.reason && !state.text.includes(p.remove_guidance)
 				? E('span', { class: 'u-warn', style: 'font-size:12px' }, guidanceContent(p.remove_guidance)) : ''
 		]);
