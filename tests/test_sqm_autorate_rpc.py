@@ -434,6 +434,37 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(d['can_apply'])
         self.assertEqual(cfg.read_text(), before)
 
+    def test_external_running_other_interface_blocks_enable_disable_and_recover(self):
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(
+            instance='primary',
+            content="dl_if='ifb4eth1'\nul_if='eth1'\n"
+                    "min_dl_shaper_rate_kbps=10000\nbase_dl_shaper_rate_kbps=50000\n"
+                    "max_dl_shaper_rate_kbps=100000\nmin_ul_shaper_rate_kbps=2000\n"
+                    "base_ul_shaper_rate_kbps=10000\nmax_ul_shaper_rate_kbps=20000\n")
+        self.fx.make_autorate_run_dir('primary')
+        r = self.review('enable', opts())
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('cake-autorate is already running' in b for b in r['blockers']), r)
+        self.assertFalse(self.fx.our_conf_dir.exists())
+        # remove external temporarily to enable our own connection, then restore it
+        self.fx.autorate_init.unlink()
+        self.fx.autorate_root_dir.joinpath('config.primary.sh').unlink()
+        self.enable()
+        self.fx.write_autorate_init(running=True, enabled=True)
+        self.fx.write_autorate_config(
+            instance='primary',
+            content="dl_if='ifb4eth1'\nul_if='eth1'\n")
+        self.fx.make_autorate_run_dir('primary')
+        d = self.review('disable', {'wan': 'wan'})
+        self.assertFalse(d['can_apply'], d)
+        self.assertTrue(any('cake-autorate is already running' in b for b in d['blockers']), d)
+        rec = self.fx.run_autorate('recover', {'confirm': True})
+        self.assertFalse(rec['ok'], rec)
+        self.assertEqual(rec['error'], 'conflict')
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], rec)
+
     def test_wan_renamed_can_still_be_turned_off_and_blocks_new_enable(self):
         self.enable()
         text = self.fx.network_config.read_text()
