@@ -76,7 +76,7 @@ function setup({ delay = 0, stopWait = null, barrier = false } = {}) {
   fs.writeFileSync(watchdogInit,
     `#!/bin/sh\necho "$1" >> '${wdLog}'\nexit $(cat '${wdRc}' 2>/dev/null || echo 0)\n`);
   fs.writeFileSync(nlbwmonInit,
-    `#!/bin/sh\necho "$1" >> '${nlbwmonLog}'\nexit 0\n`);
+    `#!/bin/sh\ncase "$1" in\n  enabled) exit 0;;\n  running) exit 1;;\n  *) echo "$1" >> '${nlbwmonLog}'; exit 0;;\nesac\n`);
   fs.writeFileSync(logread, `#!/bin/sh\ncat '${logfile}' 2>/dev/null\nexit 0\n`);
   for (const p of [ uci, trafficHelper, watchdogInit, nlbwmonInit, logread ]) fs.chmodSync(p, 0o755);
   for (const p of [ dir, ram, activity, base, point, mod ]) fs.chmodSync(p, 0o700);
@@ -478,6 +478,7 @@ test('analytics RPC keeps traffic details out of status and reads them on demand
     assert.equal(fs.existsSync(fx.wdLog), false);
     assert.equal(fs.existsSync(fx.trafficLog), false);
     assert.deepEqual(fx.call('traffic_status'), { enabled: false, present: true, size: 13, watchdog: true, lastRestart: null });
+    assert.equal(fs.existsSync(fx.nlbwmonLog), false, 'status must not start nlbwmon');
     assert.equal(fs.readFileSync(fx.wdLog, 'utf8').trim(), 'running');
     fs.writeFileSync(fx.logfile, 'Thu Jan  1 01:23:45 2027 daemon.info easywrt-nlbwmon-watchdog: restarting service\n');
     assert.equal(fx.call('traffic_status').lastRestart, 'Thu Jan  1 01:23:45 2027');
@@ -490,7 +491,7 @@ test('analytics RPC keeps traffic details out of status and reads them on demand
     fs.writeFileSync(fx.helperOut, 'Traffic history: Existing destination; not replacing it\n');
     const failed = fx.call('traffic_switch', { on: false });
     assert.deepEqual(failed, { error: 'failed', detail: 'Traffic history: Existing destination; not replacing it' });
-    assert.match(fs.readFileSync(fx.nlbwmonLog, 'utf8'), /(?:^|\n)start\n/);
+    assert.equal(fs.existsSync(fx.nlbwmonLog), false, 'failed switch must leave recovery to the watchdog');
     fs.writeFileSync(fx.helperRc, '0');
     fs.writeFileSync(fx.helperOut, 'Traffic history: RAM history not merged; traffic counted since restart was not added to this month (kept at /etc/easywrt/nlbwmon.ram)\nTraffic history enabled at /etc/easywrt/nlbwmon\n');
     const aside = fx.call('traffic_switch', { on: true });

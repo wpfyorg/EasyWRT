@@ -40,7 +40,8 @@ class TrafficPersistTest(unittest.TestCase):
             'service': '''case "$1" in
  enabled) test -z "$disabled";;
  running) echo running >> checks.log; test -f running;;
- stop) rm -f running; echo stop >> service.log;;
+ stop) rm -f running; echo stop >> service.log
+    if [ -n "$stop_hang" ]; then touch "$stop_marker"; exec /bin/sleep 30; fi;;
  start) echo start >> service.log
     if [ -n "$rollback_start_fail" ] && [ "$(cat db)" = /var/lib/nlbwmon ]; then
         : > checks.log
@@ -417,6 +418,59 @@ exec /bin/mv "$@"''',
         self.assertIn('Invalid compressed database', result.stderr)
         self.assertEqual((self.root / 'db').read_text(), str(self.dest))
         self.assertEqual((self.dest / self.file).read_bytes(), saved)
+
+    def test_killed_helper_during_move_releases_lock_and_keeps_history(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = (self.dest / self.file).read_bytes()
+        ram = (self.src / self.file).read_bytes()
+        (self.root / 'flock').write_text('''#!/usr/bin/env python3
+import fcntl, os, sys
+args = sys.argv[1:]
+unlock = any('u' in a[1:] for a in args if a.startswith('-'))
+fd = int(args[-1])
+try:
+    fcntl.flock(fd, fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+''')
+        (self.root / 'flock').chmod(0o755)
+        marker = self.root / 'stopped'
+        env = dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}',
+                   stop_hang='1', stop_marker=str(marker), keep_commit='1')
+        proc = subprocess.Popen(['sh', '-c', self.script, 'test', 'enable'], cwd=self.root,
+                                env=env, start_new_session=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = __import__('time').monotonic() + 5
+        while not marker.exists():
+            if proc.poll() is not None or __import__('time').monotonic() > deadline:
+                proc.kill()
+                self.fail('helper did not stop nlbwmon')
+            __import__('time').sleep(0.05)
+        lock_fd = os.open(self.dest.parent, os.O_RDONLY)
+        try:
+            with self.assertRaises(OSError):
+                __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_EX | __import__('fcntl').LOCK_NB)
+        finally:
+            os.close(lock_fd)
+        __import__('os').killpg(proc.pid, __import__('signal').SIGKILL)
+        proc.wait(timeout=5)
+        self.assertFalse((self.root / 'running').exists())
+        lock_fd = os.open(self.dest.parent, os.O_RDONLY)
+        try:
+            __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_EX | __import__('fcntl').LOCK_NB)
+            __import__('fcntl').flock(lock_fd, __import__('fcntl').LOCK_UN)
+        finally:
+            os.close(lock_fd)
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).read_bytes(), ram)
+        start = subprocess.run([str(self.root / 'service'), 'start'], cwd=self.root,
+                               env=dict(os.environ, PATH=f'{self.root}:{os.environ["PATH"]}'),
+                               capture_output=True, text=True, timeout=5)
+        self.assertEqual(start.returncode, 0)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).read_bytes(), ram)
 
     def test_disable_failed_ram_start_restores_saved_configuration(self):
         self.assertEqual(self.enable().returncode, 0)

@@ -24,8 +24,8 @@ class WatchdogFixture:
         self.bin = self.tmp / 'bin'
         self.log = self.tmp / 'log'
         for d in (self.bin, self.log, self.root / 'usr/sbin', self.root / 'etc/init.d',
-                  self.root / 'etc/rc.d', self.root / 'proc', self.root / 'tmp',
-                  self.root / 'var/lock', self.root / 'lib/apk/db'):
+                  self.root / 'etc/rc.d', self.root / 'etc/easywrt', self.root / 'proc',
+                  self.root / 'tmp', self.root / 'var/lock', self.root / 'lib/apk/db'):
             d.mkdir(parents=True, exist_ok=True)
         self.nlbw = self.root / 'usr/sbin/nlbw'
         self.nlbwmon = self.root / 'usr/sbin/nlbwmon'
@@ -549,6 +549,23 @@ class WatchdogBehaviorTest(unittest.TestCase):
         self.assertIn('nlbwmon exited; restarting service', self.fx.logs())
         self.assertTrue((self.fx.root / 'var/run/easywrt-nlbwmon-watchdog/cooldown').exists())
         self.fx.assert_recovery_lock_released('exited restart')
+
+    def test_exited_daemon_waits_for_helper_lock(self):
+        # A traffic switch holds the helper directory lock until it exits.
+        self.fx.ubus_running.write_text('false\n')
+        helper_lock = self.fx.root / 'etc/easywrt'
+        fd = os.open(helper_lock, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertEqual(self.fx.cycles(2).returncode, 0)
+            self.assertEqual(self.fx.init_calls(), '')
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertEqual(self.fx.init_calls().split(), ['restart'])
+        self.assertIn('nlbwmon exited; restarting service', self.fx.logs())
+        self.fx.assert_recovery_lock_released('helper lock release')
 
     def test_changed_pid_resets_timeout_count(self):
         self.fx.mode.write_text('hang-list\n')

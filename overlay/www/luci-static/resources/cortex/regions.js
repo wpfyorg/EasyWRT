@@ -138,7 +138,7 @@ function trafficError(detail) {
 	if (/nlbwmon must be enabled and running/.test(d)) return _('Turn on traffic activity first.');
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
-	if (/Multiple database files for one period/.test(d)) return _('There are two traffic history files for the same month. Remove the duplicate and try again.');
+	if (/Multiple database files for one period/.test(d)) return _('There are two traffic history files for the same month. Nothing was changed, and traffic history is still being counted.');
 	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
 	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
 	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
