@@ -1177,117 +1177,64 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0, traffic_busy = false, traffic_timers = [], traffic_child = null;
+let traffic_period = null, traffic_last = 0, traffic_proc = null;
 
-function stop_traffic_timers() {
-	for (let t in traffic_timers) {
-		try { t.cancel(); } catch (e) {}
-	}
-	traffic_timers = [];
-}
+function store_traffic(period, txt) {
+	let d = null;
 
-function signal_traffic(pid, sig) {
-	if (!pid)
-		return false;
-	let p = null;
-	try { p = fs.popen(`kill -${sig} ${int(pid)} >/dev/null 2>&1`, 'r'); } catch (e) { p = null; }
-	if (!p)
-		return false;
-	return p.close() == 0;
-}
+	try { d = json(txt); }
+	catch (e) { return; }
 
-function traffic_signal(handle, pid, sig) {
-	if (!traffic_child || traffic_child !== handle)
+	const col = {};
+
+	for (let i, c in d?.columns ?? [])
+		col[c] = i;
+
+	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
 		return;
-	if (!signal_traffic(pid, sig))
-		traffic_timers.push(uloop.timer(1000, () => traffic_signal(handle, pid, sig)));
+
+	const now = time();
+	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
+
+	hist.sample(traffic, now, rows);
+
+	// live rates for the UI (rpcd "list" serves them as "rates"), so the
+	// browser does not run nlbw itself
+	const r = hist.rates(rate_state, now, rows, null, period);
+	hist.remember(traffic, now, r);
+
+	const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
+
+	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
+		fs.rename(RATES + '.new', RATES);
 }
 
-function stop_traffic() {
-	stop_traffic_timers();
-	const child = traffic_child;
-	traffic_child = null;
-	traffic_busy = false;
-	if (child && child.pid) {
-		signal_traffic(child.pid, 'TERM');
-		signal_traffic(child.pid, 'KILL');
-	}
-	fs.unlink(RATES + '.sample');
+function kill_traffic() {
+	if (traffic_proc)
+		fs.popen(`kill -9 ${traffic_proc.pid()} 2>/dev/null`)?.close();
 }
 
+// nlbw waits for ever when nlbwmon hangs, so it runs beside the main loop and
+// gets five seconds
 function sample_traffic(period) {
-	if (traffic_busy)
-		return false;
+	if (traffic_proc)
+		return;
 
-	traffic_busy = true;
-	const tmp = RATES + '.sample';
-	const cmd = `exec ${NLBW} -c json -g mac > ${tmp} 2>/dev/null`;
-	const env = { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' };
+	const out = RATES + '.sample';
+	const limit = uloop.timer(5000, kill_traffic);
 
-	const handle = { pid: 0 };
-	const proc = uloop.process('/bin/sh', [ '-c', cmd ], env, (code) => {
-		if (traffic_child === handle)
-			traffic_child = null;
-		stop_traffic_timers();
-		traffic_busy = false;
-		const txt = code == 0 ? fs.readfile(tmp) : null;
+	traffic_proc = uloop.process('/bin/sh', [ '-c', `exec ${NLBW} -c json -g mac >${out} 2>/dev/null` ], {}, (code) => {
+		limit.cancel();
+		traffic_proc = null;
 
-		fs.unlink(tmp);
-		if (!txt) return;
+		if (code == 0)
+			store_traffic(period, fs.readfile(out));
 
-		let d = null;
-
-		try { d = json(txt); }
-		catch (e) { return; }
-
-		const col = {};
-
-		for (let i, c in d?.columns ?? [])
-			col[c] = i;
-
-		if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
-			return;
-
-		const now = time();
-		const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
-
-		hist.sample(traffic, now, rows);
-
-		// live rates for the UI (rpcd "list" serves them as "rates"), so the
-		// browser does not run nlbw itself
-		const r = hist.rates(rate_state, now, rows, null, period);
-		hist.remember(traffic, now, r);
-
-		const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
-
-		if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
-			fs.rename(RATES + '.new', RATES);
+		fs.unlink(out);
 	});
 
-	if (!proc) {
-		stop_traffic_timers();
-		traffic_busy = false;
-		fs.unlink(tmp);
-		return false;
-	}
-
-	const pid = proc.pid();
-
-	if (!pid) {
-		stop_traffic_timers();
-		traffic_busy = false;
-		fs.unlink(tmp);
-		return false;
-	}
-
-	handle.pid = pid;
-	traffic_child = handle;
-	traffic_timers = [
-		uloop.timer(5000, () => traffic_signal(handle, pid, 'TERM')),
-		uloop.timer(6000, () => traffic_signal(handle, pid, 'KILL'))
-	];
-
-	return true;
+	if (!traffic_proc)
+		limit.cancel();
 }
 
 function traffic_tick() {
@@ -1303,8 +1250,8 @@ function traffic_tick() {
 	if (!hist.due(traffic_last, now, period))
 		return;
 
-	if (sample_traffic(period))
-		traffic_last = now;
+	traffic_last = now;
+	sample_traffic(period);
 }
 
 function publish() {
@@ -1538,7 +1485,8 @@ uloop.interval(30000, fp_step);
 uloop.timer(3000, () => { mdns_round(true); tick(); });
 
 const stop = () => {
-	stop_traffic();
+	kill_traffic();
+	fs.unlink(RATES + '.sample');
 	write_out();
 	persist(true);
 	uloop.end();

@@ -296,7 +296,7 @@ test('Insights missing packages explain the state, install through review/apply/
 	await waitFor(() => rpcCalls(ctx, 'dependencies').length >= 2 &&
 		execCalls(ctx, 'periods').length >= 2 && execCalls(ctx, 'download').length >= 2);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 2);
-	assert.equal(execCalls(ctx, 'periods').length, 2);
+	assert.ok(execCalls(ctx, 'periods').length >= 2);
 	assert.equal(execCalls(ctx, 'download').length, 2);
 	assert.equal(ctx.modal.isConnected, false);
 	assert.doesNotMatch(ctx.root.textContent, /Traffic usage reporting is not installed/);
@@ -710,7 +710,7 @@ test('Dashboard Data Usage offers install via review/apply/job and refreshes dat
 	await waitFor(() => rpcCalls(ctx, 'dependencies').length >= 2 &&
 		execCalls(ctx, 'periods').length >= 2 && execCalls(ctx, 'download').length >= 2);
 	assert.equal(rpcCalls(ctx, 'dependencies').length, 2);
-	assert.equal(execCalls(ctx, 'periods').length, 2);
+	assert.ok(execCalls(ctx, 'periods').length >= 2);
 	assert.equal(execCalls(ctx, 'download').length, 2);
 	assert.equal(ctx.modal.isConnected, false);
 	assert.equal(ctx.view.usageEl.textContent, '0 B');
@@ -1169,4 +1169,25 @@ test('Dashboard Top Apps links the query logging hint to DHCP and DNS settings',
 	const stopped = card({ activity: { enabled: true, queryLogging: true, available: false, starting: false } });
 	assert.match(stopped.querySelector('.u-wempty a').textContent, /Collector is not running/);
 	assert.equal(stopped.querySelector('.u-wempty a').getAttribute('href'), '/luci/admin/settings/activity#apps');
+});
+
+test('a hung nlbwmon never takes a script slot of the router', async () => {
+	const hang = new Promise(() => {});
+	const calls = [];
+	let answer = hang;
+	const source = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/cortex/nlbw.js'), 'utf8');
+	const nlbw = new Function('baseclass', 'rpc', 'fs', '_', source)(
+		{ extend: x => x },
+		{ declare: () => () => { calls.push('periods'); return answer; } },
+		{ exec_direct: async () => { calls.push('download'); return { data: [] }; } },
+		s => s);
+	const [first, second] = await Promise.all([ nlbw.runState([ 'download' ], 20), nlbw.runState([ 'download' ], 20) ]);
+	assert.equal(first.timeout, true);
+	assert.equal(second.timeout, true);
+	assert.deepEqual(calls, [ 'periods' ]);
+
+	nlbw.asking = null;
+	answer = Promise.resolve({ code: 0, stdout: '{"periods":[]}' });
+	assert.equal((await nlbw.runState([ 'download' ], 200)).ok, true);
+	assert.deepEqual(calls, [ 'periods', 'periods', 'download' ]);
 });

@@ -171,7 +171,10 @@ return baseclass.extend({
 	   permission check times out on a busy rpcd, so a refusal is retried
 	   twice before it is reported as denied. */
 	runState(args, timeoutMs = READ_TIMEOUT, retries = 2) {
-		return Promise.resolve().then(() => withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR)).then(
+		return this.answers(timeoutMs).then((ok) => {
+			if (!ok) throw new Error(READ_TIMEOUT_ERROR);
+			return withTimeout(fs.exec_direct(ACTION, args, 'json'), timeoutMs, READ_TIMEOUT_ERROR);
+		}).then(
 			(data) => data == null ? { ok: false, data: null, denied: false, absent: false, timeout: false, error: 'empty' } :
 				{ ok: true, data, denied: false, absent: false, timeout: false, error: '' },
 			(error) => {
@@ -183,11 +186,20 @@ return baseclass.extend({
 			}
 		);
 	},
+	/* one small read over ubus at a time, shared by everything on the page */
+	ask(timeoutMs = READ_TIMEOUT) {
+		this.asking ??= Promise.resolve().then(() => callPeriods(ACTION, [ 'periods' ]))
+			.finally(() => { this.asking = null; });
+		return withTimeout(this.asking, timeoutMs, READ_TIMEOUT_ERROR);
+	},
+	/* exec_direct holds one of the router's three script slots for up to a
+	   minute when nlbwmon hangs, which blocks every page. So only start it
+	   when nlbwmon answers; any other failure is left to the real call. */
+	answers(timeoutMs) {
+		return this.ask(timeoutMs).then(() => true, (e) => String(e?.message) !== READ_TIMEOUT_ERROR);
+	},
 	periods(timeoutMs) {
-		return Promise.resolve().then(() => withTimeout(callPeriods(ACTION, [ 'periods' ]), timeoutMs ?? READ_TIMEOUT, READ_TIMEOUT_ERROR)).then((res) => {
-			if (!res || res.code != 0) return null;
-			try { return JSON.parse(res.stdout); } catch (e) { return null; }
-		}).catch(() => null);
+		return this.ask(timeoutMs).then((res) => res?.code === 0 ? JSON.parse(res.stdout) : null).catch(() => null);
 	},
 	periodsState(timeoutMs) { return this.runState([ 'periods' ], timeoutMs); },
 	/* the protocols file: absent, denied and empty stay distinct */
