@@ -395,6 +395,7 @@ class Fixture:
         self.feed_opkg = self.etc / 'opkg/distfeeds.conf'
         self.usr_share = tmp / 'usr/share'
         self.usr_libexec = tmp / 'usr/libexec'
+        self.usr_lib = tmp / 'usr/lib'
         self.sbin = tmp / 'usr/sbin'
         self.integration_files = [
             self.etc / 'config/cortex-speedtest',
@@ -547,7 +548,21 @@ class Fixture:
             self.www / 'cortex/sqm.js',
             self.rpcd / 'acl.d/easywrt-sqm.json',
             self.rpcd / 'ucode/easywrt-sqm.uc',
+            self.rpcd / 'acl.d/easywrt-autorate.json',
+            self.rpcd / 'ucode/easywrt-autorate.uc',
             self.usr_share / 'ucode/cortex/sqm.uc',
+            self.usr_share / 'ucode/cortex/sqm_autorate.uc',
+            self.usr_share / 'ucode/cortex/sqm_job.uc',
+            self.usr_share / 'ucode/cortex/autorate_scan.uc',
+            self.etc / 'init.d/easywrt-cake-autorate',
+            self.etc / 'hotplug.d/iface/99-easywrt-cake-autorate',
+            self.usr_libexec / 'easywrt-cake-autorate',
+            self.usr_libexec / 'easywrt-autorate-rpc',
+            self.usr_lib / 'easywrt-cake-autorate/LICENCE.md',
+            self.usr_lib / 'easywrt-cake-autorate/README.easywrt.md',
+            self.usr_lib / 'easywrt-cake-autorate/cake-autorate.sh',
+            self.usr_lib / 'easywrt-cake-autorate/defaults.sh',
+            self.usr_lib / 'easywrt-cake-autorate/lib.sh',
         ]
         self.parental_files = [
             self.etc / 'init.d/easywrt-parental',
@@ -1030,9 +1045,11 @@ sys.exit(0)
             ("'/usr/share/luci/menu.d/easywrt-multiap.json'", q(self.usr_share / 'luci/menu.d/easywrt-multiap.json')),
             ("'/usr/share/luci/menu.d/easywrt-wifi.json'", q(self.usr_share / 'luci/menu.d/easywrt-wifi.json')),
             ("'/etc/config/", "'" + str(self.config) + '/'),
+            ("'/etc/hotplug.d/iface/", "'" + str(self.etc / 'hotplug.d/iface') + '/'),
             ("'/etc/init.d/", "'" + str(self.etc / 'init.d') + '/'),
             ("'/usr/sbin/", "'" + str(self.sbin) + '/'),
             ("'/usr/libexec/", "'" + str(self.usr_libexec) + '/'),
+            ("'/usr/lib/", "'" + str(self.usr_lib) + '/'),
             ("'/usr/share/ucode/", "'" + str(self.usr_share / 'ucode') + '/'),
             ("'/usr/share/easywrt/", "'" + str(self.usr_share / 'easywrt') + '/'),
             ("'/usr/share/luci/", "'" + str(self.usr_share / 'luci') + '/'),
@@ -2084,13 +2101,13 @@ class AddonsOpsTest(unittest.TestCase):
                 self.assertEqual(item['state'], 'broken')
                 self.assertEqual(item['action'], 'unavailable')
                 self.assertIsNone(item['route'])
-                self.assertIn('Integration files', item['reason'])
+                self.assertIn('Files are missing. Update EasyWRT to restore them.', item['reason'])
                 self.assertFalse(item['can_remove'])
                 for op in ('install', 'remove'):
                     r = fx.run(self.exe, 'review', ids=[addon], operation=op)
                     self.assertFalse(r['ok'])
                     self.assertFalse(r['can_apply'])
-                    self.assertTrue(any('Integration files' in b for b in r['blockers']), r['blockers'])
+                    self.assertTrue(any('Integration files are missing' in b for b in r['blockers']), r['blockers'])
                     args = {'ids': [addon], 'confirm': True}
                     if op == 'remove':
                         args['operation'] = 'remove'

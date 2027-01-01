@@ -179,7 +179,9 @@ SQM = frozenset({
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
     'usr/share/ucode/cortex/sqm.uc',
     'etc/init.d/easywrt-cake-autorate',
+    'etc/hotplug.d/iface/99-easywrt-cake-autorate',
     'usr/libexec/easywrt-cake-autorate',
+    'usr/libexec/easywrt-autorate-rpc',
     'usr/lib/easywrt-cake-autorate/LICENCE.md',
     'usr/lib/easywrt-cake-autorate/README.easywrt.md',
     'usr/lib/easywrt-cake-autorate/cake-autorate.sh',
@@ -189,6 +191,7 @@ SQM = frozenset({
     'usr/share/rpcd/ucode/easywrt-autorate.uc',
     'usr/share/ucode/cortex/autorate_scan.uc',
     'usr/share/ucode/cortex/sqm_autorate.uc',
+    'usr/share/ucode/cortex/sqm_job.uc',
 })
 PARENTAL = frozenset({
     'etc/init.d/easywrt-parental',
@@ -400,11 +403,15 @@ def ipk_hook(default_action, upgrade_action, hook=HOOK):
 
 
 def core_preinstall(action, version):
-    return ('#!/bin/sh\n'
+    text = ('#!/bin/sh\n'
             'EASYWRT_PILOT_ACTION=%s\n'
             'EASYWRT_PILOT_VERSION=%s\n'
             'export EASYWRT_PILOT_ACTION EASYWRT_PILOT_VERSION\n' % (action, version)
-            + hook_body(PILOT_PREINSTALL)).encode()
+            + '(\n' + hook_body(PILOT_PREINSTALL) + ')\n')
+    if action == 'upgrade':
+        deactivate = (ROOT / 'packaging/deactivate.sh').read_text().split('\n', 1)[1]
+        text += ('EASYWRT_PACKAGE_UPGRADE=1\nexport EASYWRT_PACKAGE_UPGRADE\n' + deactivate)
+    return text.encode()
 
 
 def core_postinstall(action, version):

@@ -56,12 +56,12 @@ function setup(state) {
 	return { view, E, document, modal, calls, ui };
 }
 
-test('DNS Activity explains dnsmasq, links to DHCP and DNS settings, and confirms destructive controls', async () => {
+test('DNS Activity links to DHCP and DNS settings without a technical lecture, and confirms destructive controls', async () => {
 	const base = { enabled: true, source: 'dnsmasq', available: true, total: 10, unique: 2, since: 1, apps: [], sites: [], domains: [] };
 	const ctx = setup(base);
 	const root = ctx.view.render(await ctx.view.load());
-	assert.match(root.textContent, /dnsmasq is the router's DNS forwarder/);
-	assert.match(root.textContent, /Enable dnsmasq query logging in DHCP and DNS/);
+	assert.doesNotMatch(root.textContent, /dnsmasq is the router's DNS forwarder/);
+	assert.doesNotMatch(root.textContent, /Enable dnsmasq query logging/);
 	const settings = [...root.querySelectorAll('a')].find(a => a.textContent === 'DHCP and DNS settings');
 	assert.equal(settings.getAttribute('href'), '/admin/network/dhcp');
 
@@ -102,7 +102,11 @@ test('DNS Activity tells why the collector has no data instead of starting forev
 	const base = { enabled: true, source: 'dnsmasq', available: false, total: 0, unique: 0, apps: [], sites: [], domains: [] };
 	const ctx = setup({ ...base, queryLogging: false });
 	let root = ctx.view.render(await ctx.view.load());
-	assert.match(root.textContent, /dnsmasq query logging is off\. Turn it on in DHCP and DNS\./);
+	const hint = 'dnsmasq query logging is off. Turn it on in DHCP and DNS.';
+	assert.equal(root.textContent.split(hint).length - 1, 1, 'the hint appears once');
+	const hintLink = [...root.querySelectorAll('a')].find(a => a.textContent === hint);
+	assert.ok(hintLink);
+	assert.equal(hintLink.getAttribute('href'), '/admin/network/dhcp');
 	assert.doesNotMatch(root.textContent, /Starting collector…/);
 
 	const stopped = setup({ ...base, starting: false });

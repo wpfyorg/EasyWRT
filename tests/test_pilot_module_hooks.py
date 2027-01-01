@@ -528,6 +528,28 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertIn('sqm restart', self.read_log(log, 'init.log'))
         self.assertFalse(gen_dir.exists())
 
+    def test_sqm_upgrade_and_remove_refuse_while_a_job_is_active(self):
+        root, log, env, base = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        jobs = root / 'tmp/easywrt-sqm-jobs'
+        jobs.mkdir(parents=True)
+        job = jobs / 'job.json'
+        job.write_text('{"state":"running","pid":0,"t0":9999999999}')
+        bindir = base / 'bin'
+        bindir.mkdir()
+        for name in ('sleep', 'ucode'):
+            stub = bindir / name
+            stub.write_text('#!/bin/sh\nexit 0\n')
+            stub.chmod(0o755)
+        env['PATH'] = f'{bindir}:{env["PATH"]}'
+        for action in ('upgrade', 'remove', 'post-remove'):
+            result = self.run_hook('sqm', action, env)
+            self.assertNotEqual(result.returncode, 0, (action, result.stderr))
+            self.assertIn('still running', result.stderr)
+            self.assertTrue(job.exists(), action)
+            self.assertEqual(self.read_log(log, 'init.log'), '', action)
+            self.assertEqual(self.read_log(log, 'rpcd.log'), '', action)
+
     def test_vpn_leaves_wireguard_settings_alone(self):
         root, log, env, _ = self.make_root('vpn', extra_commands=('wg',))
         config = root / 'etc/config/network'

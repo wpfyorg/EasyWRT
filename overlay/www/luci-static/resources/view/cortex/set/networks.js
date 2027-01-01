@@ -412,7 +412,7 @@ return view.extend({
 				[ [ 'stp', _('STP'), lockedTip ], [ 'rstp', _('RSTP'), rstpTip ], [ 'off', _('Disabled'), lockedTip ] ].map(([ v, t, tip ]) =>
 					E('label', { 'class': 'u-fcheck u-fdis', 'data-tip': tip }, [
 						E('input', { 'type': 'radio', 'name': 'nw-stp', 'value': v, 'disabled': '', 'aria-describedby': 'u-nw-glob-note', 'checked': v == initStp ? '' : null }), E('span', {}, [ t ]) ])));
-			jumboRow = row(_('Jumbo Frames'), check(initMtu.jumbo, lockedTip, initMtu.raw ? `MTU ${initMtu.raw}` : 'MTU 1500'));
+			jumboRow = row(E('span', { 'data-tip': _('Larger network packets for faster transfers between devices that support them.') }, [ _('Jumbo Frames') ]), check(initMtu.jumbo, lockedTip, initMtu.raw ? `MTU ${initMtu.raw}` : 'MTU 1500'));
 		}
 		else {
 			let needsReload = false;
@@ -574,7 +574,7 @@ return view.extend({
 			});
 
 			stpCtl = E('div', { 'class': 'u-fradios', 'role': 'radiogroup', 'aria-label': _('Spanning Tree Protocol') }, stpInputs.map((x) => x.node));
-			jumboRow = row(_('Jumbo Frames'), E('div', {}, [
+			jumboRow = row(E('span', { 'data-tip': _('Larger network packets for faster transfers between devices that support them.') }, [ _('Jumbo Frames') ]), E('div', {}, [
 				E('div', { 'class': 'u-nw-jumbo' }, [
 					E('label', { 'class': 'u-fcheck' }, [ jumboCheck, mtuText ]),
 					mtuWrap
@@ -594,10 +594,10 @@ return view.extend({
 			]),
 			row(_('Default Security Posture'), E('div', {}, [ radio('nw-posture', [ [ 'allow', _('Allow All') ], [ 'block', _('Block All') ] ], posture,
 				_('Set by the LAN zone policies; change it in Zones.')), E('a', { 'class': 'u-nw-sub', 'href': L.url('admin/settings/policy/zones') }, [ _('Zones') ]) ])),
-			row(_('IGMP Snooping'), check(br?.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
+			row(E('span', { 'data-tip': _('Sends multicast traffic, such as IPTV, only to the devices that asked for it.') }, [ _('IGMP Snooping') ]), check(br?.igmp_snooping == '1', _('Change it in the LAN network editor, under Advanced.'),
 				br?.igmp_snooping == '1' ? _('On for the LAN bridge') : _('Off for the LAN bridge'))),
 			E('div', { 'class': 'u-fhead' }, [ _('Global Switch Settings') ]),
-			row(_('Spanning Tree Protocol'), stpCtl),
+			row(E('span', { 'data-tip': _('Prevents network loops when two cables or switches are connected in a circle.') }, [ _('Spanning Tree Protocol') ]), stpCtl),
 			jumboRow,
 			actionRow,
 			canWrite ? row(_('Port Profiles'), E('a', { 'href': L.url('admin/ports') + '#tab=settings', 'aria-label': _('Create New port profile') }, [ _('Create New') ])) : null

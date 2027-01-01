@@ -7,6 +7,7 @@
 //   CRONTAB_LOCK,         the one lock directory every writer of root's
 //   crontab_merge,        crontab takes, and the locked rewrite
 //   crontab_update
+//   private_dir           root-owned 0700 directory under /tmp (never a symlink)
 //   PUBLIC_RESOLVERS      well-known public DNS resolvers (IPv4)
 //   PROBE_TARGETS         the default reachability probe targets
 //
@@ -15,6 +16,26 @@
 'use strict';
 
 import * as fs from 'fs';
+
+/* create or tighten a root-owned private directory: a directory planted
+   in /tmp by another user (or a symlink) must never redirect our files */
+export function private_dir(path) {
+	let st = fs.lstat(path);
+
+	if (!st) {
+		fs.mkdir(path, 0o700);
+		st = fs.lstat(path);
+	}
+
+	if (!st || st.type != 'directory' || st.uid != 0)
+		return false;
+
+	if ((st.mode & 0o077) != 0 && !fs.chmod(path, 0o700))
+		return false;
+
+	st = fs.lstat(path);
+	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
+};
 
 /* true when a value contains a line break (line-based files and shell safety) */
 export function has_linebreak(v) {

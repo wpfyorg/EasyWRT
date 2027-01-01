@@ -554,7 +554,9 @@ function healthy(cfg, want) {
 
 // ---- jobs ----
 
-export function job_path(cfg) { return cfg.dir + '/job.json'; };
+export function job_path(cfg) {
+	return type(cfg?.job_file) == 'string' && length(cfg.job_file) ? cfg.job_file : cfg.dir + '/job.json';
+};
 
 export function read_job(cfg) {
 	try {
@@ -594,8 +596,12 @@ function job_is_current(cfg, id) {
 	return !!(j && j.id == id);
 }
 
-function pid_alive(p) {
-	return p > 0 && !!fs.stat('/proc/' + p + '/stat');
+function proc_root(cfg) {
+	return type(cfg?.proc_dir) == 'string' && length(cfg.proc_dir) ? cfg.proc_dir : '/proc';
+}
+
+function pid_alive(p, cfg) {
+	return p > 0 && !!fs.stat(proc_root(cfg) + '/' + p + '/stat');
 }
 
 // ---- shared package-operation lock (pilot only) ----
@@ -607,7 +613,7 @@ function pid_alive(p) {
 // short kernel flock guard so a recovery cannot race a live release/acquire.
 // The directory and owner token remain the cross-process handoff record.
 
-const LOCK_GRACE = 10;
+export const LOCK_GRACE = 10;
 
 function lock_owner_at(path) {
 	try { return trim(fs.readfile(path + '/owner') ?? ''); } catch (e) { return ''; }
@@ -617,10 +623,11 @@ function lock_owner(cfg) {
 	return lock_owner_at(cfg.lock);
 }
 
-function lock_pid_alive(pid) {
+function lock_pid_alive(pid, cfg) {
 	// Without /proc we cannot verify a process, so never treat its lock as stale.
-	if (!fs.stat('/proc')) return true;
-	return pid > 0 && !!fs.stat('/proc/' + pid + '/stat');
+	let proc = proc_root(cfg);
+	if (!fs.stat(proc)) return true;
+	return pid > 0 && !!fs.stat(proc + '/' + pid + '/stat');
 }
 
 export function lock_is_stale(cfg) {
@@ -633,7 +640,7 @@ export function lock_is_stale(cfg) {
 		return st.mtime != null && now - st.mtime > LOCK_GRACE;
 	}
 	let m = match(owner, /^addon:([0-9]+):/);
-	if (m) return !lock_pid_alive(int(m[1], 10));
+	if (m) return !lock_pid_alive(int(m[1], 10), cfg);
 	m = match(owner, /^job:([a-z0-9-]{1,64})$/);
 	if (m) {
 		let job = read_job(cfg);
@@ -644,7 +651,7 @@ export function lock_is_stale(cfg) {
 			return t != null && now - t > LOCK_GRACE;
 		}
 		if (job.done === true) return true;
-		if (job.pid) return !pid_alive(+job.pid);
+		if (job.pid) return !pid_alive(+job.pid, cfg);
 		// Detached job launch/handoff grace before it records its PID.
 		let t = job.t0;
 		if (t == null) {
@@ -711,6 +718,10 @@ function lock_remove_stale_raw(cfg) {
 	fs.rmdir(aside);
 	return true;
 }
+
+export function lock_remove_stale(cfg) {
+	return lock_remove_stale_raw(cfg);
+};
 
 export function lock_acquire_or_recover(cfg, token) {
 	return lock_with_guard(cfg, () => {
@@ -796,10 +807,9 @@ export function view(cfg, ownToken) {
 	let keyOk = key_configured(cfg);
 	let split = split_from_map(inventory);
 	let journal = journal_present(cfg);
-	let locked = cfg.pilot_lock || length(split) > 0 || journal;
-	let owner = locked ? lock_owner(cfg) : '';
+	let owner = lock_owner(cfg);
 	let jobOwner = job && job.id ? 'job:' + job.id : '';
-	let lockBusy = locked && !!fs.stat(cfg.lock) && owner != ownToken &&
+	let lockBusy = !!fs.stat(cfg.lock) && owner != ownToken &&
 		owner != jobOwner && !lock_is_stale(cfg);
 	let why = null;
 	if (!parse_version(current)) why = 'current';
@@ -1375,11 +1385,11 @@ export function run_job(cfg, id) {
 	let job = read_job(cfg);
 	if (!job || job.id != id || !match(id ?? '', JOB_RE)) return;
 	let token = 'job:' + id;
-	let held = false;
 	let journalExists = journal_present(cfg);
 	let splitNow = installed_split(cfg);
 	let needLock = cfg.pilot_lock || length(splitNow) > 0 || journalExists ||
-		lock_owner(cfg) == token;
+		lock_owner(cfg) == token || !!fs.stat(cfg.lock);
+	let held = false;
 	if (needLock) {
 		if (lock_owner(cfg) == token) held = true;
 		else if (lock_acquire_or_recover(cfg, token)) held = true;
@@ -1705,7 +1715,10 @@ export function start_job(cfg) {
 	let split = installed_split(cfg);
 	let journal = journal_present(cfg);
 	let locked = false;
-	if (cfg.pilot_lock || length(split) > 0 || journal) {
+	let needLock = cfg.pilot_lock || length(split) > 0 || journal;
+	if (!needLock && !!fs.stat(cfg.lock) && lock_owner(cfg) != token && !lock_is_stale(cfg))
+		return { ok: false, error: 'running', job: job_view(cfg, read_job(cfg)) };
+	if (needLock) {
 		if (!lock_acquire_or_recover(cfg, token))
 			return { ok: false, error: 'running', job: job_view(cfg, read_job(cfg)) };
 		locked = true;

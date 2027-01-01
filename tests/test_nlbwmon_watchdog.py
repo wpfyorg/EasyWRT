@@ -23,9 +23,10 @@ class WatchdogFixture:
         self.root = self.tmp / 'root'
         self.bin = self.tmp / 'bin'
         self.log = self.tmp / 'log'
-        for d in (self.bin, self.log, self.root / 'usr/sbin', self.root / 'etc/init.d',
-                  self.root / 'etc/rc.d', self.root / 'proc', self.root / 'tmp',
-                  self.root / 'var/lock', self.root / 'lib/apk/db'):
+        for d in (self.bin, self.log, self.root / 'usr/sbin', self.root / 'usr/libexec',
+                  self.root / 'etc/init.d', self.root / 'etc/rc.d', self.root / 'etc/easywrt',
+                  self.root / 'proc', self.root / 'tmp', self.root / 'var/lock',
+                  self.root / 'var/run', self.root / 'lib/apk/db'):
             d.mkdir(parents=True, exist_ok=True)
         self.nlbw = self.root / 'usr/sbin/nlbw'
         self.nlbwmon = self.root / 'usr/sbin/nlbwmon'
@@ -180,6 +181,17 @@ class WatchdogFixture:
             '  fi\n'
             'fi\n')
         self.nlbwmon_init.chmod(0o755)
+        helper = self.root / 'usr/libexec/easywrt-traffic-persist'
+        helper.write_text(
+            '#!/bin/sh\n'
+            'echo "helper $* locked=${EASYWRT_TRAFFIC_LOCKED:-}" >> "$FAKE_ROOT/events.log"\n'
+            'mode=$(cat "$FAKE_ROOT/recover-mode" 2>/dev/null || echo ok)\n'
+            'case "$mode" in\n'
+            '  fail) exit 1 ;;\n'
+            '  hang) exec /bin/sleep 30 ;;\n'
+            'esac\n'
+            'rm -f "$FAKE_ROOT/etc/easywrt/.traffic-persist-state"\n')
+        helper.chmod(0o755)
         rc_link = self.root / 'etc/rc.d/S60nlbwmon'
         rc_link.symlink_to('../init.d/nlbwmon')
         self.write_mock('ubus', '''#!/usr/bin/env python3
@@ -406,6 +418,21 @@ exec /bin/sleep "$@"
         finally:
             os.close(fd)
 
+    def assert_helper_lock_released(self, case):
+        lock = self.root / 'var/run/easywrt-traffic.lock'
+        if not lock.exists():
+            raise AssertionError(f'{case}: helper lock missing')
+        fd = os.open(lock, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise AssertionError(f'{case}: helper lock still held')
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
     def spawned_pids(self):
         if not self.nlbw_pids.exists():
             return []
@@ -549,6 +576,84 @@ class WatchdogBehaviorTest(unittest.TestCase):
         self.assertIn('nlbwmon exited; restarting service', self.fx.logs())
         self.assertTrue((self.fx.root / 'var/run/easywrt-nlbwmon-watchdog/cooldown').exists())
         self.fx.assert_recovery_lock_released('exited restart')
+
+    def test_exited_daemon_waits_for_helper_lock(self):
+        # A traffic switch holds the helper lock file until it exits.
+        self.fx.ubus_running.write_text('false\n')
+        helper_lock = self.fx.root / 'var/run/easywrt-traffic.lock'
+        helper_lock.touch(mode=0o600)
+        fd = os.open(helper_lock, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertEqual(self.fx.cycles(2).returncode, 0)
+            self.assertEqual(self.fx.init_calls(), '')
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertEqual(self.fx.init_calls().split(), ['restart'])
+        self.assertIn('nlbwmon exited; restarting service', self.fx.logs())
+        self.fx.assert_recovery_lock_released('helper lock release')
+
+    def test_pending_traffic_switch_recovers_before_daemon_checks(self):
+        state = self.fx.root / 'etc/easywrt/.traffic-persist-state'
+        state.write_text('action=enable\n')
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertFalse(state.exists())
+        self.assertEqual(self.fx.init_calls(), '')
+        self.assertIn('helper recover locked=1', self.fx.event_lines())
+        self.fx.assert_helper_lock_released('traffic recovery')
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertEqual(sum(1 for line in self.fx.event_lines()
+                             if line.startswith('helper recover')), 1)
+
+    def test_pending_traffic_switch_waits_for_helper_lock(self):
+        state = self.fx.root / 'etc/easywrt/.traffic-persist-state'
+        state.write_text('action=enable\n')
+        helper_lock = self.fx.root / 'var/run/easywrt-traffic.lock'
+        helper_lock.touch(mode=0o600)
+        fd = os.open(helper_lock, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            self.assertEqual(self.fx.cycles(2).returncode, 0)
+            self.assertTrue(state.exists())
+            self.assertFalse(any(line.startswith('helper recover')
+                                 for line in self.fx.event_lines()))
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertFalse(state.exists())
+        self.assertIn('helper recover locked=1', self.fx.event_lines())
+
+    def test_failed_traffic_recovery_keeps_marker_for_retry(self):
+        state = self.fx.root / 'etc/easywrt/.traffic-persist-state'
+        state.write_text('action=enable\n')
+        (self.fx.root / 'recover-mode').write_text('fail\n')
+        self.assertEqual(self.fx.cycles(3).returncode, 0)
+        self.assertTrue(state.exists())
+        self.assertEqual(self.fx.init_calls(), '')
+        self.assertEqual(sum(1 for line in self.fx.event_lines()
+                             if line.startswith('helper recover')), 1)
+        self.assertEqual(self.fx.logs().count('traffic history recovery failed (1)'), 1)
+        cooldown = self.fx.root / 'var/run/easywrt-nlbwmon-watchdog/cooldown'
+        self.assertTrue(cooldown.exists())
+        self.assertGreaterEqual(int(cooldown.read_text().strip()), 900)
+        (self.fx.root / 'recover-mode').write_text('ok\n')
+        cooldown.unlink()
+        self.assertEqual(self.fx.cycles(1).returncode, 0)
+        self.assertFalse(state.exists())
+        self.assertEqual(self.fx.logs().count('traffic history recovery completed'), 1)
+
+    def test_hung_traffic_recovery_is_bounded_and_keeps_marker(self):
+        state = self.fx.root / 'etc/easywrt/.traffic-persist-state'
+        state.write_text('action=enable\n')
+        (self.fx.root / 'recover-mode').write_text('hang\n')
+        result = self.fx.cycles(1, EASYWRT_NLBW_RECOVER_TIMEOUT=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(result.elapsed, 5)
+        self.assertTrue(state.exists())
+        self.assertIn('traffic history recovery timed out', self.fx.logs())
 
     def test_changed_pid_resets_timeout_count(self):
         self.fx.mode.write_text('hang-list\n')

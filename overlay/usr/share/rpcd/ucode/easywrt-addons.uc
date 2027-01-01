@@ -500,7 +500,21 @@ const ADDONS = [
 			WWW + '/cortex/sqm.js',
 			RPCD + '/acl.d/easywrt-sqm.json',
 			RPCD + '/ucode/easywrt-sqm.uc',
-			'/usr/share/ucode/cortex/sqm.uc'
+			RPCD + '/acl.d/easywrt-autorate.json',
+			RPCD + '/ucode/easywrt-autorate.uc',
+			'/usr/share/ucode/cortex/sqm.uc',
+			'/usr/share/ucode/cortex/sqm_autorate.uc',
+			'/usr/share/ucode/cortex/sqm_job.uc',
+			'/usr/share/ucode/cortex/autorate_scan.uc',
+			'/etc/init.d/easywrt-cake-autorate',
+			'/etc/hotplug.d/iface/99-easywrt-cake-autorate',
+			'/usr/libexec/easywrt-cake-autorate',
+			'/usr/libexec/easywrt-autorate-rpc',
+			'/usr/lib/easywrt-cake-autorate/LICENCE.md',
+			'/usr/lib/easywrt-cake-autorate/README.easywrt.md',
+			'/usr/lib/easywrt-cake-autorate/cake-autorate.sh',
+			'/usr/lib/easywrt-cake-autorate/defaults.sh',
+			'/usr/lib/easywrt-cake-autorate/lib.sh'
 		],
 		route: 'admin/settings/internet',
 		dependencies: []
@@ -1425,14 +1439,14 @@ function consistency(def, mgr) {
 		if (!all) {
 			broken = true;
 			reason = integ == 'partial'
-				? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
-				: 'Integration files are missing. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+				? 'Integration files are incomplete. Choose Repair to restore the add-on.'
+				: 'Integration files are missing. Choose Repair to restore the add-on.';
 		}
 	} else if (integ_installed != 'none') {
 		broken = true;
 		reason = integ_installed == 'partial'
-			? 'Integration files are incomplete. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.'
-			: 'Integration files are present but the package is not installed. Repair or reinstall the add-on (' + def.pkg + ') with the router package manager before changing it.';
+			? 'Integration files are incomplete. Choose Repair to restore the add-on.'
+			: 'Integration files are present but the package is not installed. Choose Repair to restore the add-on.';
 	}
 	return {
 		pkg: pkg,
@@ -1656,7 +1670,9 @@ function build_inventory(cat) {
 			} else if (!integration_all) {
 				action = 'unavailable';
 				route = null;
-				reason = cons.reason ?? 'Integration files are missing.';
+				reason = index(LEGACY_IDS, def.id) >= 0
+					? 'Files are missing. Update EasyWRT to restore them.'
+					: (cons.reason ?? 'Integration files are missing.');
 				if (index(OPTIONAL_IDS, def.id) >= 0) state = 'broken';
 			} else if (update_available) {
 				action = 'update';
@@ -1689,7 +1705,9 @@ function build_inventory(cat) {
 		if (installed) {
 			let special = special_removal_blocker(def);
 			if (special) remove_blocker = special;
-			else if (broken || !integration_all) remove_blocker = cons.reason ?? 'Integration files are missing.';
+			else if (broken || !integration_all) remove_blocker = index(LEGACY_IDS, def.id) >= 0 && !integration_all
+				? 'Files are missing. Update EasyWRT to restore them.'
+				: (cons.reason ?? 'Integration files are missing.');
 			else if (index(OPTIONAL_IDS, def.id) < 0) remove_blocker = REMOVE_LIMIT_REASON;
 			else if (!cat_ok) remove_blocker = cat.reason;
 			else if (entry == null) remove_blocker = NOT_IN_CATALOG_REASON;
@@ -1713,6 +1731,7 @@ function build_inventory(cat) {
 		push(packages, {
 			id: def.id,
 			name: def.name,
+			package: def.pkg,
 			summary: def.summary,
 			installed: installed,
 			available: available,

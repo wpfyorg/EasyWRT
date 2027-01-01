@@ -612,7 +612,7 @@ class AddonsRpcTest(unittest.TestCase):
         self.assertEqual(by_id['multiap']['version'], '1.0.0-r1')
         self.assertEqual(by_id['multiap']['action'], 'unavailable')
         self.assertIsNone(by_id['multiap']['route'])
-        self.assertIn('Integration files', by_id['multiap']['reason'])
+        self.assertIn('Files are missing. Update EasyWRT to restore them.', by_id['multiap']['reason'])
 
         with tempfile.TemporaryDirectory() as folder:
             fx = Fixture(Path(folder))
