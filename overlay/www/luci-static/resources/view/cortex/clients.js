@@ -293,6 +293,9 @@ function isApClient(c) {
 }
 
 function wolIface(c, snap, fallbackIp) {
+	const lastUplink = c?.online === false && typeof data.clientUplink === 'function' ? data.clientUplink(c.mac) : null;
+	if (lastUplink?.wifi === true)
+		return null;
 	const baseIfaces = Array.isArray(snap?.ifaces) ? snap.ifaces : [];
 	const ifaces = snap?.lan && !baseIfaces.includes(snap.lan) ? [ ...baseIfaces, snap.lan ] : baseIfaces;
 	const wans = new Set((snap?.wans || []).map((w) => w?.interface).filter(Boolean));
@@ -370,8 +373,7 @@ function wolIface(c, snap, fallbackIp) {
 	const byFallbackIp = matchSubnet(fallbackIps);
 	if (byFallbackIp !== undefined)
 		return byFallbackIp;
-	const lastUplink = c?.online === false && typeof data.clientUplink === 'function' ? data.clientUplink(c.mac) : null;
-	if (isApClient(c) || c?.wireless || lastUplink?.wifi === true)
+	if (isApClient(c) || c?.wireless)
 		return null;
 	return pick(snap?.lan) || pick(ifaces.find((i) => i?.interface === 'lan')) || undefined;
 }
@@ -419,7 +421,7 @@ async function snapshot(refresh) {
 				via: [ name, sta.ssid ].filter(Boolean).join(' · '),
 				signal: sta.signal, wireless: { sta, iface: { ssid: sta.ssid, radio: { band, bandId: sta.band, channel: sta.channel } } }
 			};
-			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '), local?.port || null);
+			data.clientUplink?.(mac, [ sta.ssid || '?', band ].filter(Boolean).join(' · '), local?.port || null, true);
 			c.experience = data.experience(c);
 			rows.set(mac, c);
 			hidden.delete(mac);
