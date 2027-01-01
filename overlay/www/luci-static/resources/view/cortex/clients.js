@@ -253,6 +253,16 @@ function wolStatus() {
 	);
 }
 
+async function wolStatusAfterInstall() {
+	let st = { available: false, known: false };
+	for (const delay of [ 0, 250, 500 ]) {
+		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+		st = await wolStatus();
+		if (st.known) return st;
+	}
+	return st;
+}
+
 let callWolWake = null;
 function wolWake(mac, iface) {
 	if (typeof rpc?.declare !== 'function')
@@ -360,7 +370,8 @@ function wolIface(c, snap, fallbackIp) {
 	const byFallbackIp = matchSubnet(fallbackIps);
 	if (byFallbackIp !== undefined)
 		return byFallbackIp;
-	if (isApClient(c) || c?.wireless)
+	const lastUplink = c?.online === false && typeof data.clientUplink === 'function' ? data.clientUplink(c.mac) : null;
+	if (isApClient(c) || c?.wireless || lastUplink?.wifi === true)
 		return null;
 	return pick(snap?.lan) || pick(ifaces.find((i) => i?.interface === 'lan')) || undefined;
 }
@@ -473,6 +484,7 @@ return view.extend({
 		this.deviceIconsReady = deviceIconsReady;
 		this.deviceIconsWritable = deviceIconsWritable;
 		this.deviceIconsError = '';
+		this.wolNotice = null;
 		this.trafficAvailable = !!nlbwModule;
 		this.nlbwMissing = missingActivity(activityDeps);
 		this.activityDeps = activityDeps;
@@ -1509,11 +1521,13 @@ return view.extend({
 			installBtn.disabled = true;
 			return Promise.resolve().then(() => featureinstall.reviewInstall('wol', _('Wake-on-LAN'))).then(async (result) => {
 				if (!result?.ok) return;
-				const st = await wolStatus();
+				const st = await wolStatusAfterInstall();
 				this.wolAvailable = st.available === true;
 				this.wolKnown = st.known === true;
+				this.wolNotice = st.known ? null : { mac: c.mac, text: _('Wake-on-LAN was installed, but the router is not ready yet. Reload the page in a moment.') };
 				this.draw();
-				this.open(c.mac, true);
+				if (this.panel?.isOpen && this.table?.selected && String(this.table.selected).toUpperCase() === String(c.mac).toUpperCase())
+					this.open(c.mac, true);
 			}, () => {}).finally(() => {
 				installing = false;
 				installBtn.disabled = false;
@@ -1523,6 +1537,8 @@ return view.extend({
 			E('p', { 'class': 'u-muted' }, [ _('Wake-on-LAN needs the etherwake package on the router.') ]),
 			installBtn
 		]) : '';
+		const wolNotice = this.wolNotice && this.wolNotice.mac === c.mac
+			? E('p', { 'class': 'u-muted', 'role': 'status' }, [ this.wolNotice.text ]) : '';
 
 		const quickActions = [
 			cui.quick('unplug', _('Disconnect'), kick, kickDisabled, kickWhy),
@@ -1538,7 +1554,7 @@ return view.extend({
 				save,
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
-			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions), wolNote ], { id: 'client.quick' }),
+			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions), wolNote, wolNotice ], { id: 'client.quick' }),
 			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Add to parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',

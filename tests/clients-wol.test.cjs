@@ -59,7 +59,11 @@ async function setupView(opts = {}) {
 				return async () => {
 					rpcCalls.push([ 'wol_status' ]);
 					if (opts.wolStatusError) throw opts.wolStatusError;
-					if (opts.wolStatusSequence) return opts.wolStatusSequence.shift();
+					if (opts.wolStatusSequence) {
+						const next = opts.wolStatusSequence.shift();
+						if (next instanceof Error) throw next;
+						return next;
+					}
 					return opts.wolStatusResponse ?? { available: false };
 				};
 			}
@@ -187,6 +191,7 @@ async function setupView(opts = {}) {
 		signalBars: () => null,
 		signalLevel: () => ({ word: 'Good', tone: 'ok' }),
 		netLabel: (n) => ({ iot: 'IoT' }[String(n).toLowerCase()] || String(n).toUpperCase()),
+		clientUplink: opts.clientUplink || (() => ({ label: '—', transit: null, wifi: false })),
 		load: async () => snap
 	};
 
@@ -662,8 +667,14 @@ test('Wake device is offered for offline wired clients only, and says what Wake-
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1' });
 		assert.ok(ctx.quickTiles.some((t) => t.label === 'Wake device'));
 		ctx.quickTiles.length = 0;
-		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: false, wireless: { iface: { ssid: 'Home' } } });
-		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+		ctx.quickTiles.length = 0;
+		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: false });
+		assert.ok(ctx.quickTiles.some((t) => t.label === 'Wake device'));
+		const wifiLast = await setupView({ wolStatusResponse: { available: true }, clientUplink: () => ({ label: 'Home · 5', transit: null, wifi: true }) });
+		try {
+			wifiLast.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'Phone', online: false });
+			assert.equal(wifiLast.quickTiles.some((t) => t.label === 'Wake device'), false);
+		} finally { wifiLast.cleanup(); }
 		ctx.quickTiles.length = 0;
 		ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: true, port: 'lan1' });
 		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
@@ -678,6 +689,8 @@ test('missing etherwake offers the package install, and Wake appears only after 
 		});
 		try {
 			const drawn = [];
+			ctx.view.panel = { isOpen: true, active: 'settings' };
+			ctx.view.table = { selected: '02:AA:BB:CC:DD:EE' };
 			ctx.view.draw = () => drawn.push('draw');
 			ctx.view.open = (mac) => drawn.push(mac);
 			const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
@@ -700,5 +713,79 @@ test('read-only sessions see no Wake or install action when etherwake is missing
 		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
 		assert.equal(flat.some((n) => n.tag === 'button' && /Install Wake/.test(textOf(n))), false);
 		assert.equal(ctx.quickTiles.some((t) => t.label === 'Wake device'), false);
+	} finally { ctx.cleanup(); }
+});
+
+
+test('install keeps the panel closed and does not pull back to another selected client', async () => {
+	for (const state of [ { isOpen: false, selected: null }, { isOpen: true, selected: '02:00:00:00:00:99' } ]) {
+		const ctx = await setupView({ installed: true, wolStatusSequence: [ { available: false }, { available: true } ] });
+		try {
+			const drawn = [];
+			ctx.view.panel = { isOpen: state.isOpen, active: 'settings' };
+			ctx.view.table = { selected: state.selected };
+			ctx.view.draw = () => drawn.push('draw');
+			ctx.view.open = (mac) => drawn.push(mac);
+			const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+			const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+			const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+			await install.attrs.click();
+			assert.deepEqual(drawn, [ 'draw' ]);
+		} finally { ctx.cleanup(); }
+	}
+});
+
+test('install retries wol_status briefly and shows a message when it stays unknown', async () => {
+	const retry = await setupView({
+		installed: true,
+		wolStatusSequence: [ { available: false }, new Error('rpcd reloading'), { available: true } ]
+	});
+	try {
+		retry.view.panel = { isOpen: true, active: 'settings', open() {} };
+		retry.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		retry.view.draw = () => {};
+		const nodes = retry.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		await install.attrs.click();
+		assert.equal(retry.view.wolAvailable, true);
+		assert.equal(retry.view.wolKnown, true);
+		assert.equal(retry.view.wolNotice, null);
+		assert.equal(retry.rpcCalls.filter((c) => c[0] === 'wol_status').length, 3);
+	} finally { retry.cleanup(); }
+
+	const unknown = await setupView({
+		installed: true,
+		wolStatusSequence: [ { available: false }, new Error('rpcd reloading'), new Error('rpcd reloading'), new Error('rpcd reloading') ]
+	});
+	try {
+		unknown.view.panel = { isOpen: true, active: 'settings', open() {} };
+		unknown.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		unknown.view.draw = () => {};
+		const nodes = unknown.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		await install.attrs.click();
+		assert.equal(unknown.view.wolAvailable, false);
+		assert.equal(unknown.view.wolKnown, false);
+		assert.match(unknown.view.wolNotice?.text || '', /not ready yet|Reload the page/);
+		const out = unknown.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		assert.match(textOf({ children: [].concat(out).flat(Infinity) }), /not ready yet|Reload the page/);
+	} finally { unknown.cleanup(); }
+});
+
+test('a repeated install click calls reviewInstall only once while in flight', async () => {
+	const ctx = await setupView({ installed: true, wolStatusSequence: [ { available: false }, { available: true } ] });
+	try {
+		ctx.view.panel = { isOpen: true, active: 'settings', open() {} };
+		ctx.view.table = { selected: '02:AA:BB:CC:DD:EE', select() {} };
+		ctx.view.draw = () => {};
+		const nodes = ctx.view.actions({ mac: '02:AA:BB:CC:DD:EE', display: 'PC', online: false, port: 'lan1', network: 'LAN' });
+		const flat = [].concat(nodes).flat(Infinity).flatMap(allNodes);
+		const install = flat.find((n) => n.tag === 'button' && textOf(n) === 'Install Wake-on-LAN support');
+		const first = install.attrs.click();
+		const second = install.attrs.click();
+		await Promise.all([ first, second ]);
+		assert.equal(ctx.rpcCalls.filter((c) => c[0] === 'reviewInstall').length, 1);
 	} finally { ctx.cleanup(); }
 });

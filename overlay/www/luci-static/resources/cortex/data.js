@@ -792,16 +792,17 @@ function store(key, val) {
 
 /* Remember labels only, never presence. Avoid storage I/O on unchanged polls. */
 const uplinks = new Map();
-function clientUplink(mac, label, transit = null) {
+function clientUplink(mac, label, transit = null, wifi = false) {
 	const key = `cortex.uplink.${upper(mac)}`;
 	if (!uplinks.has(key)) {
 		const saved = store(key);
-		uplinks.set(key, typeof saved?.label === 'string' ? saved :
-			{ label: typeof saved === 'string' && saved || '—', transit: null });
+		uplinks.set(key, saved && typeof saved === 'object' && typeof saved.label === 'string'
+			? { label: saved.label, transit: saved.transit ?? null, wifi: saved.wifi === true }
+			: { label: typeof saved === 'string' && saved || '—', transit: null, wifi: false });
 	}
 	const last = uplinks.get(key);
-	if (label && (last.label !== label || last.transit !== transit)) {
-		uplinks.set(key, { label, transit });
+	if (label && (last.label !== label || last.transit !== transit || last.wifi !== !!wifi)) {
+		uplinks.set(key, { label, transit, wifi: !!wifi });
 		store(key, uplinks.get(key));
 	}
 	return uplinks.get(key);
@@ -1448,7 +1449,7 @@ return baseclass.extend({
 			c.stalePort = !!c.port && (!fdbActive || transit);
 			c.via = c.wireless ? `${c.wireless.iface.ssid || '?'} · ${c.wireless.iface.radio.band}`
 				: c.port && (!c.stalePort || last.label === '—') ? this.portLabel(c.port) : last.label;
-			if (!transit && c.via !== '—') clientUplink(mac, c.via);
+			if (!transit && c.via !== '—') clientUplink(mac, c.via, null, c.wireless ? true : c.online ? false : last.wifi === true);
 
 			const pdev = c.port ? d.devices[c.port]?.link : null;
 			const nl = d.nlbw ? d.nlbw[mac] : null;
