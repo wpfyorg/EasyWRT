@@ -1446,19 +1446,24 @@ export function restore(args, opts) {
 		return { ok: false, error: 'snapshot_failed', reason: fresh?.error ?? 'unknown' };
 	}
 	let fresh_path = dir + '/' + fresh.snapshot.id + '.tar.gz';
+	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
+	let drop_fresh = () => { prune_locked(dir, uid, [ id, fresh.snapshot.id ], max_snapshots); };
 	let fresh_st = fs.lstat(fresh_path);
 	if (!fresh_st || fresh_st.type != 'file' || fresh_st.uid != uid || fresh_st.size <= 0 || fresh_st.size > max_bytes) {
+		drop_fresh();
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
 	}
 	let fresh_check = validate_archive(fresh_path, opts);
 	if (!fresh_check.ok) {
+		drop_fresh();
 		lock.close();
 		cleanup();
 		return fresh_check;
 	}
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
+		drop_fresh();
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
@@ -1470,6 +1475,7 @@ export function restore(args, opts) {
 		return true;
 	};
 	if (!write_marker(dir, uid, { id, fresh: fresh.snapshot.id, started: time(), version: router_version(opts) })) {
+		drop_fresh();
 		disable_recovery(opts);
 		lock.close();
 		cleanup();
@@ -1478,6 +1484,7 @@ export function restore(args, opts) {
 	if (system([ 'sync' ], cmd_timeout(opts, 5000)) !== 0) {
 		clear_marker(dir, uid);
 		disable_recovery(opts);
+		drop_fresh();
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
@@ -1486,6 +1493,7 @@ export function restore(args, opts) {
 		let cleared = clear_marker(dir, uid);
 		let synced = cleared && system([ 'sync' ], cmd_timeout(opts, 5000)) === 0;
 		if (synced) disable_recovery(opts);
+		drop_fresh();
 		lock.close();
 		cleanup();
 		return { ok: false, error: 'storage' };
@@ -1523,7 +1531,6 @@ export function restore(args, opts) {
 		return { ok: false, error: 'marker_failed', restored: true, backup_id: fresh.snapshot.id };
 	}
 	let disabled = disable_recovery(opts);
-	let max_snapshots = type(opts.max_snapshots) == 'int' && opts.max_snapshots > 0 ? opts.max_snapshots : MAX_SNAPSHOTS;
 	prune_locked(dir, uid, [ id, fresh.snapshot.id ], max_snapshots);
 	lock.close();
 	if (!disabled)
