@@ -94,7 +94,8 @@ function file_stamp(path) {
 }
 
 function change_token() {
-	return file_stamp(DATA) + '|' + file_stamp(CONFIG) + '|' + file_stamp(RUNDIR + '/' + fp.INDEX);
+	return file_stamp(DATA) + '|' + file_stamp(CONFIG) + '|' + file_stamp(RUNDIR + '/' + fp.INDEX) +
+		'|' + file_stamp(RUNDIR + '/' + fp.DEVICE_LIST);
 }
 
 function override_section(mac) {
@@ -181,7 +182,9 @@ function device_icons(c) {
 }
 
 function fp_ready() {
-	return !!stat(RUNDIR + '/' + fp.INDEX);
+	/* The index is built only after pictures are turned on, so the list
+	   itself has to be enough to offer the switch. */
+	return !!stat(RUNDIR + '/' + fp.INDEX) || !!stat(RUNDIR + '/' + fp.DEVICE_LIST);
 }
 
 function daemon_call(method, args) {
