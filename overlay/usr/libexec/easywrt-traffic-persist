@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-time, local administrator migration. Never run by a package hook.
+# Keeps nlbwmon history on router storage, or returns it to RAM. Never run by a package hook.
 set -eu
 umask 077
 [ "$#" = 1 ] && { [ "$1" = enable ] || [ "$1" = disable ]; } || { echo 'Usage: easywrt-traffic-persist enable|disable' >&2; exit 1; }
@@ -8,6 +8,7 @@ init=/etc/init.d/nlbwmon
 src=/var/lib/nlbwmon
 parent=/etc/easywrt
 dest=$parent/nlbwmon
+previous=$dest.previous
 section='nlbwmon.@nlbwmon[0]'
 fail() { echo "Traffic history: $*" >&2; exit 1; }
 
@@ -46,7 +47,12 @@ ram_parent=$(dirname "$src")
 if [ "$action" = enable ]; then
     [ "$old" != "$dest" ] || { echo 'Already configured'; exit 0; }
     [ "${old:-$src}" = "$src" ] || fail 'External database directory; not changing it'
-    [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Existing destination; not replacing it'
+    saved=
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        # left by an earlier disable: merge it
+        [ -d "$dest" ] && [ ! -L "$dest" ] || fail 'Saved history folder is missing or unsafe'
+        saved=$dest
+    fi
     [ -d "$parent" ] && [ ! -L "$parent" ] || fail 'Missing or unsafe EasyWRT directory'
     target_fs=$parent
     source_dir=$src
@@ -56,6 +62,7 @@ else
     [ -d "$ram_parent" ] && [ ! -L "$ram_parent" ] || fail 'Expected RAM database'
     target_fs=$ram_parent
     source_dir=$dest
+    saved=
 fi
 case "$(uci -q get "$section.commit_interval" || :)" in
     ''|6h|12h|24h|1d) ;;
@@ -103,10 +110,11 @@ stopped=1
 "$init" stop || fail 'Could not stop nlbwmon'
 if "$init" running; then fail 'nlbwmon is still running'; fi
 free=$(df -Pk "$target_fs" | awk 'END {print $4}')
-used=$(du -sk "$source_dir" | awk '{print $1}')
+used=$(du -skc "$source_dir" ${saved:+"$saved"} | awk 'END {print $1}')
 [ "$used" -le 8192 ] && [ "$free" -gt $((used + 4096)) ] || fail 'History too large or insufficient space'
 name=
-for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
+for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?* \
+    ${saved:+"$saved"/* "$saved"/.[!.]* "$saved"/..?*}; do
     [ -e "$file" ] || [ -L "$file" ] || continue
     [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || fail 'Unsafe database entry'
     name=${file##*/}
@@ -115,10 +123,16 @@ for file in "$source_dir"/* "$source_dir"/.[!.]* "$source_dir"/..?*; do
         ????????.db) ;;
         *) fail 'Unexpected database file' ;;
     esac
+    # The same month in both places: the larger file holds more of it.
+    if [ -e "$stage/$name" ] && [ "$(wc -c < "$file")" -le "$(wc -c < "$stage/$name")" ]; then continue; fi
     cp "$file" "$stage/$name" && chmod 600 "$stage/$name" && cmp -s "$file" "$stage/$name" || fail 'Database copy failed'
 done
 if [ "$action" = enable ]; then
     [ -n "${name:-}" ] || fail 'No history to migrate'
+    if [ -n "$saved" ]; then
+        rm -rf "$previous"
+        mv "$dest" "$previous" || fail 'Could not set the earlier copy aside'
+    fi
     [ ! -e "$dest" ] && [ ! -L "$dest" ] || fail 'Destination changed'
     mv "$stage" "$dest"
     sync

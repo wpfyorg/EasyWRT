@@ -135,7 +135,6 @@ function trafficError(detail) {
 	if (/Save or discard pending nlbwmon changes/.test(d)) return _('Save or discard pending traffic settings first.');
 	if (/Nonstandard commit interval/.test(d)) return _('The traffic save interval is not standard. Set it to 6h, 12h, 24h or 1d first.');
 	if (/External database directory/.test(d)) return _('Traffic history is stored in a custom folder. This switch cannot change it.');
-	if (/Existing destination/.test(d)) return _('A saved history folder already exists. Move it aside first.');
 	if (/nlbwmon must be enabled and running/.test(d)) return _('Turn on traffic activity first.');
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');

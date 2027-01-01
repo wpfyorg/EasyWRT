@@ -99,9 +99,14 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertFalse(self.dest.exists())
         self.assertTrue((self.root / 'running').exists())
         link.unlink()
-        self.dest.mkdir()
+        self.dest.symlink_to(self.src)
         self.assertNotEqual(self.enable().returncode, 0)
-        self.assertEqual(list(self.dest.iterdir()), [])
+        self.assertTrue(self.dest.is_symlink())
+        self.dest.unlink()
+        self.dest.mkdir()
+        (self.dest / 'notes.txt').write_text('mine')
+        self.assertNotEqual(self.enable().returncode, 0)
+        self.assertEqual([p.name for p in self.dest.iterdir()], ['notes.txt'])
 
     def test_failed_start_restores_ram_configuration_and_keeps_both_copies(self):
         self.assertNotEqual(self.enable(bad_start='1').returncode, 0)
@@ -137,6 +142,24 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertTrue((self.root / 'running').exists())
         self.assertFalse(list((self.root / 'tmp/lib').glob('.nlbwmon.*')))
         self.assertEqual(self.disable().returncode, 1)
+
+    def test_can_be_turned_on_again_and_merges_the_kept_copy(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        (self.dest / '20261101.db.gz').write_bytes(gzip.compress(b'november'))
+        big = gzip.compress(bytes(range(256)))
+        (self.dest / self.file).write_bytes(big)
+        result = self.enable()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), str(self.dest))
+        self.assertEqual(gzip.decompress((self.dest / '20261101.db.gz').read_bytes()), b'november')
+        self.assertEqual((self.dest / self.file).read_bytes(), big)
+        self.assertTrue((self.dest.parent / 'nlbwmon.previous' / '20261101.db.gz').exists())
+        self.assertFalse((self.dest / 'nlbwmon').exists())
+        for _ in range(2):
+            self.assertEqual(self.disable().returncode, 0)
+            self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual((self.dest / self.file).read_bytes(), big)
 
     def test_disable_refuses_when_not_enabled_and_keeps_destination(self):
         self.dest.mkdir()

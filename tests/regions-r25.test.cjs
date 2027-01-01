@@ -490,7 +490,7 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	responder = () => {
 		const method = calls.at(-1).opts.method;
 		if (method === 'access') return Promise.resolve({ access: true });
-		if (method === 'traffic_switch') return Promise.resolve({ error: 'failed', detail: 'Traffic history: Existing destination; not replacing it' });
+		if (method === 'traffic_switch') return Promise.resolve({ error: 'failed', detail: 'Traffic history: Nonstandard commit interval; check flash write frequency first' });
 		return Promise.resolve(base);
 	};
 	const sec3 = box.querySelector('.u-traffic-persist');
@@ -498,7 +498,7 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	sec3.querySelector('input').dispatchEvent(new dom.window.Event('change'));
 	[...sec3.querySelectorAll('.u-traffic-confirm button')][0].click();
 	await tick(); await tick();
-	assert.match(text(box.querySelector('.u-traffic-persist')), /A saved history folder already exists\. Move it aside first\./);
+	assert.match(text(box.querySelector('.u-traffic-persist')), /The traffic save interval is not standard/);
 	assert.equal(box.querySelector('.u-traffic-persist input').disabled, false);
 	assert.equal(box.querySelector('.u-traffic-persist input').checked, true);
 
