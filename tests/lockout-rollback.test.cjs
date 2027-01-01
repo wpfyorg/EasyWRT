@@ -511,6 +511,7 @@ test('pending bar appears on the new address with countdown and both choices', a
 	assert.match(text, /192\.168\.2\.1\//);
 	assert.match(text, /192\.168\.1\.1\//);
 	assert.match(text, /180 seconds left/);
+	assert.match(text, /Keep or undo this before you apply other settings\./);
 	assert.ok(findButton(h.document.body, 'Keep this address'));
 	assert.ok(findButton(h.document.body, 'Undo'));
 	h.pending.clearTimer();

@@ -182,7 +182,7 @@ function buildState() {
 
 		status = E('div', { 'class': 'u-keepbar-msg' }, [
 			E('strong', {}, [ _('Keep the new address?') ]),
-			E('span', {}, [ _('This page opened at %s. The old address was %s. If you do not keep the change, the old settings come back by themselves.').format(origin(location.host) + '/', origin(from) + '/') ])
+			E('span', {}, [ _('This page opened at %s. The old address was %s. If you do not keep the change, the old settings come back by themselves. Keep or undo this before you apply other settings.').format(origin(location.host) + '/', origin(from) + '/') ])
 		]);
 		left = E('span', { 'class': 'u-keepbar-left', 'aria-live': 'polite' });
 		buttons = E('div', { 'class': 'u-keepbar-actions' }, [

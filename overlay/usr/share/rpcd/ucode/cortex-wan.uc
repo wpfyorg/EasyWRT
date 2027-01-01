@@ -99,10 +99,7 @@ function rm_saved() {
 
 function restore_old(p) {
 	const cfgs = join(' ', p.configs);
-	let r = sh(`. ${q(RB_HELPER)} && record_conflicts ${q(cfgs)} ${q(RB_APPLIED)} ${q(RB_CONFLICT)}`);
-	if (r.code != 0)
-		return { ok: false, error: 'Could not put the old settings back. The saved copy is still on the router.' };
-	r = sh(`. ${q(RB_HELPER)} && restore_config_archive ${q(RB_ARCHIVE)} /etc/config ${q(RB_DIR + '/restore.tmp')} ${cfgs}`);
+	let r = sh(`. ${q(RB_HELPER)} && restore_config_archive ${q(RB_ARCHIVE)} /etc/config ${q(RB_DIR + '/restore.tmp')} ${cfgs}`);
 	if (r.code != 0) {
 		return { ok: false, error: r.code == 2
 			? 'The saved copy of the old settings could not be read. Reload the page and try again.'
@@ -281,6 +278,10 @@ const methods = {
 			const p = pending_active();
 			if (!p || !p.from || !match(p.sid, /^[0-9a-fA-F]{16,64}$/))
 				return { ok: false, error: 'There is nothing to undo.' };
+			const cfgs = join(' ', p.configs);
+			const conflicts = sh(`. ${q(RB_HELPER)} && record_conflicts ${q(cfgs)} ${q(RB_APPLIED)} ${q(RB_CONFLICT)}`);
+			if (conflicts.code != 0)
+				return { ok: false, error: 'Could not put the old settings back. The saved copy is still on the router.' };
 			const clear = { ubus_rpc_session: RB_ROOT, values: { rollback: {} } };
 			const call = require('ubus').connect().defer('uci', 'rollback', { ubus_rpc_session: p.sid }, function(code) {
 				if (code != 0) {
@@ -289,7 +290,9 @@ const methods = {
 				}
 				const restored = restore_old(p);
 				if (!restored.ok) { req.reply(restored); return; }
-				const finish = () => req.reply({ ok: true, from: p.from });
+				const removed = rm_saved();
+				const finish = () => req.reply(removed ? { ok: true, from: p.from } : {
+					ok: false, error: 'The old settings are back, but the saved copy could not be removed. Reload the page.' });
 				const cleared = require('ubus').connect().defer('session', 'set', clear, function() { finish(); });
 				if (!cleared) finish();
 			});

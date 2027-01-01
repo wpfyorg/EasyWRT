@@ -226,8 +226,10 @@ class WatcherTest(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def script(self):
+        helper = self.tmp / 'helper.sh'
+        helper.write_text(HELPER.read_text().replace('"/etc/config/', '"' + str(self.etc / 'config') + '/'))
         text = WATCHER.read_text()
-        text = text.replace('/usr/share/easywrt/cortex-restore-config.sh', str(HELPER))
+        text = text.replace('/usr/share/easywrt/cortex-restore-config.sh', str(helper))
         text = text.replace('DIR=/etc/cortex-rollback', f'DIR={self.dir}')
         text = text.replace('ETC_CONFIG=/etc/config', f'ETC_CONFIG={self.etc}/config')
         text = text.replace('STATE=/var/run/rpcd/snapshot-files', f'STATE={self.state}')
@@ -301,7 +303,52 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old\n')
         self.assertFalse((self.dir / 'config.tar.gz').exists())
         self.assertFalse((self.dir / 'pending').exists())
+        self.assertFalse((self.dir / 'notice').exists())
         self.assertIn('reload', self.log.read_text())
+
+    def test_timeout_rollback_without_other_change_writes_no_notice(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 4)
+        (self.etc / 'config' / 'network').write_text('new\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        try:
+            time.sleep(1.4)
+            # rpcd has put the old files back, but its snapshot directory is
+            # still there: the watcher must not call this a later change.
+            (self.etc / 'config' / 'network').write_text('old\n')
+            proc.wait(timeout=8)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old\n')
+        self.assertFalse((self.dir / 'notice').exists())
+        self.assertFalse((self.dir / 'conflict').exists())
+
+    def test_timeout_rollback_with_real_other_change_keeps_notice(self):
+        self.pidfile.write_text('4242\n')
+        self.write_pending(end=time.time() + 4)
+        (self.etc / 'config' / 'network').write_text('new\n')
+        self.state.mkdir()
+        (self.state / 'network').write_text('one')
+        proc = subprocess.Popen(['/bin/sh', str(self.script()), PENDING_ID, '4'], env=self.env)
+        try:
+            time.sleep(1.4)
+            (self.etc / 'config' / 'network').write_text('later\n')
+            proc.wait(timeout=8)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        self.assertEqual((self.etc / 'config' / 'network').read_text(), 'old\n')
+        notice = (self.dir / 'notice').read_text()
+        self.assertIn('network', notice)
+        self.assertIn('replaced that later change', notice)
+        self.assertEqual(WATCHER.read_text().count('&& ! old_matches'), 2)
+
+    def test_watcher_only_records_conflicts_when_old_files_differ(self):
+        text = WATCHER.read_text()
+        self.assertEqual(text.count('&& ! old_matches'), 2)
 
     def test_shutdown_while_unconfirmed_keeps_copy_for_boot(self):
         self.pidfile.write_text('4242\n')
@@ -417,6 +464,36 @@ class ServerRollbackTest(unittest.TestCase):
         self.assertIn('RB_ROOT', undo)
         self.assertNotIn('rb_call(', undo)
         self.assertNotIn('/bin/tar', undo)
+
+    def test_undo_records_conflicts_before_rollback_and_not_after(self):
+        undo = self.block('rollback_undo', 'certs')
+        restore = self.plugin[self.plugin.index('function restore_old('):self.plugin.index('function dfping()')]
+        self.assertNotIn('record_conflicts', restore)
+        self.assertIn('record_conflicts', undo)
+        self.assertLess(undo.index('record_conflicts'), undo.index("defer('uci', 'rollback'"))
+        self.assertIn('&& record_conflicts', undo)
+
+    def test_undo_without_other_change_gives_no_notice(self):
+        undo = self.block('rollback_undo', 'certs')
+        restore = self.plugin[self.plugin.index('function restore_old('):self.plugin.index('function dfping()')]
+        # Conflicts are taken against the applied baseline before rollback.
+        # With no later change the baseline still matches, so no conflict is
+        # recorded and write_conflict_notice has nothing to write.
+        self.assertLess(undo.index('record_conflicts'), undo.index("defer('uci', 'rollback'"))
+        self.assertIn('write_conflict_notice', restore)
+        self.assertNotIn('record_conflicts', restore)
+
+    def test_undo_with_real_other_change_records_conflict_before_rollback(self):
+        undo = self.block('rollback_undo', 'certs')
+        self.assertIn('record_conflicts', undo)
+        self.assertLess(undo.index('record_conflicts'), undo.index("defer('uci', 'rollback'"))
+        self.assertIn('write_conflict_notice', self.plugin[self.plugin.index('function restore_old('):self.plugin.index('function dfping()')])
+
+    def test_undo_removes_saved_copy_before_reply_ok(self):
+        undo = self.block('rollback_undo', 'certs')
+        self.assertIn('const removed = rm_saved();', undo)
+        self.assertLess(undo.index('rm_saved()'), undo.index('ok: true, from: p.from'))
+        self.assertIn('The old settings are back, but the saved copy could not be removed.', undo)
 
     def test_panel_does_not_override_stock_controller_and_uses_stock_rpc(self):
         self.assertFalse((ROOT / 'overlay/usr/share/ucode/luci/controller/admin/uci.uc').exists())

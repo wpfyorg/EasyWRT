@@ -132,7 +132,7 @@ while [ "$stopping" = 0 ] && [ "$(date +%s)" -lt "$P_END" ]; do
 				prev_sig=$sig
 			fi
 		fi
-		if [ "$applied" = 1 ]; then
+		if [ "$applied" = 1 ] && ! old_matches; then
 			record_conflicts "$CONFIGS" "$APPLIED" "$CONFLICT"
 		fi
 	else
@@ -187,7 +187,7 @@ if old_matches; then
 	cleanup_saved
 	exit 0
 fi
-[ "$applied" = 1 ] && record_conflicts "$CONFIGS" "$APPLIED" "$CONFLICT"
+[ "$applied" = 1 ] && ! old_matches && record_conflicts "$CONFIGS" "$APPLIED" "$CONFLICT"
 
 restore_config_archive "$ARCHIVE" "$ETC_CONFIG" "$DIR/restore.tmp" $CONFIGS
 rc=$?
