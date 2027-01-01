@@ -468,23 +468,6 @@ function clone_doc(v) {
 	return json(sprintf('%J', v));
 };
 
-function extract_legacy_sections(text) {
-	let out = [], keep = false, block = [];
-	let flush = function() {
-		if (keep && length(block)) push(out, join('\n', block));
-		block = [];
-	};
-	for (let raw in split(text ?? '', '\n')) {
-		if (match(raw, /^\s*config\s+/)) {
-			flush();
-			keep = match(raw, /^\s*config\s+(profile|window)(\s|$)/);
-		}
-		if (keep) push(block, raw);
-	}
-	flush();
-	return length(out) ? join('\n\n', out) + '\n' : '';
-};
-
 function clean_model_id(raw) {
 	return type(raw) == 'string' ? raw : '';
 };
@@ -548,7 +531,6 @@ function legacy_to_model(legacy, opts) {
 	let out = {
 		schema: 2, enabled: legacy?.enabled === true,
 		people: [], lists: [], rules: [], pauses: {}, allows: {},
-		legacy_text: opts.legacy_text ?? '',
 		legacy_profiles: [], legacy_windows: []
 	};
 	let ruleIds = {};
@@ -621,18 +603,33 @@ function model_to_legacy(model) {
 		let p = { id: id, name: name ?? '', network: network ?? '', scope: scope ?? 'network', macs: macs ?? [], dns: dns ?? '' };
 		byId[id] = p; push(profiles, p); return p;
 	};
-	let peopleById = {};
+	let peopleById = {}, personPid = {};
+	let uniquePid = function(base) {
+		if (!byId[base]) return base;
+		let n = 2, id = base;
+		while (byId[id]) {
+			let suffix = '_' + n;
+			id = substr(base, 0, 32 - length(suffix)) + suffix;
+			n++;
+		}
+		return id;
+	};
 	for (let person in (model?.people ?? [])) {
 		peopleById[person.id] = person;
-		let pid = person.legacy_profile || (match(person.id ?? '', /^p_/) ? substr(person.id, 2) : person.id);
+		let pid = person.legacy_profile || '';
+		if (!pid) {
+			let stripped = match(person.id ?? '', /^p_/) ? substr(person.id, 2) : '';
+			pid = stripped && !byId[stripped] ? stripped : person.id;
+		}
+		pid = uniquePid(pid);
+		personPid[person.id] = pid;
 		addProfile(pid, person.name, person.legacy_network ?? '', person.legacy_network ? 'devices' : 'person',
 			person.macs ?? [], '');
 	}
 	for (let r in (model?.rules ?? [])) {
 		let pid = r.legacy_profile ?? '';
 		let person = r.who == 'person' ? peopleById[r.person] : null;
-		if (!pid && person)
-			pid = person.legacy_profile || (match(person.id ?? '', /^p_/) ? substr(person.id, 2) : person.id);
+		if (person && personPid[person.id]) pid = personPid[person.id];
 		if (!pid && r.who == 'network') pid = r.id;
 		if (!pid) pid = r.id;
 		let p = byId[pid];
@@ -648,7 +645,7 @@ function model_to_legacy(model) {
 				if (lvl && index(DNS_LEVELS, p.dns) < index(DNS_LEVELS, lvl)) p.dns = lvl;
 			}
 		}
-		if (!r.always) {
+		if (!r.always && r.what == 'internet') {
 			let wid = match(r.id ?? '', /^r_/) ? substr(r.id, 2) : r.id;
 			if (wid && !winSeen[wid]) {
 				winSeen[wid] = true;
@@ -692,7 +689,7 @@ function render_legacy_sections(config) {
 		push(out, '\toption end ' + uci_quote(w.end));
 		push(out, "\toption enabled '" + (w.enabled ? '1' : '0') + "'");
 	}
-	return join('\n', out) + '\n';
+	return length(out) ? join('\n', out) + '\n' : '';
 };
 
 function render_legacy_v1(config) {
@@ -1016,7 +1013,7 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 			if ((type(addr) == 'string' && common.has_linebreak(addr)) || !match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || seenMac[mac]) {
 				push(blockers, blocker('device', 'Enter a unique unicast MAC address for each device.')); break;
 			}
-			if (length(macs) >= 32) { push(blockers, blocker('too_many_devices', 'At most 32 devices are allowed per person.')); break; }
+			if (length(macs) >= 64) { push(blockers, blocker('too_many_devices', 'At most 64 devices are allowed per person.')); break; }
 			seenMac[mac] = true;
 			if (charge(length(mac) + 8)) break;
 			push(macs, mac);
@@ -1111,7 +1108,7 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 				if ((type(addr) == 'string' && common.has_linebreak(addr)) || !match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || index(macs, mac) >= 0) {
 					push(blockers, blocker('device', 'Enter a unique unicast MAC address for each device.')); break;
 				}
-				if (length(macs) >= 32) { push(blockers, blocker('too_many_devices', 'At most 32 devices are allowed per rule.')); break; }
+				if (length(macs) >= 64) { push(blockers, blocker('too_many_devices', 'At most 64 devices are allowed per rule.')); break; }
 				if (charge(length(mac) + 8)) break;
 				push(macs, mac);
 			}
@@ -1197,7 +1194,6 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 		push(blockers, blocker('offload', 'Turn off ' + which + ' in Firewall settings before using parental controls.'));
 	}
 	let legacy_profiles = [], legacy_windows = [];
-	let legacy_ok = true;
 	if (type(input.legacy_profiles) == 'array' || type(input.legacy_windows) == 'array') {
 		let lv = validate_config_v1({
 			enabled: false,
@@ -1205,30 +1201,18 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 			windows: type(input.legacy_windows) == 'array' ? input.legacy_windows : []
 		}, [], { active: false }, false, true);
 		if (!lv.ok) {
-			legacy_ok = false;
 			for (let b in lv.blockers) push(blockers, b);
 		}
 		legacy_profiles = lv.config.profiles ?? [];
 		legacy_windows = lv.config.windows ?? [];
 	}
 	let config = { schema: 2, enabled: wantEnabled, people: people, lists: lists, rules: rules, pauses: pauses, allows: allows,
-		legacy_text: render_legacy_sections({ profiles: legacy_profiles, windows: legacy_windows }),
 		legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
 	if (!over && !forReconcile) {
 		let text = render_config_model(config);
 		if (length(text) > MAX_CONFIG) push(blockers, blocker('config_size', 'The configuration is too large.'));
 	}
 	return { ok: length(blockers) == 0, blockers: blockers, notes: notes, config: config };
-};
-
-function model_target_key(target) {
-	return target;
-};
-
-function model_target_macs(target, config) {
-	let person = filter(config.people ?? [], (p) => p.id == target)[0];
-	if (person) return { kind: 'person', macs: person.macs ?? [] };
-	return null;
 };
 
 function rule_targets(rule, config) {
@@ -1242,11 +1226,6 @@ function rule_targets(rule, config) {
 	return out;
 };
 
-function model_rule_what(rule) {
-	if (rule.what == 'internet') return 'internet';
-	return 'lists';
-};
-
 function rule_matches(rule, now, pauses, allows, config) {
 	if (rule.enabled === false) return false;
 	if (!rule.always && !window_active({ enabled: true, days: rule.days, start: rule.start, end: rule.end }, now))
@@ -1258,12 +1237,6 @@ function rule_matches(rule, now, pauses, allows, config) {
 function target_allowed(target, now, allows) {
 	if (!allows) return false;
 	let exp = allows[target];
-	return type(exp) == 'int' && exp > now;
-};
-
-function target_paused(target, now, pauses) {
-	if (!pauses) return false;
-	let exp = pauses[target];
 	return type(exp) == 'int' && exp > now;
 };
 
@@ -1308,7 +1281,7 @@ export function evaluate_model(config, now, pauses, allows) {
 		} else {
 			let person = filter(config?.people ?? [], (p) => p.id == bare || (p.legacy_profile != '' && p.legacy_profile == bare) || p.id == 'p_' + bare)[0];
 			if (person) {
-				add(bare, { name: person.name, scope: person.legacy_network ? 'devices' : 'person', network: person.legacy_network ?? '', macs: person.macs }, 'manual', exp, false);
+				add(person.legacy_profile || bare, { name: person.name, scope: person.legacy_network ? 'devices' : 'person', network: person.legacy_network ?? '', macs: person.macs }, 'manual', exp, false);
 			} else {
 				let lp = filter(config?.legacy_profiles ?? [], (p) => p.id == bare)[0];
 				if (lp) add(bare, { name: lp.name, network: lp.network, scope: lp.scope ?? 'network', macs: lp.macs ?? [] }, 'manual', exp, false);
@@ -1439,12 +1412,12 @@ export function parse_config_text(text) {
 	delete out.policy_seen;
 	if (has_v2 || policy_schema == '2') {
 		let model = { schema: 2, enabled: out.enabled === true, people: people, lists: lists, rules: rules,
-			pauses: pauses, allows: allows, legacy_text: extract_legacy_sections(text),
+			pauses: pauses, allows: allows,
 			legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
 		let legacy = model_to_legacy(model);
 		let res = { schema: 2, enabled: model.enabled, people: people, lists: lists, rules: rules,
 			pauses: pauses, allows: allows, profiles: legacy.profiles, windows: legacy.windows,
-			legacy_text: model.legacy_text, legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
+			legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
 		if (type(out.unknown) == 'array') res.unknown = out.unknown;
 		return res;
 	}
@@ -2245,7 +2218,7 @@ export function status() {
 	let now = time();
 	let migration = null;
 	if (raw != null && parsed.schema != 2 && length(parsed.profiles ?? [])) {
-		let mp = migrate_legacy_preview(parsed, { legacy_text: extract_legacy_sections(raw), now: now, pauses: rt.pauses });
+		let mp = migrate_legacy_preview(parsed, { now: now, pauses: rt.pauses });
 		migration = { needed: true, ok: mp.ok, blockers: mp.blockers, notes: mp.notes };
 	}
 	let states = evaluate(parsed, now, rt.pauses, rt.allows);
@@ -2360,15 +2333,6 @@ function state_response(ok, extra) {
 	return s;
 };
 
-function merge_config_overrides(rt, parsed) {
-	let pauses = {}, allows = {};
-	for (let k, v in (rt.pauses ?? {})) pauses[k] = v;
-	for (let k, v in (rt.allows ?? {})) allows[k] = v;
-	for (let k, v in (parsed?.pauses ?? {})) if (type(v) == 'int') pauses[k] = v;
-	for (let k, v in (parsed?.allows ?? {})) if (type(v) == 'int') allows[k] = v;
-	return { pauses: pauses, allows: allows };
-};
-
 function reconcile_model(parsed, opts) {
 	opts = opts ?? {};
 	let now = time();
@@ -2403,9 +2367,8 @@ function reconcile_model(parsed, opts) {
 		write_runtime(rt);
 		return { ok: false, error: code, blockers: val.blockers };
 	}
-	let over = merge_config_overrides(rt, parsed);
-	let states = evaluate_model(val.config, now, over.pauses, over.allows);
-	let members = device_memberships_model(val.config, networks, now, over.pauses, over.allows, states);
+	let states = evaluate_model(val.config, now, rt.pauses, rt.allows);
+	let members = device_memberships_model(val.config, networks, now, rt.pauses, rt.allows, states);
 	let applied = apply_table(members);
 	if (!applied.ok) {
 		if (!cron_update(true, opts).ok) {
@@ -2549,7 +2512,6 @@ function locked(fn, allow_removal) {
 function prepare_save_config(config, oldParsed, rt) {
 	if (config?.schema == 2 && type(config.rules) == 'array' && type(config.people) == 'array') {
 		let model = clone_doc(config);
-		model.legacy_text = type(config.legacy_text) == 'string' ? config.legacy_text : (oldParsed?.legacy_text ?? '');
 		model.legacy_profiles = type(config.legacy_profiles) == 'array' ? config.legacy_profiles : (oldParsed?.legacy_profiles ?? []);
 		model.legacy_windows = type(config.legacy_windows) == 'array' ? config.legacy_windows : (oldParsed?.legacy_windows ?? []);
 		return model;
@@ -2561,8 +2523,7 @@ function prepare_save_config(config, oldParsed, rt) {
 		for (let r in (oldParsed.rules ?? [])) if (!r.legacy_profile) extra = true;
 		if (extra) return null;
 	}
-	let legacy_text = render_legacy_v1(config);
-	let model = legacy_to_model(config, { legacy_text: legacy_text, now: rt?._wall ?? time(), pauses: rt?.pauses ?? {}, allows: rt?.allows ?? {} });
+	let model = legacy_to_model(config, { now: rt?._wall ?? time(), pauses: rt?.pauses ?? {}, allows: rt?.allows ?? {} });
 	model.legacy_profiles = clone_doc(config.profiles ?? []);
 	model.legacy_windows = clone_doc(config.windows ?? []);
 	if (oldParsed?.schema == 2) {
@@ -2575,10 +2536,16 @@ function prepare_save_config(config, oldParsed, rt) {
 function save_policy(config, gen) {
 	let old = read_config_text(), before = read_runtime();
 	let oldParsed = old == null ? null : parse_config_text(old);
-	config = prepare_save_config(config, oldParsed, before);
-	if (!config) return { ok: false, error: 'v2_config' };
-	let val = validate_model(config, read_networks(NETWORK_CONFIG), offload_status(), config.enabled === true, false);
-	if (!val.ok) return { ok: false, error: val.blockers[0]?.code ?? 'invalid', blockers: val.blockers };
+	let turningOff = config?.enabled === false;
+	let keepV1 = turningOff && config?.schema != 2 && oldParsed?.schema != 2;
+	if (!keepV1) {
+		config = prepare_save_config(config, oldParsed, before);
+		if (!config) return { ok: false, error: 'v2_config' };
+		if (!turningOff) {
+			let val = validate_model(config, read_networks(NETWORK_CONFIG), offload_status(), config.enabled === true, false);
+			if (!val.ok) return { ok: false, error: val.blockers[0]?.code ?? 'invalid', blockers: val.blockers };
+		}
+	}
 	let text = render_config(config), after = sha256_text(text);
 	if (!after || !config_owned() || current_generation() !== gen) return { ok: false, error: 'drift' };
 	if (read_tx('parental')) return { ok: false, error: 'recovery' };
@@ -2665,7 +2632,7 @@ function parse_minutes(v) {
 
 function override(args, mode) {
 	if (args?.confirm !== true) return { ok: false, error: 'confirm' };
-	let raw = args.target ?? args.profile;
+	let raw = args.target || args.profile;
 	if (!valid_target(raw)) return { ok: false, error: 'profile' };
 	let isAllow = mode == 'allow';
 	let minutes;
@@ -2838,7 +2805,7 @@ export function reconcile() {
 			let rt = read_runtime();
 			let key = sha256_file(CONFIG_PATH) + '|' + (offload_status().active ? '1' : '0');
 			if (rt.migration_failed_key != key) {
-				let mp = migrate_legacy_preview(parsed, { legacy_text: extract_legacy_sections(raw), now: time(), pauses: rt.pauses });
+				let mp = migrate_legacy_preview(parsed, { now: time(), pauses: rt.pauses });
 				if (mp.ok) {
 					let mr = migrate_model(raw, mp.model, sha256_file(CONFIG_PATH));
 					if (!mr.ok) {

@@ -274,7 +274,6 @@ else if (op == 'review') r = p.review(args[0]);
 else if (op == 'apply') r = p.apply(args[0]);
 else if (op == 'pause') r = p.pause(args[0]);
 else if (op == 'resume') r = p.resume(args[0]);
-else if (op == 'allow') r = p.allow(args[0], args[1]);
 else if (op == 'allow') r = p.allow(args[0]);
 else if (op == 'disable') r = p.disable(args[0]);
 else if (op == 'recover') r = p.recover();
@@ -285,6 +284,7 @@ else if (op == 'validate') r = p.validate_config(args[0], args[1], args[2], args
 else if (op == 'render_config') r = p.render_config(args[0]);
 else if (op == 'parse_config') r = p.parse_config_text(args[0]);
 else if (op == 'evaluate') r = p.evaluate(args[0], args[1], args[2]);
+else if (op == 'evaluate_model') r = p.evaluate_model(args[0], args[1], args[2], args[3]);
 else if (op == 'memberships') r = p.device_memberships(args[0], args[1], args[2], args[3]);
 else if (op == 'render_table') r = p.render_table(args[0]);
 else if (op == 'build_batch') r = p.build_batch(args[0], args[1]);
@@ -573,7 +573,7 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(self.fx.config_path.read_text(), migrated)
 
     def test_model_validation_limits_references_and_network_what(self):
-        macs = ['02:00:00:00:%02x:%02x' % (i // 256, i % 256) for i in range(33)]
+        macs = ['02:00:00:00:%02x:%02x' % (i // 256, i % 256) for i in range(65)]
         base = {'schema': 2, 'enabled': True, 'people': [], 'lists': [], 'rules': []}
         m = copy.deepcopy(base)
         m['people'] = [{'id': 'p_a', 'name': 'A', 'macs': macs}]
@@ -917,6 +917,55 @@ class ParentalPureTest(unittest.TestCase):
         self.assertNotIn('strict\n', json.dumps(parsed))
 
 
+    def test_colliding_legacy_ids_are_not_dropped(self):
+        mac1 = '02:00:00:00:01:01'
+        mac2 = '02:00:00:00:01:02'
+        model = {'schema': 2, 'enabled': True,
+                 'people': [{'id': 'p_a', 'name': 'P', 'macs': [mac1]},
+                            {'id': 'a', 'name': 'A', 'macs': [mac2]}],
+                 'lists': [], 'rules': [
+                     {'id': 'r_one', 'name': 'One', 'who': 'person', 'person': 'p_a',
+                      'what': 'internet', 'always': True, 'enabled': True},
+                     {'id': 'r_two', 'name': 'Two', 'who': 'person', 'person': 'a',
+                      'what': 'internet', 'always': True, 'enabled': True}]}
+        parsed = self.fx.run('parse_config', self.fx.run('render_config', model))
+        by_id = {p['id']: p for p in parsed['profiles']}
+        self.assertEqual(len(by_id), 2)
+        self.assertEqual(by_id['a']['macs'], [mac1])
+        self.assertEqual(by_id['a_2']['macs'], [mac2])
+
+    def test_lists_rule_schedule_does_not_create_internet_window(self):
+        mac = '02:00:00:00:01:03'
+        model = {'schema': 2, 'enabled': True,
+                 'people': [{'id': 'p_k', 'name': 'K', 'macs': [mac]}],
+                 'lists': [{'id': 'l_k', 'name': 'Kids DNS', 'builtin': 'kids'}],
+                 'rules': [{'id': 'r_k', 'name': 'K', 'who': 'person', 'person': 'p_k',
+                            'what': 'lists', 'lists': ['l_k'], 'always': False, 'days': ['mon'],
+                            'start': '10:00', 'end': '11:00', 'enabled': True}]}
+        parsed = self.fx.run('parse_config', self.fx.run('render_config', model))
+        self.assertEqual(parsed['windows'], [])
+        self.assertEqual(parsed['profiles'][0]['dns'], 'kids')
+
+    def test_empty_legacy_sections_add_no_comment(self):
+        model = {'schema': 2, 'enabled': False, 'people': [], 'lists': [], 'rules': []}
+        text = self.fx.run('render_config', model)
+        self.assertNotIn('Legacy EasyWRT settings kept for downgrade', text)
+        text = self.fx.run('render_config', {'enabled': False, 'profiles': [], 'windows': []})
+        self.assertNotIn('Legacy EasyWRT settings kept for downgrade', text)
+
+    def test_pause_target_for_migrated_person_matches_schedule_key(self):
+        mac = '02:00:00:00:01:04'
+        model = {'schema': 2, 'enabled': True,
+                 'people': [{'id': 'p_kids', 'name': 'Kids', 'macs': [mac], 'legacy_profile': 'kids'}],
+                 'lists': [], 'rules': [{'id': 'r_kids', 'name': 'Kids', 'who': 'person',
+                                         'person': 'p_kids', 'what': 'internet', 'always': True,
+                                         'days': [], 'start': '', 'end': '', 'enabled': True,
+                                         'legacy_profile': 'kids'}]}
+        states = self.fx.run('evaluate_model', model, 1000, {'person:p_kids': 2000}, {})
+        self.assertEqual(len(states), 1, states)
+        self.assertEqual(states[0]['profile'], 'kids')
+        self.assertIn('manual', states[0]['reasons'])
+
 
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ParentalRuntimeTest(unittest.TestCase):
@@ -1030,6 +1079,55 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['still_paused'])
         self.assertNotIn('"br-lan.20"', self.fx.table_text())
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
+
+    def test_empty_target_falls_back_to_profile(self):
+        self.fx.apply_draft(self.fx.draft(windows=[]))
+        r = self.fx.run('pause', {'target': '', 'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        r = self.fx.run('resume', {'target': '', 'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+
+    def test_config_overrides_do_not_shadow_runtime_pause_and_resume(self):
+        self.fx.apply_draft(self.fx.draft(windows=[]))
+        until = str(int(time.time()) + 3600)
+        with open(self.fx.config_path, 'a') as f:
+            f.write("\nconfig pause 'pause_kids'\n\toption target 'kids'\n\toption until '%s'\n" % until)
+            f.write("\nconfig allow 'allow_kids'\n\toption target 'kids'\n\toption until '%s'\n" % until)
+        state_path = self.fx.state_dir / 'state.json'
+        state = json.loads(state_path.read_text())
+        state['generation'] = hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest()
+        state_path.write_text(json.dumps(state))
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.run('status')['paused'], [])
+        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('kids', r['paused'])
+        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['paused'], [])
+        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+
+    def test_disable_keeps_valid_v1_with_many_devices_as_v1(self):
+        macs = ['02:00:00:00:%02x:%02x' % (i // 256, i % 256) for i in range(64)]
+        lines = ["config policy 'main'", "\toption enabled '1'", "\toption version '1'", '',
+                 "config profile 'kids'", "\toption name 'Kids'", "\toption network 'kids'",
+                 "\toption scope 'devices'"]
+        lines += ["\tlist mac '%s'" % m for m in macs]
+        lines += ['', "config window 'school'", "\toption profile 'kids'", "\tlist day 'mon'",
+                  "\toption start '22:00'", "\toption end '07:00'", "\toption enabled '1'"]
+        self.write_legacy_config('\n'.join(lines) + '\n')
+        r = self.fx.run('disable', {'confirm': True})
+        self.assertTrue(r.get('ok'), r)
+        text = self.fx.config_path.read_text()
+        self.assertIn("option enabled '0'", text)
+        self.assertNotIn("option schema '2'", text)
+        self.assertEqual(text.count('list mac'), 64)
+        self.assertIsNone(self.fx.table_text())
 
     def test_disable_keeps_config_and_cleans_owned_state(self):
         self.fx.apply_draft()
