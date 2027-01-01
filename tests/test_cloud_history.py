@@ -243,7 +243,7 @@ class CloudHistoryTest(unittest.TestCase):
         hs = (ROOT / 'overlay/usr/share/ucode/cortex/historystore.uc').read_text()
         hs = hs.replace("const DIR = '/etc/easywrt-cloud';", f"const DIR = '{etc}';")
         hs = hs.replace('st.uid != 0', f'st.uid != {os.getuid()}').replace('st.uid == 0', f'st.uid == {os.getuid()}')
-        hs = hs.replace('function saveState(st) {', "function saveState(st) {\n\ttry { let f = fs.open('" + str(base / 'saves') + "', 'a', 0o600); if (f) { f.write('x'); f.close(); } } catch (e) {}", 1)
+        hs = hs.replace('export function save(st) {', "export function save(st) {\n\ttry { let f = fs.open('" + str(base / 'saves') + "', 'a', 0o600); if (f) { f.write('x'); f.close(); } } catch (e) {}", 1)
         (cortex / 'historystore.uc').write_text(hs)
         datafile = base / 'data.json'
         (cortex / 'analyticsstore.uc').write_text(f'''

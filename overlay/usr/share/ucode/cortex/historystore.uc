@@ -20,21 +20,23 @@ function defaults() {
 	};
 }
 
-function dayKeyOf(sec) {
+export function dayKey(sec) {
 	let t = gmtime(sec);
 	return sprintf('%04d%02d%02d', t.year, t.mon, t.mday);
-}
+};
 
-function validDayOf(day) {
+export function validDay(day) {
 	if (type(day) != 'string' || !match(day, /^[0-9]{8}$/)) return false;
 	let t = timegm({
 		year: int(substr(day, 0, 4)), mon: int(substr(day, 4, 2)),
 		mday: int(substr(day, 6, 2)), hour: 0, min: 0, sec: 0
 	});
-	return t != null && dayKeyOf(t) == day;
-}
+	return t != null && dayKey(t) == day;
+};
 
-function existsFile() { return !!fs.lstat(FILE); }
+export function exists() {
+	return !!fs.lstat(FILE);
+};
 
 function clean(raw) {
 	let out = defaults();
@@ -58,7 +60,7 @@ function clean(raw) {
 		for (let k, p in raw.pieces) {
 			if (type(p) != 'object' || !p) continue;
 			if (type(p.sha256) != 'string' || !match(p.sha256, /^[0-9a-f]{64}$/)) continue;
-			if (index(KINDS, p.kind) < 0 || !validDayOf(p.day)) continue;
+			if (index(KINDS, p.kind) < 0 || !validDay(p.day)) continue;
 			if (type(p.size) != 'int' || p.size < 0) continue;
 			out.pieces[k] = {
 				sha256: p.sha256,
@@ -68,9 +70,9 @@ function clean(raw) {
 		}
 	}
 	return out;
-}
+};
 
-function loadState() {
+export function load() {
 	let st = fs.lstat(FILE);
 	if (!st) return defaults();
 	if (st.type != 'file' || st.uid != 0 || st.mode != 0o600) return defaults();
@@ -80,9 +82,9 @@ function loadState() {
 	let raw = null;
 	try { raw = json(s); } catch (e) {}
 	return clean(raw);
-}
+};
 
-function saveState(st) {
+export function save(st) {
 	let stDir = fs.lstat(DIR);
 	if (!stDir && (!fs.mkdir(DIR, 0o700) || !fs.lstat(DIR))) return false;
 	let data = sprintf('%J', clean(st));
@@ -96,35 +98,35 @@ function saveState(st) {
 	if (ok && fs.rename(tmp, FILE)) return true;
 	fs.unlink(tmp);
 	return false;
-}
+};
 
-function dayStartOf(day) {
-	if (!validDayOf(day)) return null;
+export function dayStart(day) {
+	if (!validDay(day)) return null;
 	return timegm({
 		year: int(substr(day, 0, 4)), mon: int(substr(day, 4, 2)),
 		mday: int(substr(day, 6, 2)), hour: 0, min: 0, sec: 0
 	});
-}
+};
 
 // Bump the epoch in flash before local data is removed. The pending flag
 // survives a power cut until the server accepts the clear.
-function clearEpochState() {
-	if (!existsFile()) return true;
-	let st = loadState();
+export function clearEpoch() {
+	if (!exists()) return true;
+	let st = load();
 	st.epoch++;
 	st.pending_clear = true;
 	st.pieces = {};
-	return saveState(st);
-}
+	return save(st);
+};
 
-function retentionChangedState(days) {
+export function retentionChanged(days) {
 	if (index(DAYS, days) < 0) return true;
-	let st = loadState();
+	let st = load();
 	if (st.days == days) return true;
 	st.days = days;
 	st.pending_settings = true;
-	return saveState(st);
-}
+	return save(st);
+};
 
 function copyObj(v) {
 	return type(v) == 'object' && v ? json(sprintf('%J', v)) : null;
@@ -144,7 +146,7 @@ function applyState(key, delta) {
 }
 
 function within(day, keepDays, now) {
-	let start = dayStartOf(day);
+	let start = dayStart(day);
 	if (start == null) return false;
 	let today = int(now / DAY) * DAY;
 	let keep = type(keepDays) == 'int' && keepDays >= 1 && keepDays <= 90 ? keepDays : 90;
@@ -155,7 +157,7 @@ function eventsPieces(raw, keepDays, now) {
 	let byDay = {};
 	for (let ev in (type(raw) == 'array' ? raw : [])) {
 		if (type(ev) != 'object' || type(ev.time) != 'int' || ev.time <= 0) continue;
-		let d = dayKeyOf(ev.time);
+		let d = dayKey(ev.time);
 		if (!byDay[d]) byDay[d] = [];
 		push(byDay[d], ev);
 	}
@@ -177,14 +179,14 @@ function statesPieces(raw, keepDays, now) {
 	}
 	sort(deltas, (a, b) => a.t - b.t);
 	let days = {};
-	if (first) days[dayKeyOf(first)] = true;
-	for (let delta in deltas) days[dayKeyOf(delta.t)] = true;
+	if (first) days[dayKey(first)] = true;
+	for (let delta in deltas) days[dayKey(delta.t)] = true;
 	let names = keys(days);
 	sort(names, (a, b) => a < b ? -1 : a > b ? 1 : 0);
 	let snap = copyObj(raw.key) || { clients: {}, aps: {} };
 	let out = [], idx = 0;
 	for (let d in names) {
-		let start = dayStartOf(d), end = start + DAY;
+		let start = dayStart(d), end = start + DAY;
 		if (start == null) continue;
 		while (idx < length(deltas) && deltas[idx].t < start) {
 			applyState(snap, deltas[idx]);
@@ -196,7 +198,7 @@ function statesPieces(raw, keepDays, now) {
 			idx++;
 		}
 		if (!within(d, keepDays, now)) continue;
-		let begin = first && d == dayKeyOf(first) ? first : start;
+		let begin = first && d == dayKey(first) ? first : start;
 		let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : begin;
 		push(out, {
 			kind: 'states', day: d,
@@ -214,7 +216,7 @@ function regionsPieces(raw, keepDays, now) {
 	for (let map in [ daily, hourly ]) {
 		for (let k, b in map) {
 			let t = +k;
-			if (t == t && t >= 0 && t == int(t)) days[dayKeyOf(int(t))] = true;
+			if (t == t && t >= 0 && t == int(t)) days[dayKey(int(t))] = true;
 		}
 	}
 	let names = keys(days);
@@ -222,7 +224,7 @@ function regionsPieces(raw, keepDays, now) {
 	let out = [];
 	for (let d in names) {
 		if (!within(d, keepDays, now)) continue;
-		let start = dayStartOf(d), end = start + DAY;
+		let start = dayStart(d), end = start + DAY;
 		if (start == null) continue;
 		let h = {}, dd = {};
 		for (let k, b in hourly) {
@@ -251,11 +253,3 @@ export function pieces(kind, raw, keepDays, now) {
 	if (kind == 'regions') return regionsPieces(raw, keepDays, now);
 	return [];
 };
-export function load() { return loadState(); };
-export function save(st) { return saveState(st); };
-export function exists() { return existsFile(); };
-export function dayKey(sec) { return dayKeyOf(sec); };
-export function validDay(day) { return validDayOf(day); };
-export function dayStart(day) { return dayStartOf(day); };
-export function clearEpoch() { return clearEpochState(); };
-export function retentionChanged(days) { return retentionChangedState(days); };
