@@ -1791,16 +1791,31 @@ function history_sampler_lock() {
 	return null;
 };
 
+function history_bucket_total(b) {
+	let total = 0;
+	for (let code, r in (type(b) == 'object' && b ? b : {})) {
+		if (type(r) != 'object' || !r) continue;
+		for (let field in [ 'direct', 'vpn', 'unknown' ])
+			if (type(r[field]) == 'int') total += r[field];
+	}
+	return total;
+};
+
 function history_regions_merge(a, b) {
 	if (!a) return b;
 	if (!b) return a;
 	let since = type(a.since) == 'int' && type(b.since) == 'int' ? min(a.since, b.since) :
 		type(a.since) == 'int' ? a.since : b.since;
 	let out = { v: 1, since: since, hourly: {}, daily: {}, trimmed: a.trimmed === true || b.trimmed === true };
-	for (let k, v in (a.hourly || {})) out.hourly[k] = v;
-	for (let k, v in (b.hourly || {})) out.hourly[k] = v;
-	for (let k, v in (a.daily || {})) out.daily[k] = v;
-	for (let k, v in (b.daily || {})) out.daily[k] = v;
+	for (let name in [ 'hourly', 'daily' ]) {
+		let am = type(a[name]) == 'object' && a[name] ? a[name] : {};
+		let bm = type(b[name]) == 'object' && b[name] ? b[name] : {};
+		let om = {};
+		for (let k, v in am) om[k] = v;
+		for (let k, v in bm)
+			if (!exists(om, k) || history_bucket_total(v) > history_bucket_total(om[k])) om[k] = v;
+		out[name] = om;
+	}
 	return out;
 };
 
@@ -1834,21 +1849,6 @@ function history_unpack(path, pass, tmp, kind, day) {
 	if (!history_validate_data(kind, day, data)) return { error: 'damaged' };
 	return { ok: true, data: data };
 };
-
-function history_local_empty(store) {
-	let ev = store.read('events'), ds = store.read('states'), reg = store.read('regions');
-	if (type(ev) == 'array' && length(ev)) return false;
-	if (type(ds) == 'object' && ds) {
-		if (type(ds.d) == 'array' && length(ds.d)) return false;
-		let k = ds.key;
-		if (type(k) == 'object' && k && (length(keys(k.clients || {})) || length(keys(k.aps || {})))) return false;
-	}
-	if (type(reg) == 'object' && reg && (length(keys(reg.hourly || {})) || length(keys(reg.daily || {})))) return false;
-	return true;
-};
-
-
-
 
 export function history_status() {
 	let hs = history_mod('historystore');
@@ -1901,9 +1901,9 @@ function history_restore_run(c, hs, st, tmp, pass) {
 	let ds = history_mod('devicestate');
 	let reg = history_mod('regional');
 	if (!store || !ev || !ds || !reg || type(store.mergeCloud) != 'function') return { error: 'unavailable' };
-	let empty = null;
-	try { empty = history_local_empty(store); } catch (e) { return { error: 'unreadable' }; }
-	if (!empty) return { error: 'not_empty' };
+	let localStates = null;
+	try { localStates = store.read('states'); } catch (e) {}
+	let localFirst = type(localStates) == 'object' && localStates && type(localStates.first) == 'int' && localStates.first > 0 ? localStates.first : null;
 	if (st.pending_clear) {
 		let cl = history_send_clear(c, tmp, hs, st);
 		if (!cl.ok) return { error: cl.error };
@@ -1933,7 +1933,16 @@ function history_restore_run(c, hs, st, tmp, pass) {
 			if (type(merged) != 'array') return { error: 'damaged' };
 			aEvents = merged; hasEvents = true;
 		} else if (p.kind == 'states') {
-			let local = { v: 1, first: data.first, last: data.last, key: data.key, d: data.d };
+			if (localFirst != null && data.first >= localFirst) continue;
+			let d = data.d;
+			if (localFirst != null) {
+				let kept = [];
+				for (let delta in d)
+					if (type(delta) == 'object' && type(delta.t) == 'int' && delta.t < localFirst) push(kept, delta);
+				d = kept;
+			}
+			let last = length(d) ? d[length(d) - 1].t : data.first;
+			let local = { v: 1, first: data.first, last: last, key: data.key, d: d };
 			if (aStates === null) aStates = local;
 			else {
 				let merged = ds.merge(aStates, local);

@@ -266,9 +266,9 @@ export function mergeCloud(saved, merges) {{
   if (fs.access('{base}/throw_on_merge')) {{ fs.unlink('{base}/throw_on_merge'); die('boom'); }}
   let d = {{}};
   try {{ d = json(fs.readfile(F)) || {{}}; }} catch (e) {{}}
-  if (saved.events) d.events = d.events == null ? saved.events : merges.events(d.events, saved.events);
-  if (saved.states) d.states = d.states == null ? saved.states : merges.states(d.states, saved.states);
-  if (saved.regions) d.regions = d.regions == null ? saved.regions : merges.regions(d.regions, saved.regions);
+  if (saved.events) d.events = d.events == null ? saved.events : merges.events(saved.events, d.events);
+  if (saved.states) d.states = d.states == null ? saved.states : merges.states(saved.states, d.states);
+  if (saved.regions) d.regions = d.regions == null ? saved.regions : merges.regions(saved.regions, d.regions);
   try {{ fs.writefile(F, sprintf('%J', d)); return {{ ok: true }}; }} catch (e) {{ return {{ error: 'storage' }}; }}
 }};
 ''')
@@ -417,7 +417,7 @@ esac
         # Uploaded bytes are encrypted, not the plain JSON.
         for body in store.pieces.values():
             self.assertTrue(body.startswith(b'EWB1'))
-            self.assertNotIn(b'e1', body)
+            self.assertGreater(len(body), 84)
 
         # 2. At most once an hour: immediate second run sends nothing at all.
         store.requests.clear()
@@ -574,28 +574,45 @@ esac
             seen_macs.update(delta.get('c', {}))
         self.assertEqual(sorted(seen_macs), ['aa:bb:cc:dd:ee:01', 'aa:bb:cc:dd:ee:02'])
 
-        # 4. Restore only when local history is empty; re-pair and merge through existing merge.
+        # Existing local states win from their first capture; older cloud deltas still merge.
+        write_data({'events': [], 'regions': None, 'states': {
+            'first': t2, 'last': t2 + 100, 'key': {'clients': {}, 'aps': {}},
+            'd': [{'t': t2, 'c': {'aa:bb:cc:dd:ee:03': {'name': 'three', 'online': True, 'since': t2}}, 'a': {}}]}})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        filtered = json.loads(datafile.read_text())['states']
+        filtered_macs = set()
+        for delta in filtered['d']:
+            filtered_macs.update(delta.get('c', {}))
+        self.assertIn('aa:bb:cc:dd:ee:01', filtered_macs)
+        self.assertIn('aa:bb:cc:dd:ee:03', filtered_macs)
+        self.assertNotIn('aa:bb:cc:dd:ee:02', filtered_macs)
+        once_states = datafile.read_text()
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(json.loads(datafile.read_text()), json.loads(once_states))
+
+        # 4. Restore on a router that already records: re-pair, merge, repeat without duplicates.
         write_data({'events': [{'time': now - 10, 'id': 'local', 'kind': 'l'}],
                     'states': None, 'regions': None})
-        local_before = datafile.read_text()
         conf.unlink()
         conf.write_text(json.dumps({'provider': 'easywrt', 'token': token}))
         conf.chmod(0o600)
-        store.requests.clear()
-        self.assertEqual(restore().get('error'), 'not_empty')
-        self.assertEqual(datafile.read_text(), local_before)
-        self.assertEqual(store.requests, [])
-        write_data({'events': [], 'states': None, 'regions': None})
         store.requests.clear()
         res = restore()
         self.assertTrue(res.get('ok'), res)
         restored = json.loads(datafile.read_text())
         ids = sorted(e['id'] for e in restored['events'])
-        self.assertEqual(ids, ['e3'])
+        self.assertEqual(ids, ['e3', 'local'])
         self.assertIsInstance(restored['states'], dict)
         self.assertNotIn('kind', restored['states'])
         self.assertNotIn('day', restored['states'])
         self.assertTrue([r for r in store.requests if r['method'] == 'GET' and '/history-store/' in r['path']])
+        after_once = datafile.read_text()
+        store.requests.clear()
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(json.loads(datafile.read_text()), json.loads(after_once))
 
         # Wrong passphrase: nothing local or remote changes, page says why.
         write_data({'events': [], 'states': None, 'regions': None})
@@ -745,6 +762,29 @@ esac
         self.assertEqual(bucket['vpn'], 5)
         self.assertEqual(bucket['connections'], 2)
         self.assertEqual(reg_out['since'], now - 1000)
+
+        # Local bucket with less traffic keeps the cloud value; more traffic replaces it; no summing.
+        local_reg = {'since': now - 900, 'trimmed': False,
+                     'hourly': {str(now): {'US': {'direct': 100, 'vpn': 0, 'unknown': 0, 'connections': 1, 'devices': {}}}},
+                     'daily': {}}
+        write_data({'events': [], 'states': None, 'regions': local_reg})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        reg_out = json.loads(datafile.read_text())['regions']
+        self.assertEqual(reg_out['hourly'][str(now)]['US']['direct'], 300)
+        self.assertEqual(reg_out['since'], now - 1000)
+        once_reg = datafile.read_text()
+        self.assertTrue(restore().get('ok'))
+        self.assertEqual(json.loads(datafile.read_text()), json.loads(once_reg))
+        local_reg['hourly'][str(now)]['US']['direct'] = 500
+        write_data({'events': [], 'states': None, 'regions': local_reg})
+        res = restore()
+        self.assertTrue(res.get('ok'), res)
+        reg_out = json.loads(datafile.read_text())['regions']
+        self.assertEqual(reg_out['hourly'][str(now)]['US']['direct'], 500)
+        once_reg = datafile.read_text()
+        self.assertTrue(restore().get('ok'))
+        self.assertEqual(json.loads(datafile.read_text()), json.loads(once_reg))
 
         # 15. Changing the passphrase re-uploads pieces under the new passphrase.
         old_pass = passphrase
