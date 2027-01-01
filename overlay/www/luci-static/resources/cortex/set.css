@@ -890,6 +890,8 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .ew-parental-dns-hint { display: flex; align-items: flex-start; gap: 6px; color: var(--u-t2); }
 .ew-parental-dns-hint .cx-icon { flex: none; width: 14px; height: 14px; margin-top: 1px; }
 .ew-parental-dns-hint:not(.ew-parental-dns-off) .cx-icon { color: var(--u-green); }
+.ew-parental-dns-hint.ew-parental-dns-warn, .ew-parental-dns-hint.ew-parental-dns-warn .cx-icon { color: var(--u-orange); }
+.ew-parental-dns-hint.ew-parental-dns-warn a { color: inherit; text-decoration: underline; }
 .ew-parental-active { display: inline-flex; align-items: center; gap: 6px; color: var(--u-t1); font-size: 13px; font-weight: 500; }
 .ew-parental-active .cx-icon { flex: none; width: 14px; height: 14px; color: var(--u-green); }
 .ew-parental .ew-parental-btn-pause .cx-icon, .ew-parental .u-chip.warn .cx-icon { color: var(--u-orange); }

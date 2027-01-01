@@ -614,8 +614,18 @@ return view.extend({
 			});
 			const DNS_ICONS = { off: 'circle-dashed', standard: 'shield', kids: 'users', strict: 'lock' };
 			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
+			const dnsState = s.dns || {};
+			const dnsUnavailable = !dnsState.installed || !dnsState.paired || dnsState.available === false;
 			const dnsHelp = E('p', { class: 'u-fhelp ew-parental-dns-hint' });
 			const syncDnsHelp = () => {
+				if (dnsUnavailable) {
+					dnsHelp.className = 'u-fhelp ew-parental-dns-hint ew-parental-dns-warn';
+					dnsHelp.replaceChildren(data.icon('triangle-alert'), E('span', {}, [
+						_('The saved DNS filter level is not applied now. It needs AdGuard Home. '),
+						E('a', { href: L.url('admin/settings/protection') }, [ _('Open Protection') ])
+					]));
+					return;
+				}
 				const v = dnsField.ctl.value in DNS_ICONS ? dnsField.ctl.value : 'off';
 				dnsHelp.className = `u-fhelp ew-parental-dns-hint ew-parental-dns-${v}`;
 				dnsHelp.replaceChildren(data.icon(DNS_ICONS[v]), E('span', {}, [ dnsText(v) ]));
@@ -623,17 +633,7 @@ return view.extend({
 			syncDnsHelp();
 			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
 			dnsField.ctl.addEventListener('change', syncDnsHelp);
-			const dnsState = s.dns || {};
-			if (!dnsState.installed || !dnsState.paired) {
-				dnsField.ctl.disabled = true;
-				dnsField.row.querySelector('.u-fctl').appendChild(E('p', { class: 'u-muted' }, [
-					dnsState.installed
-						? _('AdGuard Home is not connected. Connect it in ')
-						: _('AdGuard Home is not installed. Set it up in '),
-					E('a', { href: L.url('admin/settings/protection') }, [ _('Protection') ]),
-					_(' to use DNS filtering.')
-				]));
-			}
+			if (dnsUnavailable) dnsField.ctl.disabled = true;
 
 			const schedBox = E('div', { class: 'ew-parental-schedules' });
 			const paintSchedules = () => {

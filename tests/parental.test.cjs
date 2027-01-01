@@ -994,10 +994,11 @@ test('DNS filter select follows scope, explains levels and saves the chosen leve
   assert.match(c.row('DNS filter').textContent, /within about a minute/);
 });
 
-test('DNS filter is disabled with a reason and link when AdGuard is missing or unpaired', async () => {
-  for (const [dns, pattern] of [
-    [{ installed: false, paired: false, applied: false, state: 'not_installed' }, /not installed/],
-    [{ installed: true, paired: false, applied: false, state: 'not_paired' }, /not connected/]
+test('DNS filter is disabled with one warning and link when AdGuard is missing, stopped or unpaired', async () => {
+  for (const dns of [
+    { installed: false, paired: false, available: false, applied: false, state: 'not_installed' },
+    { installed: true, paired: false, available: false, applied: false, state: 'not_paired' },
+    { installed: true, paired: true, available: false, applied: false, state: 'stopped' }
   ]) {
     const c = setup({ status: baseStatus({ dns }) });
     await c.mount();
@@ -1009,9 +1010,12 @@ test('DNS filter is disabled with a reason and link when AdGuard is missing or u
     const select = c.input('DNS filter');
     assert.equal(select.disabled, true);
     const row = c.row('DNS filter');
-    assert.match(row.textContent, pattern);
+    assert.match(row.textContent, /saved DNS filter level is not applied now/);
+    assert.match(row.textContent, /needs AdGuard Home/);
+    assert.doesNotMatch(row.textContent, /adult content/);
     const link = row.querySelector('a');
     assert.ok(link);
+    assert.equal(link.textContent, 'Open Protection');
     assert.equal(link.getAttribute('href'), '/admin/settings/protection');
   }
 });
