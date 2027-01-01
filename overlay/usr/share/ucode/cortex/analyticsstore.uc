@@ -29,7 +29,7 @@ const HISTORY_FILE = 'history.json';
 const CLEAR_FILE = 'clear.json';
 const DRIVE_CLEAR_FILE = 'drive-clear.json';
 const CLEAR_BOUNDARY_FILE = 'cleared.json';
-const CLEAR_MAX = 256;
+const CLEAR_MAX = 1024;
 const CLEAR_TTL = 600;
 const ALLOWED_DAYS = [7, 30, 90];
 let storeGeneration = 0;
@@ -383,9 +383,18 @@ function clearRead() {
 		if (exists(v, 't') && type(v.t) != 'int') return { ok: false };
 		if (exists(v, 'seq') && type(v.seq) != 'int') return { ok: false };
 		if (exists(v, 'drive') && (type(v.drive) != 'string' || length(v.drive) > 128)) return { ok: false };
+		if (exists(v, 'anchor') && (type(v.anchor) != 'string' || length(v.anchor) > 160)) return { ok: false };
+		if (exists(v, 'count') && (type(v.count) != 'int' || v.count < 0)) return { ok: false };
+		if (exists(v, 'boot') && (type(v.boot) != 'string' || length(v.boot) > 128)) return { ok: false };
+		if (exists(v, 'trusted') && type(v.trusted) != 'bool') return { ok: false };
 		return { ok: true, marker: { usb: v.usb, ram: v.ram === true, t: type(v.t) == 'int' ? v.t : 0,
 			seq: type(v.seq) == 'int' && v.seq > 0 ? v.seq : 0,
-			drive: type(v.drive) == 'string' ? v.drive : '' } };
+			drive: type(v.drive) == 'string' ? v.drive : '',
+			pos: exists(v, 'anchor') || exists(v, 'count') || exists(v, 'boot'),
+			anchor: type(v.anchor) == 'string' ? v.anchor : '',
+			count: type(v.count) == 'int' && v.count > 0 ? v.count : 0,
+			boot: type(v.boot) == 'string' ? v.boot : '',
+			trusted: v.trusted === true } };
 	} catch (e) { return { ok: false }; }
 }
 
@@ -414,11 +423,21 @@ function driveMatches(drive) {
 	return !drive || currentDrive() == drive;
 }
 
-function clearWrite(usb, ram, t, drive, seq) {
+function clearWrite(usb, ram, t, drive, seq, pos) {
 	let obj = { usb: !!usb, ram: !!ram, t: int(t || 0) };
 	if (seq > 0) obj.seq = int(seq);
 	if (usb && drive) obj.drive = drive;
+	if (type(pos) == 'object' && pos) {
+		obj.anchor = type(pos.anchor) == 'string' ? pos.anchor : '';
+		obj.count = type(pos.count) == 'int' && pos.count > 0 ? pos.count : 0;
+		obj.boot = type(pos.boot) == 'string' ? pos.boot : '';
+		obj.trusted = pos.trusted === true;
+	}
 	return atomicWrite(FLASH_DIR, CLEAR_FILE, sprintf('%J', obj), CLEAR_MAX);
+}
+
+function markerPos(m) {
+	return m && m.pos ? { anchor: m.anchor, count: m.count, boot: m.boot, trusted: m.trusted } : null;
 }
 
 function clearLocal() {
@@ -618,13 +637,21 @@ function boundaryReadInfo() {
 	if (!privateFile(st, 512)) return null;
 	try {
 		let v = json(fs.readfile(FLASH_DIR + '/' + CLEAR_BOUNDARY_FILE, 513));
-		if (type(v) == 'object' && v && type(v.t) == 'int' && v.t > 0)
-			return { t: v.t, v: type(v.v) == 'int' ? v.v : 0,
+		if (type(v) == 'object' && v && type(v.t) == 'int' && v.t > 0) {
+			let info = { t: v.t, v: type(v.v) == 'int' ? v.v : 0,
 				boot: type(v.boot) == 'string' ? v.boot : '',
 				anchor: type(v.anchor) == 'string' ? v.anchor : '',
 				count: type(v.count) == 'int' ? v.count : 0,
 				seq: type(v.seq) == 'int' && v.seq > 0 ? v.seq : 0,
 				trusted: v.trusted !== false };
+			// The log buffer lives in RAM. A position from an older boot
+			// cannot describe where the new log starts.
+			if (info.v >= 2 && info.boot && info.boot != bootId()) {
+				info.anchor = '';
+				info.count = 0;
+			}
+			return info;
+		}
 	} catch (e) {}
 	return null;
 }
@@ -634,25 +661,36 @@ function boundaryRead() {
 	return info ? info.t : 0;
 }
 
-function boundaryWrite(t, seq) {
+function boundaryWrite(t, seq, pos) {
 	if (!private(fs.lstat(FLASH_DIR))) return false;
 	let cur = boundaryReadInfo();
 	let n = int(seq || 0);
 	if (n <= 0) n = (cur && cur.seq > 0 ? cur.seq : 0) + 1;
-	let mark = logAnchor();
-	let trusted = false;
-	try { trusted = clockOk() === true; } catch (e) { trusted = false; }
+	let mark, boot, trusted;
+	if (type(pos) == 'object' && pos) {
+		boot = bootId();
+		if (pos.boot && pos.boot != boot)
+			mark = { anchor: '', count: 0 };
+		else
+			mark = { anchor: type(pos.anchor) == 'string' ? pos.anchor : '',
+				count: type(pos.count) == 'int' && pos.count > 0 ? pos.count : 0 };
+		trusted = pos.trusted === true;
+	} else {
+		mark = logAnchor();
+		boot = bootId();
+		try { trusted = clockOk() === true; } catch (e) { trusted = false; }
+	}
 	return atomicWrite(FLASH_DIR, CLEAR_BOUNDARY_FILE,
-		sprintf('%J', { t: int(t || 0), v: 2, seq: n, boot: bootId(), anchor: mark.anchor,
+		sprintf('%J', { t: int(t || 0), v: 2, seq: n, boot: boot, anchor: mark.anchor,
 			count: mark.count, trusted: trusted }), 512);
 }
 
-function boundaryAtLeast(t, seq) {
+function boundaryAtLeast(t, seq, pos) {
 	let info = boundaryReadInfo();
 	let n = int(seq || 0);
 	if (n > 0) {
 		if (info && info.v >= 2 && info.seq >= n) return true;
-		return boundaryWrite(t, n);
+		return boundaryWrite(t, n, pos);
 	}
 	if (info && info.v >= 2) {
 		let mark = logAnchor();
@@ -710,7 +748,7 @@ function expireClear() {
 		if (!d.ok) return { error: 'storage' };
 		if (d.none && !driveClearWrite(m.t || time(), m.drive)) return { error: 'storage' };
 	}
-	if (m && m.ram && !boundaryAtLeast(m.t || time(), m.seq || 0)) return { error: 'storage' };
+	if (m && m.ram && !boundaryAtLeast(m.t || time(), m.seq || 0, markerPos(m))) return { error: 'storage' };
 	let p = pendingRead();
 	if (p.ok) {
 		let changed = false;
@@ -750,7 +788,7 @@ function recoverClear() {
 		markerChanged = true;
 	}
 	if (markerChanged) {
-		if (!clearWrite(m.usb, !!m.ram, m.t, m.drive, m.seq)) return { error: 'storage' };
+		if (!clearWrite(m.usb, !!m.ram, m.t, m.drive, m.seq, markerPos(m))) return { error: 'storage' };
 		system([ 'sync' ]);
 	}
 	let expired = now - m.t > CLEAR_TTL;
@@ -760,17 +798,17 @@ function recoverClear() {
 		return { error: local.error };
 	}
 	if (!m.ram) {
-		if (!boundaryAtLeast(m.t, m.seq)) return { error: 'storage' };
+		if (!boundaryAtLeast(m.t, m.seq, markerPos(m))) return { error: 'storage' };
 		if (!clearLocal()) {
 			if (expired) return expireClear();
 			return { error: 'storage' };
 		}
 		if (m.usb) {
-			if (!clearWrite(true, true, m.t, m.drive, m.seq)) return { error: 'storage' };
+			if (!clearWrite(true, true, m.t, m.drive, m.seq, markerPos(m))) return { error: 'storage' };
 			m.ram = true;
 			system([ 'sync' ]);
 		}
-	} else if (!boundaryAtLeast(m.t, m.seq)) {
+	} else if (!boundaryAtLeast(m.t, m.seq, markerPos(m))) {
 		return { error: 'storage' };
 	}
 	let usbT = null;
@@ -824,14 +862,14 @@ export function markPending() {
 // Sampler processes pin their storage mode at startup so a marker change
 // during an asynchronous stop cannot redirect an in-flight checkpoint.
 export function pin() {
-if (pinned) return pinned;
-let st = fs.lstat(USB_MARKER);
-if (st && !privateFile(st, 128)) pinned = 'marker';
-else pinned = st ? 'usb' : 'flash';
-if (pinned == 'usb' && privateFile(fs.lstat(APPROVAL), 512)) {
-try { pinnedDrive = json(fs.readfile(APPROVAL, 513))?.identity; } catch (e) {}
-}
-return pinned;
+	if (pinned) return pinned;
+	let st = fs.lstat(USB_MARKER);
+	if (st && !privateFile(st, 128)) pinned = 'marker';
+	else pinned = st ? 'usb' : 'flash';
+	if (pinned == 'usb' && privateFile(fs.lstat(APPROVAL), 512)) {
+		try { pinnedDrive = json(fs.readfile(APPROVAL, 513))?.identity; } catch (e) {}
+	}
+	return pinned;
 };
 
 export function repin() {
@@ -868,12 +906,15 @@ export function clear() {
 		return { error: 'usb', untouched: true };
 	}
 	let seq = (boundaryReadInfo()?.seq || 0) + 1;
-	if (!clearWrite(usbMode, false, t, drive, seq)) {
+	let mark = logAnchor();
+	let pos = { anchor: mark.anchor, count: mark.count, boot: bootId(), trusted: false };
+	try { pos.trusted = clockOk() === true; } catch (e) {}
+	if (!clearWrite(usbMode, false, t, drive, seq, pos)) {
 		if (pre.usb?.fd) pre.usb.fd.close();
 		return { error: 'storage' };
 	}
 	storeGeneration++;
-	if (!boundaryAtLeast(t, seq)) {
+	if (!boundaryAtLeast(t, seq, pos)) {
 		if (pre.usb?.fd) pre.usb.fd.close();
 		return { error: 'storage' };
 	}
@@ -885,7 +926,7 @@ export function clear() {
 	if (usbMode) {
 		// Local history is already gone. Mark that before touching the drive,
 		// so a retry after a power cut does not erase events recorded since.
-		if (!clearWrite(true, true, t, drive, seq)) {
+		if (!clearWrite(true, true, t, drive, seq, pos)) {
 			if (pre.usb?.fd) pre.usb.fd.close();
 			return { error: 'storage' };
 		}
