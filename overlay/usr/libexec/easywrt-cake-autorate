@@ -149,7 +149,7 @@ start_instance() {
 		write_error "$inst" "Another cake-autorate is already running. Turn it off or remove it first."
 		return 1
 	fi
-	if ! wan_ready "$ul_if"; then
+	if ! wan_ready "$ul_if" || [ ! -f "$RUN_DIR/ifup-${inst#ew_}" ]; then
 		write_state "$inst" waiting
 		write_error "$inst" "Waiting for the Internet connection on $ul_if."
 		return 1

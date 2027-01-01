@@ -13,7 +13,7 @@ SUPERVISOR = ROOT / 'overlay/usr/libexec/easywrt-cake-autorate'
 
 
 class SupervisorTest(unittest.TestCase):
-    def make_supervisor(self, child_body, wan_ready=True):
+    def make_supervisor(self, child_body, wan_ready=True, ifup_marker=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -67,6 +67,8 @@ class SupervisorTest(unittest.TestCase):
         sup.write_text(src)
         sup.chmod(0o755)
         (conf / 'config.ew_wan.sh').write_text("ul_if='eth0'\ndl_if='ifb4eth0'\n")
+        if ifup_marker:
+            (run / 'ifup-wan').write_text('')
         env = os.environ.copy()
         env['PATH'] = f'{bin_dir}:{env["PATH"]}'
         proc = subprocess.Popen(['/bin/sh', str(sup)], env=env,
@@ -107,6 +109,33 @@ class SupervisorTest(unittest.TestCase):
         (base / 'wan-up').touch()
         self.assertTrue(self.wait_for(
             lambda: self.lines(child_log)), 'child did not start after WAN address appeared')
+
+    def test_waits_for_ifup_hook_after_wan_address(self):
+        proc, base, conf, run, init_log, child_log = self.make_supervisor(
+            'while :; do sleep 1; done', ifup_marker=False)
+        time.sleep(0.4)
+        self.assertEqual(self.lines(child_log), [], 'started before the ifup hook ran')
+        self.assertFalse((run / 'ew_wan.pid').exists(), 'started before the ifup hook ran')
+        (run / 'ifup-wan').touch()
+        self.assertTrue(self.wait_for(
+            lambda: self.lines(child_log)), 'child did not start after the ifup hook ran')
+
+    def test_wan_ifup_hook_tracks_interface_state(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        run = base / 'run'
+        src = (ROOT / 'overlay/etc/hotplug.d/iface/99-easywrt-cake-autorate').read_text()
+        hook = base / 'hook'
+        hook.write_text(src.replace('/var/run/easywrt-cake-autorate', str(run)))
+        hook.chmod(0o755)
+        env = os.environ.copy()
+        env.update(ACTION='ifup', INTERFACE='wan')
+        subprocess.run(['/bin/sh', str(hook)], env=env, check=True)
+        self.assertTrue((run / 'ifup-wan').exists())
+        env['ACTION'] = 'ifdown'
+        subprocess.run(['/bin/sh', str(hook)], env=env, check=True)
+        self.assertFalse((run / 'ifup-wan').exists())
 
     def test_stop_does_not_wait_forever_for_stuck_child(self):
         proc, base, conf, run, init_log, child_log = self.make_supervisor(

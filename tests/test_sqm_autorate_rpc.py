@@ -510,6 +510,7 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn("trap 'cleanup_all' TERM INT HUP", sup)
         self.assertIn("ip -o addr show dev", sup)
         self.assertIn("grep -Eq ' (inet|inet6) '", sup)
+        self.assertIn('ifup-${inst#ew_}', sup)
         self.assertIn('qdisc show dev', sup)
         # generated config removed -> supervisor stops instance and restores fixed
         self.assertIn('stop_instance', sup)
