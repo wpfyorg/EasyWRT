@@ -1850,7 +1850,7 @@ return { locked, c, r };
                 opts3['status_file'] = str(self.base / f'start-update-status-{exe.parent.name}.json')
                 job_file = self.base / f'update-job-{exe.parent.name}.json'
                 opts3['update_job'] = str(job_file)
-                job_file.write_text(json.dumps({'id': 'u1', 'done': False, 'pid': None, 'steps': []}))
+                job_file.write_text(json.dumps({'id': 'u1', 'done': False, 'pid': None, 't0': int(time.time()), 'steps': []}))
                 snap3 = self.create_for_restore(exe, self.good_archive(), opts3)
                 update_busy = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                           {'args': {'id': snap3['id']}, 'opts': opts3})
@@ -1916,6 +1916,84 @@ return { locked, c, r };
                 third = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts})
                 self.assertTrue(third.get('exhausted'))
                 self.assertEqual(count.read_text().strip(), '2')
+
+    def test_restore_reclaims_locks_using_updater_stale_rules(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                bdir = self.base / f'stale-locks-{exe.parent.name}'
+                sysup, reboot, _, _ = self.make_restore_tools()
+                opts = self.restore_opts(sysup, reboot, bdir)
+                opts['status_file'] = str(self.base / f'stale-locks-status-{exe.parent.name}.json')
+                job_file = self.base / f'stale-locks-job-{exe.parent.name}.json'
+                opts['update_job'] = str(job_file)
+                fake_proc = self.base / f'stale-locks-proc-{exe.parent.name}'
+                (fake_proc / 'self').mkdir(parents=True, exist_ok=True)
+                live_proc = fake_proc / str(os.getpid())
+                live_proc.mkdir()
+                (live_proc / 'stat').write_text(f'{os.getpid()} (test) S 1 1 1\n')
+                opts['proc_dir'] = str(fake_proc)
+                snap = self.create_for_restore(exe, self.good_archive(), opts)
+                lock = bdir / '.addon-lock'
+
+                status_path = Path(opts['status_file'])
+
+                def start():
+                    try:
+                        status_path.unlink()
+                    except FileNotFoundError:
+                        pass
+                    return self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
+                                       {'args': {'id': snap['id']}, 'opts': opts})
+
+                # Fresh ownerless lock is busy; an aged one is reclaimed.
+                lock.mkdir()
+                self.assertEqual(start(), {'ok': False, 'error': 'busy'})
+                old = time.time() - 60
+                os.utime(lock, (old, old))
+                self.assertTrue(start().get('started'))
+
+                # A job token with no matching job file is busy during grace, then reclaimed.
+                lock.mkdir(exist_ok=True)
+                (lock / 'owner').write_text('job:u-old')
+                old = time.time() - 60
+                os.utime(lock / 'owner', (old, old))
+                os.utime(lock, (old, old))
+                job = {'id': 'u-old', 'done': False, 'pid': None, 't0': int(time.time()), 'steps': []}
+                job_file.write_text(json.dumps(job))
+                self.assertEqual(start(), {'ok': False, 'error': 'busy'})
+                job['t0'] = int(time.time()) - 60
+                job_file.write_text(json.dumps(job))
+                self.assertTrue(start().get('started'))
+
+                # Dead job PID and finished job locks are stale.
+                job['pid'] = 999999
+                job_file.write_text(json.dumps(job))
+                lock.mkdir(exist_ok=True)
+                (lock / 'owner').write_text('job:u-old')
+                self.assertTrue(start().get('started'))
+                job['done'] = True
+                job_file.write_text(json.dumps(job))
+                lock.mkdir(exist_ok=True)
+                (lock / 'owner').write_text('job:u-old')
+                self.assertTrue(start().get('started'))
+
+                # Dead add-on owner is stale using the same process check.
+                job_file.write_text(json.dumps({'id': 'u1', 'done': True, 'pid': None, 'steps': []}))
+                lock.mkdir(exist_ok=True)
+                (lock / 'owner').write_text('addon:999999:install')
+                self.assertTrue(start().get('started'))
+
+                # A live add-on owner stays busy.
+                lock.mkdir(exist_ok=True)
+                (lock / 'owner').write_text(f'addon:{os.getpid()}:install')
+                self.assertEqual(start(), {'ok': False, 'error': 'busy'})
+                (lock / 'owner').unlink()
+                lock.rmdir()
+
+                # An old no-PID update job no longer blocks after the updater grace.
+                job_file.write_text(json.dumps({'id': 'u1', 'done': False, 'pid': None,
+                                                't0': int(time.time()) - 60, 'steps': []}))
+                self.assertTrue(start().get('started'))
 
     def test_remove_refuses_snapshot_needed_for_recovery(self):
         for exe in BUILDS:

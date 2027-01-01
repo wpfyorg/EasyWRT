@@ -7,6 +7,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import { LOCK_GRACE, lock_is_stale, lock_release, lock_remove_stale } from 'cortex.update';
 
 export const DEFAULT_DIR = '/etc/easywrt-backups';
 export const DEFAULT_SYSUPGRADE = '/sbin/sysupgrade';
@@ -1146,54 +1147,61 @@ function addon_lock_path(opts) {
 	return '/var/lock/easywrt-addons.lock';
 };
 
+function update_job_path(opts) {
+	return type(opts?.update_job) == 'string' && length(opts.update_job)
+		? opts.update_job : '/tmp/easywrt-update/job.json';
+};
+
+function lock_cfg(opts) {
+	let job = update_job_path(opts);
+	let parts = split(job, '/');
+	pop(parts);
+	let cfg = { lock: addon_lock_path(opts), dir: length(parts) ? join('/', parts) : '/', job_file: job };
+	if (type(opts?.proc_dir) == 'string' && length(opts.proc_dir)) cfg.proc_dir = opts.proc_dir;
+	return cfg;
+};
+
 function addon_lock_busy(opts) {
-	let path = addon_lock_path(opts);
-	let st = fs.lstat(path);
-	if (!st) return false;
-	if (st.type == 'directory') {
-		let owner = '';
-		try { owner = trim(fs.readfile(path + '/owner') ?? ''); } catch (e) {}
-		let m = match(owner, /^addon:([0-9]+):/);
-		if (m) {
-			let pid = int(m[1]);
-			let proc = type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
-			if (pid > 0 && fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + pid)) {
-				fs.unlink(path + '/owner');
-				fs.rmdir(path);
-				return false;
-			}
-		}
-	}
-	return true;
+	let cfg = lock_cfg(opts);
+	if (!fs.stat(cfg.lock)) return false;
+	return !lock_is_stale(cfg);
 };
 
 function update_job_busy(opts) {
-	let path = type(opts?.update_job) == 'string' && length(opts.update_job)
-		? opts.update_job : '/tmp/easywrt-update/job.json';
+	let path = update_job_path(opts);
 	let j = null;
 	try { j = json(fs.readfile(path) ?? ''); } catch (e) { j = null; }
 	if (type(j) != 'object' || j.done === true) return false;
 	if (type(j.pid) == 'int' && j.pid > 0) {
 		let proc = type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
 		if (fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + j.pid)) return false;
+		return true;
+	}
+	if (j.pid == null) {
+		let t0 = type(j.t0) == 'int' ? j.t0 : 0;
+		return time() - t0 <= LOCK_GRACE;
 	}
 	return true;
 };
 
 function restore_lock_acquire(opts) {
 	let path = addon_lock_path(opts);
+	let cfg = lock_cfg(opts);
 	let guard = fs.open(path + '.guard', 'a', 0o600);
 	if (!guard) return false;
 	if (!guard.lock('x')) { guard.close(); return false; }
 	let ok = false;
-	if (!addon_lock_busy(opts) && !update_job_busy(opts) && fs.mkdir(path, 0o700)) {
-		let token = 'addon:' + (current_pid() ?? 0) + ':backup_restore';
-		let n = fs.writefile(path + '/owner', token);
-		if (n == null || n != length(token)) {
-			fs.unlink(path + '/owner');
-			fs.rmdir(path);
-		} else {
-			ok = true;
+	if (!update_job_busy(opts)) {
+		if (fs.stat(path) && lock_is_stale(cfg)) lock_remove_stale(cfg);
+		if (!fs.stat(path) && fs.mkdir(path, 0o700)) {
+			let token = 'addon:' + (current_pid() ?? 0) + ':backup_restore';
+			let n = fs.writefile(path + '/owner', token);
+			if (n == null || n != length(token)) {
+				fs.unlink(path + '/owner');
+				fs.rmdir(path);
+			} else {
+				ok = true;
+			}
 		}
 	}
 	guard.close();
@@ -1201,17 +1209,8 @@ function restore_lock_acquire(opts) {
 };
 
 function restore_lock_release(opts) {
-	let path = addon_lock_path(opts);
-	let guard = fs.open(path + '.guard', 'a', 0o600);
-	if (!guard) return;
-	if (!guard.lock('x')) { guard.close(); return; }
-	let owner = '';
-	try { owner = trim(fs.readfile(path + '/owner') ?? ''); } catch (e) {}
-	if (owner == 'addon:' + (current_pid() ?? 0) + ':backup_restore') {
-		fs.unlink(path + '/owner');
-		fs.rmdir(path);
-	}
-	guard.close();
+	let token = 'addon:' + (current_pid() ?? 0) + ':backup_restore';
+	lock_release(lock_cfg(opts), token);
 };
 
 function start_lock_path(opts) {
@@ -1242,6 +1241,8 @@ export function start_restore(args, opts) {
 		sl.close();
 		return { ok: false, error: 'busy' };
 	}
+	let lcfg = lock_cfg(opts);
+	if (fs.stat(lcfg.lock) && lock_is_stale(lcfg)) lock_remove_stale(lcfg);
 	let busy = addon_lock_busy(opts) || update_job_busy(opts);
 	guard.close();
 	if (busy) {
