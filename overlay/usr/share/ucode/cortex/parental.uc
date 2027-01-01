@@ -457,7 +457,15 @@ const MAX_PEOPLE = 32;
 const MAX_LISTS = 64;
 const MAX_RULES = 192;
 const MAX_ENTRIES = 2000;
-const LIST_PRESETS = [ 'social', 'video', 'gaming', 'shopping', 'news', 'adult' ];
+const LIST_PRESETS = [ 'social', 'video', 'gaming', 'shopping', 'news', 'adult', 'manual' ];
+const PRESET_SERVICES = {
+	social: [ 'facebook', 'instagram', 'tiktok', 'twitter', 'snapchat', 'reddit', 'discord' ],
+	video: [ 'youtube', 'netflix', 'twitch', 'primevideo', 'hulu', 'disneyplus' ],
+	gaming: [ 'roblox', 'steam', 'minecraft', 'epic_games', 'riot_games' ],
+	shopping: [ 'amazon', 'ebay', 'aliexpress' ],
+	news: [ 'news' ],
+	adult: [ 'adult', 'dating' ]
+};
 
 function clone_doc(v) {
 	return json(sprintf('%J', v));
@@ -1808,17 +1816,28 @@ function dns_state_write(doc) {
 	return atomic_write(DNS_STATE_PATH, sprintf('%J', doc), 0o600);
 };
 
-export function dns_profiles(config) {
-	let out = [];
-	for (let r in (config?.rules ?? [])) {
-		if (r.what != 'lists' || r.enabled === false) continue;
-		let level = '';
-		for (let lid in (r.lists ?? [])) {
-			let l = filter(config?.lists ?? [], (x) => x.id == lid)[0];
-			let lv = list_level(l);
-			if (index(DNS_LEVELS, lv) > index(DNS_LEVELS, level)) level = lv;
+function dns_rule_active(config, r, now) {
+	let pauses = config?.pauses ?? {}, allows = config?.allows ?? {};
+	if (!rule_matches(r, now, pauses, allows, config)) return false;
+	let targets = [ 'rule:' + r.id ];
+	if (r.who == 'person') push(targets, 'person:' + r.person);
+	for (let t in targets) {
+		if (pause_state(config, t, now, pauses).active) return false;
+	}
+	if (!r.always) {
+		for (let t in targets) {
+			if (target_allowed(t, now, allows)) return false;
 		}
-		if (!level) continue;
+	}
+	return true;
+};
+
+export function dns_profiles(config) {
+	let out = [], now = time();
+	let listMap = {};
+	for (let l in (config?.lists ?? [])) listMap[l.id] = l;
+	for (let r in (config?.rules ?? [])) {
+		if (r.what != 'lists' || !dns_rule_active(config, r, now)) continue;
 		let macs = [], id = r.id;
 		if (r.who == 'person') {
 			let p = filter(config?.people ?? [], (x) => x.id == r.person)[0];
@@ -1827,16 +1846,35 @@ export function dns_profiles(config) {
 			id = 'person:' + p.id;
 		} else if (r.who == 'devices') macs = r.macs ?? [];
 		else continue;
+		let level = '', services = {}, domains = {};
+		for (let lid in (r.lists ?? [])) {
+			let l = listMap[lid];
+			if (!l) continue;
+			let lv = list_level(l);
+			if (!lv) lv = 'standard';
+			if (index(DNS_LEVELS, lv) > index(DNS_LEVELS, level)) level = lv;
+			let apps = [];
+			if (l.preset && PRESET_SERVICES[l.preset]) apps = PRESET_SERVICES[l.preset];
+			for (let a in (apps ?? [])) services[a] = true;
+			for (let a in (l.apps ?? [])) services[a] = true;
+			for (let d in (l.domains ?? [])) domains[d] = true;
+		}
+		if (!level) continue;
 		let key = join(',', sort(clone_doc(macs)));
 		let existing = filter(out, (x) => x.key == key)[0];
-		if (existing) {
-			if (index(DNS_LEVELS, level) > index(DNS_LEVELS, existing.dns)) existing.dns = level;
-			continue;
+		if (!existing) {
+			existing = { key: key, id: id, dns: level, macs: macs, services: {}, domains: {} };
+			push(out, existing);
+		} else if (index(DNS_LEVELS, level) > index(DNS_LEVELS, existing.dns)) {
+			existing.dns = level;
 		}
-		push(out, { key: key, id: id, dns: level, macs: macs });
+		for (let a in keys(services)) existing.services[a] = true;
+		for (let d in keys(domains)) existing.domains[d] = true;
 	}
-	return map(out, (x) => ({ id: x.id, dns: x.dns, macs: x.macs }));
+	return map(out, (x) => ({ id: x.id, dns: x.dns, macs: x.macs,
+		services: sort(keys(x.services)), domains: sort(keys(x.domains)) }));
 };
+
 function dns_wanted(config) {
 	return !!(config?.enabled) && length(dns_profiles(config)) > 0;
 };
@@ -2059,7 +2097,7 @@ export function dns_sync(opts) {
 				for (let k in keys(opts))
 					sopts[k] = opts[k];
 				sopts.lan_devices = lan_devices;
-				let members = map(dns_profiles(config), (p) => ({ id: p.id, dns: p.dns, macs: p.macs ?? [] }));
+				let members = map(dns_profiles(config), (p) => ({ id: p.id, dns: p.dns, macs: p.macs ?? [], services: p.services ?? [], domains: p.domains ?? [] }));
 				sopts.before_write = () => dns_clients_pending() || atomic_write(DNS_CLIENTS_MARKER, '1', 0o600);
 				out = adguard.sync_members(members, sopts);
 				delete out.ids;

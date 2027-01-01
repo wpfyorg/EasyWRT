@@ -62,17 +62,19 @@
 // Model shape:
 //   people: [{ id, name, macs: [mac] }]
 //   lists:  [{ id, name, builtin?: "standard"|"kids"|"strict",
-//            preset?: "social"|"video"|"gaming"|"shopping"|"news"|"adult",
+//            preset?: "social"|"video"|"gaming"|"shopping"|"news"|"adult"|"manual",
 //            apps: [string], domains: [string] }]
 //   rules:  [{ id, name, who: "network"|"devices"|"person", person?, macs?,
 //            network?, what: "internet"|"lists", lists?, always,
 //            days?, start?, end?, enabled }]
 //   pauses/allows: { "<target>": unix_timestamp } where target is
 //            "person:<id>" | "rule:<id>".
-//   DNS: only builtin levels ("standard", "kids", "strict") are sent to
-//   AdGuard Home. Lists with preset, apps or domains are validated and saved,
-//   but their app/domain/preset entries do not reach AdGuard Home yet. Lists
-//   never block internet.
+//   DNS: active list rules send builtin levels ("standard", "kids", "strict")
+//   to AdGuard Home clients; preset and app entries become that client's
+//   blocked_services; domains become AdGuard user rules scoped to the client
+//   by $client='easywrt-parental:<client>'. Inactive, allowed or removed rules
+//   and lists are cleaned up; foreign clients, services and user rules are
+//   never touched. Lists never block internet.
 //
 // Validation blocker codes: invalid_config, unsupported_section,
 // unsupported_option, too_many_people, too_many_lists, too_many_rules,

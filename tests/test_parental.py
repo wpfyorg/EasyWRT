@@ -1263,6 +1263,8 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             if self.server.catalog is None:
                 return self._reply(404, {})
             return self._reply(200, self.server.catalog)
+        if self.path == '/control/filtering/status':
+            return self._reply(200, {'user_rules': copy.deepcopy(self.server.user_rules)})
         return self._reply(404, {})
 
     def do_POST(self):
@@ -1302,6 +1304,9 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             before = len(self.server.clients)
             self.server.clients = [c for c in self.server.clients if c['name'] != body.get('name')]
             return self._reply(200 if len(self.server.clients) < before else 400, {})
+        if self.path == '/control/filtering/set_rules':
+            self.server.user_rules = copy.deepcopy(body.get('rules') or [])
+            return self._reply(200)
         return self._reply(404, {})
 
     def log_message(self, *args):
@@ -1316,6 +1321,7 @@ class FakeAdGuardServer(HTTPServer):
         self.clients = []
         self.catalog = {'blocked_services': [
             {'id': 'tiktok'}, {'id': 'instagram'}, {'id': 'discord'}, {'id': 'roblox'}]}
+        self.user_rules = []
         self.delay = 0
         self.requests = []
         self.fail_names = set()
@@ -1559,6 +1565,100 @@ class ParentalDnsTest(unittest.TestCase):
         self.apply(self.dns_draft([], enabled=False))
         self.assertTrue(self.fx.run('dns_sync', {})['ok'])
         self.assertIsNone(self.fx.run('status')['dns']['message'])
+
+    def test_block_lists_services_domains_and_foreign_untouched(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        srv.clients = [{'name': 'My Laptop', 'ids': ['02:00:00:00:00:99'],
+                        'filtering_enabled': False, 'use_global_blocked_services': False,
+                        'blocked_services': ['youtube']}]
+        srv.user_rules = ["||keep.example^$client='My Laptop'"]
+        draft = {
+            'schema': 2, 'enabled': True, 'people': [],
+            'lists': [
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+                {'id': 'l_apps', 'name': 'Apps', 'preset': 'manual', 'apps': ['roblox', 'not_in_catalog']},
+                {'id': 'l_dom', 'name': 'Domains', 'preset': 'manual', 'domains': ['example.com', 'games.example.org']}
+            ],
+            'rules': [
+                {'id': 'r1', 'name': 'Kid', 'who': 'devices',
+                 'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                 'lists': ['l_social', 'l_apps', 'l_dom'], 'always': True, 'enabled': True}
+            ]
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['My Laptop']['blocked_services'], ['youtube'])
+        self.assertFalse(by['My Laptop']['use_global_blocked_services'])
+        kid = by['easywrt-parental:r1']
+        self.assertFalse(kid['use_global_blocked_services'])
+        self.assertEqual(set(kid['blocked_services']), {'tiktok', 'instagram', 'discord', 'roblox'})
+        self.assertNotIn('not_in_catalog', kid['blocked_services'])
+        self.assertEqual(srv.user_rules, [
+            "||keep.example^$client='My Laptop'",
+            "||example.com^$client='easywrt-parental:r1'",
+            "||games.example.org^$client='easywrt-parental:r1'"
+        ])
+
+    def test_block_lists_cleanup_on_allow_and_remove(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        srv.user_rules = ["||keep.example^$client='My Laptop'"]
+        now = time.gmtime()
+        start_min = (now.tm_hour * 60 + now.tm_min - 60) % (24 * 60)
+        end_min = (now.tm_hour * 60 + now.tm_min + 60) % (24 * 60)
+        days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+        def sched_draft(allows=None, rules=True):
+            return {
+                'schema': 2, 'enabled': True, 'people': [],
+                'lists': [
+                    {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+                    {'id': 'l_dom', 'name': 'Domains', 'preset': 'manual', 'domains': ['example.com']}
+                ] if rules else [],
+                'rules': [
+                    {'id': 'r_sched', 'name': 'Scheduled', 'who': 'devices',
+                     'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                     'lists': ['l_social', 'l_dom'], 'always': False,
+                     'days': days,
+                     'start': f'{start_min // 60:02d}:{start_min % 60:02d}',
+                     'end': f'{end_min // 60:02d}:{end_min % 60:02d}',
+                     'enabled': True}
+                ] if rules else [],
+                'allows': allows or {}
+            }
+        self.apply(sched_draft())
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertIn('easywrt-parental:r_sched', by)
+        self.assertIn("||example.com^$client='easywrt-parental:r_sched'", srv.user_rules)
+        # Allowing the scheduled rule removes its client and domain rules.
+        a = self.fx.run('allow', {'target': 'rule:r_sched', 'minutes': 60, 'confirm': True})
+        self.assertTrue(a.get('ok'), a)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.assertEqual(srv.user_rules, ["||keep.example^$client='My Laptop'"])
+        # Resume brings it back; removing the rule/list cleans up again.
+        a = self.fx.run('resume', {'target': 'rule:r_sched', 'confirm': True})
+        self.assertTrue(a.get('ok'), a)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.apply(sched_draft(rules=False))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.assertEqual(srv.user_rules, ["||keep.example^$client='My Laptop'"])
+        # AdGuard down: sync reports failure and keeps the saved rule.
+        srv.shutdown()
+        srv.server_close()
+        self.apply(sched_draft())
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertIn(r['error'], ('offline', 'response'))
 
     def one_kid(self):
         return self.dns_draft([
