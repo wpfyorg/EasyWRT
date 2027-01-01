@@ -528,6 +528,29 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         self.assertNotIn(old_mac, out['clients'])
         self.assertIn(new_mac, out['clients'])
 
+    def test_clear_succeeds_when_recorder_already_removed_the_files(self):
+        """The recorder can finish a pending clear between the check and the delete."""
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        now = int(time.time())
+        for base in (self.fx.ram_dir, self.fx.etc_dir):
+            seed_events(base / 'events.json', [old_event(now - 3600, 'WAN up')])
+        module = self.fx.modules / 'analyticsstore.uc'
+        text = module.read_text()
+        # Remove each file just before the store does, as the other process would.
+        for name in ('unlinkPrivate(path, max)', 'removeClearMarker()'):
+            head, tail = text.split('function ' + name + ' {', 1)
+            body, rest = tail.split('\n}', 1)
+            at = body.rindex('\treturn ')
+            text = (head + 'function ' + name + ' {' + body[:at] + '\tfs.unlink(path);\n'
+                    + body[at:] + '\n}' + rest)
+        module.write_text(text)
+        cleared = self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+        self.assertEqual(cleared, {'ok': True})
+        self.assertFalse((self.fx.ram_dir / 'events.json').exists())
+        self.assertFalse((self.fx.etc_dir / 'events.json').exists())
+
     def test_running_recorder_clear_drops_cached_history_and_keeps_new_events(self):
         fast_service(self.fx)
         self.fx.etc_dir.mkdir(mode=0o700)
