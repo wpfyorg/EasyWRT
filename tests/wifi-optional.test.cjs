@@ -197,7 +197,7 @@ function dashboardEnv({ modules = {}, wifiRoute = false, snap: extra = {} } = {}
     onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
       loadOpt: async () => [], useStyles: async () => {}, load: async () => snap, loadCss: async () => {},
       isp: async () => null, poll() {}, info: async () => snap.info,
-      netLabel: s => s, fmtDuration: String, fmtRate: String, fmtMs: String, fmtBytes: String,
+      netLabel: s => s, fmtDuration: String, fmtRate: String, fmtBitRate: String, fmtMs: String, fmtBytes: String,
       fmtMbit: String, DATETIME: {}, BAND: {}, svgEl: () => element(), icon: () => element(),
       isLinkLocal: () => false, isULA: () => false,
     },
@@ -272,7 +272,7 @@ function internetEnv({ modules = {}, wifiRoute = false, hash = '' } = {}) {
     onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     load: async () => snap, isp: async () => null, icon: () => element(),
     netLabel: s => s, linkSpeed: s => String(s), fmtDuration: String,
-    fmtMbit: v => `${(+v).toFixed(1)} Mbit/s`, fmtBytes: String, fmtMs: String, BAND: {},
+    fmtMbit: v => `${(+v).toFixed(1)} Mbit/s`, fmtBitRate: String, fmtBytes: String, fmtMs: String, BAND: {},
     isLinkLocal: () => false, rrdPath: (host, dev) => `/rrd/${host}/${dev}`,
   };
   const wifiwan = { radios: () => { calls.wifiwan.radios++; return []; }, uplink: () => { calls.wifiwan.uplink++; return null; }, isUplink: () => false, remove() {} };
@@ -362,7 +362,7 @@ function clientsEnv({ modules = {}, wifiRoute = false, accesspointsRoute = true 
     apMacAddresses: ap => [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(m => String(m).toUpperCase()),
     onlineClients: (clients, aps) => { const infra = new Set(); for (const ap of aps || []) for (const m of [ ap && ap.mac, ...((ap && ap.mesh_macs) || []), ...(((ap && ap.ports) || []).map(p => p && p.mac)) ].filter(Boolean).map(x => String(x).toUpperCase())) infra.add(m); return (clients || []).filter(c => c && c.online && !infra.has(String((c && c.mac) || '').toUpperCase())); },
     CLASS_GROUP: {}, CLASS_NAME: {}, SIGNAL_TIERS: [], useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
-    load: () => ({ clients: native }), fmtBytes: String, fmtDuration: String, fmtRate: String,
+    load: () => ({ clients: native }), fmtBytes: String, fmtDuration: String, fmtRate: String, fmtBitRate: String,
     signalLevel: () => ({ tone: 'ok', word: 'Good' }), bandLabel: b => b || '', isLinkLocal: () => false,
   };
   const E = (tag, attrs, children) => ({ tag, attrs: attrs || {}, children: children == null ? [] : [].concat(children) });
@@ -492,7 +492,7 @@ function devicesEnv({ wifiRoute = false } = {}) {
     BAND: { '2g': '2.4 GHz', '5g': '5 GHz' }, HOSTNAME: /^[a-z0-9-]+$/i,
     icon: () => E('span'), store: () => null, useStyles: async () => {}, poll: () => {},
     load: async () => snap, loadOpt: async names => { calls.loadOpt.push(...names); return []; },
-    fmtDuration: String, fmtBytes: String, fmtRate: String, linkSpeed: s => `${s} Mbps`,
+    fmtDuration: String, fmtBytes: String, fmtRate: String, fmtBitRate: String, linkSpeed: s => `${s} Mbps`,
     signalLevel: () => ({ tone: 'ok', word: 'Good' }), trafficDevice: () => null, rrdPath: (h, d) => `/rrd/${h}/${d}`, ago: () => null,
   };
   const uci = {
