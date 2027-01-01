@@ -591,6 +591,12 @@ return backup.create(DATA.args, o);
         reboot.chmod(0o755)
         return sysup, reboot, restore_log, reboot_log
 
+    def wait_for_reboot(self, reboot_log, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline and not (reboot_log.exists() and reboot_log.read_text().strip()):
+            time.sleep(0.05)
+        self.assertTrue(reboot_log.exists(), 'reboot was not scheduled')
+
     def restore_opts(self, sysup, reboot, bdir, **overrides):
         tmp_dir = self.base / 'tmp'
         tmp_dir.mkdir(exist_ok=True)
@@ -700,10 +706,7 @@ return backup.create(DATA.args, o);
                 self.assertEqual(list((self.base / 'tmp').iterdir()), [])
                 self.assertEqual(restore_log.read_text().splitlines(), [restored_path])
 
-                deadline = time.time() + 3
-                while time.time() < deadline and not reboot_log.exists():
-                    time.sleep(0.05)
-                self.assertTrue(reboot_log.exists(), 'reboot was not scheduled')
+                self.wait_for_reboot(reboot_log)
 
     def test_restore_failure_rolls_back_and_keeps_fresh_snapshot(self):
         for exe in BUILDS:
@@ -1188,10 +1191,7 @@ return { locked, res };
                 self.assertTrue(res['ok'], res)
                 self.assertFalse(marker.exists())
                 self.assertTrue(restore_log.exists())
-                deadline = time.time() + 5
-                while time.time() < deadline and not reboot_log.exists():
-                    time.sleep(0.05)
-                self.assertTrue(reboot_log.exists(), 'reboot was not scheduled')
+                self.wait_for_reboot(reboot_log)
 
     def test_restore_preparation_failure_keeps_saved_snapshots(self):
         for exe in BUILDS:
@@ -1256,6 +1256,7 @@ return { res, calls };
                 res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
                                   {'args': {'id': target}, 'opts': opts})
                 self.assertTrue(res['ok'], res)
+                self.wait_for_reboot(reboot_log)
                 self.assertNotEqual(res['backup_id'], target)
                 ids = sorted(p.name[:-len('.tar.gz')] for p in bdir.glob('*.tar.gz'))
                 self.assertEqual(len(ids), 5)
@@ -1726,10 +1727,11 @@ return { locked, c, r };
                 res = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
                                   {'args': {'id': snap['id']}, 'opts': opts})
                 self.assertTrue(res['ok'], res)
+                self.wait_for_reboot(reboot_log)
                 self.assertEqual(log.read_text().splitlines(), ['enable', 'disable'])
 
                 bdir2 = self.base / f'recovery-enable-fail-{exe.parent.name}'
-                sysup2, reboot2, _, _ = self.make_restore_tools(fail_restore_times=1)
+                sysup2, reboot2, _, reboot_log2 = self.make_restore_tools(fail_restore_times=1)
                 init2 = self.base / f'recovery-init-fail-{exe.parent.name}'
                 log2 = self.base / f'recovery-init-fail-{exe.parent.name}.log'
                 init2.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{log2}"\n')
@@ -1760,6 +1762,7 @@ return { locked, c, r };
                 rec_opts = dict(opts2, dir=str(bdir3), recovery_init=str(init3))
                 rec = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': rec_opts})
                 self.assertTrue(rec.get('recovered'), rec)
+                self.wait_for_reboot(reboot_log2)
                 self.assertFalse((bdir3 / '.restore-pending').exists())
                 self.assertEqual(log3.read_text().splitlines(), ['enable', 'disable'])
 
@@ -1792,6 +1795,7 @@ return { locked, c, r };
                 opts2 = self.restore_opts(sysup2, reboot2, bdir)
                 rec2 = self.run_uc(exe, 'return backup.recover_pending(DATA.opts);', {'opts': opts2})
                 self.assertTrue(rec2.get('recovered'), rec2)
+                self.wait_for_reboot(reboot_log2)
                 self.assertFalse(marker.exists())
                 self.assertEqual(rec2['backup_id'], res['backup_id'])
                 self.assertEqual(len(restore_log2.read_text().splitlines()), 1)
@@ -1805,6 +1809,7 @@ return { locked, c, r };
                 ok = self.run_uc(exe, 'return backup.restore(DATA.args, DATA.opts);',
                                  {'args': {'id': target}, 'opts': opts3})
                 self.assertTrue(ok['ok'], ok)
+                self.wait_for_reboot(reboot_log3)
                 self.assertFalse((bdir2 / '.restore-pending').exists())
                 ids = sorted(p.name[:-len('.tar.gz')] for p in bdir2.glob('*.tar.gz'))
                 self.assertEqual(len(ids), 5)
@@ -1824,6 +1829,7 @@ return { locked, c, r };
                 res = self.run_uc(exe, 'return backup.run_restore_job(DATA.token, DATA.id, DATA.opts);',
                                   {'token': 'tok', 'id': snap['id'], 'opts': opts})
                 self.assertTrue(res['ok'], res)
+                self.wait_for_reboot(reboot_log)
                 st = self.run_uc(exe, 'return backup.restore_status(DATA.opts);', {'opts': opts})
                 self.assertTrue(st['done'])
                 self.assertTrue(st['ok'])
@@ -2021,9 +2027,7 @@ return { locked, c, r };
                 self.assertFalse(marker.exists())
                 self.assertEqual(len(restore_log.read_text().splitlines()), 1)
                 self.assertIn('disable', init_log.read_text().splitlines())
-                deadline = time.time() + 2
-                while time.time() < deadline and not (reboot_log.exists() and reboot_log.read_text().strip()):
-                    time.sleep(0.01)
+                self.wait_for_reboot(reboot_log)
                 self.assertEqual(reboot_log.read_text().strip(), 'reboot')
 
     def test_start_restore_lock_and_addon_contention(self):
