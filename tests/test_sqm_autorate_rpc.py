@@ -263,6 +263,24 @@ class SqmAutorateTest(unittest.TestCase):
         sr = self.fx.run('review', 'update', {'wan': 'wan', 'download': '80', 'upload': '16'})
         self.assertTrue(sr['can_apply'], sr)
 
+    def test_restore_restarts_sqm_before_automatic_speed_workers(self):
+        import sys
+        self.enable()
+        self.fx.our_init.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + (sys.argv[1] if len(sys.argv) > 1 else '') + '\\n')\n"
+            "sys.exit(1 if len(sys.argv) > 1 and sys.argv[1] == 'restart' else 0)\n")
+        self.fx.our_init.chmod(0o755)
+        self.fx.init_log.write_text('')
+        r = self.review('update', opts(dl=('30', '80', '100'), ul=('6', '16', '25')))
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('apply', 'update', dict(
+            opts(dl=('30', '80', '100'), ul=('6', '16', '25')), base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        lines = self.fx.init_log.read_text().splitlines()
+        self.assertIn('restart', lines)
+        self.assertLess(lines.index('restart'), lines.index('easywrt-cake-autorate restart', lines.index('restart')))
+
     def test_disable_reports_sqm_restart_failure(self):
         self.enable()
         text = self.fx.sqm_init.read_text()

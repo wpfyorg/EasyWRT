@@ -888,8 +888,8 @@ function restore_previous(tx, expected_hash) {
 	if (!sync.ok) return { ok: false, error: sync.error };
 	if (!set_service_enabled(tx.prev_service_enabled)) return { ok: false, error: 'service' };
 	if (tx.prev_service_enabled) {
-		if (!init_call('restart').ok) return { ok: false, error: 'service' };
 		if (!restart_sqm()) return { ok: false, error: 'service' };
+		if (!init_call('restart').ok) return { ok: false, error: 'service' };
 	} else {
 		if (!init_call('stop').ok) return { ok: false, error: 'service' };
 		if (!restart_sqm()) return { ok: false, error: 'service' };
