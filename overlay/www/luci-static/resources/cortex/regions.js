@@ -361,9 +361,9 @@ function collectionSettings(status, refresh) {
 		settings.append(
 			form.node,
 			E('p', {}, [ _('History can include device addresses and connection times. Turning collection off does not erase previous records.') ]),
-			save,
-			E('div', { class: 'button-row' }, [ clear ])
+			save
 		);
+		box.append(E('div', { class: 'button-row' }, [ clear ]));
 	}).catch(() => {});
 
 	function drawTraffic(t) {
