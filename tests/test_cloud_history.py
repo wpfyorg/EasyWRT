@@ -253,24 +253,24 @@ const F = '{datafile}';
 export function clockOk() {{
   try {{ let c = json(fs.readfile('{base}/clock.json')); if (c && c.ok === false) return false; }} catch (e) {{}}
   return true;
-}}
+}};
 export function read(kind) {{
-  if (fs.access('{base}/throw_on_read')) throw 'boom';
+  if (fs.access('{base}/throw_on_read')) die('boom');
   let d = null;
   try {{ d = json(fs.readfile(F)); }} catch (e) {{ d = null; }}
   try {{ if (fs.access('{base}/clear_on_read')) {{ fs.unlink('{base}/clear_on_read'); h.clearEpoch(); }} }} catch (e) {{}}
   return d ? d[kind] : null;
-}}
-export function limit(kind) {{ return 1048576; }}
+}};
+export function limit(kind) {{ return 1048576; }};
 export function mergeCloud(saved, merges) {{
-  if (fs.access('{base}/throw_on_merge')) {{ fs.unlink('{base}/throw_on_merge'); throw 'boom'; }}
+  if (fs.access('{base}/throw_on_merge')) {{ fs.unlink('{base}/throw_on_merge'); die('boom'); }}
   let d = {{}};
   try {{ d = json(fs.readfile(F)) || {{}}; }} catch (e) {{}}
   if (saved.events) d.events = d.events == null ? saved.events : merges.events(d.events, saved.events);
   if (saved.states) d.states = d.states == null ? saved.states : merges.states(d.states, saved.states);
   if (saved.regions) d.regions = d.regions == null ? saved.regions : merges.regions(d.regions, saved.regions);
   try {{ fs.writefile(F, sprintf('%J', d)); return {{ ok: true }}; }} catch (e) {{ return {{ error: 'storage' }}; }}
-}}
+}};
 ''')
         (cortex / 'devicestate.uc').write_text((ROOT / 'overlay/usr/share/ucode/cortex/devicestate.uc').read_text())
         (cortex / 'eventhistory.uc').write_text('''
@@ -286,7 +286,7 @@ export function merge(a, b) {
     }
   }
   return out;
-}
+};
 ''')
         (cortex / 'regional.uc').write_text('''
 export function merge(a, b) {
@@ -296,7 +296,7 @@ export function merge(a, b) {
   for (let k, v in (a?.daily || {})) out.daily[k] = v;
   for (let k, v in (b?.daily || {})) out.daily[k] = v;
   return out;
-}
+};
 ''')
         (base / 'id').write_text('12345678-1234-1234-1234-123456789abc')
         conf = etc / 'config.json'
