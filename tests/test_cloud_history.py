@@ -901,6 +901,39 @@ esac
                     'print(sprintf("%J", ps));')
         self.assertEqual(out[0]['data']['first'], t1 - 100)
 
+        # statesPieces: each day's key is the state at the start of that day, even
+        # for days outside the kept range.
+        dA = (now // 86400 - 2) * 86400
+        dB = dA + 86400
+        dC = dB + 86400
+        tA, tB, tC = dA + 3600, dB + 3600, dC + 3600
+        dayA = time.strftime('%Y%m%d', time.gmtime(dA))
+        dayB = time.strftime('%Y%m%d', time.gmtime(dB))
+        dayC = time.strftime('%Y%m%d', time.gmtime(dC))
+        write_data({'events': [], 'regions': None, 'states': {
+            'first': tA - 100, 'last': tC + 100, 'key': {'clients': {}, 'aps': {}},
+            'd': [
+                {'t': tA, 'c': {'aa:bb:cc:dd:ee:0a': {'name': 'a', 'online': True, 'since': tA}}, 'a': {}},
+                {'t': tB, 'c': {'aa:bb:cc:dd:ee:0b': {'name': 'b', 'online': True, 'since': tB}}, 'a': {}},
+                {'t': tC, 'c': {'aa:bb:cc:dd:ee:0c': {'name': 'c', 'online': True, 'since': tC}}, 'a': {}}]}})
+        out = ucode('import * as h from "cortex.historystore"; import * as fs from "fs"; '
+                    'let raw = json(fs.readfile("data.json")); '
+                    'let ps = h.pieces("states", raw.states, 2, ' + str(now) + '); '
+                    'print(sprintf("%J", ps));')
+        self.assertEqual(sorted(p['day'] for p in out), [dayB, dayC])
+        pieceC = [p for p in out if p['day'] == dayC][0]
+        self.assertEqual(sorted(pieceC['data']['key']['clients']),
+                         ['aa:bb:cc:dd:ee:0a', 'aa:bb:cc:dd:ee:0b'])
+        out = ucode('import * as h from "cortex.historystore"; import * as fs from "fs"; '
+                    'let raw = json(fs.readfile("data.json")); '
+                    'let ps = h.pieces("states", raw.states, 90, ' + str(now) + '); '
+                    'print(sprintf("%J", ps));')
+        by_day = {p['day']: p for p in out}
+        self.assertEqual(by_day[dayA]['data']['key']['clients'], {})
+        self.assertEqual(sorted(by_day[dayB]['data']['key']['clients']), ['aa:bb:cc:dd:ee:0a'])
+        self.assertEqual(sorted(by_day[dayC]['data']['key']['clients']),
+                         ['aa:bb:cc:dd:ee:0a', 'aa:bb:cc:dd:ee:0b'])
+
         # 7. Secrets never appear in process arguments or logs.
         args_log = (base / 'curlargs').read_text() if (base / 'curlargs').exists() else ''
         for text in [args_log] + outputs:

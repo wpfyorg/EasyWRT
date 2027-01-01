@@ -205,13 +205,15 @@ function statesPieces(raw, keepDays, now) {
 			push(dayDeltas, deltas[idx]);
 			idx++;
 		}
-		if (!within(d, keepDays, now)) continue;
-		let begin = first && d == dayKey(first) ? first : start;
-		let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : begin;
-		push(out, {
-			kind: 'states', day: d,
-			data: { v: 1, kind: 'states', day: d, first: begin, last, key: copyObj(snap), d: dayDeltas }
-		});
+		if (within(d, keepDays, now)) {
+			let begin = first && d == dayKey(first) ? first : start;
+			let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : begin;
+			push(out, {
+				kind: 'states', day: d,
+				data: { v: 1, kind: 'states', day: d, first: begin, last, key: copyObj(snap), d: dayDeltas }
+			});
+		}
+		for (let delta in dayDeltas) applyState(snap, delta);
 	}
 	return out;
 }
