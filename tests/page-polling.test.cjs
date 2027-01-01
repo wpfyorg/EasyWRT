@@ -250,7 +250,7 @@ test('stale identity answers do not change device picture settings after a save'
       'cortex.clientid.list': () => {
         listCalls++;
         if (listCalls === 1) return new Promise((r) => { release = r; });
-        return { clients: {}, rates: {}, now: 0, token: 't2', device_icons: false, fp_ok: false };
+        return { clients: {}, rates: {}, now: 0, token: 't2' };
       }
     });
     const pending = viaLoad
@@ -269,4 +269,27 @@ test('stale identity answers do not change device picture settings after a save'
     assert.equal(after.on, false, 'stale answer did not turn pictures on');
     assert.equal(after.ready, false, 'stale answer did not mark pictures ready');
   }
+});
+
+test('slow snapshot fields refresh after 15 s and a user refresh bypasses the cache', async () => {
+  const h = loadData();
+  await h.data.load(true, { bandwidth: false, slow: true });
+  await h.data.load(true, { bandwidth: false, slow: true });
+  assert.equal(h.count('system.info'), 1, 'polling reuses the slow info field');
+  assert.equal(h.count('network.interface.dump'), 1, 'polling reuses slow interface fields');
+  const devices = h.count('luci-rpc.getNetworkDevices');
+  h.setNow(15000);
+  await h.data.load(true, { bandwidth: false, slow: true });
+  assert.equal(h.count('system.info'), 2, 'polling refreshes slow fields after 15 s');
+  await h.data.load(false, { bandwidth: false, slow: true });
+  assert.equal(h.count('system.info'), 3, 'non-polling load always reads fresh info');
+  assert.equal(h.count('network.interface.dump'), 3, 'non-polling load always reads fresh interfaces');
+  assert.ok(h.count('luci-rpc.getNetworkDevices') > devices, 'non-polling load also reads live counters');
+});
+
+test('Devices caches slow snapshot fields only on the periodic poll', () => {
+  const src = fs.readFileSync(path.join(root, 'view/cortex/devices.js'), 'utf8');
+  assert.equal((src.match(/snapshot\(true\)/g) || []).length, 1, 'only the poll passes true');
+  assert.match(src, /data\.poll\(\(\) => snapshot\(true\)/);
+  assert.match(src, /this\.snap = await snapshot\(false\)/, 'disconnect refreshes fresh data');
 });

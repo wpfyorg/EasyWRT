@@ -123,7 +123,8 @@ class AddonsJobsTest(unittest.TestCase):
     def test_history_install_runs_the_history_hook_without_waiting(self):
         class HookFixture(Fixture):
             def source(self):
-                return super().source().replace("'/etc/hotplug.d/iface/95-easywrt-history'",
+                hook = str(self.etc / 'hotplug.d/iface/95-easywrt-history')
+                return super().source().replace("'" + hook + "'",
                                                 "'" + str(self.tmp / 'history-hook') + "'")
         fx = self.new_fixture(packages={CORE: VERSION}, catalog_ids=('history', 'speedtest'), cls=HookFixture)
         marker = fx.tmp / 'hook-ran'

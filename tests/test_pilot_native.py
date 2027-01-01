@@ -169,6 +169,7 @@ SQM = {
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
     'usr/share/ucode/cortex/sqm.uc',
     'etc/init.d/easywrt-cake-autorate',
+    'etc/hotplug.d/iface/99-easywrt-cake-autorate',
     'usr/libexec/easywrt-cake-autorate',
     'usr/libexec/easywrt-autorate-rpc',
     'usr/lib/easywrt-cake-autorate/LICENCE.md',
@@ -346,6 +347,7 @@ class PilotNativeTest(unittest.TestCase):
                 self.assertFalse(set(left) & set(right))
         self.assertEqual(owned | set(core), expected)
         self.assertIn('usr/share/ucode/cortex/service_ownership.uc', core)
+        self.assertIn('usr/share/ucode/cortex/common.uc', core)
         self.assertIn('usr/libexec/easywrt-addons-job', core)
         self.assertNotIn('usr/share/ucode/cortex/adguard_lifecycle.uc', core)
         self.assertNotIn('usr/share/ucode/cortex/dns_lifecycle.uc', core)
