@@ -93,6 +93,11 @@ class Sandbox:
             f'printf called > {shlex.quote(str(self.called))}\n'
             f'cat {shlex.quote(str(self.log_fixture))}\n')
         self.logread.chmod(0o700)
+        # The real sync flushes the whole machine and can outlast a test timeout.
+        self.bin = self.base / 'bin'
+        self.bin.mkdir()
+        (self.bin / 'sync').write_text('#!/bin/sh\n')
+        (self.bin / 'sync').chmod(0o700)
         for name in ('nf_conntrack', 'ip_conntrack', 'fib_trie', 'if_inet6'):
             (self.proc / name).write_text('')
 
@@ -113,6 +118,7 @@ class Sandbox:
     def env(self):
         env = os.environ.copy()
         env['TZ'] = 'UTC'
+        env['PATH'] = f"{self.bin}{os.pathsep}{env['PATH']}"
         return env
 
     def cmd(self, *args):
@@ -527,6 +533,45 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         self.assertTrue(out['wrote'])
         self.assertNotIn(old_mac, out['clients'])
         self.assertIn(new_mac, out['clients'])
+
+    def test_clear_succeeds_when_recorder_already_removed_the_files(self):
+        """The recorder can finish a pending clear between the check and the delete."""
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        now = int(time.time())
+        for base in (self.fx.ram_dir, self.fx.etc_dir):
+            seed_events(base / 'events.json', [old_event(now - 3600, 'WAN up')])
+        module = self.fx.modules / 'analyticsstore.uc'
+        text = module.read_text()
+        # Remove each file just before the store does, as the other process would.
+        for name in ('unlinkPrivate(path, max)', 'removeClearMarker()'):
+            head, tail = text.split('function ' + name + ' {', 1)
+            body, rest = tail.split('\n}', 1)
+            at = body.rindex('\treturn ')
+            text = (head + 'function ' + name + ' {' + body[:at] + '\tfs.unlink(path);\n'
+                    + body[at:] + '\n}' + rest)
+        module.write_text(text)
+        cleared = self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+        self.assertEqual(cleared, {'ok': True})
+        self.assertFalse((self.fx.ram_dir / 'events.json').exists())
+        self.assertFalse((self.fx.etc_dir / 'events.json').exists())
+
+    def test_clear_reports_a_drive_that_stopped_answering(self):
+        """A failed delete is not a finished one, even when the file cannot be seen."""
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        seed_events(self.fx.etc_dir / 'events.json', [old_event(int(time.time()) - 3600, 'WAN up')])
+        module = self.fx.modules / 'analyticsstore.uc'
+        text = module.read_text()
+        head = 'function gone(path) {\n'
+        self.assertEqual(text.count(head), 1)
+        # Below a regular file both unlink and lstat fail, but not with "missing".
+        text = text.replace(head, head + f"\tpath = '{self.fx.log_fixture}/x';\n")
+        module.write_text(text)
+        cleared = self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+        self.assertEqual(cleared, {'error': 'storage'})
 
     def test_running_recorder_clear_drops_cached_history_and_keeps_new_events(self):
         fast_service(self.fx)
