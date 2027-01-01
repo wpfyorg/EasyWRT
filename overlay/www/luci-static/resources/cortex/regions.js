@@ -139,6 +139,7 @@ function trafficError(detail) {
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
 	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
+	if (/Both RAM and saved history contain/.test(d)) return _('This month has traffic saved both in memory and on router storage after a restart. Nothing was changed; both copies are kept.');
 	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
 	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
 	if (/Saved history folder is missing or unsafe/.test(d)) return _('The saved history folder is missing or unsafe. Nothing was changed.');
@@ -296,10 +297,15 @@ function collectionSettings(status, refresh) {
 					drawTraffic(result.traffic);
 					if (typeof refresh === 'function') refresh(result);
 				} else {
+					if (toggle) toggle.checked = t.enabled;
 					setBusy(false);
 					setMsg(trafficError(result?.detail || result?.error), 'error');
 				}
-			}).catch(() => { setBusy(false); setMsg(trafficError(''), 'error'); });
+			}).catch(() => {
+				if (toggle) toggle.checked = t.enabled;
+				setBusy(false);
+				setMsg(trafficError(''), 'error');
+			});
 		};
 		confirm.append(
 			E('p', {}, [ _('Turning this off keeps new traffic history in memory, so it is lost when the router restarts. The saved copy on router storage stays on the router and is not deleted.') ]),
