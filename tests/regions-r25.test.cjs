@@ -659,9 +659,10 @@ test('collection settings: saved traffic history switch', { timeout: 5000 }, asy
 	sec2toggle.dispatchEvent(new dom.window.Event('change'));
 	assert.match(text(sec2), /Saving traffic history/);
 	assert.deepEqual(calls.at(-1).args, [ true ]);
-	release({ ...base, traffic: trafficOn });
+	release({ ...base, traffic: trafficOn, notice: 'ram_not_merged' });
 	await tick(); await tick();
 	assert.equal(box.querySelector('.u-traffic-persist input').checked, true);
+	assert.match(text(box.querySelector('.u-traffic-persist')), /Traffic counted since the restart was not added to this month\./);
 
 	// Helper errors are passed on in plain words; the switch can be retried.
 	release = null;

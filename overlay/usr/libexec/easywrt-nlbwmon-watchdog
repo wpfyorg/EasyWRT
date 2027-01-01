@@ -11,6 +11,7 @@ NLBWMON_INIT="$ROOT/etc/init.d/nlbwmon"
 RCD="$ROOT/etc/rc.d"
 STATE="$ROOT/var/run/easywrt-nlbwmon-watchdog"
 LOCK="$STATE/recovery.flock"
+HELPER_LOCK="$ROOT/etc/easywrt"
 COOLDOWN_FILE="$STATE/cooldown"
 TAG=easywrt-nlbwmon-watchdog
 
@@ -26,6 +27,7 @@ VERIFY_DELAY=${EASYWRT_NLBW_VERIFY_DELAY:-2}
 ACTIVE_CLIENT=
 SLEEP_PID=
 LOCK_HELD=0
+HELPER_LOCK_HELD=0
 TRACKED_PID=
 TRACKED_SINCE=
 TIMEOUT_COUNT=0
@@ -201,6 +203,28 @@ release_lock() {
     fi
 }
 
+acquire_helper_lock() {
+    if [ -e "$HELPER_LOCK" ] || [ -L "$HELPER_LOCK" ]; then
+        [ -d "$HELPER_LOCK" ] && [ ! -L "$HELPER_LOCK" ] || return 1
+        command -v flock >/dev/null 2>&1 || return 1
+        exec 8<"$HELPER_LOCK" || return 1
+        if ! flock -n 8 2>/dev/null; then
+            exec 8>&-
+            return 1
+        fi
+        HELPER_LOCK_HELD=1
+    fi
+    return 0
+}
+
+release_helper_lock() {
+    if [ "$HELPER_LOCK_HELD" = 1 ]; then
+        flock -u 8 2>/dev/null || :
+        exec 8>&-
+        HELPER_LOCK_HELD=0
+    fi
+}
+
 cooldown_active() {
     local now until left
     now=$1
@@ -246,11 +270,12 @@ cleanup() {
         wait "$SLEEP_PID" 2>/dev/null || :
         SLEEP_PID=
     fi
+    release_helper_lock
     release_lock
 }
 
 short_sleep() {
-    sleep 0.2 9>&- 2>/dev/null || sleep 1 9>&-
+    sleep 0.2 9>&- 8>&- 2>/dev/null || sleep 1 9>&- 8>&-
 }
 
 # Run a command in the background and bound it without relying on timeout(1).
@@ -261,7 +286,7 @@ bounded_run() {
     BOUNDED_TIMED_OUT=0
     BOUNDED_RC=127
     failed=0
-    "$@" </dev/null >/dev/null 2>&1 9>&- &
+    "$@" </dev/null >/dev/null 2>&1 9>&- 8>&- &
     ACTIVE_CLIENT=$!
     start=$(now_epoch) || start=
     if [ -z "$start" ]; then
@@ -270,9 +295,9 @@ bounded_run() {
         while kill -0 "$ACTIVE_CLIENT" 2>/dev/null; do
             stat=
             if [ -r "$PROC/$ACTIVE_CLIENT/stat" ]; then
-                stat=$(cat "$PROC/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+                stat=$(cat "$PROC/$ACTIVE_CLIENT/stat" 9>&- 8>&- 2>/dev/null) || stat=
             elif [ -r "/proc/$ACTIVE_CLIENT/stat" ]; then
-                stat=$(cat "/proc/$ACTIVE_CLIENT/stat" 9>&- 2>/dev/null) || stat=
+                stat=$(cat "/proc/$ACTIVE_CLIENT/stat" 9>&- 8>&- 2>/dev/null) || stat=
             fi
             if [ -n "$stat" ]; then
                 state=${stat##*) }
@@ -306,7 +331,7 @@ bounded_run() {
                 state=${state%% *}
                 [ "$state" = Z ] && break
             fi
-            sleep 1 9>&-
+            sleep 1 9>&- 8>&-
             i=$((i + 1))
         done
         if kill -0 "$ACTIVE_CLIENT" 2>/dev/null; then
@@ -326,7 +351,7 @@ restart_service() {
     local start current stat state pid
     BOUNDED_TIMED_OUT=0
     BOUNDED_RC=127
-    "$NLBWMON_INIT" restart </dev/null >/dev/null 2>&1 9>&- &
+    "$NLBWMON_INIT" restart </dev/null >/dev/null 2>&1 9>&- 8>&- &
     pid=$!
     start=$(now_epoch) || start=
     if [ -z "$start" ]; then
@@ -335,9 +360,9 @@ restart_service() {
     while kill -0 "$pid" 2>/dev/null; do
         stat=
         if [ -r "$PROC/$pid/stat" ]; then
-            stat=$(cat "$PROC/$pid/stat" 9>&- 2>/dev/null) || stat=
+            stat=$(cat "$PROC/$pid/stat" 9>&- 8>&- 2>/dev/null) || stat=
         elif [ -r "/proc/$pid/stat" ]; then
-            stat=$(cat "/proc/$pid/stat" 9>&- 2>/dev/null) || stat=
+            stat=$(cat "/proc/$pid/stat" 9>&- 8>&- 2>/dev/null) || stat=
         fi
         if [ -n "$stat" ]; then
             state=${stat##*) }
@@ -373,7 +398,7 @@ verify_recovery() {
         fi
         i=$((i + 1))
         [ "$i" -lt "$VERIFY_TRIES" ] || break
-        sleep "$VERIFY_DELAY" 9>&-
+        sleep "$VERIFY_DELAY" 9>&- 8>&-
     done
     return 1
 }
@@ -446,12 +471,15 @@ watchdog_cycle() {
         TRACKED_PID=
         TRACKED_SINCE=
         TIMEOUT_COUNT=0
-        if daemon_exited && ! package_busy && acquire_lock; then
-            if set_cooldown "$now"; then
-                log_msg 'nlbwmon exited; restarting service'
-                restart_service
+        if daemon_exited && ! package_busy && acquire_helper_lock; then
+            if acquire_lock; then
+                if set_cooldown "$now"; then
+                    log_msg 'nlbwmon exited; restarting service'
+                    restart_service
+                fi
+                release_lock
             fi
-            release_lock
+            release_helper_lock
         fi
         return 0
     fi
@@ -481,14 +509,20 @@ watchdog_cycle() {
         return 0
     fi
     acquire_lock || { TIMEOUT_COUNT=0; return 0; }
+    if ! acquire_helper_lock; then
+        release_lock
+        TIMEOUT_COUNT=0
+        return 0
+    fi
     recover "$pid" "$now"
+    release_helper_lock
     release_lock
     TIMEOUT_COUNT=0
     return 0
 }
 
 sleep_interval() {
-    sleep "$INTERVAL" 9>&- &
+    sleep "$INTERVAL" 9>&- 8>&- &
     SLEEP_PID=$!
     wait "$SLEEP_PID" 2>/dev/null || :
     SLEEP_PID=
