@@ -416,15 +416,714 @@ function list_of(v) {
 	return [ v ];
 };
 
+
+function valid_name(name) {
+	if (type(name) != 'string') return false;
+	let n = trim(name);
+	if (length(n) < 1 || length(n) > 64) return false;
+	for (let i = 0; i < length(n); i++) {
+		let c = ord(n, i);
+		if (c < 32 || c == 127 || c == 34 || c == 92) return false;
+	}
+	return true;
+};
+
+
+function uci_quote(v) {
+	return '"' + replace(replace('' + v, '\\', '\\\\'), '"', '\\"') + '"';
+};
+
+
+export function window_active(w, now) {
+	if (!w || w.enabled === false || now < 1577836800) return false;
+	let lt = localtime(now);
+	let mins = lt.hour * 60 + lt.min;
+	let day = lt.wday % 7;
+	let sh = common.parse_time(w.start), eh = common.parse_time(w.end);
+	if (!sh || !eh) return false;
+	let s = sh[0] * 60 + sh[1], e = eh[0] * 60 + eh[1];
+	if (s == e) return false;
+	let days = w.days ?? [];
+	let has = function(idx) {
+		for (let d in days) if (DAY_INDEX[lc(trim('' + d))] == idx) return true;
+		return false;
+	};
+	if (s < e) return has(day) && mins >= s && mins < e;
+	let yday = (day + 6) % 7;
+	return (has(day) && mins >= s) || (has(yday) && mins < e);
+};
+
+
+/* -------------------------------------------------------------------------
+ * Parental data model (schema 2): people, lists, rules and evaluation
+ * ---------------------------------------------------------------------- */
+
+const MAX_PEOPLE = 32;
+const MAX_LISTS = 64;
+const MAX_RULES = 128;
+const MAX_ENTRIES = 2000;
+const LIST_PRESETS = [ 'social', 'video', 'gaming', 'shopping', 'news', 'adult' ];
+
+function clone_doc(v) {
+	return json(sprintf('%J', v));
+};
+
+function extract_legacy_sections(text) {
+	let out = [], keep = false, block = [];
+	let flush = function() {
+		if (keep && length(block)) push(out, join('\n', block));
+		block = [];
+	};
+	for (let raw in split(text ?? '', '\n')) {
+		if (match(raw, /^\s*config\s+/)) {
+			flush();
+			keep = match(raw, /^\s*config\s+(policy|profile|window)(\s|$)/);
+		}
+		if (keep) push(block, raw);
+	}
+	flush();
+	return length(out) ? join('\n\n', out) + '\n' : '';
+};
+
+function clean_model_id(raw) {
+	return type(raw) == 'string' ? raw : '';
+};
+
+function clean_mac_list(raw) {
+	let out = [];
+	for (let m in list_of(raw)) {
+		let v = type(m) == 'string' ? lc(trim(m)) : '';
+		if (length(v)) push(out, v);
+	}
+	return out;
+};
+
+function clean_days(raw) {
+	let days = [];
+	for (let d in list_of(raw)) {
+		let v = lc(trim('' + d));
+		if (index(days, v) < 0) push(days, v);
+	}
+	sort(days, (a, b) => (DAY_INDEX[a] ?? 99) - (DAY_INDEX[b] ?? 99));
+	return days;
+};
+
+function legacy_to_model(legacy, opts) {
+	opts = opts ?? {};
+	let out = {
+		schema: 2, enabled: legacy?.enabled === true,
+		people: [], lists: [], rules: [], pauses: {}, allows: {},
+		legacy_text: opts.legacy_text ?? '',
+		legacy_profiles: [], legacy_windows: []
+	};
+	let ruleIds = {};
+	for (let p in (legacy?.profiles ?? [])) {
+		let id = clean_model_id(p.id);
+		let name = type(p.name) == 'string' ? trim(p.name) : '';
+		let scope = p.scope ?? 'network';
+		let macs = clean_mac_list(p.macs ?? p.mac);
+		push(out.legacy_profiles, { id: id, name: name, network: p.network ?? '', scope: scope, macs: macs,
+			dns: p.dns && p.dns != 'off' ? p.dns : '' });
+		if (scope == 'person' || scope == 'devices') {
+			push(out.people, { id: 'p_' + id, name: name, macs: macs, legacy_profile: id,
+				legacy_network: scope == 'devices' ? (p.network ?? '') : '' });
+		}
+		if (p.dns && p.dns != 'off') {
+			let lid = 'b_legacy_' + id + '_' + p.dns;
+			push(out.lists, { id: lid, name: 'DNS ' + p.dns, builtin: p.dns, preset: '',
+				apps: [], domains: [], legacy_profile: id });
+			let rid = 'r_' + id + '_all';
+			while (ruleIds[rid]) rid += '_x';
+			ruleIds[rid] = true;
+			push(out.rules, { id: rid, name: name, who: (scope == 'person' || scope == 'devices') ? 'person' : 'network',
+				person: (scope == 'person' || scope == 'devices') ? 'p_' + id : '', macs: [],
+				network: scope == 'network' ? p.network : '', what: 'lists', lists: [ lid ],
+				always: true, days: [], start: '', end: '', enabled: true, legacy_profile: id });
+		}
+	}
+	for (let w in (legacy?.windows ?? [])) {
+		let pid = clean_model_id(w.profile);
+		let p = filter(legacy?.profiles ?? [], (x) => x.id == pid)[0];
+		let scope = p?.scope ?? 'network';
+		let rid = 'r_' + clean_model_id(w.id);
+		while (ruleIds[rid]) rid += '_x';
+		ruleIds[rid] = true;
+		push(out.rules, { id: rid, name: p?.name ?? '', who: (scope == 'person' || scope == 'devices') ? 'person' : 'network',
+			person: (scope == 'person' || scope == 'devices') ? 'p_' + pid : '', macs: [],
+			network: scope == 'network' ? (p?.network ?? '') : '', what: 'internet', lists: [],
+			always: false, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
+			enabled: w.enabled !== false, legacy_profile: pid });
+		push(out.legacy_windows, { id: w.id, profile: pid, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
+			enabled: w.enabled !== false });
+	}
+	/* a paused whole-network profile with no schedule still needs a target rule */
+	let now = opts.now ?? 0;
+	let pauses = opts.pauses ?? {};
+	for (let p in (legacy?.profiles ?? [])) {
+		if (!(type(pauses[p.id]) == 'int' && pauses[p.id] > now)) continue;
+		let has = filter(out.rules, (r) => r.legacy_profile == p.id);
+		if (length(has)) continue;
+		let rid = 'r_' + p.id + '_all';
+		while (ruleIds[rid]) rid += '_x';
+		ruleIds[rid] = true;
+		push(out.rules, { id: rid, name: p.name ?? '', who: (p.scope == 'person' || p.scope == 'devices') ? 'person' : 'network',
+			person: (p.scope == 'person' || p.scope == 'devices') ? 'p_' + p.id : '', macs: [],
+			network: p.scope == 'network' ? p.network : '', what: 'internet', lists: [],
+			always: true, days: [], start: '', end: '', enabled: false, legacy_profile: p.id });
+	}
+	return out;
+};
+
+function list_level(l) {
+	if (!l) return '';
+	if (index(DNS_LEVELS, l.builtin ?? '') >= 0) return l.builtin;
+	if (index(DNS_LEVELS, l.preset ?? '') >= 0) return l.preset;
+	return '';
+};
+
+function model_to_legacy(model) {
+	let profiles = [], byId = {}, windows = [], winSeen = {};
+	let addProfile = function(id, name, network, scope, macs, dns) {
+		if (!id || byId[id]) return byId[id];
+		let p = { id: id, name: name ?? '', network: network ?? '', scope: scope ?? 'network', macs: macs ?? [], dns: dns ?? '' };
+		byId[id] = p; push(profiles, p); return p;
+	};
+	let peopleById = {};
+	for (let person in (model?.people ?? [])) {
+		peopleById[person.id] = person;
+		let pid = person.legacy_profile || (match(person.id ?? '', /^p_/) ? substr(person.id, 2) : person.id);
+		addProfile(pid, person.name, person.legacy_network ?? '', person.legacy_network ? 'devices' : 'person',
+			person.macs ?? [], '');
+	}
+	for (let r in (model?.rules ?? [])) {
+		let pid = r.legacy_profile ?? '';
+		let person = r.who == 'person' ? peopleById[r.person] : null;
+		if (!pid && person)
+			pid = person.legacy_profile || (match(person.id ?? '', /^p_/) ? substr(person.id, 2) : person.id);
+		if (!pid && r.who == 'network') pid = r.id;
+		if (!pid) pid = r.id;
+		let p = byId[pid];
+		if (!p) {
+			if (r.who == 'person') p = addProfile(pid, r.name, '', 'person', person?.macs ?? [], '');
+			else if (r.who == 'devices') p = addProfile(pid, r.name, r.network ?? '', 'devices', r.macs ?? [], '');
+			else p = addProfile(pid, r.name, r.network ?? '', 'network', [], '');
+		}
+		if (r.what == 'lists') {
+			for (let lid in (r.lists ?? [])) {
+				let l = filter(model?.lists ?? [], (x) => x.id == lid)[0];
+				let lvl = list_level(l);
+				if (lvl && index(DNS_LEVELS, p.dns) < index(DNS_LEVELS, lvl)) p.dns = lvl;
+			}
+		}
+		if (!r.always && match(r.id ?? '', /^r_/)) {
+			let wid = substr(r.id, 2);
+			if (!winSeen[wid]) {
+				winSeen[wid] = true;
+				push(windows, { id: wid, profile: pid, days: r.days ?? [], start: r.start ?? '', end: r.end ?? '',
+					enabled: r.enabled !== false });
+			}
+		}
+	}
+	/* Preserve old IDs/order and no-op profiles when they are not represented by rules. */
+	for (let lp in (model?.legacy_profiles ?? [])) {
+		if (!byId[lp.id]) {
+			let p = addProfile(lp.id, lp.name, lp.network, lp.scope, lp.macs, lp.dns ?? '');
+		} else if (lp.dns && !byId[lp.id].dns) {
+			byId[lp.id].dns = lp.dns;
+		}
+	}
+	for (let lw in (model?.legacy_windows ?? [])) {
+		if (!winSeen[lw.id]) {
+			let hasForProfile = filter(windows, (w) => w.profile == lw.profile);
+			if (!length(hasForProfile) && byId[lw.profile]) {
+				winSeen[lw.id] = true;
+				push(windows, { id: lw.id, profile: lw.profile, days: lw.days ?? [], start: lw.start ?? '',
+					end: lw.end ?? '', enabled: lw.enabled !== false });
+			}
+		}
+	}
+	/* old UI order: legacy profiles first, then any extras in model order */
+	let ordered = [];
+	let seen = {};
+	for (let lp in (model?.legacy_profiles ?? [])) {
+		if (byId[lp.id] && !seen[lp.id]) { seen[lp.id] = true; push(ordered, byId[lp.id]); }
+	}
+	for (let p in profiles) if (!seen[p.id]) { seen[p.id] = true; push(ordered, p); }
+	return { profiles: ordered, windows: windows };
+};
+
+function render_legacy_v1(config) {
+	let out = [];
+	push(out, "config policy 'main'");
+	push(out, "\toption enabled '" + (config.enabled ? '1' : '0') + "'");
+	push(out, "\toption version '1'");
+	for (let p in config.profiles ?? []) {
+		push(out, '');
+		push(out, 'config profile ' + uci_quote(p.id));
+		push(out, '\toption name ' + uci_quote(p.name));
+		if ((p.scope ?? 'network') != 'person')
+			push(out, '\toption network ' + uci_quote(p.network));
+		push(out, '\toption scope ' + uci_quote(p.scope ?? 'network'));
+		if (p.dns) push(out, '\toption dns ' + uci_quote(p.dns));
+		for (let mac in p.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
+	}
+	for (let w in config.windows ?? []) {
+		push(out, '');
+		push(out, 'config window ' + uci_quote(w.id));
+		push(out, '\toption profile ' + uci_quote(w.profile));
+		for (let d in w.days) push(out, '\tlist day ' + uci_quote(d));
+		push(out, '\toption start ' + uci_quote(w.start));
+		push(out, '\toption end ' + uci_quote(w.end));
+		push(out, "\toption enabled '" + (w.enabled ? '1' : '0') + "'");
+	}
+	return join('\n', out) + '\n';
+};
+
+function render_config_model(model) {
+	let out = [];
+	push(out, "config policy 'main'");
+	push(out, "\toption enabled '" + (model.enabled ? '1' : '0') + "'");
+	push(out, "\toption version '1'");
+	push(out, "\toption schema '2'");
+	for (let person in (model.people ?? [])) {
+		push(out, '');
+		push(out, 'config person ' + uci_quote(person.id));
+		push(out, '\toption id ' + uci_quote(person.id));
+		push(out, '\toption name ' + uci_quote(person.name ?? ''));
+		for (let mac in person.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
+		if (person.legacy_profile) push(out, '\toption legacy_profile ' + uci_quote(person.legacy_profile));
+		if (person.legacy_network) push(out, '\toption legacy_network ' + uci_quote(person.legacy_network));
+	}
+	for (let l in (model.lists ?? [])) {
+		push(out, '');
+		push(out, 'config list ' + uci_quote(l.id));
+		push(out, '\toption id ' + uci_quote(l.id));
+		push(out, '\toption name ' + uci_quote(l.name ?? ''));
+		if (l.builtin) push(out, '\toption builtin ' + uci_quote(l.builtin));
+		if (l.preset) push(out, '\toption preset ' + uci_quote(l.preset));
+		for (let a in l.apps ?? []) push(out, '\tlist apps ' + uci_quote(a));
+		for (let d in l.domains ?? []) push(out, '\tlist domains ' + uci_quote(d));
+		if (l.legacy_profile) push(out, '\toption legacy_profile ' + uci_quote(l.legacy_profile));
+	}
+	for (let r in (model.rules ?? [])) {
+		push(out, '');
+		push(out, 'config rule ' + uci_quote(r.id));
+		push(out, '\toption id ' + uci_quote(r.id));
+		push(out, '\toption name ' + uci_quote(r.name ?? ''));
+		push(out, '\toption who ' + uci_quote(r.who ?? 'network'));
+		if (r.who == 'person') push(out, '\toption person ' + uci_quote(r.person ?? ''));
+		for (let mac in r.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
+		if (r.who == 'network') push(out, '\toption network ' + uci_quote(r.network ?? ''));
+		push(out, '\toption what ' + uci_quote(r.what ?? 'internet'));
+		for (let lid in r.lists ?? []) push(out, '\tlist lists ' + uci_quote(lid));
+		push(out, "\toption always '" + (r.always ? '1' : '0') + "'");
+		for (let d in r.days ?? []) push(out, '\tlist day ' + uci_quote(d));
+		push(out, '\toption start ' + uci_quote(r.start ?? ''));
+		push(out, '\toption end ' + uci_quote(r.end ?? ''));
+		push(out, "\toption enabled '" + (r.enabled !== false ? '1' : '0') + "'");
+		if (r.legacy_profile) push(out, '\toption legacy_profile ' + uci_quote(r.legacy_profile));
+	}
+	for (let target, until in (model.pauses ?? {})) {
+		push(out, '');
+		push(out, 'config pause ' + uci_quote(target));
+		push(out, '\toption until ' + uci_quote('' + until));
+	}
+	for (let target, until in (model.allows ?? {})) {
+		push(out, '');
+		push(out, 'config allow ' + uci_quote(target));
+		push(out, '\toption until ' + uci_quote('' + until));
+	}
+	if (length(model.legacy_text ?? '')) {
+		push(out, '');
+		push(out, '# Legacy EasyWRT settings kept for downgrade.');
+		push(out, replace(model.legacy_text, /\n+$/, ''));
+	}
+	return join('\n', out) + '\n';
+};
+
+export function render_config(config) {
+	if (type(config) == 'object' && config && config.schema == 2 && type(config.rules) == 'array' && type(config.people) == 'array')
+		return render_config_model(config);
+	return render_legacy_v1(config ?? {});
+};
+
+function valid_rule_who(who) {
+	return who == 'network' || who == 'devices' || who == 'person';
+};
+
+function valid_rule_what(what) {
+	return what == 'internet' || what == 'apps' || what == 'lists';
+};
+
+export function new_id(prefix) {
+	let f = fs.open('/dev/urandom', 'r');
+	let b = f ? f.read(3) : null;
+	if (f) f.close();
+	let hex = '';
+	if (type(b) == 'array') for (let x in b) hex += sprintf('%02x', x);
+	if (length(hex) != 6) hex = substr(sha256('' + time() + '' + rand()), 0, 6);
+	return (prefix ?? 'x_') + hex;
+};
+
+export function validate_model(input, networks, offload, enabledOverride, forReconcile) {
+	let blockers = [], notes = [];
+	let wantEnabled = enabledOverride == null ? truthy(input?.enabled) :
+		(enabledOverride === true || enabledOverride == 1 || enabledOverride == '1');
+	let people = [], lists = [], rules = [], pauses = {}, allows = {};
+	let seenPerson = {}, seenList = {}, seenRule = {}, seenMac = {}, seenPause = {}, seenAllow = {};
+	let netMap = {};
+	for (let n in (networks ?? [])) netMap[n.name] = n;
+	if (type(input) != 'object' || input == null) {
+		push(blockers, blocker('invalid_config', 'The parental configuration is not readable.'));
+		return { ok: false, blockers: blockers, notes: notes, config: { schema: 2, enabled: wantEnabled, people: [], lists: [], rules: [], pauses: {}, allows: {} } };
+	}
+	if (type(input.unknown) == 'array' && length(input.unknown))
+		push(blockers, blocker('unsupported_section', 'The configuration contains an unsupported section.'));
+	if (type(input.people) != 'array' || type(input.lists) != 'array' || type(input.rules) != 'array')
+		push(blockers, blocker('invalid_config', 'Expected people, lists and rules.'));
+	let rawPeople = type(input.people) == 'array' ? input.people : [];
+	let rawLists = type(input.lists) == 'array' ? input.lists : [];
+	let rawRules = type(input.rules) == 'array' ? input.rules : [];
+	if (length(rawPeople) > MAX_PEOPLE) push(blockers, blocker('too_many_people', sprintf('At most %d people are allowed.', MAX_PEOPLE)));
+	if (length(rawLists) > MAX_LISTS) push(blockers, blocker('too_many_lists', sprintf('At most %d lists are allowed.', MAX_LISTS)));
+	if (length(rawRules) > MAX_RULES) push(blockers, blocker('too_many_rules', sprintf('At most %d rules are allowed.', MAX_RULES)));
+
+	for (let i = 0; i < length(rawPeople) && i < MAX_PEOPLE + 1; i++) {
+		let p = rawPeople[i] ?? {};
+		let id = clean_model_id(p.id);
+		let name = type(p.name) == 'string' ? trim(p.name) : '';
+		if (common.has_linebreak(id) || !match(id, ID_RE) || seenPerson[id] || seenList[id] || seenRule[id]) {
+			push(blockers, blocker('person_id', 'A person has an invalid or duplicate ID.')); continue;
+		}
+		seenPerson[id] = true;
+		if (!valid_name(name)) push(blockers, blocker('person_name', 'Each person needs a name of 1 to 64 characters.'));
+		let macs = [];
+		for (let addr in list_of(p.macs ?? p.mac)) {
+			let mac = type(addr) == 'string' ? lc(trim(addr)) : '';
+			if ((type(addr) == 'string' && common.has_linebreak(addr)) || !match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || seenMac[mac]) {
+				push(blockers, blocker('device', 'Enter a unique unicast MAC address for each device.')); break;
+			}
+			if (length(macs) >= 32) { push(blockers, blocker('too_many_devices', 'At most 32 devices are allowed per person.')); break; }
+			seenMac[mac] = true;
+			push(macs, mac);
+		}
+		if (length(macs) == 0) push(blockers, blocker('person_devices', 'Each person needs at least one device.'));
+		if (p._options) for (let k in p._options)
+			if (index([ 'id', 'name', 'mac', 'macs', 'legacy_profile', 'legacy_network' ], k) < 0)
+				push(blockers, blocker('unsupported_option', sprintf('Unsupported person option "%s".', k)));
+		push(people, { id: id, name: name, macs: macs,
+			legacy_profile: type(p.legacy_profile) == 'string' ? p.legacy_profile : '',
+			legacy_network: type(p.legacy_network) == 'string' ? p.legacy_network : '' });
+	}
+	for (let i = 0; i < length(rawLists) && i < MAX_LISTS + 1; i++) {
+		let l = rawLists[i] ?? {};
+		let id = clean_model_id(l.id);
+		let name = type(l.name) == 'string' ? trim(l.name) : '';
+		if (common.has_linebreak(id) || !match(id, ID_RE) || seenList[id] || seenPerson[id] || seenRule[id]) {
+			push(blockers, blocker('list_id', 'A list has an invalid or duplicate ID.')); continue;
+		}
+		seenList[id] = true;
+		if (!valid_name(name)) push(blockers, blocker('list_name', 'Each list needs a name of 1 to 64 characters.'));
+		let builtin = type(l.builtin) == 'string' ? lc(trim(l.builtin)) : '';
+		let preset = type(l.preset) == 'string' ? lc(trim(l.preset)) : '';
+		if (builtin && index(DNS_LEVELS, builtin) < 0)
+			push(blockers, blocker('list_builtin', 'Choose a valid built-in DNS filter level.'));
+		if (preset && index(LIST_PRESETS, preset) < 0)
+			push(blockers, blocker('list_preset', 'Choose a valid list preset.'));
+		if (builtin && preset) push(blockers, blocker('list_kind', 'A list cannot be both a DNS level and a preset.'));
+		if (!builtin && !preset) push(blockers, blocker('list_kind', 'Choose what kind of list this is.'));
+		let apps = [], domains = [];
+		for (let a in list_of(l.apps ?? l.app)) {
+			let v = type(a) == 'string' ? lc(trim(a)) : '';
+			if (common.has_linebreak(a) || !match(v, /^[a-z0-9][a-z0-9._-]{0,63}$/) || index(apps, v) >= 0) {
+				push(blockers, blocker('list_app', 'Enter a valid app name.')); break;
+			}
+			push(apps, v);
+			if (length(apps) + length(domains) > MAX_ENTRIES) { push(blockers, blocker('too_many_entries', sprintf('At most %d entries are allowed per list.', MAX_ENTRIES))); break; }
+		}
+		for (let d in list_of(l.domains ?? l.domain)) {
+			let v = type(d) == 'string' ? lc(trim(d)) : '';
+			if (common.has_linebreak(d) || !match(v, /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/) || length(v) > 253 || index(v, '.') < 0 || index(domains, v) >= 0) {
+				push(blockers, blocker('list_domain', 'Enter a valid domain name.')); break;
+			}
+			push(domains, v);
+			if (length(apps) + length(domains) > MAX_ENTRIES) { push(blockers, blocker('too_many_entries', sprintf('At most %d entries are allowed per list.', MAX_ENTRIES))); break; }
+		}
+		if (l._options) for (let k in l._options)
+			if (index([ 'id', 'name', 'builtin', 'preset', 'app', 'apps', 'domain', 'domains', 'legacy_profile' ], k) < 0)
+				push(blockers, blocker('unsupported_option', sprintf('Unsupported list option "%s".', k)));
+		push(lists, { id: id, name: name, builtin: builtin, preset: preset, apps: apps, domains: domains,
+			legacy_profile: type(l.legacy_profile) == 'string' ? l.legacy_profile : '' });
+	}
+	let listMap = {};
+	for (let l in lists) listMap[l.id] = l;
+	for (let i = 0; i < length(rawRules) && i < MAX_RULES + 1; i++) {
+		let r = rawRules[i] ?? {};
+		let id = clean_model_id(r.id);
+		let name = type(r.name) == 'string' ? trim(r.name) : '';
+		if (common.has_linebreak(id) || !match(id, ID_RE) || seenRule[id] || seenPerson[id] || seenList[id]) {
+			push(blockers, blocker('rule_id', 'A rule has an invalid or duplicate ID.')); continue;
+		}
+		seenRule[id] = true;
+		if (!valid_name(name)) push(blockers, blocker('rule_name', 'Each rule needs a name of 1 to 64 characters.'));
+		let who = type(r.who) == 'string' ? r.who : '';
+		let what = type(r.what) == 'string' ? r.what : '';
+		if (!valid_rule_who(who)) push(blockers, blocker('rule_who', 'Choose who a rule applies to.'));
+		if (!valid_rule_what(what)) push(blockers, blocker('rule_what', 'Choose what a rule blocks.'));
+		let person = type(r.person) == 'string' ? r.person : '';
+		let macs = [];
+		if (who == 'person') {
+			if (!seenPerson[person]) push(blockers, blocker('rule_person', 'Choose a person for the rule.'));
+		} else if (who == 'devices') {
+			for (let addr in list_of(r.macs ?? r.mac)) {
+				let mac = type(addr) == 'string' ? lc(trim(addr)) : '';
+				if ((type(addr) == 'string' && common.has_linebreak(addr)) || !match(mac, MAC_RE) || mac == '00:00:00:00:00:00' || index(macs, mac) >= 0) {
+					push(blockers, blocker('device', 'Enter a unique unicast MAC address for each device.')); break;
+				}
+				if (length(macs) >= 32) { push(blockers, blocker('too_many_devices', 'At most 32 devices are allowed per rule.')); break; }
+				push(macs, mac);
+			}
+			if (!length(macs)) push(blockers, blocker('rule_devices', 'Choose at least one device for the rule.'));
+		}
+		let network = type(r.network) == 'string' ? r.network : '';
+		if (who == 'network') {
+			if (common.has_linebreak(network) || !match(network, NET_RE))
+				push(blockers, blocker('network_required', 'Choose a network for each whole-network rule.'));
+			else if (wantEnabled && !forReconcile && (!netMap[network] || !netMap[network].device || !match(netMap[network].device, DEV_RE)))
+				push(blockers, blocker(netMap[network] ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
+		}
+		let lids = [];
+		if (what == 'lists') {
+			for (let lid in list_of(r.lists ?? r.list)) {
+				if (!listMap[lid]) push(blockers, blocker('rule_lists', 'Choose an existing list for the rule.'));
+				else if (index(lids, lid) < 0) push(lids, lid);
+			}
+			if (!length(lids)) push(blockers, blocker('rule_lists', 'Choose at least one list for the rule.'));
+		} else if (what == 'apps' || what == 'internet') {
+			for (let lid in list_of(r.lists ?? r.list)) {
+				if (what == 'apps' && !listMap[lid]) push(blockers, blocker('rule_lists', 'Choose an existing list for the rule.'));
+			}
+		}
+		if (who == 'network' && what != 'internet')
+			push(blockers, blocker('network_what', 'A whole-network rule can only block all internet.'));
+		let always = truthy(r.always);
+		let days = clean_days(r.days ?? r.day);
+		let start = type(r.start) == 'string' ? r.start : '';
+		let end = type(r.end) == 'string' ? r.end : '';
+		if (!always) {
+			if (!length(days)) push(blockers, blocker('rule_days', 'Choose at least one day for each schedule.'));
+			else for (let d in days) if (!(d in DAY_INDEX)) push(blockers, blocker('rule_days', 'A schedule contains an invalid day.'));
+			let sh = common.parse_time(start), eh = common.parse_time(end);
+			if (!sh || !eh) push(blockers, blocker('rule_time', 'Schedule times must use HH:MM.'));
+			else if (sh[0] * 60 + sh[1] == eh[0] * 60 + eh[1])
+				push(blockers, blocker('equal_endpoints', 'A schedule start and end cannot be the same time.'));
+		} else {
+			days = []; start = ''; end = '';
+		}
+		if (r._options) for (let k in r._options)
+			if (index([ 'id', 'name', 'who', 'person', 'mac', 'macs', 'network', 'what', 'list', 'lists', 'always', 'day', 'days', 'start', 'end', 'enabled', 'legacy_profile' ], k) < 0)
+				push(blockers, blocker('unsupported_option', sprintf('Unsupported rule option "%s".', k)));
+		push(rules, { id: id, name: name, who: who, person: person, macs: macs, network: network,
+			what: what, lists: lids, always: always, days: days, start: start, end: end,
+			enabled: r.enabled == null ? true : truthy(r.enabled),
+			legacy_profile: type(r.legacy_profile) == 'string' ? r.legacy_profile : '' });
+	}
+	let parse_until = function(raw, kind, id, seen) {
+		if (type(raw) == 'object' && raw != null) {
+			let v = raw.until ?? raw;
+			if (type(v) == 'string' && match(v, /^[0-9]+$/)) v = int(v, 10);
+			if (type(v) != 'int' || v < 0) {
+				push(blockers, blocker('invalid_until', 'Until must be a Unix timestamp.'));
+				return null;
+			}
+			if (seen[id]) push(blockers, blocker('duplicate_' + kind, 'Two ' + kind + ' entries use the same target.'));
+			seen[id] = true;
+			return v;
+		}
+		return null;
+	};
+	for (let target, raw in (input.pauses ?? {})) {
+		if (common.has_linebreak(target) || !match(target, /^(person:|rule:)?[A-Za-z0-9_.-]+$/)) { push(blockers, blocker('pause_target', 'A pause has an invalid target.')); continue; }
+		let v = parse_until(raw, 'pause', target, seenPause);
+		if (v != null) pauses[target] = v;
+	}
+	for (let target, raw in (input.allows ?? {})) {
+		if (common.has_linebreak(target) || !match(target, /^(person:|rule:)?[A-Za-z0-9_.-]+$/)) { push(blockers, blocker('allow_target', 'An allow has an invalid target.')); continue; }
+		let v = parse_until(raw, 'allow', target, seenAllow);
+		if (v != null) allows[target] = v;
+	}
+	if (wantEnabled && offload?.active) {
+		let which = offload.software && offload.hardware ? 'software and hardware flow offloading' :
+			(offload.software ? 'software flow offloading' : offload.hardware ? 'hardware flow offloading' : 'active or unverified flow offloading');
+		push(blockers, blocker('offload', 'Turn off ' + which + ' in Firewall settings before using parental controls.'));
+	}
+	let config = { schema: 2, enabled: wantEnabled, people: people, lists: lists, rules: rules, pauses: pauses, allows: allows,
+		legacy_text: type(input.legacy_text) == 'string' ? input.legacy_text : '',
+		legacy_profiles: type(input.legacy_profiles) == 'array' ? input.legacy_profiles : [],
+		legacy_windows: type(input.legacy_windows) == 'array' ? input.legacy_windows : [] };
+	let text = render_config_model(config);
+	if (length(text) > MAX_CONFIG) push(blockers, blocker('config_size', 'The configuration is too large.'));
+	return { ok: length(blockers) == 0, blockers: blockers, notes: notes, config: config };
+};
+
+function model_target_key(target) {
+	return target;
+};
+
+function model_target_macs(target, config) {
+	let person = filter(config.people ?? [], (p) => p.id == target)[0];
+	if (person) return { kind: 'person', macs: person.macs ?? [] };
+	return null;
+};
+
+function rule_targets(rule, config) {
+	let out = [];
+	if (rule.who == 'network') return [ { kind: 'network', network: rule.network } ];
+	if (rule.who == 'devices') return [ { kind: 'devices', macs: rule.macs ?? [] } ];
+	if (rule.who == 'person') {
+		let p = filter(config.people ?? [], (x) => x.id == rule.person)[0];
+		if (p) return [ { kind: 'person', person: p.id, macs: p.macs ?? [] } ];
+	}
+	return out;
+};
+
+function model_rule_what(rule) {
+	if (rule.what == 'internet') return 'internet';
+	if (rule.what == 'apps') return 'apps';
+	return 'lists';
+};
+
+function rule_matches(rule, now, pauses, allows, config) {
+	if (rule.enabled === false) return false;
+	if (!rule.always && !window_active({ enabled: true, days: rule.days, start: rule.start, end: rule.end }, now))
+		return false;
+	if (rule.what == 'internet' || rule.what == 'apps') return true;
+	return length(rule.lists ?? []) > 0;
+};
+
+function target_allowed(target, now, allows) {
+	if (!allows) return false;
+	let exp = allows[target];
+	return type(exp) == 'int' && exp > now;
+};
+
+function target_paused(target, now, pauses) {
+	if (!pauses) return false;
+	let exp = pauses[target];
+	return type(exp) == 'int' && exp > now;
+};
+
+function rule_target_key_for_legacy(rule, config) {
+	return rule.legacy_profile || rule.id;
+};
+
+export function evaluate_model(config, now, pauses, allows) {
+	let states = [];
+	if (config?.enabled === false) return states;
+	let activeRules = [];
+	for (let r in (config?.rules ?? [])) {
+		if (r.what != 'internet') continue;
+		if (!rule_matches(r, now, pauses, allows, config)) continue;
+		let targets = rule_targets(r, config);
+		for (let t in targets) push(activeRules, { rule: r, target: t });
+	}
+	/* Aggregate by legacy profile when present, else by rule/person target. */
+	let groups = {}, order = [];
+	let add = function(key, meta, what, manual, schedule) {
+		if (!groups[key]) {
+			groups[key] = { profile: key, name: meta.name ?? '', network: meta.network ?? '', scope: meta.scope ?? 'network',
+				macs: meta.macs ?? [], reasons: [], manual_expires: manual, schedule: schedule };
+			push(order, key);
+		}
+		let g = groups[key];
+		if (index(g.reasons, what) < 0) push(g.reasons, what);
+		if (what == 'manual' && manual > (g.manual_expires ?? 0)) g.manual_expires = manual;
+		if (what == 'schedule') g.schedule = true;
+	};
+	/* manual pauses target a rule or a person/device profile; allow only suppresses schedules */
+	for (let target, exp in (pauses ?? {})) {
+		if (!(type(exp) == 'int' && exp > now)) continue;
+		let bare = replace(target, /^(person|rule):/, '');
+		let rule = filter(config?.rules ?? [], (r) => r.id == bare || r.legacy_profile == bare)[0];
+		if (rule && !match(target, /^person:/)) {
+			let key = rule_target_key_for_legacy(rule, config);
+			let rp = rule.who == 'person' ? filter(config?.people ?? [], (p) => p.id == rule.person || p.legacy_profile == rule.legacy_profile)[0] : null;
+			add(key, { name: rule.name, network: rule.who == 'network' ? rule.network : (rp?.legacy_network ?? ''),
+				scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? (rp?.legacy_network ? 'devices' : 'person') : 'devices'),
+				macs: rule.who == 'devices' ? rule.macs : (rp?.macs ?? []) }, 'manual', exp, false);
+		} else {
+			let person = filter(config?.people ?? [], (p) => p.id == bare || p.legacy_profile == bare || p.id == 'p_' + bare)[0];
+			if (person) {
+				add(bare, { name: person.name, scope: person.legacy_network ? 'devices' : 'person', network: person.legacy_network ?? '', macs: person.macs }, 'manual', exp, false);
+			} else {
+				let lp = filter(config?.legacy_profiles ?? [], (p) => p.id == bare)[0];
+				if (lp) add(bare, { name: lp.name, network: lp.network, scope: lp.scope ?? 'network', macs: lp.macs ?? [] }, 'manual', exp, false);
+			}
+		}
+	}
+	for (let ar in activeRules) {
+		let r = ar.rule;
+		let key = rule_target_key_for_legacy(r, config);
+		let allowTargets = [ r.id, 'rule:' + r.id ];
+		if (r.legacy_profile) { push(allowTargets, r.legacy_profile); push(allowTargets, 'rule:' + r.legacy_profile); }
+		if (r.who == 'person') { push(allowTargets, r.person); push(allowTargets, 'person:' + r.person); }
+		let allowed = false;
+		for (let at in allowTargets) if (target_allowed(at, now, allows)) allowed = true;
+		if (allowed) continue;
+		let person = r.who == 'person' ? filter(config?.people ?? [], (p) => p.id == r.person || p.legacy_profile == r.legacy_profile)[0] : null;
+		let meta = { name: r.name, network: r.who == 'network' ? r.network : (person?.legacy_network ?? ''),
+			scope: r.who == 'network' ? 'network' : (r.who == 'person' ? (person?.legacy_network ? 'devices' : 'person') : 'devices'),
+			macs: r.who == 'devices' ? r.macs : (person?.macs ?? []) };
+		add(key, meta, 'schedule', null, true);
+	}
+	for (let key in order) {
+		let g = groups[key];
+		if (length(g.reasons)) push(states, g);
+	}
+	return states;
+};
+
+export function device_memberships_model(config, networks, now, pauses, allows) {
+	let netMap = {};
+	for (let n in (networks ?? [])) netMap[n.name] = n.device;
+	let out = [], seen = {};
+	let add = function(dev, timeout, key, macs) {
+		if (!dev || !match(dev, DEV_RE)) return;
+		let id = dev + '|' + key;
+		if (seen[id]) return;
+		seen[id] = true;
+		push(out, { device: dev, timeout: timeout, profiles: [ key ], macs: macs ?? [] });
+	};
+	let states = evaluate_model(config, now, pauses, allows);
+	for (let s in states) {
+		let timeout = REFRESH_SECONDS;
+		if (!s.schedule && s.manual_expires != null) {
+			let left = s.manual_expires - now;
+			if (left < timeout) timeout = left;
+		}
+		if (timeout <= 0) continue;
+		if (s.scope == 'person' || (s.scope == 'devices' && !s.network)) {
+			for (let n in (networks ?? [])) add(n?.device, timeout, s.profile, s.macs);
+		} else {
+			add(netMap[s.network], timeout, s.profile, s.macs);
+		}
+	}
+	return out;
+};
+
 export function parse_config_text(text) {
 	let sections = parse_uci(text ?? '');
 	let out = { enabled: false, profiles: [], windows: [] };
+	let people = [], lists = [], rules = [], pauses = {}, allows = {};
+	let legacy_profiles = [], legacy_windows = [];
+	let has_v2 = false, policy_schema = '';
 	for (let s in sections) {
 		let o = s.options ?? {};
 		if (s.type == 'policy') {
-			if (s.name == 'main' || !out.policy_seen) {
+			if (!out.policy_seen) {
 				out.enabled = truthy(o.enabled);
 				out.policy_seen = true;
+				policy_schema = type(o.schema) == 'string' ? o.schema : '';
 				out.policy_unknown = keys(o);
 			}
 		} else if (s.type == 'profile') {
@@ -438,6 +1137,7 @@ export function parse_config_text(text) {
 				_options: keys(o)
 			};
 			push(out.profiles, p);
+			push(legacy_profiles, p);
 		} else if (s.type == 'window') {
 			let w = {
 				id: s.name,
@@ -449,28 +1149,51 @@ export function parse_config_text(text) {
 				_options: keys(o)
 			};
 			push(out.windows, w);
+			push(legacy_windows, w);
+		} else if (s.type == 'person') {
+			has_v2 = true;
+			push(people, { id: o.id ?? s.name, name: o.name ?? '', macs: list_of(o.mac ?? o.macs ?? null),
+				legacy_profile: o.legacy_profile ?? '', legacy_network: o.legacy_network ?? '', _options: keys(o) });
+		} else if (s.type == 'list') {
+			has_v2 = true;
+			push(lists, { id: o.id ?? s.name, name: o.name ?? '', builtin: o.builtin ?? '', preset: o.preset ?? '',
+				apps: list_of(o.apps ?? o.app ?? null), domains: list_of(o.domains ?? o.domain ?? null),
+				legacy_profile: o.legacy_profile ?? '', _options: keys(o) });
+		} else if (s.type == 'rule') {
+			has_v2 = true;
+			push(rules, { id: o.id ?? s.name, name: o.name ?? '', who: o.who ?? 'network',
+				person: o.person ?? '', macs: list_of(o.mac ?? o.macs ?? null), network: o.network ?? '',
+				what: o.what ?? 'internet', lists: list_of(o.lists ?? o.list ?? null),
+				always: truthy(o.always), days: list_of(o.day ?? o.days ?? null),
+				start: o.start ?? '', end: o.end ?? '', enabled: o.enabled == null ? true : truthy(o.enabled),
+				legacy_profile: o.legacy_profile ?? '', _options: keys(o) });
+		} else if (s.type == 'pause' || s.type == 'allow') {
+			has_v2 = true;
+			let raw = o.until ?? '';
+			let v = type(raw) == 'string' && match(trim(raw), /^[0-9]+$/) ? int(trim(raw), 10) : raw;
+			if (s.type == 'pause') pauses[s.name] = v; else allows[s.name] = v;
 		} else {
 			if (type(out.unknown) != 'array') out.unknown = [];
 			push(out.unknown, s.type + ':' + s.name);
 		}
 	}
 	delete out.policy_seen;
+	if (has_v2 || policy_schema == '2') {
+		let model = { schema: 2, enabled: out.enabled === true, people: people, lists: lists, rules: rules,
+			pauses: pauses, allows: allows, legacy_text: extract_legacy_sections(text),
+			legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
+		let legacy = model_to_legacy(model);
+		let res = { schema: 2, enabled: model.enabled, people: people, lists: lists, rules: rules,
+			pauses: pauses, allows: allows, profiles: legacy.profiles, windows: legacy.windows,
+			legacy_text: model.legacy_text, legacy_profiles: legacy_profiles, legacy_windows: legacy_windows };
+		if (type(out.unknown) == 'array') res.unknown = out.unknown;
+		return res;
+	}
 	return out;
 };
 
 function fmt_time(hm) {
 	return sprintf('%02d:%02d', hm[0], hm[1]);
-};
-
-function valid_name(name) {
-	if (type(name) != 'string') return false;
-	let n = trim(name);
-	if (length(n) < 1 || length(n) > 64) return false;
-	for (let i = 0; i < length(n); i++) {
-		let c = ord(n, i);
-		if (c < 32 || c == 127 || c == 34 || c == 92) return false;
-	}
-	return true;
 };
 
 function clean_profile(p) {
@@ -507,38 +1230,7 @@ function clean_window(w) {
 	};
 };
 
-function uci_quote(v) {
-	return '"' + replace(replace('' + v, '\\', '\\\\'), '"', '\\"') + '"';
-};
-
-export function render_config(config) {
-	let out = [];
-	push(out, "config policy 'main'");
-	push(out, "\toption enabled '" + (config.enabled ? '1' : '0') + "'");
-	push(out, "\toption version '1'");
-	for (let p in config.profiles ?? []) {
-		push(out, '');
-		push(out, 'config profile ' + uci_quote(p.id));
-		push(out, '\toption name ' + uci_quote(p.name));
-		if ((p.scope ?? 'network') != 'person')
-			push(out, '\toption network ' + uci_quote(p.network));
-		push(out, '\toption scope ' + uci_quote(p.scope ?? 'network'));
-		if (p.dns) push(out, '\toption dns ' + uci_quote(p.dns));
-		for (let mac in p.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
-	}
-	for (let w in config.windows ?? []) {
-		push(out, '');
-		push(out, 'config window ' + uci_quote(w.id));
-		push(out, '\toption profile ' + uci_quote(w.profile));
-		for (let d in w.days) push(out, '\tlist day ' + uci_quote(d));
-		push(out, '\toption start ' + uci_quote(w.start));
-		push(out, '\toption end ' + uci_quote(w.end));
-		push(out, "\toption enabled '" + (w.enabled ? '1' : '0') + "'");
-	}
-	return join('\n', out) + '\n';
-};
-
-export function validate_config(input, networks, offload, enabledOverride, forReconcile) {
+function validate_config_v1(input, networks, offload, enabledOverride, forReconcile) {
 	let blockers = [];
 	let wantEnabled = enabledOverride == null
 		? truthy(input?.enabled)
@@ -673,6 +1365,38 @@ export function validate_config(input, networks, offload, enabledOverride, forRe
 	return { ok: length(blockers) == 0, blockers: blockers, config: config };
 };
 
+function migrate_legacy_preview(parsed, opts) {
+	opts = opts ?? {};
+	let input = clone_doc(parsed ?? {});
+	let notes = [];
+	input.profiles = type(input.profiles) == 'array' ? input.profiles : [];
+	input.windows = type(input.windows) == 'array' ? input.windows : [];
+	for (let p in input.profiles) {
+		if ((p.scope ?? 'network') == 'network' && p.dns && p.dns != 'off') {
+			let d = type(p.dns) == 'string' ? lc(trim(p.dns)) : '';
+			if (index(DNS_LEVELS, d) >= 0) {
+				push(notes, { code: 'dns_dropped', profile: p.id, message: 'DNS filtering on a whole-network profile is not supported and was turned off.' });
+				p.dns = '';
+			}
+		}
+	}
+	let val = validate_config_v1(input, [], { active: false }, input.enabled, true);
+	if (!val.ok) return { ok: false, blockers: val.blockers, notes: notes };
+	let model = legacy_to_model(val.config, { legacy_text: opts.legacy_text ?? '', now: opts.now, pauses: opts.pauses });
+	model.legacy_profiles = clone_doc(val.config.profiles ?? []);
+	model.legacy_windows = clone_doc(val.config.windows ?? []);
+	let mv = validate_model(model, [], { active: false }, val.config.enabled, true);
+	if (!mv.ok) return { ok: false, blockers: mv.blockers, notes: notes };
+	return { ok: true, model: mv.config, blockers: [], notes: notes };
+};
+
+
+export function validate_config(input, networks, offload, enabledOverride, forReconcile) {
+	if (type(input) == 'object' && input && input.schema == 2 && type(input.rules) == 'array' && type(input.people) == 'array')
+		return validate_model(input, networks, offload, enabledOverride, forReconcile);
+	return validate_config_v1(input, networks, offload, enabledOverride, forReconcile);
+};
+
 /* -------------------------------------------------------------------------
  * Network, offload and clock evaluation
  * ---------------------------------------------------------------------- */
@@ -732,26 +1456,7 @@ function offload_status() {
 	return o;
 };
 
-export function window_active(w, now) {
-	if (!w || w.enabled === false || now < 1577836800) return false;
-	let lt = localtime(now);
-	let mins = lt.hour * 60 + lt.min;
-	let day = lt.wday % 7;
-	let sh = common.parse_time(w.start), eh = common.parse_time(w.end);
-	if (!sh || !eh) return false;
-	let s = sh[0] * 60 + sh[1], e = eh[0] * 60 + eh[1];
-	if (s == e) return false;
-	let days = w.days ?? [];
-	let has = function(idx) {
-		for (let d in days) if (DAY_INDEX[lc(trim('' + d))] == idx) return true;
-		return false;
-	};
-	if (s < e) return has(day) && mins >= s && mins < e;
-	let yday = (day + 6) % 7;
-	return (has(day) && mins >= s) || (has(yday) && mins < e);
-};
-
-export function evaluate(config, now, pauses, allows) {
+function evaluate_legacy(config, now, pauses, allows) {
 	let states = [];
 	if (config?.enabled === false) return states;
 	for (let p in (config?.profiles ?? [])) {
@@ -775,10 +1480,10 @@ export function evaluate(config, now, pauses, allows) {
 	return states;
 };
 
-export function device_memberships(config, networks, now, pauses, allows) {
+function device_memberships_legacy(config, networks, now, pauses, allows) {
 	let netMap = {};
 	for (let n in (networks ?? [])) netMap[n.name] = n.device;
-	let states = evaluate(config, now, pauses, allows);
+	let states = evaluate_legacy(config, now, pauses, allows);
 	let out = [];
 	for (let s in states) {
 		let timeout = REFRESH_SECONDS;
@@ -799,6 +1504,16 @@ export function device_memberships(config, networks, now, pauses, allows) {
 		push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
 	}
 	return out;
+};
+
+export function evaluate(config, now, pauses, allows) {
+	if (config?.schema == 2) return evaluate_model(config, now, pauses, allows);
+	return evaluate_legacy(config, now, pauses, allows);
+};
+
+export function device_memberships(config, networks, now, pauses, allows) {
+	if (config?.schema == 2) return device_memberships_model(config, networks, now, pauses, allows);
+	return device_memberships_legacy(config, networks, now, pauses, allows);
 };
 
 /* -------------------------------------------------------------------------
@@ -1078,7 +1793,7 @@ function dns_state_write(doc) {
 	return atomic_write(DNS_STATE_PATH, sprintf('%J', doc), 0o600);
 };
 
-function dns_profiles(config) {
+export function dns_profiles(config) {
 	let out = [];
 	for (let p in (config?.profiles ?? [])) {
 		if ((p.scope == 'devices' || p.scope == 'person') && p.dns && p.dns != 'off')
@@ -1405,8 +2120,13 @@ export function status() {
 	let val = validate_config(parsed, networks, offload);
 	let rt = read_runtime();
 	let now = time();
-	let states = evaluate(parsed, now, rt.pauses, rt.allows);
-	let members = device_memberships(parsed, networks, now, rt.pauses, rt.allows);
+	let migration = null;
+	if (raw != null && parsed.schema != 2 && length(parsed.profiles ?? [])) {
+		let mp = migrate_legacy_preview(parsed, { legacy_text: extract_legacy_sections(raw), now: now, pauses: rt.pauses });
+		migration = { needed: true, ok: mp.ok, blockers: mp.blockers, notes: mp.notes };
+	}
+	let states = evaluate_legacy(parsed, now, rt.pauses, rt.allows);
+	let members = device_memberships_legacy(parsed, networks, now, rt.pauses, rt.allows);
 	let warnings = map(lockout_blockers(parsed, {}), (b) => {
 		let name = filter(parsed.profiles, (p) => p.id == b.profile)[0]?.name ?? b.profile;
 		b.message = sprintf('%s includes %s, which belongs to %s.%s Remove it from the profile.',
@@ -1425,6 +2145,7 @@ export function status() {
 		members_match(table.raw, members);
 	let s = {
 		drift, boot, recovery: !!read_tx('parental'), checked: !!checked, allows: rt.allows,
+		migration: migration,
 		present: raw != null,
 		enabled: parsed.enabled === true,
 		generation: gen,
@@ -1465,7 +2186,7 @@ export function review(args) {
 	let networks = read_networks(NETWORK_CONFIG);
 	let offload = offload_status();
 	let gen = raw == null ? 'absent' : sha256_file(CONFIG_PATH);
-	let val = validate_config(input, networks, offload, enabled);
+	let val = validate_config_v1(input, networks, offload, enabled);
 	if (!config_owned()) push(val.blockers, blocker('drift', 'The saved profiles changed outside EasyWRT. Nothing was overwritten.'));
 	// Devices already restricted stay editable, so several bad entries can be
 	// removed one by one. Turning the controls on checks every device again.
@@ -1511,8 +2232,82 @@ function state_response(ok, extra) {
 	return s;
 };
 
+function merge_config_overrides(rt, parsed) {
+	let pauses = {}, allows = {};
+	for (let k, v in (rt.pauses ?? {})) pauses[k] = v;
+	for (let k, v in (rt.allows ?? {})) allows[k] = v;
+	for (let k, v in (parsed?.pauses ?? {})) if (type(v) == 'int') pauses[k] = v;
+	for (let k, v in (parsed?.allows ?? {})) if (type(v) == 'int') allows[k] = v;
+	return { pauses: pauses, allows: allows };
+};
+
+function reconcile_model(parsed, opts) {
+	opts = opts ?? {};
+	let now = time();
+	let rt = read_runtime();
+	if (opts.reset) { rt.pauses = {}; rt.allows = {}; }
+	if (!parsed.enabled) {
+		let del = delete_table();
+		if (!del.ok) {
+			rt.last_error = del.error; rt.updated = now;
+			write_runtime(rt);
+			return { ok: false, error: del.error };
+		}
+		let c = cron_update(false, opts);
+		if (!c.ok) {
+			rt.last_error = 'cron'; rt.updated = now;
+			write_runtime(rt);
+			return { ok: false, error: 'cron' };
+		}
+		rt.last_ok = now; rt.last_error = null; rt.active = []; rt.updated = now;
+		write_runtime(rt);
+		spawn_dns_sync();
+		return { ok: true, enabled: false };
+	}
+	let networks = read_networks(NETWORK_CONFIG);
+	let offload = offload_status();
+	let val = validate_model(parsed, networks, offload, true, true);
+	if (!val.ok) {
+		let code = val.blockers[0]?.code ?? 'invalid';
+		if (code == 'offload') delete_table();
+		if (!cron_update(true, opts).ok) code = 'cron';
+		rt.last_error = code; rt.updated = now;
+		write_runtime(rt);
+		return { ok: false, error: code, blockers: val.blockers };
+	}
+	let over = merge_config_overrides(rt, parsed);
+	let members = device_memberships_model(val.config, networks, now, over.pauses, over.allows);
+	let applied = apply_table(members);
+	if (!applied.ok) {
+		if (!cron_update(true, opts).ok) {
+			rt.last_error = 'cron'; rt.updated = now;
+			write_runtime(rt);
+			return { ok: false, error: 'cron' };
+		}
+		rt.last_error = applied.error; rt.updated = now;
+		write_runtime(rt);
+		return { ok: false, error: applied.error, detail: applied.detail };
+	}
+	let c = cron_update(true, opts);
+	if (!c.ok) {
+		delete_table();
+		rt.last_error = 'cron'; rt.updated = now;
+		write_runtime(rt);
+		return { ok: false, error: 'cron' };
+	}
+	let states = evaluate_model(val.config, now, over.pauses, over.allows);
+	rt.last_ok = now; rt.last_error = null; rt.active = map(states, (x) => x.profile);
+	rt.generation = current_generation();
+	rt.updated = now;
+	if (!write_runtime(rt)) return { ok: false, error: 'runtime' };
+	if (opts.sync === 'always' || (opts.sync !== 'never' && dns_sync_needed()))
+		spawn_dns_sync();
+	return { ok: true, enabled: true, active: rt.active };
+};
+
 function reconcile_inner(parsed, opts) {
 	opts = opts ?? {};
+	if (parsed?.schema == 2) return reconcile_model(parsed, opts);
 	let now = time();
 	let rt = read_runtime();
 	if (opts.reset) { rt.pauses = {}; rt.allows = {}; }
@@ -1622,8 +2417,25 @@ function locked(fn, allow_removal) {
 	return result;
 };
 
+function prepare_save_config(config, oldParsed, rt) {
+	if (config?.schema == 2 && type(config.rules) == 'array' && type(config.people) == 'array') {
+		let model = clone_doc(config);
+		model.legacy_text = type(config.legacy_text) == 'string' ? config.legacy_text : (oldParsed?.legacy_text ?? '');
+		model.legacy_profiles = type(config.legacy_profiles) == 'array' ? config.legacy_profiles : (oldParsed?.legacy_profiles ?? []);
+		model.legacy_windows = type(config.legacy_windows) == 'array' ? config.legacy_windows : (oldParsed?.legacy_windows ?? []);
+		return model;
+	}
+	let legacy_text = render_legacy_v1(config);
+	let model = legacy_to_model(config, { legacy_text: legacy_text, now: rt?._wall ?? time(), pauses: rt?.pauses ?? {} });
+	model.legacy_profiles = clone_doc(config.profiles ?? []);
+	model.legacy_windows = clone_doc(config.windows ?? []);
+	return model;
+};
+
 function save_policy(config, gen) {
 	let old = read_config_text(), before = read_runtime();
+	let oldParsed = old == null ? null : parse_config_text(old);
+	config = prepare_save_config(config, oldParsed, before);
 	let text = render_config(config), after = sha256_text(text);
 	if (!after || !config_owned() || current_generation() !== gen) return { ok: false, error: 'drift' };
 	if (read_tx('parental')) return { ok: false, error: 'recovery' };
@@ -1641,6 +2453,10 @@ function save_policy(config, gen) {
 	else {
 		let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' }) : cleanup_disabled();
 		if (!result.ok) error = result.error;
+		else if (old != null && oldParsed?.schema != 2 && length(oldParsed?.profiles ?? []) && !fs.lstat(CONFIG_PATH + '.v1')) {
+			if (!atomic_write(CONFIG_PATH + '.v1', old, 0o600)) error = 'backup';
+		}
+		if (error) {}
 		else if (!set_boot(config.enabled)) error = 'startup';
 		else if (!write_state(after, config.enabled)) error = 'state';
 	}
@@ -1759,6 +2575,52 @@ export function recover() {
 	});
 };
 
+function migrate_model(oldRaw, model, gen) {
+	let before = read_runtime();
+	let text = render_config_model(model), after = sha256_text(text);
+	if (!after || !config_owned() || current_generation() !== gen) return { ok: false, error: 'drift' };
+	if (read_tx('parental')) return { ok: false, error: 'recovery' };
+	dns_clear_removal();
+	let snap = snapshot('parental', 'before migration', [ CONFIG_PATH ]);
+	if (!snap.ok) return { ok: false, error: 'snapshot' };
+	let tx = { generation: gen, snapshot: snap.id, after: after, boot: system([ INIT, 'enabled' ]) == 0 };
+	if (!begin_tx('parental', tx).ok) {
+		if (snap.id) delete_snapshot('parental', snap.id);
+		return { ok: false, error: 'tx' };
+	}
+	let backup = CONFIG_PATH + '.v1';
+	let backup_existed = !!fs.lstat(backup);
+	let migration_error = null;
+	if (current_generation() !== gen || !atomic_write(CONFIG_PATH, text, 0o600)) migration_error = 'write';
+	else if (current_generation() !== after) migration_error = 'drift';
+	else {
+		let result = reconcile_model(model, { sync: 'always' });
+		if (!result.ok) migration_error = result.error;
+		else if (!backup_existed && !atomic_write(backup, oldRaw, 0o600)) migration_error = 'backup';
+		else if (!set_boot(model.enabled)) migration_error = 'startup';
+		else if (!write_state(after, model.enabled)) migration_error = 'state';
+	}
+	if (migration_error && migration_error != 'write') {
+		let rb = rollback_config(oldRaw, snap.id, after);
+		if (rb.ok) {
+			if (!backup_existed && fs.lstat(backup)) { try { fs.unlink(backup); } catch (e) {} }
+			let prev = parse_config_text(oldRaw);
+			let on = tx.boot && prev?.enabled === true;
+			let restored = set_boot(on) && write_runtime(before);
+			if (restored && on) {
+				let rr = reconcile_inner(prev, {});
+				if (!rr.ok) restored = migration_error == 'nft_validate' && nft_list_table().owned && cron_present();
+			} else if (restored && migration_error != 'collision') restored = cleanup_disabled().ok;
+			rb.ok = !!restored;
+		}
+		if (!rb.ok) return { ok: false, error: migration_error, rollback: 'failed' };
+	}
+	if (!finish_tx('parental').ok) { return { ok: false, error: 'recovery' }; }
+	if (snap.id) delete_snapshot('parental', snap.id);
+	if (migration_error) return { ok: false, error: migration_error, rollback: 'restored' };
+	return state_response(true, { migrated: true });
+};
+
 export function reconcile() {
 	/* a save cut short by a power loss or crash: finish or undo it, as Repair does */
 	if (read_tx('parental')) {
@@ -1769,6 +2631,16 @@ export function reconcile() {
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let raw = read_config_text();
 		if (raw == null) return { ok: true, present: false };
+		let parsed = parse_config_text(raw);
+		if (parsed.schema != 2 && length(parsed.profiles ?? [])) {
+			let rt = read_runtime();
+			let mp = migrate_legacy_preview(parsed, { legacy_text: extract_legacy_sections(raw), now: time(), pauses: rt.pauses });
+			if (mp.ok) {
+				let mr = migrate_model(raw, mp.model, sha256_file(CONFIG_PATH));
+				if (!mr.ok) return mr;
+				return mr;
+			}
+		}
 		if (system([ INIT, 'enabled' ]) != 0) {
 			if (dns_clients_pending()) {
 				if (dns_sync_needed()) spawn_dns_sync();
@@ -1776,7 +2648,7 @@ export function reconcile() {
 				return { ok: false, error: 'cron' };
 			return { ok: true, enabled: false };
 		}
-		return reconcile_inner(parse_config_text(raw), {});
+		return reconcile_inner(parsed, {});
 	});
 };
 

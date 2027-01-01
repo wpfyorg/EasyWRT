@@ -291,6 +291,27 @@ else if (op == 'check_protected_macs') r = p.check_protected_macs(args[0], args[
 else if (op == 'lockout_blockers') r = p.lockout_blockers(args[0], args[1]);
 else if (op == 'dns_sync') r = p.dns_sync(args[0]);
 else if (op == 'dns_cleanup') r = p.dns_cleanup(args[0]);
+else if (op == 'compare_migration') {
+	let oldC = args[0], newC = args[1], nets = args[2];
+	let start = args[3], end = args[4], step = args[5], pauses = args[6], allows = args[7];
+	let bad = null, count = 0;
+	for (let t = start; t <= end; t += step) {
+		let mo = p.device_memberships(oldC, nets, t, pauses, allows);
+		let mn = p.device_memberships(newC, nets, t, pauses, allows);
+		let mk = (x) => x.device + '|' + (type(x.profiles) == 'array' ? join(',', x.profiles) : '') + '|' + x.timeout + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '');
+		let so = sort(map(mo, mk)), sn = sort(map(mn, mk));
+		if (sprintf('%J', so) != sprintf('%J', sn)) { bad = { t: t, kind: 'members', old: so, new: sn }; break; }
+		let dk = (x) => x.id + ':' + x.dns + ':' + (type(x.macs) == 'array' ? join(',', x.macs) : '');
+		let dpo = sort(map(p.dns_profiles(oldC), dk)), dpn = sort(map(p.dns_profiles(newC), dk));
+		if (sprintf('%J', dpo) != sprintf('%J', dpn)) { bad = { t: t, kind: 'dns', old: dpo, new: dpn }; break; }
+		let ek = (x) => x.profile + '|' + (x.name == null ? '' : x.name) + '|' + (x.network == null ? '' : x.network) + '|' + (x.scope == null ? '' : x.scope) + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '') + '|' + (type(x.reasons) == 'array' ? join(',', x.reasons) : '') + '|' + (x.manual_expires == null ? '' : x.manual_expires) + '|' + (x.schedule == null ? '' : x.schedule);
+		let eo = sort(map(p.evaluate(oldC, t, pauses, allows), ek));
+		let en = sort(map(p.evaluate(newC, t, pauses, allows), ek));
+		if (sprintf('%J', eo) != sprintf('%J', en)) { bad = { t: t, kind: 'eval', old: eo, new: en }; break; }
+		count++;
+	}
+	r = { ok: bad == null, count: count, bad: bad };
+}
 else { print('{"error":"op"}\n'); exit(1); }
 print(sprintf('%J\n', r));
 """)
@@ -428,6 +449,134 @@ class ParentalPureTest(unittest.TestCase):
                                             'start': '22:00', 'end': '07:00'}])
             r = self.fx.run('validate', draft, NETWORKS, OFF, True)
             self.assertIn('window_id', [b['code'] for b in r['blockers']])
+
+    def test_migration_matches_old_evaluation_across_week_and_dst(self):
+        import datetime
+        legacy = {
+            'enabled': True,
+            'profiles': [
+                {'id': 'netlan', 'name': 'Net', 'network': 'lan', 'scope': 'network', 'macs': [], 'dns': ''},
+                {'id': 'netpaused', 'name': 'Paused net', 'network': 'guest', 'scope': 'network', 'macs': [], 'dns': ''},
+                {'id': 'ram', 'name': 'Ram', 'network': 'kids', 'scope': 'devices',
+                 'macs': ['02:00:00:00:00:21', '02:00:00:00:00:22'], 'dns': 'kids'},
+                {'id': 'guestdns', 'name': 'Guest', 'network': 'kids', 'scope': 'devices',
+                 'macs': ['02:00:00:00:00:23'], 'dns': 'standard'},
+                {'id': 'teens', 'name': 'Teens', 'scope': 'person',
+                 'macs': ['02:00:00:00:00:24'], 'dns': 'strict'},
+                {'id': 'noop', 'name': 'Noop', 'scope': 'person', 'macs': ['02:00:00:00:00:25'], 'dns': ''},
+            ],
+            'windows': [
+                {'id': 'w1', 'profile': 'netlan', 'days': ['mon', 'tue', 'wed', 'thu', 'fri'],
+                 'start': '21:00', 'end': '07:00', 'enabled': True},
+                {'id': 'w2', 'profile': 'netlan', 'days': ['sat'], 'start': '10:00', 'end': '12:00', 'enabled': False},
+                {'id': 'w3', 'profile': 'ram', 'days': ['fri'], 'start': '21:00', 'end': '07:00', 'enabled': True},
+                {'id': 'w4', 'profile': 'ram', 'days': ['sun'], 'start': '08:00', 'end': '09:00', 'enabled': False},
+                {'id': 'w5', 'profile': 'teens', 'days': ['mon'], 'start': '20:00', 'end': '22:00', 'enabled': True},
+            ],
+        }
+        text = self.fx.run('render_config', legacy)
+        self.fx.config_path.write_text(text)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
+            'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        rec = self.fx.run('reconcile')
+        self.assertTrue(rec.get('ok'), rec)
+        migrated = self.fx.config_path.read_text()
+        self.assertIn("option schema '2'", migrated)
+        self.assertIn('config profile "ram"', migrated)
+        parsed = self.fx.run('parse_config', migrated)
+        self.assertEqual(parsed.get('schema'), 2)
+        start = int(datetime.datetime(2026, 3, 28, tzinfo=datetime.timezone.utc).timestamp())
+        end = start + 7 * 86400
+        now = start
+        pauses = {'netpaused': now + 3600, 'ram': now + 7200}
+        allows = {'netlan': now + 1800, 'teens': now - 10}
+        r = self.fx.run('compare_migration', legacy, parsed, NETWORKS, start, end, 60,
+                        pauses, allows, env={'TZ': 'Europe/London'})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['count'], 7 * 1440 + 1)
+        rec2 = self.fx.run('reconcile')
+        self.assertTrue(rec2.get('ok'), rec2)
+        self.assertEqual(self.fx.config_path.read_text(), migrated)
+
+    def test_model_validation_limits_references_and_network_what(self):
+        macs = ['02:00:00:00:%02x:%02x' % (i // 256, i % 256) for i in range(33)]
+        base = {'schema': 2, 'enabled': True, 'people': [], 'lists': [], 'rules': []}
+        m = copy.deepcopy(base)
+        m['people'] = [{'id': 'p_a', 'name': 'A', 'macs': macs}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('too_many_devices', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['lists'] = [{'id': 'b_%d' % i, 'name': 'L%d' % i, 'apps': [], 'domains': ['example.com']}
+                      for i in range(65)]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('too_many_lists', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['rules'] = [{'id': 'r_%d' % i, 'who': 'network', 'network': 'lan', 'what': 'internet',
+                       'always': True, 'enabled': True} for i in range(129)]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('too_many_rules', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['lists'] = [{'id': 'b_bad', 'name': 'Bad', 'apps': [], 'domains': ['localhost']}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('list_domain', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['lists'] = [{'id': 'b_big', 'name': 'Big', 'apps': ['app%d' % i for i in range(1999)],
+                       'domains': ['a.example', 'b.example']}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('too_many_entries', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['lists'] = [{'id': 'b_std', 'name': 'Std', 'builtin': 'standard', 'apps': [], 'domains': []}]
+        m['rules'] = [{'id': 'r_net', 'who': 'network', 'network': 'lan', 'what': 'lists',
+                       'lists': ['b_std'], 'always': True, 'enabled': True}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('network_what', [b['code'] for b in r['blockers']])
+        m = copy.deepcopy(base)
+        m['people'] = [{'id': 'p_a', 'name': 'A', 'macs': ['02:00:00:00:00:21']}]
+        m['rules'] = [{'id': 'r_p', 'who': 'person', 'person': 'p_missing', 'what': 'internet',
+                       'always': True, 'enabled': True}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('rule_person', [b['code'] for b in r['blockers']])
+        m['rules'] = [{'id': 'r_l', 'who': 'devices', 'macs': ['02:00:00:00:00:21'], 'what': 'lists',
+                       'lists': ['b_missing'], 'always': True, 'enabled': True}]
+        r = self.fx.run('validate', m, NETWORKS, OFF, True)
+        self.assertIn('rule_lists', [b['code'] for b in r['blockers']])
+
+    def test_invalid_old_config_is_reported_and_left_alone(self):
+        legacy = self.fx.draft(windows=[{'id': 'bad', 'profile': 'kids', 'days': ['mon'],
+                                         'start': '25:00', 'end': '07:00', 'enabled': True}])
+        text = self.fx.run('render_config', legacy)
+        self.fx.config_path.write_text(text)
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
+        self.assertFalse(st['migration']['ok'])
+        self.assertTrue(st['migration']['blockers'])
+        self.fx.run('reconcile')
+        self.assertEqual(self.fx.config_path.read_text(), text)
+
+    def test_failed_migration_restores_old_config(self):
+        legacy = self.fx.draft()
+        text = self.fx.run('render_config', legacy)
+        self.fx.config_path.write_text(text)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
+            'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        r = self.fx.run('reconcile', env={'PARENTAL_TEST_FAIL_VALIDATE': '1'})
+        self.assertFalse(r['ok'])
+        self.assertEqual(r['error'], 'nft_validate')
+        self.assertEqual(r['rollback'], 'restored')
+        self.assertEqual(self.fx.config_path.read_text(), text)
+        self.assertFalse((self.fx.etc / 'config/easywrt_parental.v1').exists())
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
 
     def test_rejects_bad_windows_networks_and_device_scope(self):
         bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '22:00'}])
