@@ -588,6 +588,28 @@ test('Restore failures explain rollback, unrecoverable state, and lost connectio
 	}
 });
 
+test('Restore failure refreshes the snapshot list and keeps the error', async () => {
+	const h = setup({
+		snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ],
+		handlers: {
+			list: n => n === 1
+				? { ok: true, snapshots: [ { id: '20261228-200000', created: 1798488000, size: 12345, note: 'Retry' } ], max_snapshots: 5, free_kb: 2048 }
+				: { ok: true, snapshots: [ { id: '20261228-210500', created: 1798491900, size: 4096, note: 'Before restore' } ], max_snapshots: 5, free_kb: 2048 },
+			restore: () => ({ ok: false, error: 'restore_failed', rolled_back: true, backup_id: '20261228-210500' })
+		}
+	});
+	await flush();
+	const sec = h.document.querySelector('[data-sec="backups"]');
+	sec.querySelector('[data-snap-action="restore"]').click();
+	await flush();
+	const dialog = h.document.querySelector('dialog');
+	[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Restore and restart').click();
+	await flush();
+	assert.equal(h.calls.list, 2);
+	assert.ok(sec.querySelector('[data-snap-action="restore"][data-snapshot-id="20261228-210500"]'));
+	assert.match(sec.querySelector('[role="alert"]').textContent, /previous settings were put back/);
+});
+
 test('Restore blocks double-clicks while inspecting or restoring', async () => {
 	let resolveInspect, resolveRestore;
 	const h = setup({

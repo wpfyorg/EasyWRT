@@ -1016,6 +1016,7 @@ return view.extend({
 		this.snap.error = null;
 		this.snap.status = null;
 		this.drawSnapshots();
+		let refresh = false;
 		try {
 			const res = await callBackupRestore(id);
 			if (res && res.ok === true) {
@@ -1024,18 +1025,22 @@ return view.extend({
 					: address
 						? _('Settings restored. The router is restarting. Open http://%s in a minute and sign in.').format(address)
 						: _('Settings restored. The router is restarting. Open the router\'s address in a minute and sign in.');
-			} else if (res?.error === 'restore_failed' && res.rolled_back === false) {
-				this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
-			} else if (res?.error === 'restore_failed') {
-				this.snap.error = _('The restore did not finish. The previous settings were put back.');
 			} else {
-				this.snap.error = this.restoreError(res?.error);
+				refresh = true;
+				if (res?.error === 'restore_failed' && res.rolled_back === false) {
+					this.snap.error = _('The restore did not finish and the previous settings could not be put back automatically. Restore snapshot %s from the LuCI flash page or with sysupgrade.').format(cleanText(res.backup_id) || _('made just before'));
+				} else if (res?.error === 'restore_failed') {
+					this.snap.error = _('The restore did not finish. The previous settings were put back.');
+				} else {
+					this.snap.error = this.restoreError(res?.error);
+				}
 			}
 		} catch {
 			this.snap.error = address
 				? _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open http://%s and sign in.').format(address)
 				: _('Lost connection to the router. It may be restarting with the restored settings. Wait a minute, then open the router\'s address and sign in.');
 		} finally {
+			if (refresh) await this.loadSnapshots(true);
 			this.finishSnapshot();
 		}
 	},
