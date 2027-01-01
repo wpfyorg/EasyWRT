@@ -196,5 +196,65 @@ class SpeedtestCacheTest(unittest.TestCase):
             self.assertTrue((run / 'cancel').exists())
 
 
+@unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class ChanaiQueueTest(unittest.TestCase):
+    def test_optimize_ignores_attacker_owned_run_dir(self):
+        ucode = BIN
+        assert ucode is not None
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            mod = tmp / 'mod'
+            (mod / 'cortex').mkdir(parents=True)
+            shutil.copy(CORTEX / 'common.uc', mod / 'cortex/common.uc')
+            (mod / 'cortex/chanai.uc').write_text(
+                "export const CONF = 'cortex-chanai';\n"
+                "export const RUN = '/tmp/cortex-chanai';\n"
+                "export const PERSIST = '/etc/cortex-chanai/history.jsonl';\n"
+                "export const BUSY_STATES = ['scanning', 'switching'];\n"
+                "export function check_settings(s) { return { enabled: s.enabled == '1' }; };\n")
+            (mod / 'ubus.uc').write_text(
+                "export function connect() { return { event: function() {}, defer: function() {}, call: function() { return {}; } }; };\n")
+            (mod / 'uci.uc').write_text(
+                "export function cursor() { return { get_all: function() { return { enabled: '1' }; },\n"
+                "  get: function(c, s) { return c == 'wireless' && s == 'radio0' ? 'wifi-device' : null; },\n"
+                "  foreach: function() {} }; };\n")
+            run = tmp / 'run'
+            target = tmp / 'target'
+            target.mkdir()
+            status = {'updated': int(time.time()), 'radios': [
+                {'name': 'radio0', 'up': True, 'enabled_ai': True, 'state': 'idle'}]}
+            (target / 'status.json').write_text(json.dumps(status))
+            run.symlink_to(target, target_is_directory=True)
+            source = (RPCD / 'cortex-chanai.uc').read_text()
+            source = source.replace('const RUN = global.CHANAI_RUN ?? ai.RUN;', f"const RUN = '{run}';")
+            source = patch_uid(source)
+            source = source.replace("return { 'cortex.chanai': methods };",
+                                    "print(sprintf('%J', methods[ARGV[0]].call({ args: json(ARGV[1] ?? '{}') })));")
+            script = tmp / 'chanai.uc'
+            script.write_text(source)
+            args = json.dumps({'radio': 'radio0'})
+
+            def call(method):
+                proc = subprocess.run([str(ucode), '-L', str(ucode.parent / '*.so'),
+                                       '-L', str(mod / '*.uc'), str(script), method, args],
+                                      capture_output=True, text=True, timeout=30)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return json.loads(proc.stdout)
+
+            self.assertEqual(call('status')['running'], False)
+            out = call('optimize')
+            self.assertFalse(out['ok'])
+            self.assertEqual(list(target.iterdir()), [target / 'status.json'])
+
+            run.unlink()
+            run.mkdir(mode=0o777)
+            (run / 'status.json').write_text(json.dumps(status))
+            out = call('optimize')
+            self.assertTrue(out['ok'], out)
+            self.assertEqual(run.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((run / 'req').stat().st_mode & 0o777, 0o700)
+            self.assertEqual(len(list((run / 'req').iterdir())), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

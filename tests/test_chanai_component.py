@@ -1,5 +1,6 @@
 """Channel AI optional component: files, service guards and malformed status."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -85,6 +86,7 @@ class ChanaiComponentTest(unittest.TestCase):
             source = (SHARE / 'rpcd/ucode/cortex-chanai.uc').read_text()
             source = source.replace("const RUN = global.CHANAI_RUN ?? ai.RUN;", f"const RUN = {str(run)!r};")
             source = source.replace("const PERSIST = global.CHANAI_PERSIST ?? ai.PERSIST;", f"const PERSIST = {str(run / 'history.jsonl')!r};")
+            source = source.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
             source = source.replace("return { 'cortex.chanai': methods };", "const obj = { 'cortex.chanai': methods };")
             script = tmp / 'plugin.uc'
             script.write_text(source + "\nprint(sprintf('%J', obj['cortex.chanai'][ARGV[0]].call({ args: json(ARGV[1] ?? '{}') })));")

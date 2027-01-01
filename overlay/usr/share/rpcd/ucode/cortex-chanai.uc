@@ -23,7 +23,7 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, writefile, mkdir, rename } from 'fs';
+import { readfile, writefile, mkdir, rename, lstat, chmod, unlink, open } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as ai from 'cortex.chanai';
@@ -70,8 +70,28 @@ function settings(c) {
 	return s.error ? ai.check_settings({}) : s;
 }
 
+function private_dir(path) {
+	let st = lstat(path);
+
+	if (!st) {
+		mkdir(path, 0o700);
+		st = lstat(path);
+	}
+
+	if (st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) != 0)
+		chmod(path, 0o700);
+
+	st = lstat(path);
+	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
+}
+
+function run_ok() {
+	const st = lstat(RUN);
+	return !!st && st.type == 'directory' && st.uid == 0;
+}
+
 function status_now() {
-	const s = read_json(`${RUN}/status.json`);
+	const s = run_ok() ? read_json(`${RUN}/status.json`) : null;
 
 	if (type(s) != 'object')
 		return null;
@@ -109,12 +129,21 @@ function queue(cmd, a) {
 	const id = sprintf('%d-%06d', time(), int(clock(true)[1] / 1000) % 1000000);
 	const r = { id: id, cmd: cmd, radio: a.radio, plan_id: a.plan_id, force: yes(a.force), t: time() };
 
-	mkdir(RUN);
-	mkdir(`${RUN}/req`);
+	if (!private_dir(RUN) || !private_dir(`${RUN}/req`))
+		return { ok: false, error: 'queue_failed' };
 
 	const p = `${RUN}/req/${id}.json`;
+	const tmp = `${p}.tmp`;
 
-	if (!writefile(`${p}.tmp`, sprintf('%J', r)) || !rename(`${p}.tmp`, p))
+	unlink(tmp);
+	const f = open(tmp, 'wx', 0o600);
+
+	if (!f)
+		return { ok: false, error: 'queue_failed' };
+	f.write(sprintf('%J', r));
+	f.close();
+
+	if (!rename(tmp, p))
 		return { ok: false, error: 'queue_failed' };
 
 	ubus?.event('cortex.chanai.wake', { id: id });
