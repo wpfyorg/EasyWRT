@@ -898,6 +898,8 @@ test('storage.js and cortex/storage.js enforce read-only UI and block location/s
 	const h = createHarness({
 		menuTree: makeMenuTree(['admin', 'settings', 'storage'], { satisfied: true, readonly: true }),
 		rpcHandler: (object, method) => async (...args) => {
+			if (object === 'easywrt.cloud' && method === 'history_status')
+				return { enabled: false, days: 30, state: 'off', passphrase: true, backup_available: true, paired: true, keep_days: 90, size: 0, pieces: 0 };
 			if (object === 'easywrt.storage' && method === 'status') {
 				return {
 					mode: 'ram',
