@@ -681,7 +681,7 @@ function lock_acquire(cfg, token) {
 	return lock_with_guard(cfg, () => lock_acquire_raw(cfg, token));
 }
 
-function lock_release(cfg, token) {
+export function lock_release(cfg, token) {
 	// The guard is only held briefly; retry so a contended release cannot
 	// strand a lock owned by this live process.
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -712,7 +712,7 @@ function lock_remove_stale_raw(cfg) {
 	return true;
 }
 
-function lock_acquire_or_recover(cfg, token) {
+export function lock_acquire_or_recover(cfg, token) {
 	return lock_with_guard(cfg, () => {
 		if (lock_acquire_raw(cfg, token)) return true;
 		if (lock_remove_stale_raw(cfg) && lock_acquire_raw(cfg, token)) return true;
