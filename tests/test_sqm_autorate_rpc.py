@@ -250,7 +250,11 @@ class SqmAutorateTest(unittest.TestCase):
     def test_turn_off_restores_fixed_and_allows_sqm(self):
         self.enable()
         # simulate autorate having lowered shaping to minimum
-        (self.fx.root / 'tc-state').write_text('on eth0 ifb4eth0')
+        (self.fx.root / 'tc-state').write_text('on eth0 ifb4eth0 5 25')
+        st = self.fx.run_autorate('status')
+        wan = [w for w in st['wans'] if w['wan'] == 'wan'][0]
+        self.assertEqual(wan['rates'], {'download_kbps': 25000, 'upload_kbps': 5000})
+        log_lines = len(self.fx.init_log.read_text().splitlines())
         r = self.review('disable', {'wan': 'wan'})
         self.assertTrue(r['can_apply'], r)
         a = self.fx.run_autorate('disable', dict({'wan': 'wan'}, base=r['base'], confirm=True))
@@ -261,7 +265,8 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn('easywrt-cake-autorate stop', self.fx.init_log.read_text())
         self.assertIn('easywrt-cake-autorate disable', self.fx.init_log.read_text())
         # sqm restart ran, restoring fixed rates
-        self.assertIn('restart', self.fx.init_log.read_text())
+        new_lines = self.fx.init_log.read_text().splitlines()[log_lines:]
+        self.assertIn('restart', new_lines)
         self.assertEqual((self.fx.root / 'tc-state').read_text(), 'on eth0 ifb4eth0')
         st = self.fx.run_autorate('status')
         self.assertFalse(st['enabled'])
@@ -269,7 +274,7 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(st['service_enabled'])
         wan = [w for w in st['wans'] if w['wan'] == 'wan'][0]
         self.assertEqual(wan['state'], 'off')
-        self.assertEqual(wan['rates']['download_kbps'], 90000)
+        self.assertEqual(wan['rates'], {'download_kbps': 90000, 'upload_kbps': 18000})
         # sqm can now be changed and turned off again
         sr = self.fx.run('review', 'update', {'wan': 'wan', 'download': '80', 'upload': '16'})
         self.assertTrue(sr['can_apply'], sr)

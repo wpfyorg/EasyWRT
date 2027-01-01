@@ -140,12 +140,14 @@ if (root / 'fail-tc').exists():
     state = []
 if 'qdisc' in args:
     dev = args[-1]
+    up_bw = state[3] if len(state) > 3 else '18'
+    dl_bw = state[4] if len(state) > 4 else '90'
     if state and state[0] == 'on' and dev == state[1]:
-        print('qdisc cake 8001: root refcnt 2 bandwidth 18Mbit besteffort')
+        print(f'qdisc cake 8001: root refcnt 2 bandwidth {{up_bw}}Mbit besteffort')
         print('qdisc ingress ffff: parent ffff:fff1 ----------------')
         print('Sent 1234 bytes 10 pkt (dropped 0, overlimits 0 requeues 0)')
     elif state and state[0] == 'on' and dev == state[2]:
-        print('qdisc cake 8002: root refcnt 2 bandwidth 90Mbit besteffort')
+        print(f'qdisc cake 8002: root refcnt 2 bandwidth {{dl_bw}}Mbit besteffort')
         print('Sent 100 bytes 1 pkt')
     else:
         print('qdisc noqueue 0: root refcnt 2')
