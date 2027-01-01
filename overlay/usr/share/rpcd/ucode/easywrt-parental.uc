@@ -1,66 +1,92 @@
 // RPC contract: object "easywrt.parental"
 //
 // Every call returns { ok: true, ... } or { ok: false, error: "<code>",
-// blockers?: [ { code, message, ... } ], detail? }.
-// Common errors: confirm, drift, stale, lock, recovery, snapshot, tx, write,
-// backup, state, startup, cron, offload, nft_validate, nft_apply, collision,
-// verify, runtime, v2_config, exception.
+// blockers?: [ { code, message, ... } ], detail?, ... }.
+// Common error codes: confirm, drift, lock, exception, config_size, offload,
+// invalid, recovery, rollback, snapshot, tx, write, state, startup, cron,
+// runtime, nft_validate, nft_apply, nft_delete, nft_missing, nft_read,
+// batch_write, collision, verify, stale, v2_config, not_enabled, not_found,
+// target, minutes, protected_device.
 //
-// Existing calls (unchanged in PR 1):
+// State response (returned by status, apply, pause, resume, allow, disable,
+// recover):
+//   { ok, enabled, present, generation,
+//     model: { schema: 2, enabled, people, lists, rules, pauses, allows,
+//              pause_set, pause_boot, pause_uptime } | null,
+//     migration: { needed, ok, blockers, notes, error? } | null,
+//     drift, boot, recovery, checked,
+//     active: [{ profile, reasons, manual_expires, schedule }],
+//     paused: [profile], pauses: { target: unix }, allows: { target: unix },
+//     active_networks: [{ device, profiles, timeout }],
+//     runtime: { last_ok, last_error, active, generation, updated },
+//     dns: { wanted, applied, state, error, message, installed, paired,
+//            available, conflicts, last_attempt, last_ok, updated },
+//     networks: [{ name, device }], offload, coverage, blockers, warnings,
+//     notices, table: { exists, owned, error }, cron: { present }, time,
+//     clock: { hour, min, wday, mday, mon, year } }
+//
+// Methods:
 //   status()
-//     -> state response: { ok, enabled, present, generation, config:
-//        { profiles, windows }, model: { schema: 2, enabled, people, lists,
-//        rules, pauses, allows }, migration: { needed, ok, blockers, notes } |
-//        null, active, paused, pauses, allows, active_networks, runtime,
-//        table, cron, blockers, warnings, notices, dns, networks, offload, ... }
-//   review({ config, enabled, caller_ip })
-//     -> { ok, blockers, notices, draft, fingerprint, generation, enabled }
-//   apply({ config, enabled, confirm: true, fingerprint, caller_ip })
-//     -> state response; config may be a legacy draft or a schema:2 model
-//   pause({ target | profile, minutes, confirm: true, caller_ip })
-//     -> state response; target is a legacy profile id or a schema:2 target
-//        "person:<person id>" / "rule:<rule id>"
-//        errors: confirm, minutes, not_enabled, not_found, protected_device, lock
-//   resume({ target | profile, confirm: true, minutes? })
-//     -> state response; minutes > 0 is the legacy temporary allow (skips
-//        scheduled rules only and never clears a manual pause); 0 clears both
-//        errors: confirm, not_enabled, not_found, lock
-//   allow({ target | profile, minutes, confirm: true, caller_ip })
-//     -> state response; skips scheduled rules only, never clears a manual pause
-//        errors: confirm, minutes, not_enabled, not_found, lock
-//   disable({ confirm: true }) -> state response
-//   recover() -> state response
+//     -> state response. No arguments. Read-only.
+//   review({ config?, enabled?, caller_ip? })
+//     -> { ok, blockers, notices, draft, generation, fingerprint, networks,
+//          offload, changes: { was_present, was_enabled, will_enabled,
+//          people, rules } }
+//     config is a schema:2 model (a legacy draft is still validated for
+//     migration); omitted config reviews the saved model.
+//   apply({ config, enabled, confirm: true, fingerprint, caller_ip? })
+//     -> state response. Requires confirm: true and the exact fingerprint
+//        from review. errors: confirm, stale, v2_config, plus review/save errors.
+//   pause({ target, minutes, confirm: true, caller_ip? })
+//     -> state response. target is "person:<id>" or "rule:<id>" (a bare
+//        person or rule id is resolved too). minutes defaults to 60.
+//        errors: confirm, target, minutes, drift, invalid, not_enabled,
+//        not_found, protected_device, lock, exception, rollback, save errors.
+//   resume({ target, confirm: true })
+//     -> state response. Clears both the manual pause and any temporary allow
+//        for target. errors: confirm, target, drift, invalid, not_enabled,
+//        not_found, lock, exception, rollback, save errors.
+//   allow({ target, minutes, confirm: true, caller_ip? })
+//     -> state response. Temporary allow skips scheduled rules only; it never
+//        clears a manual pause. minutes defaults to 60.
+//        errors: confirm, target, minutes, drift, invalid, not_enabled,
+//        not_found, lock, exception, rollback, save errors.
+//   disable({ confirm: true })
+//     -> state response. Keeps saved configuration, quiesces owned table and
+//        cron. errors: confirm, drift, v2_config, lock, save errors.
+//   recover()
+//     -> state response. Settles an interrupted transaction and rebuilds the
+//        owned table and cron. errors: drift, not_enabled, lock, recovery,
+//        startup, plus reconcile errors.
 //
-// Next-step calls use the same review/apply transaction with a schema:2 config:
-//   people: [{ id, name, macs:[mac] }]
-//   lists:  [{ id, name, builtin?:"standard"|"kids"|"strict", preset?:
-//            "social"|"video"|"gaming"|"shopping"|"news"|"adult",
-//            apps:[string], domains:[string] }]
-//   rules:  [{ id, name, who:"network"|"devices"|"person", person?, macs?,
-//            network?, what:"internet"|"lists", lists?, always,
+// Model shape:
+//   people: [{ id, name, macs: [mac] }]
+//   lists:  [{ id, name, builtin?: "standard"|"kids"|"strict",
+//            preset?: "social"|"video"|"gaming"|"shopping"|"news"|"adult",
+//            apps: [string], domains: [string] }]
+//   rules:  [{ id, name, who: "network"|"devices"|"person", person?, macs?,
+//            network?, what: "internet"|"lists", lists?, always,
 //            days?, start?, end?, enabled }]
-//   pauses/allows: { "<target>": unix_timestamp } with target
-//            "person:<id>" | "rule:<id>" (legacy ids also accepted)
-// Validation blocker codes for the next steps: invalid_config,
-// unsupported_section, unsupported_option, too_many_people, too_many_lists,
-// too_many_rules, too_many_devices, too_many_entries, person_id, person_name,
-// person_devices, list_id, list_name, list_kind, list_builtin, list_preset,
-// list_app, list_domain, rule_id, rule_name, rule_who, rule_what, rule_person,
+//   pauses/allows: { "<target>": unix_timestamp } where target is
+//            "person:<id>" | "rule:<id>".
+//   DNS: only builtin levels ("standard", "kids", "strict") are sent to
+//   AdGuard Home. Lists with preset, apps or domains are validated and saved,
+//   and can block internet through their rule, but their app/domain/preset
+//   entries do not reach AdGuard Home yet.
+//
+// Validation blocker codes: invalid_config, unsupported_section,
+// unsupported_option, too_many_people, too_many_lists, too_many_rules,
+// too_many_devices, too_many_entries, too_many_profiles, too_many_windows,
+// profile_id, profile_name, duplicate_profile, scope, dns_level, dns_scope,
+// duplicate_network, no_profiles, person_id, person_name, person_devices,
+// list_id, list_name, list_kind, list_builtin, list_preset, list_app,
+// list_domain, rule_id, rule_name, rule_who, rule_what, rule_person,
 // rule_devices, rule_lists, rule_days, rule_time, equal_endpoints,
 // network_required, unknown_network, network_device, network_what, offload,
-// invalid_until, duplicate_pause, duplicate_allow.
-// rpcd ucode plugin: object "easywrt.parental" (parental controls add-on).
-//
-//   status  -> read-only configured and observed state
-//   review  -> validate a draft and return a confirmation fingerprint
-//   apply   -> write reviewed configuration after explicit confirmation
-//   caller_ip (review, apply, pause) is the address the page was served to. It only
-//   guards against blocking your own device by mistake; it grants nothing.
-//   pause   -> manual timed pause for one existing profile
-//   resume  -> clear the override (minutes > 0 is legacy temporary allow)
-//   allow   -> temporary access that skips scheduled rules only
-//   disable -> quiesce owned rules and cron, keep user configuration
-//   recover -> rebuild owned rules and cron from saved configuration
+// config_size, device, invalid_until, pause_target, allow_target,
+// duplicate_pause, duplicate_allow, window_id, duplicate_window,
+// window_profile, window_days, window_time, protected_device, caller_unknown,
+// drift.
 'use strict';
 
 import * as parental from 'cortex.parental';
@@ -87,27 +113,26 @@ return { 'easywrt.parental': {
 		}
 	},
 	pause: {
-		args: { target: '', profile: '', minutes: 60, confirm: false, caller_ip: '' },
+		args: { target: '', minutes: 60, confirm: false, caller_ip: '' },
 		call: function(req) {
 			let a = args(req);
-			return parental.pause({ target: a.target || a.profile, profile: a.profile,
-				minutes: a.minutes, confirm: a.confirm, caller_ip: a.caller_ip });
+			return parental.pause({ target: a.target, minutes: a.minutes,
+				confirm: a.confirm, caller_ip: a.caller_ip });
 		}
 	},
 	resume: {
-		args: { target: '', profile: '', confirm: false, minutes: 0 },
+		args: { target: '', confirm: false },
 		call: function(req) {
 			let a = args(req);
-			return parental.resume({ target: a.target || a.profile, profile: a.profile,
-				confirm: a.confirm, minutes: a.minutes });
+			return parental.resume({ target: a.target, confirm: a.confirm });
 		}
 	},
 	allow: {
-		args: { target: '', profile: '', minutes: 60, confirm: false, caller_ip: '' },
+		args: { target: '', minutes: 60, confirm: false, caller_ip: '' },
 		call: function(req) {
 			let a = args(req);
-			return parental.allow({ target: a.target || a.profile, profile: a.profile,
-				minutes: a.minutes, confirm: a.confirm, caller_ip: a.caller_ip });
+			return parental.allow({ target: a.target, minutes: a.minutes,
+				confirm: a.confirm, caller_ip: a.caller_ip });
 		}
 	},
 	disable: {
