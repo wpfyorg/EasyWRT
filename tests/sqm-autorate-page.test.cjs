@@ -44,12 +44,15 @@ function fakeForm(E) {
   function Form() {
     this.rows = [];
     this.node = E('div');
+    Form.instances.push(this);
   }
+  Form.instances = [];
   Form.prototype.add = function (f, label) {
     f.label = label;
     if (!f.ctl) f.ctl = E('div');
     if (!f.err) f.err = E('div');
     if (!f.row) f.row = E('div', { 'class': 'u-frow' }, [ label ? E('div', { 'class': 'u-flabel' }, [ label ]) : '', f.ctl, f.err ]);
+    f.init = JSON.stringify(f.get ? f.get() : null);
     this.node.appendChild(f.row);
     this.rows.push(f);
     return f;
@@ -84,12 +87,17 @@ function fakeForm(E) {
   };
   Form.prototype.refresh = function () {};
   Form.prototype.changed = function () {};
+  Form.prototype.dirty = function () {
+    return this.rows.some((f) => f.key && f.get && JSON.stringify(f.get()) != f.init);
+  };
   return Form;
 }
 
 function makeSet(E) {
+  const Form = fakeForm(E);
   const set = {
-    Form: fakeForm(E),
+    Form,
+    forms: Form.instances,
     loadOpt: async () => [],
     box(title, icon, body) {
       return E('section', { 'class': 'u-sbox' }, [
@@ -214,7 +222,7 @@ function makeContext({ status, handlers = {}, featureOk = true } = {}) {
     return { form, auto: form.autoNode };
   };
   const refresh = async (n = 4) => { await tick(n); };
-  return { mod, s, open, refresh, calls, timers, window, document, state, E, ui };
+  return { mod, s, open, refresh, calls, timers, window, document, state, E, ui, set };
 }
 
 test('Automatic speed off state explains the feature and says what to do first when Smart Queues is off', async () => {
@@ -606,6 +614,44 @@ test('exact suggested and saved option fields are used', async () => {
   assert.equal(savedView.auto.querySelector('input[type="checkbox"]'), null);
 });
 
+test('limit inputs round raw suggested values and rounding alone keeps the form clean', async () => {
+  const raw = autoStatus();
+  raw.wans[0].suggested = autoSuggested({ lowest: '5.400000095367432', normal: '14.400000095367432', highest: '60.0000001' }, { lowest: '1.2000000476837158', normal: '3.6000001430511475', highest: '9.9999999' });
+  const ctx = makeContext({ status: raw });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '5.4');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '14.4');
+  assert.equal(inputByLabel(auto, 'Highest download (Mbit/s)').value, '60');
+  assert.equal(inputByLabel(auto, 'Lowest upload (Mbit/s)').value, '1.2');
+  assert.equal(inputByLabel(auto, 'Normal upload (Mbit/s)').value, '3.6');
+  assert.equal(inputByLabel(auto, 'Highest upload (Mbit/s)').value, '10');
+  const form = ctx.set.forms.find((f) => f.rows.some((r) => r.key === 'download_min'));
+  assert.ok(form);
+  assert.equal(form.dirty(), false);
+  inputByLabel(auto, 'Lowest download (Mbit/s)').value = '5.5';
+  assert.equal(form.dirty(), true);
+});
+
+test('a missing package while Automatic speed is on shows Install and continue with Turn off', async () => {
+  for (const state of [ 'running', 'stopped' ]) {
+    const missing = autoStatus({ state, enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } }, {
+      packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'bash', 'sqm-scripts', 'kmod-sched-cake' ], missing: [ 'fping' ] }
+    });
+    const ctx = makeContext({ status: missing });
+    const { auto } = ctx.open();
+    await ctx.refresh();
+    assert.match(auto.textContent, /needs 1 small package: fping\./);
+    assert.ok(buttonByText(auto, 'Install and continue'), state);
+    assert.ok(buttonByText(auto, 'Turn off'), state);
+    assert.equal(buttonByText(auto, 'Install missing packages'), null, state);
+  }
+});
+
 test('one missing package uses singular wording', async () => {
   const missing = autoStatus({}, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'bash', 'sqm-scripts', 'kmod-sched-cake' ], missing: [ 'fping' ] } });
   const ctx = makeContext({ status: missing });
@@ -651,7 +697,7 @@ test('packages installed but status still failing offers Retry without losing th
   assert.ok(inputByLabel(auto, 'Lowest download (Mbit/s)'));
 });
 
-test('a needed package removed while running still offers Install missing packages', async () => {
+test('a needed package removed while running still offers Install and continue', async () => {
   const missing = autoStatus({
     state: 'running', enabled: true, options: autoOptions(),
     rates: { download_kbps: 97000, upload_kbps: 31000 }
@@ -670,7 +716,8 @@ test('a needed package removed while running still offers Install missing packag
   const { auto } = ctx.open();
   await ctx.refresh();
   assert.match(auto.textContent, /needs 1 small package: fping\./);
-  const install = buttonByText(auto, 'Install missing packages');
+  assert.ok(buttonByText(auto, 'Turn off'));
+  const install = buttonByText(auto, 'Install and continue');
   assert.ok(install);
   installed = true;
   install.click();

@@ -372,3 +372,50 @@ test('a review answer that arrives after the drawer closes opens no dialog', asy
   await tick();
   assert.equal(h.calls.modals.length, 0, 'late review answer opens no dialog');
 });
+
+test('read-only user sees View, opens the drawer without change controls, and live speeds update', async () => {
+  const status = (dl, ul) => autoStatus([ autoEntry('wan', {
+    state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: dl, upload_kbps: ul }
+  }) ]);
+  let calls = 0;
+  const h = makeHarness({
+    sqmStatus: fixedSqmStatus(),
+    handlers: {
+      'easywrt.autorate.status': async () => { calls++; return calls === 1 ? status(97000, 31000) : status(42000, 12000); }
+    }
+  });
+  h.env.wanform.portLabel = (d) => d;
+  await h.env.wanform.load();
+  const s = { '.name': 'wan', proto: 'dhcp', device: 'eth0' };
+  Object.assign(h.ctx, {
+    openSqm: h.internet.openSqm,
+    writable: false, sqmAvailable: true,
+    wans: () => [ s ],
+    live: { wan: { up: true } },
+    isUplink: () => true,
+    ispCell: () => '-', peakUtil: () => '-',
+    root: h.E('div'),
+    advanced: false, speedtest: null, sched: null, latency: null, lat: null, hist: [],
+    snap: { ports: [] }, wifi: null, multiwan: null, mwan: null
+  });
+  h.internet.list.call(h.ctx);
+  await tick(4);
+  const view = buttonByText(h.ctx.root, 'View');
+  assert.ok(view);
+  assert.equal(buttonByText(h.ctx.root, 'Edit'), null);
+  view.click();
+  await tick(6);
+  const auto = h.document.querySelector('.u-pnl-body');
+  assert.ok(auto);
+  assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
+  const controls = [ ...auto.querySelectorAll('input,button,select') ].filter((el) => el.tagName !== 'A');
+  assert.ok(controls.length > 0);
+  assert.ok(controls.every((el) => el.disabled), 'read-only drawer shows state but no enabled change controls');
+  assert.equal(h.listeners.get('visibilitychange')?.size, 1);
+  assert.equal(h.timers.size, 1);
+  const [ pollId, poll ] = [ ...h.timers.entries() ][0];
+  h.timers.delete(pollId);
+  poll.fn();
+  await tick(4);
+  assert.match(h.document.querySelector('.u-pnl-body').textContent, /Download now: 42 Mbit\/s/);
+});

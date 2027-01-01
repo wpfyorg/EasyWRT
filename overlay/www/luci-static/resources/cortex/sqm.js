@@ -39,21 +39,26 @@ const vNetRate = (v) => RATE.test(v) && +v >= 0.1 && +v <= 10000 ? null : _('Ent
 const toList = (x) => Array.isArray(x) ? x : (x ? [ x ] : []);
 const vRate = (v) => typeof v == 'string' && RATE.test(v) && +v <= MAX_MBIT ? null : _('Enter a rate in Mbit/s, up to 10000.');
 const vAutoRate = (v) => typeof v == 'string' && RATE.test(v) && +v >= 1 && +v <= MAX_MBIT ? null : _('Enter a speed from 1 to 10000 Mbit/s.');
+const autoRateText = (v) => {
+	if (v == null || v === '') return '';
+	const n = Number(v);
+	return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : String(v);
+};
 const autoOptionsFrom = (r) => ({
-	download_min: r?.download?.min ?? '',
-	download_base: r?.download?.base ?? '',
-	download_max: r?.download?.max ?? '',
-	upload_min: r?.upload?.min ?? '',
-	upload_base: r?.upload?.base ?? '',
-	upload_max: r?.upload?.max ?? ''
+	download_min: autoRateText(r?.download?.min),
+	download_base: autoRateText(r?.download?.base),
+	download_max: autoRateText(r?.download?.max),
+	upload_min: autoRateText(r?.upload?.min),
+	upload_base: autoRateText(r?.upload?.base),
+	upload_max: autoRateText(r?.upload?.max)
 });
 const autoSuggestedFrom = (r) => ({
-	download_min: r?.download?.lowest ?? '',
-	download_base: r?.download?.normal ?? '',
-	download_max: r?.download?.highest ?? '',
-	upload_min: r?.upload?.lowest ?? '',
-	upload_base: r?.upload?.normal ?? '',
-	upload_max: r?.upload?.highest ?? ''
+	download_min: autoRateText(r?.download?.lowest),
+	download_base: autoRateText(r?.download?.normal),
+	download_max: autoRateText(r?.download?.highest),
+	upload_min: autoRateText(r?.upload?.lowest),
+	upload_base: autoRateText(r?.upload?.normal),
+	upload_max: autoRateText(r?.upload?.highest)
 });
 const autoBoundsError = (v) => {
 	const bad = (a, b, c, label) => RATE.test(String(a)) && RATE.test(String(b)) && RATE.test(String(c)) &&
@@ -594,17 +599,22 @@ return baseclass.extend({
 			});
 		};
 
-		const missingCard = (missing) => {
+		const missingCard = (missing, enabledState = false) => {
 			const t = toggleForm(true, desc);
 			const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 			const btn = E('button', { 'type': 'button', 'class': 'btn primary' }, [ _('Install and continue') ]);
-			btn.addEventListener('click', () => installPackages(btn, msg, true));
+			btn.addEventListener('click', () => installPackages(btn, msg, !enabledState));
 			const restore = restoreButton(msg);
+			const off = enabledState ? E('button', { 'type': 'button', 'class': 'btn' }, [ _('Turn off') ]) : null;
+			if (off) off.addEventListener('click', () => {
+				if (readonly) return;
+				doReview('disable', { wan: n }, msg, off);
+			});
 			const body = [
 				t.af.node,
 				E('div', { 'class': 'u-sinfo warn' }, [ E('span', {}, [ missingText(missing) ]) ]),
-				actionBar(msg, [ btn, restore ]),
-				E('div', { 'class': 'u-muted' }, [ _('Nothing changes on your connection until you review and confirm.') ])
+				actionBar(msg, [ btn, restore, off ].filter(Boolean)),
+				enabledState ? '' : E('div', { 'class': 'u-muted' }, [ _('Nothing changes on your connection until you review and confirm.') ])
 			];
 			const card = box(null, withError(body));
 			disableReadonly(card);
@@ -853,6 +863,12 @@ return baseclass.extend({
 				else if (missing.length) paint(missingCard(missing));
 				else paint(rateForm(e, 'enable'));
 				if (busyHere(current)) schedulePoll();
+				return;
+			}
+			if (missing.length) {
+				editing = false;
+				paint(missingCard(missing, true));
+				if (busyHere(current) || e.state === 'running') schedulePoll();
 				return;
 			}
 			if (e.state === 'running') {
