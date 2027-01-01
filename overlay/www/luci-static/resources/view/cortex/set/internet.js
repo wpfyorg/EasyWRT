@@ -121,9 +121,9 @@ return view.extend({
 		const latP = this.latency ? Promise.resolve().then(() => this.latency.status()).catch(() => null) : Promise.resolve(null);
 		const mwanP = this.multiwan ? Promise.resolve().then(() => this.multiwan.status()).catch(() => null) : Promise.resolve(null);
 
-		return Promise.all([ set.useStyles(), set.loadOpt([ 'network', 'firewall', 'system', 'dhcp' ])
+		return Promise.all([ set.useStyles(), uci.load([ 'network', 'firewall', 'system', 'dhcp' ])
 			/* no wireless config when Wi-Fi management is not installed */
-			.then(() => this.wifi ? set.loadOpt([ 'wireless' ]) : null).then(() => wf), set.ifaces(), set.ports(), data.load(false, { bandwidth: false }),
+			.then(() => this.wifi ? set.quiet(set.loadOpt([ 'wireless' ]), null) : null).then(() => wf), set.ifaces(), set.ports(), data.load(false, { bandwidth: false }),
 			speedtest.then((st) => st ? st.schedule() : null),
 			speedtest.then((st) => st ? st.history(20) : null),
 			latP, data.isp(null), speedtest, mwanP ]);

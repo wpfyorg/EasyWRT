@@ -126,6 +126,6 @@ test('dashboard initial load makes each shared RPC call once', async () => {
     ]) {
       assert.equal(calls.filter(c => c === method).length, 1, method);
     }
-    assert.equal(calls.filter(c => c === 'file.list').length, 2);
+    assert.equal(calls.filter(c => c === 'file.list').length, 1);
   } finally { dom.window.close(); }
 });

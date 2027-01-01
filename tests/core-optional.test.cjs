@@ -527,17 +527,13 @@ test('data reports traffic rates once the collector has them without running nlb
   } finally { cleanup(); }
 });
 
-test('data.loadOpt loads only configs that exist and the session may read', async () => {
+test('data.loadOpt loads only configs that exist and may be read', async () => {
   const source = fs.readFileSync(path.join(resources, 'cortex/data.js'), 'utf8');
   const calls = [];
   const rpc = { declare: ({ object, method }) => async (...args) => {
-    if (object === 'file' && method === 'list') {
-      calls.push('list');
-      return [ 'network', 'firewall' ];
-    }
-    if (object === 'session' && method === 'access') {
-      calls.push(`access ${args[1]}`);
-      return { access: args[1] === 'network' };
+    if (object === 'uci' && method === 'get') {
+      calls.push(`get ${args[0]}`);
+      return { network: { main: {} }, firewall: 6, wireless: 4, missing: 4 }[args[0]];
     }
     throw new Error(`unexpected ${object}.${method}`);
   } };
@@ -550,9 +546,9 @@ test('data.loadOpt loads only configs that exist and the session may read', asyn
   const data = Function(...Object.keys(env), source)(...Object.values(env));
   assert.deepEqual(await data.loadOpt([ 'network', 'firewall', 'wireless', 'missing' ]), [ 'network' ]);
   assert.deepEqual(loaded, [ 'network' ]);
-  assert.deepEqual(calls, [ 'list', 'access network', 'access firewall' ]);
+  assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ]);
   assert.deepEqual(await data.loadOpt([ 'network' ]), [ 'network' ]);
-  assert.deepEqual(calls, [ 'list', 'access network', 'access firewall' ], 'the config list and permission checks are cached');
+  assert.deepEqual(calls, [ 'get network', 'get firewall', 'get wireless', 'get missing' ], 'config checks are cached');
 });
 
 function clientsView(copy, modules, snap) {

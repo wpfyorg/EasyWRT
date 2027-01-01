@@ -13,9 +13,7 @@ const acl = name => JSON.parse(fs.readFileSync(path.join(root, 'usr/share/rpcd/a
 
 test('profiles ACL grants only uSteer reads, lifecycle RPC and read-only UCI visibility', () => {
 	const profiles = acl('easywrt-profiles');
-	assert.deepEqual(Object.keys(profiles.read.ubus).sort(), ['easywrt.addons', 'easywrt.usteer', 'file', 'luci-rpc', 'usteer']);
-	assert.deepEqual(profiles.read.ubus.file, ['list']);
-	assert.deepEqual(profiles.read.file, { '/etc/config': ['list'] });
+	assert.deepEqual(Object.keys(profiles.read.ubus).sort(), ['easywrt.addons', 'easywrt.usteer', 'luci-rpc', 'usteer']);
 	assert.deepEqual(profiles.read.ubus['luci-rpc'], ['getHostHints']);
 	assert.deepEqual(profiles.read.ubus.usteer, ['local_info', 'remote_info', 'get_clients', 'get_config']);
 	assert.deepEqual(profiles.read.ubus['easywrt.usteer'], ['status', 'roams']);
@@ -72,8 +70,26 @@ test('steering reads uSteer through the least-privilege profiles ACL', async () 
 	assert.ok(called.every(([object]) => object != 'easywrt.aps'));
 });
 
-test('steering skips uSteer reads while the service is off and notices when it starts', async () => {
-	let service = false;
+test('a failed uSteer status does not suppress successful uSteer reads', async () => {
+	const called = [];
+	const rpc = { list: async () => ({ usteer: {} }), declare: ({ object, method }) => async () => {
+		called.push(`${object}.${method}`);
+		if (object === 'easywrt.usteer' && method === 'status') throw new Error('ubus unavailable');
+		if (object === 'usteer' && method === 'remote_info') return { r1: {} };
+		if (object === 'usteer' && method === 'get_clients') return { c1: {} };
+		return {};
+	} };
+	const L = { resolveDefault: (p, f) => Promise.resolve(p).catch(() => f) };
+	const profiles = Function('baseclass', 'ui', 'uci', 'rpc', 'L', '_', read('cortex/profiles.js'))({ extend: o => o }, {}, {}, rpc, L, s => s);
+	assert.deepEqual((await profiles.steering()).live, {});
+	assert.ok(called.includes('usteer.local_info'));
+	const data = await profiles.apData();
+	assert.ok(called.includes('usteer.remote_info'));
+	assert.deepEqual(data.radios, { r1: {} });
+});
+
+test('steering skips uSteer reads while the object is absent and notices when it starts', async () => {
+	let running = false;
 	const called = [];
 	const responses = {
 		'usteer.local_info': { 'local#radio0': { ssid: 'home' } },
@@ -82,10 +98,14 @@ test('steering skips uSteer reads while the service is off and notices when it s
 		'usteer.get_config': { ssid_list: [ 'home' ] },
 		'luci-rpc.getHostHints': {}
 	};
-	const rpc = { declare: ({ object, method }) => async () => {
+	const rpc = { list: async () => ({ usteer: running ? {} : null }), declare: ({ object, method }) => async () => {
 		called.push(`${object}.${method}`);
-		if (object === 'easywrt.usteer' && method === 'status') return { service, config: true, conflict: null };
-		if (object === 'usteer' && !service) throw new Error('Object not found');
+		if (object === 'easywrt.usteer' && method === 'status') return { service: true, config: true, conflict: null };
+		if (object === 'usteer' && !running) {
+			const err = new Error('Object not found');
+			err.code = -32000;
+			throw err;
+		}
 		return responses[`${object}.${method}`] ?? null;
 	} };
 	const L = { resolveDefault: (p, f) => Promise.resolve(p).catch(() => f) };
@@ -97,20 +117,22 @@ test('steering skips uSteer reads while the service is off and notices when it s
 		const off = await profiles.steering();
 		assert.equal(off.live, null);
 		assert.equal(off.here, null);
-		assert.equal(called.some(c => c.startsWith('usteer.')), false);
+		assert.deepEqual(called.filter(c => c.startsWith('usteer.')), []);
 
 		called.length = 0;
 		assert.deepEqual(await profiles.apData(), { radios: null, clients: null });
-		assert.deepEqual(called, [], 'apData reuses the status read inside the minute');
+		assert.deepEqual(called, [], 'apData skips uSteer calls inside the minute');
 
 		now += 60001;
-		service = true;
+		running = true;
 		const on = await profiles.apData();
-		assert.ok(called.includes('easywrt.usteer.status'));
 		assert.ok(called.includes('usteer.remote_info'));
 		assert.ok(called.includes('usteer.get_clients'));
 		assert.deepEqual(on.radios, responses['usteer.remote_info']);
 		assert.deepEqual(on.clients, responses['usteer.get_clients']);
+		const back = await profiles.steering();
+		assert.deepEqual(back.here, responses['usteer.local_info']);
+		assert.deepEqual(back.live, responses['usteer.get_config']);
 	} finally {
 		Date.now = realNow;
 	}

@@ -121,6 +121,7 @@ const callIdentSetSet = rpc.declare({ object: 'cortex.clientid', method: 'set_se
 const callIdentSearch = rpc.declare({ object: 'cortex.clientid', method: 'search_devices', params: [ 'q', 'category', 'limit' ], reject: true });
 const callIdentOverride = rpc.declare({ object: 'cortex.clientid', method: 'set_override', params: [ 'mac', 'dev_id', 'glyph' ], reject: true });
 const callAccess = rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ], expect: { access: false }, reject: true });
+const callUciGet = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], reject: false });
 
 /* Optional modules are checked through their files or ACL; absent ones get no RPC/file calls. */
 function optionalLoader() {
@@ -830,20 +831,12 @@ function clientUplink(mac, label, transit = null, wifi = false) {
    attrs: more attributes, e.g. { title } (not 'class') */
 const chip = (t, cls, attrs) => E('span', Object.assign({}, attrs, { 'class': `u-chip${cls ? ` ${cls}` : ''}` }), [ t ]);
 
-let uciConfigsP = null;
 const uciAccess = new Map();
-function uciConfigs() {
-	if (!uciConfigsP)
-		uciConfigsP = Promise.resolve().then(() => callList('/etc/config')).then((list) => {
-			const names = (Array.isArray(list) ? list : list?.entries ?? []).map((e) => typeof e == 'string' ? e : e?.name);
-			return new Set(names.filter((n) => typeof n == 'string'));
-		}, () => new Set());
-	return uciConfigsP;
-}
 function uciAllowed(name) {
 	if (!uciAccess.has(name))
-		uciAccess.set(name, Promise.resolve().then(() => callAccess('uci', name, 'read'))
-			.then((res) => res === true || res?.access === true, () => false));
+		uciAccess.set(name, Promise.resolve().then(() => callUciGet(name))
+			.then((res) => res !== null && typeof res == 'object',
+				() => { uciAccess.delete(name); return false; }));
 	return uciAccess.get(name);
 }
 
@@ -956,12 +949,11 @@ return baseclass.extend({
 	 * more request each (14 on the setup wizard). The requests still go out
 	 * at once (uci.loadPackage); one uci.load() then takes them all. */
 	loadOpt(names) {
-		return uciConfigs().then((available) => Promise.all(names.map((n) => available.has(n) ? uciAllowed(n) : false)))
-			.then((ok) => {
-				const have = names.filter((n, i) => ok[i]);
+		return Promise.all(names.map((n) => uciAllowed(n))).then((ok) => {
+			const have = names.filter((n, i) => ok[i]);
 
-				return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
-			});
+			return (have.length ? uci.load(have) : Promise.resolve()).then(() => have);
+		});
 	},
 
 	ifaces: () => quiet(shared('ifaces', callIfaces), []),
