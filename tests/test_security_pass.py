@@ -37,12 +37,27 @@ def run_ucode(script, *args, modules=None):
 
 
 @unittest.skipUnless(BIN, 'requires a local ucode build with fs.so')
+class PrivateDirCentralTest(unittest.TestCase):
+    def test_private_dir_lives_only_in_common(self):
+        common = (CORTEX / 'common.uc').read_text()
+        self.assertIn('export function private_dir(path)', common)
+        for path in (RPCD / 'cortex-isp.uc', ROOT / 'overlay/usr/libexec/cortex-isp',
+                     RPCD / 'cortex-latency.uc', RPCD / 'cortex-speedtest.uc',
+                     RPCD / 'cortex-chanai.uc', RPCD / 'easywrt-aps.uc'):
+            text = path.read_text()
+            self.assertNotIn('function private_dir', text, path.name)
+            self.assertNotIn('st.uid == 0', text, path.name)
+            self.assertNotIn('st.uid != 0', text, path.name)
+            self.assertIn("from 'cortex.common'", text, path.name)
+
+
 class IspCacheTest(unittest.TestCase):
     def fixture(self, tmp):
         mod = tmp / 'mod'
         (mod / 'cortex').mkdir(parents=True)
         for name in ('common.uc', 'netdev.uc'):
-            shutil.copy(CORTEX / name, mod / 'cortex' / name)
+            text = (CORTEX / name).read_text()
+            (mod / 'cortex' / name).write_text(patch_uid(text) if name == 'common.uc' else text)
         cache = tmp / 'cortex'
         isp = patch_uid((CORTEX / 'isp.uc').read_text())
         isp = isp.replace("export const DIR = '/tmp/cortex';", f"export const DIR = '{cache}';")
@@ -102,6 +117,8 @@ class LatencyCacheTest(unittest.TestCase):
             root.mkdir()
             (root / 'uci.uc').write_text(FAKE_UCI)
             (root / 'config').write_text(INITIAL_CONFIG)
+            (root / 'cortex').mkdir()
+            (root / 'cortex/common.uc').write_text(patch_uid((CORTEX / 'common.uc').read_text()))
             run = root / 'run'
             target = root / 'target'
             target.mkdir()
@@ -155,7 +172,8 @@ class SpeedtestCacheTest(unittest.TestCase):
             mod = tmp / 'mod'
             (mod / 'cortex').mkdir(parents=True)
             for name in ('common.uc', 'speedtest.uc'):
-                shutil.copy(CORTEX / name, mod / 'cortex' / name)
+                text = (CORTEX / name).read_text()
+                (mod / 'cortex' / name).write_text(patch_uid(text) if name == 'common.uc' else text)
             (mod / 'ubus.uc').write_text("export function connect() { return null; };\n")
             (mod / 'uci.uc').write_text("export function cursor() { return {}; };\n")
             run = tmp / 'run'
@@ -205,7 +223,7 @@ class ChanaiQueueTest(unittest.TestCase):
             tmp = Path(folder)
             mod = tmp / 'mod'
             (mod / 'cortex').mkdir(parents=True)
-            shutil.copy(CORTEX / 'common.uc', mod / 'cortex/common.uc')
+            (mod / 'cortex/common.uc').write_text(patch_uid((CORTEX / 'common.uc').read_text()))
             (mod / 'cortex/chanai.uc').write_text(
                 "export const CONF = 'cortex-chanai';\n"
                 "export const RUN = '/tmp/cortex-chanai';\n"
@@ -272,7 +290,15 @@ class EasywrtApsCacheTest(unittest.TestCase):
         (ap / 'enabled').write_text('')
         cache = tmp / 'cache'
         source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
-        source = source.replace('st.uid == 0', f'st.uid == {expected_uid}').replace('st.uid != 0', f'st.uid != {expected_uid}')
+        helper = ("function private_dir(path) {\n"
+                  " let st = fs.lstat(path);\n"
+                  " if (!st) { fs.mkdir(path, 0o700); st = fs.lstat(path); }\n"
+                  f" if (!st || st.type != 'directory' || st.uid != {expected_uid}) return false;\n"
+                  " if ((st.mode & 0o077) != 0 && !fs.chmod(path, 0o700)) return false;\n"
+                  " st = fs.lstat(path);\n"
+                  f" return !!st && st.type == 'directory' && st.uid == {expected_uid} && (st.mode & 0o077) == 0;\n"
+                  "}")
+        source = source.replace("import { private_dir } from 'cortex.common';", helper)
         source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
         source = source.replace('/usr/libexec/easywrt-ap-poll', str(tmp / 'no-poll'))
         source = source.replace("return { 'easywrt.aps':", "const obj = { 'easywrt.aps':")

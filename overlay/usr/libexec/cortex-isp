@@ -30,6 +30,7 @@
 import { popen, open, writefile, rename, mkdir, unlink, access } from 'fs';
 import * as isp from 'cortex.isp';
 import { valid_netdev } from 'cortex.netdev';
+import { private_dir } from 'cortex.common';
 
 /* Cloudflare's speed test origin: the metadata URL, and the Referer it wants */
 const ORIGIN = 'https://speed.cloudflare.com', URL = `${ORIGIN}/meta`;
@@ -50,7 +51,7 @@ function known_name(asn) {
 	return length(name) ? name : null;
 }
 
-if (!isp.private_dir()) exit(1);
+if (!private_dir(isp.DIR)) exit(1);
 
 const CURL = access('/usr/bin/curl', 'x');
 const UPLINK = ARGV[3] == 'uplink';

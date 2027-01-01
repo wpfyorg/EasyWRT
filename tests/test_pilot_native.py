@@ -344,6 +344,7 @@ class PilotNativeTest(unittest.TestCase):
                 self.assertFalse(set(left) & set(right))
         self.assertEqual(owned | set(core), expected)
         self.assertIn('usr/share/ucode/cortex/service_ownership.uc', core)
+        self.assertIn('usr/share/ucode/cortex/common.uc', core)
         self.assertIn('usr/libexec/easywrt-addons-job', core)
         self.assertNotIn('usr/share/ucode/cortex/adguard_lifecycle.uc', core)
         self.assertNotIn('usr/share/ucode/cortex/dns_lifecycle.uc', core)

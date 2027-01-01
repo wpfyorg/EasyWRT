@@ -20,10 +20,11 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, writefile, access, popen, lstat, chmod, unlink, open, mkdir } from 'fs';
+import { readfile, writefile, access, popen, unlink, open } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as st from 'cortex.speedtest';
+import { private_dir } from 'cortex.common';
 
 const ubus = connect();
 const CONF = 'cortex-speedtest';
@@ -32,26 +33,6 @@ const HISTORY = st.HISTORY;
 
 function shq(s) {
 	return "'" + replace('' + s, "'", "'\\''") + "'";
-}
-
-function private_dir(path) {
-	let st = lstat(path);
-
-	if (!st) {
-		mkdir(path, 0o700);
-		st = lstat(path);
-	}
-
-	if (st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) != 0)
-		chmod(path, 0o700);
-
-	st = lstat(path);
-	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
-}
-
-function run_ok() {
-	const st = lstat(RUN);
-	return !!st && st.type == 'directory' && st.uid == 0;
 }
 
 function alive(pid) {
@@ -63,7 +44,7 @@ function alive(pid) {
 function status() {
 	let s;
 
-	if (!run_ok())
+	if (!private_dir(RUN))
 		return { state: 'idle' };
 
 	try { s = json(readfile(`${RUN}/status.json`) ?? ''); } catch (e) { s = null; }

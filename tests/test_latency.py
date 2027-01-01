@@ -297,6 +297,10 @@ print('ok');
         b = self.bin_with_socket()
         (root / 'uci.uc').write_text(FAKE_UCI)
         (root / 'config').write_text(INITIAL_CONFIG)
+        (root / 'cortex').mkdir()
+        common = (USR / 'share/ucode/cortex/common.uc').read_text()
+        common = common.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
+        (root / 'cortex/common.uc').write_text(common)
         run = root / 'run'
         icons = root / 'icons'
         binpath = root / 'cortex-latency'

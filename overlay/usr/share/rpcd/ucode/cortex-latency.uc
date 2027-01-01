@@ -23,9 +23,10 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, stat, writefile, mkdir, access, lstat, chmod, unlink, open } from 'fs';
+import { readfile, stat, writefile, access, unlink, open } from 'fs';
 import { cursor } from 'uci';
 import * as lat from 'cortex.latency';
+import { private_dir } from 'cortex.common';
 
 const CONF = 'cortex-latency';
 const RUN = lat.RUN_DIR;
@@ -72,29 +73,9 @@ function config(c) {
 	};
 }
 
-function private_dir(path) {
-	let st = lstat(path);
-
-	if (!st) {
-		mkdir(path, 0o700);
-		st = lstat(path);
-	}
-
-	if (st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) != 0)
-		chmod(path, 0o700);
-
-	st = lstat(path);
-	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
-}
-
-function run_ok() {
-	const st = lstat(RUN);
-	return !!st && st.type == 'directory' && st.uid == 0;
-}
-
 function icon_state(id, host) {
 	const m = readjson(`${ICONS}/${id}.json`);
-	const pend = run_ok() ? stat(`${RUN}/pending/${id}`) : null;
+	const pend = private_dir(RUN) ? stat(`${RUN}/pending/${id}`) : null;
 
 	/* a pending marker older than two minutes belongs to a killed fetch */
 	if (pend && time() - pend.mtime < 120)
@@ -136,7 +117,7 @@ const methods = {
 		call: function() {
 			const c = cursor();
 			const cfg = config(c);
-			let st = run_ok() ? readjson(`${RUN}/status.json`) : null;
+			let st = private_dir(RUN) ? readjson(`${RUN}/status.json`) : null;
 
 			if (!st || type(st) != 'object')
 				st = {};
@@ -195,7 +176,7 @@ const methods = {
 			if (range == '24h' && hit?.host == host && time() - hit.at < 300 && time() >= hit.at)
 				return hit.value;
 
-			const recs = run_ok() ? lat.hist_read(`${RUN}/hist/${id}`, host, time() - span) : [];
+			const recs = private_dir(RUN) ? lat.hist_read(`${RUN}/hist/${id}`, host, time() - span) : [];
 			const step = range == '1h' ? 0 : 300;
 			const value = { target: id, range, step: step || 60, points: lat.series(recs, step), stats: lat.stats(recs) };
 

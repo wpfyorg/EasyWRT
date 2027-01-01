@@ -1,5 +1,6 @@
 'use strict';
 import * as fs from 'fs';
+import { private_dir } from 'cortex.common';
 
 const base = '/etc/easywrt-aps', cache = '/tmp/easywrt-aps';
 const files = ['enabled', 'proof', 'known_hosts', 'host.pub', 'address', 'port', 'name', 'key.pub', 'key', 'deployed', 'deployed.json', 'pending-deploy.json'];
@@ -50,21 +51,6 @@ function put(dir, key, value) {
 function ensureBase() {
 	if (!fs.access(base) && !fs.mkdir(base, 0700)) return false;
 	return fs.lstat(base)?.type == 'directory' && !!fs.chmod(base, 0700);
-}
-function cache_ok() {
-	let st = fs.lstat(cache);
-	return !!st && st.type == 'directory' && st.uid == 0;
-}
-function ensureCache() {
-	let st = fs.lstat(cache);
-	if (!st) {
-		if (!fs.mkdir(cache, 0o700)) return false;
-		st = fs.lstat(cache);
-	}
-	if (!st || st.type != 'directory' || st.uid != 0) return false;
-	if ((st.mode & 0o077) != 0 && !fs.chmod(cache, 0o700)) return false;
-	st = fs.lstat(cache);
-	return !!st && st.type == 'directory' && st.uid == 0 && (st.mode & 0o077) == 0;
 }
 function readJson(path, fallback) {
 	try {
@@ -242,10 +228,10 @@ function pollRead(args, limit) {
 	return raw;
 }
 function touchActive() {
-	if (ensureCache()) writePrivate(cache + '/active', '' + time() + '\n');
+	if (private_dir(cache)) writePrivate(cache + '/active', '' + time() + '\n');
 }
 function staleAps(now) {
-	if (!cache_ok() || fs.lstat(base + '/poll-disabled')) return false;
+	if (!private_dir(cache) || fs.lstat(base + '/poll-disabled')) return false;
 	for (let id in (fs.lsdir(base) || [])) {
 		if (!match(id, /^[a-f0-9]{12}$/)) continue;
 		let dir = base + '/' + id;
@@ -263,7 +249,7 @@ function list(req) {
 	// In the background: a hung AP must not hold rpcd for its 8 s timeout.
 	if (staleAps(now)) system('/usr/libexec/easywrt-ap-poll cycle >/dev/null 2>&1 &');
 	let aps = [];
-	const cacheOk = cache_ok();
+	const cacheOk = private_dir(cache);
 	for (let id in (fs.lsdir(base) || [])) {
 		let dir = base + '/' + id;
 		if (!match(id, /^[a-f0-9]{12}$/) || fs.lstat(dir)?.type != 'directory') continue;
@@ -718,7 +704,7 @@ function deployApply(req) {
 			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'too_large', backup: ts });
 			continue;
 		}
-		if (!ensureCache()) {
+		if (!private_dir(cache)) {
 			push(results, { id: t.id, mac: t.mac, name: t.name, ok: false, error: 'save', backup: ts });
 			continue;
 		}

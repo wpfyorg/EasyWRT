@@ -78,7 +78,9 @@ class ChanaiComponentTest(unittest.TestCase):
             mod = tmp / 'mod'
             (mod / 'cortex/chanai').mkdir(parents=True)
             shutil.copy(SHARE / 'ucode/cortex/chanai.uc', mod / 'cortex/chanai.uc')
-            shutil.copy(SHARE / 'ucode/cortex/common.uc', mod / 'cortex/common.uc')
+            common = (SHARE / 'ucode/cortex/common.uc').read_text()
+            common = common.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
+            (mod / 'cortex/common.uc').write_text(common)
             (mod / 'uci.uc').write_text(FAKE_UCI)
             (mod / 'ubus.uc').write_text(FAKE_UBUS)
             run = tmp / 'run'
@@ -133,7 +135,10 @@ class ChanaiComponentTest(unittest.TestCase):
             mod = tmp / 'mod'
             (mod / 'cortex/chanai').mkdir(parents=True)
             for rel in ('chanai.uc', 'common.uc', 'chanai/sys.uc', 'chanai/engine.uc'):
-                shutil.copy(SHARE / 'ucode/cortex' / rel, mod / 'cortex' / rel)
+                text = (SHARE / 'ucode/cortex' / rel).read_text()
+                if rel == 'common.uc':
+                    text = text.replace('st.uid == 0', f'st.uid == {os.getuid()}').replace('st.uid != 0', f'st.uid != {os.getuid()}')
+                (mod / 'cortex' / rel).write_text(text)
             (mod / 'uci.uc').write_text(FAKE_UCI)
             run = tmp / 'run'
             run.mkdir()
