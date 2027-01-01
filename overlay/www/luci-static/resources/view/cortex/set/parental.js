@@ -1018,7 +1018,7 @@ return view.extend({
 				];
 				return E('div', { 'class': 'ew-parental-summary' }, [
 					E('p', { 'class': 'ew-parental-sentence' }, [ ruleSentence(draft) ]),
-					E('dl', { 'class': 'ew-parental-summary-list' }, rows.map(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))
+					E('dl', { 'class': 'ew-parental-summary-list' }, rows.flatMap(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))
 				]);
 			}
 

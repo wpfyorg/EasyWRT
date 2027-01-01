@@ -449,6 +449,8 @@ test('Rules wizard builds an internet rule with a schedule and shows a plain sen
   const sentence = h.drawer.querySelector('.ew-parental-sentence').textContent;
   assert.match(sentence, /Ram can't use the internet/);
   assert.match(sentence, /20:00 to 06:30/);
+  assert.doesNotMatch(h.drawer.textContent, /object HTMLElement/);
+  assert.match(h.drawer.querySelector('.ew-parental-summary-list').textContent, /Ram/);
   await h.click('Save rule', h.drawer);
   const cfg = LAST_APPLY(h.calls)[1];
   const rule = cfg.rules.find((r) => r.id !== 'r1' && r.id !== 'r2');
