@@ -834,8 +834,9 @@ test('rejected apply and disable re-read status and keep the error', async () =>
   assert.match(view.auto.textContent, /Follows your line when its speed changes/);
 });
 
-test('apply and disable follow status until the new state is settled', async () => {
+test('apply and disable follow a background job until the new state is settled', async () => {
   const running = autoStatus({ state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } });
+  const job = { id: 'j0', op: 'autorate-apply', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let statusCalls = 0, phase = 'off';
   const ctx = makeContext({
     status: autoStatus(),
@@ -843,12 +844,13 @@ test('apply and disable follow status until the new state is settled', async () 
       'easywrt.autorate.status': async () => {
         if (phase === 'off') return autoStatus();
         statusCalls++;
-        return statusCalls < 3 ? null : running;
+        if (statusCalls === 1) return autoStatus({}, { busy: true, job });
+        return Object.assign({}, running, { job: { ...job, state: 'done', done: true, ok: true } });
       },
       'easywrt.autorate.review': async (action, options) => ({
         ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
       }),
-      'easywrt.autorate.apply': async () => { phase = 'apply'; return { ok: true }; }
+      'easywrt.autorate.apply': async () => { phase = 'apply'; return { ok: true, pending: true, job }; }
     }
   });
   const { auto } = ctx.open();
@@ -912,7 +914,7 @@ test('a background apply job shows busy controls and follows status until it set
     state: 'running', enabled: true, options: autoOptions(),
     rates: { download_kbps: 97000, upload_kbps: 31000 }
   });
-  const job = { id: 'j1', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  const job = { id: 'j1', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let applied = false, callsAfterApply = 0;
   const ctx = makeContext({
     status: autoStatus(),
@@ -952,7 +954,7 @@ test('a background apply job shows busy controls and follows status until it set
 });
 
 test('a failed background job shows its blockers and refreshes the card state', async () => {
-  const job = { id: 'j2', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  const job = { id: 'j2', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let applied = false, callsAfterApply = 0;
   const ctx = makeContext({
     status: autoStatus(),
@@ -990,8 +992,8 @@ test('a failed background job shows its blockers and refreshes the card state', 
 });
 
 test('a busy apply response shows that another change is running and lets the user retry', async () => {
-  const other = { id: 'j3', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
-  const own = { id: 'j6', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  const other = { id: 'j3', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
+  const own = { id: 'j6', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let attempts = 0, otherDone = false, ownDone = false;
   const ctx = makeContext({
     status: autoStatus(),
@@ -1036,7 +1038,8 @@ test('a busy apply response shows that another change is running and lets the us
   otherDone = true;
   timer[1].fn();
   await ctx.refresh(6);
-  assert.match(auto.textContent, /Another Smart Queue change is still running\./);
+  assert.doesNotMatch(auto.textContent, /Another Smart Queue change is still running\./);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '30');
   const review = buttonByText(auto, 'Review and turn on');
   assert.ok(review);
   assert.equal(review.disabled, false);
@@ -1055,7 +1058,7 @@ test('a busy apply response shows that another change is running and lets the us
 });
 
 test('a failed job left by another connection is not shown on a fresh card', async () => {
-  const job = { id: 'jold', op: 'autorate', action: 'enable', state: 'failed', done: true, ok: false, blockers: [ 'Old failure from another connection.' ] };
+  const job = { id: 'jold', op: 'autorate', wan: 'wan2', action: 'enable', state: 'failed', done: true, ok: false, blockers: [ 'Old failure from another connection.' ] };
   const ctx = makeContext({ status: autoStatus({}, { busy: false, job }) });
   const { auto } = ctx.open();
   await ctx.refresh();
@@ -1064,7 +1067,7 @@ test('a failed job left by another connection is not shown on a fresh card', asy
 });
 
 test('opening the drawer while a background job runs then fails shows its error', async () => {
-  const job = { id: 'j7', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  const job = { id: 'j7', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let statusCalls = 0;
   const ctx = makeContext({
     status: autoStatus({}, { busy: true, job }),
@@ -1089,8 +1092,8 @@ test('opening the drawer while a background job runs then fails shows its error'
 });
 
 test('a job replaced by another job ends waiting at once with a clear message', async () => {
-  const own = { id: 'j8', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
-  const other = { id: 'j9', op: 'autorate', action: 'disable', state: 'running', done: false, ok: null };
+  const own = { id: 'j8', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
+  const other = { id: 'j9', op: 'autorate', wan: 'wan', action: 'disable', state: 'running', done: false, ok: null };
   let applied = false, statusCalls = 0;
   const ctx = makeContext({
     status: autoStatus(),
@@ -1126,7 +1129,7 @@ test('opening the drawer while a background job runs shows a disabled busy card 
     state: 'running', enabled: true, options: autoOptions(),
     rates: { download_kbps: 97000, upload_kbps: 31000 }
   });
-  const job = { id: 'j4', op: 'autorate', action: 'enable', state: 'running', done: false, ok: null };
+  const job = { id: 'j4', op: 'autorate', wan: 'wan', action: 'enable', state: 'running', done: false, ok: null };
   let statusCalls = 0;
   const ctx = makeContext({
     status: autoStatus({}, { busy: true, job }),
@@ -1157,7 +1160,7 @@ test('a background disable job shows turning off and returns to the off state', 
     state: 'stopped', enabled: true, options: autoOptions(),
     rates: { download_kbps: 324000, upload_kbps: 30800 }
   });
-  const job = { id: 'j5', op: 'autorate', action: 'disable', state: 'running', done: false, ok: null };
+  const job = { id: 'j5', op: 'autorate', wan: 'wan', action: 'disable', state: 'running', done: false, ok: null };
   let applied = false, callsAfterApply = 0;
   const ctx = makeContext({
     status: stopped,
@@ -1270,4 +1273,251 @@ test('recover keeps its button disabled while a job runs and stops polling when 
   assert.equal([...ctx.timers.values()].some((t) => t.ms === 1000), false, 'drawer close cancels the wait timer');
   await ctx.refresh(4);
   assert.equal(statusCalls, beforeClose, 'drawer close stops polling');
+});
+
+test('a failed background job is shown only for its own service, WAN and age', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const failed = (extra) => Object.assign({
+    id: 'f1', op: 'autorate-apply', action: 'enable', done: true, ok: false, t1: now,
+    blockers: [ 'Could not apply on this WAN.' ]
+  }, extra);
+  const cases = [
+    { name: 'another WAN', job: failed({ wan: 'wan2' }), shown: false },
+    { name: 'another service', job: failed({ op: 'sqm-apply', wan: 'wan' }), shown: false },
+    { name: 'result from another WAN', job: failed({ result: { wan: 'wan2' } }), shown: false },
+    { name: 'same WAN but old', job: failed({ wan: 'wan', t1: now - 301 }), shown: false },
+    { name: 'same WAN on the job', job: failed({ wan: 'wan' }), shown: true },
+    { name: 'same WAN in the result', job: failed({ result: { wan: 'wan' } }), shown: true }
+  ];
+  for (const c of cases) {
+    const ctx = makeContext({ status: autoStatus({}, { busy: false, job: c.job }) });
+    const { auto } = ctx.open();
+    await ctx.refresh(3);
+    if (c.shown) {
+      assert.match(auto.textContent, /Could not apply on this WAN\./, c.name);
+    } else {
+      assert.doesNotMatch(auto.textContent, /Could not apply on this WAN\./, c.name);
+    }
+    assert.match(auto.textContent, /Follows your line when its speed changes/, c.name + ' still shows the card');
+    assert.ok(auto.querySelector('input[type="checkbox"]'), c.name + ' still offers the switch');
+  }
+});
+
+test('a busy apply response keeps typed limits and clears its error when the other job finishes', async () => {
+  const entry = { state: 'running', enabled: true, options: autoOptions(), rates: { download_kbps: 97000, upload_kbps: 31000 } };
+  const running = autoStatus(entry);
+  const other = { id: 'other1', op: 'autorate-apply', wan: 'wan', action: 'update', done: false, ok: null };
+  const doneOther = Object.assign({}, other, { done: true, ok: true });
+  const busyStatus = autoStatus(entry, { busy: true, job: other });
+  const doneStatus = autoStatus(entry, { busy: false, job: doneOther });
+  let applied = 0, otherDone = false;
+  const ctx = makeContext({
+    status: running,
+    handlers: {
+      'easywrt.autorate.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: autoAfter(options), steps: [], warnings: []
+      }),
+      'easywrt.autorate.apply': async () => {
+        applied++;
+        if (applied === 1) return { ok: false, status: busyStatus, reason: 'Another change is already running.' };
+        return { ok: true, status: doneStatus };
+      },
+      'easywrt.autorate.status': async () => {
+        if (applied === 1) return otherDone ? doneStatus : busyStatus;
+        return running;
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh(4);
+  const change = buttonByText(auto, 'Change limits');
+  assert.ok(change);
+  change.click();
+  await ctx.refresh(2);
+  inputByLabel(auto, 'Lowest download (Mbit/s)').value = '45';
+  inputByLabel(auto, 'Normal download (Mbit/s)').value = '85';
+  buttonByText(auto, 'Review and save changes').click();
+  await ctx.refresh(2);
+  assert.ok(ctx.calls.modal);
+  buttonByText(ctx.calls.modal.content, 'Save changes').click();
+  await ctx.refresh(4);
+  assert.equal(applied, 1);
+  assert.match(auto.textContent, /Another change is already running\./);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '45', 'typed limits survive a busy answer');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '85');
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer, 'the busy job is polled');
+  otherDone = true;
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(8);
+  assert.doesNotMatch(auto.textContent, /Another change is already running\./);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '45', 'typed limits survive the other job finishing');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '85');
+  assert.equal(buttonByText(auto, 'Review and save changes').disabled, false);
+});
+
+test('Restore previous settings appears only when recovery is for this WAN and recovers through a job', async () => {
+  const stopped = autoStatus({ state: 'stopped', enabled: true, options: autoOptions(), rates: { download_kbps: 89000, upload_kbps: 19000 } },
+    { recoverable: true, restore_wan: 'wan', base: 'base9' });
+  for (const extra of [ { recoverable: true, restore_wan: 'wan2' }, { recoverable: false, restore_wan: 'wan' } ]) {
+    const other = makeContext({ status: autoStatus({ state: 'stopped', enabled: true, options: autoOptions() }, extra) });
+    const { auto } = other.open();
+    await other.refresh();
+    assert.equal(buttonByText(auto, 'Restore previous settings'), null, 'no restore button: ' + JSON.stringify(extra));
+  }
+  const job = { id: 'rec1', op: 'autorate-recover', wan: 'wan', action: 'recover', state: 'running', done: false, ok: null };
+  const doneJob = Object.assign({}, job, { state: 'done', done: true, ok: true });
+  let started = false, done = false, recoverArgs = null;
+  const ctx = makeContext({
+    status: stopped,
+    handlers: {
+      'easywrt.autorate.recover': async (options) => { recoverArgs = options; started = true; return { ok: true, pending: true, job }; },
+      'easywrt.autorate.status': async () => {
+        if (!started) return stopped;
+        if (!done) return autoStatus({}, { busy: true, job });
+        return autoStatus({}, { job: doneJob });
+      }
+    }
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh(4);
+  const restore = buttonByText(auto, 'Restore previous settings');
+  assert.ok(restore);
+  restore.click();
+  await ctx.refresh(2);
+  assert.ok(ctx.calls.modal, 'restore asks for confirmation');
+  buttonByText(ctx.calls.modal.content, 'Restore').click();
+  await ctx.refresh(4);
+  assert.deepEqual(recoverArgs, { confirm: true, wan: 'wan', base: 'base9' });
+  assert.ok([...ctx.timers.values()].some((t) => t.ms === 1000), 'recover job is polled');
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  done = true;
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(8);
+  assert.equal(buttonByText(auto, 'Restore previous settings'), null, 'restore disappears after recovery');
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  assert.ok(toggle);
+  assert.equal(toggle.checked, false);
+});
+
+test('a running Smart Queues job disables Automatic speed controls and restores them when it finishes', async () => {
+  const job = { id: 's3', op: 'sqm-apply', wan: 'wan', action: 'update', state: 'running', done: false, ok: null };
+  const doneJob = Object.assign({}, job, { state: 'done', done: true, ok: true });
+  let done = false;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.sqm.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: { interface: 'eth0', download: 90000, upload: 20000 }, steps: [], warnings: []
+      }),
+      'easywrt.sqm.apply': async () => ({ ok: true, pending: true, job }),
+      'easywrt.sqm.status': async () => {
+        const currentJob = done ? doneJob : job;
+        return Object.assign(sqmStatus({ busy: !done, job: currentJob }), { job: currentJob });
+      }
+    }
+  });
+  ctx.mod.status = sqmStatus();
+  const { form, auto } = ctx.open();
+  await ctx.refresh(4);
+  const sqmBtn = buttonByText(form.node, 'Review Smart Queues changes');
+  const autoToggle = auto.querySelector('input[type="checkbox"]');
+  assert.ok(sqmBtn && autoToggle);
+  assert.equal(autoToggle.disabled, false);
+  sqmBtn.click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Apply').click();
+  await ctx.refresh(4);
+  assert.equal(sqmBtn.disabled, true);
+  assert.equal(autoToggle.disabled, true, 'a Smart Queues job disables the Automatic speed switch');
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  done = true;
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(10);
+  assert.equal(sqmBtn.disabled, false, 'Smart Queues button is enabled after the job');
+  const newToggle = auto.querySelector('input[type="checkbox"]');
+  assert.ok(newToggle);
+  assert.equal(newToggle.disabled, false, 'Automatic speed switch is enabled after the job');
+});
+
+test('a running Automatic speed job disables Smart Queues controls and restores them when it finishes', async () => {
+  const job = { id: 'a3', op: 'autorate-apply', wan: 'wan', action: 'update', state: 'running', done: false, ok: null };
+  const doneJob = Object.assign({}, job, { state: 'done', done: true, ok: true });
+  let done = false;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.autorate.status': async () => done
+        ? autoStatus({}, { job: doneJob })
+        : autoStatus({}, { busy: true, job })
+    }
+  });
+  ctx.mod.status = sqmStatus();
+  const { form, auto } = ctx.open();
+  await ctx.refresh(4);
+  const sqmBtn = buttonByText(form.node, 'Review Smart Queues changes');
+  assert.ok(sqmBtn);
+  assert.equal(sqmBtn.disabled, true, 'an Automatic speed job disables the Smart Queues review button');
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer, 'the Automatic speed job is polled');
+  done = true;
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(8);
+  assert.equal(sqmBtn.disabled, false, 'Smart Queues review button is enabled after the job');
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  assert.ok(toggle);
+  assert.equal(toggle.disabled, false);
+});
+
+test('a completed Smart Queues job waits for readable status before saying it was applied', async () => {
+  const job = { id: 's5', op: 'sqm-apply', wan: 'wan', action: 'update', state: 'running', done: false, ok: null };
+  const doneJob = Object.assign({}, job, { state: 'done', done: true, ok: true });
+  let started = false, done = false, calls = 0, releaseRead;
+  const ctx = makeContext({
+    status: autoStatus(),
+    handlers: {
+      'easywrt.sqm.review': async (action, options) => ({
+        ok: true, can_apply: true, action, options, base: 'base1', after: { interface: 'eth0', download: 90000, upload: 20000 }, steps: [], warnings: []
+      }),
+      'easywrt.sqm.apply': async () => { started = true; return { ok: true, pending: true, job }; },
+      'easywrt.sqm.status': async () => {
+        if (!started) return sqmStatus();
+        calls++;
+        if (!done) return Object.assign(sqmStatus({ busy: true, job }), { job });
+        if (calls <= 2) return Object.assign(sqmStatus({ busy: false, job: doneJob }), { job: doneJob });
+        if (calls === 3) return { ok: false, reason: 'status unavailable' };
+        if (calls === 4) {
+          return new Promise((resolve) => {
+            releaseRead = () => resolve(Object.assign(sqmStatus({ busy: false, job: doneJob }), { job: doneJob }));
+          });
+        }
+        return Object.assign(sqmStatus({ busy: false, job: doneJob }), { job: doneJob });
+      }
+    }
+  });
+  ctx.mod.status = sqmStatus();
+  const { form } = ctx.open();
+  await ctx.refresh();
+  buttonByText(form.node, 'Review Smart Queues changes').click();
+  await ctx.refresh(2);
+  buttonByText(ctx.calls.modal.content, 'Apply').click();
+  await ctx.refresh(4);
+  const timer = [...ctx.timers.entries()].find(([, t]) => t.ms === 1000);
+  assert.ok(timer);
+  done = true;
+  ctx.timers.delete(timer[0]);
+  timer[1].fn();
+  await ctx.refresh(4);
+  assert.ok(releaseRead, 'a retry reads status after the first failure');
+  assert.match(form.node.textContent, /The change was applied, but the new state could not be read\./);
+  assert.doesNotMatch(form.node.textContent, /Smart Queue settings applied and checked\./);
+  releaseRead();
+  await ctx.refresh(4);
+  assert.match(form.node.textContent, /Smart Queue settings applied and checked\./);
+  assert.doesNotMatch(form.node.textContent, /could not be read/);
 });

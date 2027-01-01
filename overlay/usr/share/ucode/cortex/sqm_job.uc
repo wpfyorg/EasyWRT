@@ -100,8 +100,11 @@ function job_public(job) {
 	let state = running ? 'running' : (job.state == 'done' ? 'done' : 'failed');
 	let phase = running ? (job.state == 'starting' || job.phase == 'queued' ? 'starting' : 'running') : 'finished';
 	let t1 = running ? null : (job.t1 ?? null);
+	let payload = type(job.options) == 'object' && job.options ? job.options : {};
+	let opts = type(payload.options) == 'object' && payload.options ? payload.options : payload;
+	let wan = type(opts.wan) == 'string' ? opts.wan : (type(result?.wan) == 'string' ? result.wan : null);
 	return {
-		id: job.id, op: job.op, service: job.service, action: job.action,
+		id: job.id, op: job.op, service: job.service, action: job.action, wan: wan,
 		state: state, done: !running, ok: running ? null : state == 'done',
 		error: result?.error ?? null, reason: result?.reason ?? null,
 		blockers: type(result?.blockers) == 'array' ? result.blockers : [],
