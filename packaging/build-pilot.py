@@ -400,11 +400,15 @@ def ipk_hook(default_action, upgrade_action, hook=HOOK):
 
 
 def core_preinstall(action, version):
-    return ('#!/bin/sh\n'
+    text = ('#!/bin/sh\n'
             'EASYWRT_PILOT_ACTION=%s\n'
             'EASYWRT_PILOT_VERSION=%s\n'
             'export EASYWRT_PILOT_ACTION EASYWRT_PILOT_VERSION\n' % (action, version)
-            + hook_body(PILOT_PREINSTALL)).encode()
+            + hook_body(PILOT_PREINSTALL))
+    if action == 'upgrade':
+        deactivate = (ROOT / 'packaging/deactivate.sh').read_text().split('\n', 1)[1]
+        text += ('EASYWRT_PACKAGE_UPGRADE=1\nexport EASYWRT_PACKAGE_UPGRADE\n' + deactivate)
+    return text.encode()
 
 
 def core_postinstall(action, version):

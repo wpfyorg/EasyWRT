@@ -1,7 +1,8 @@
 #!/bin/sh /etc/rc.common
-START=15
+START=9
 
 boot() {
+	mkdir -p /var/lock
 	result=$(/usr/bin/ucode /usr/libexec/easywrt-backup recover 2>/dev/null)
 	rc=$?
 	if [ "$rc" -eq 0 ]; then

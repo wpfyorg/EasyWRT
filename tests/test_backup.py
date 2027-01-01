@@ -63,6 +63,25 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
         self.assertNotIn('/usr/libexec/easywrt-backup', json.dumps(acl['read']))
         self.assertEqual(acl['write']['file']['/usr/libexec/easywrt-backup'], ['exec'])
 
+    def test_recovery_hook_and_package_cleanup(self):
+        init = (OVERLAY / 'etc/init.d/easywrt-backup-recover').read_text()
+        self.assertIn('START=9', init)
+        self.assertIn('mkdir -p /var/lock', init)
+        deactivate = (ROOT / 'packaging/deactivate.sh').read_text()
+        self.assertIn('.restore-pending', deactivate)
+        self.assertIn('EASYWRT_PACKAGE_UPGRADE', deactivate)
+        self.assertIn('pre-upgrade:', (ROOT / 'packaging/build-apk.sh').read_text())
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('build_pilot', ROOT / 'packaging/build-pilot.py')
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        upgrade = mod.core_preinstall('upgrade', '1.0').decode()
+        install = mod.core_preinstall('install', '1.0').decode()
+        self.assertIn('EASYWRT_PACKAGE_UPGRADE=1', upgrade)
+        self.assertIn('.restore-pending', upgrade)
+        self.assertNotIn('EASYWRT_PACKAGE_UPGRADE', install)
+
     def test_openwrt_2410_export_function_semicolons(self):
         src = BACKUP_UC.read_text()
         lines = src.splitlines()
