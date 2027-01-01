@@ -13,6 +13,10 @@ const usbOptions = rpc.declare({ object: 'easywrt.storage', method: 'usbOptions'
 const usbApply = rpc.declare({ object: 'easywrt.storage', method: 'usbApply', params: ['token', 'id'], nobatch: true });
 const disconnect = rpc.declare({ object: 'easywrt.storage', method: 'disconnect', params: ['token'] });
 const download = rpc.declare({ object: 'easywrt.storage', method: 'download' });
+const historyStatus = rpc.declare({ object: 'easywrt.cloud', method: 'history_status' });
+const historySave = rpc.declare({ object: 'easywrt.cloud', method: 'history_settings', params: ['enabled', 'days'], nobatch: true });
+const historyDelete = rpc.declare({ object: 'easywrt.cloud', method: 'history_delete', nobatch: true });
+const historyRestore = rpc.declare({ object: 'easywrt.cloud', method: 'history_restore', nobatch: true });
 
 let cloudModule = null;
 let cloudPromise = null;
@@ -159,7 +163,8 @@ function editor(state, modal = false, opts = {}) {
 	function render(message, rescan) {
 		const current = modeOf(state);
 		const first = state.first || state.mode === 'online';
-		const selected = rescan ? 'usb' : current;
+		const wanted = (() => { try { return cloudModule && new URLSearchParams(window.location.search).get('cloud') === '1' ? 'cloud' : null; } catch { return null; } })();
+		const selected = rescan ? 'usb' : (wanted || current);
 		form.disabled = false;
 		form.removeAttribute('aria-busy');
 		progress.textContent = '';
@@ -571,6 +576,225 @@ function ranking(rows) {
 	])]);
 }
 
+function historyError(code) {
+	switch (code) {
+	case 'clock': return _('The router clock is not set. Nothing is copied until the time is right.');
+	case 'not_available': return _('Cloud history is not available on this server.');
+	case 'unauthorized': return _('EasyWRT Cloud did not accept this router. Connect it again.');
+	case 'quota': return _('The cloud copy is full. Delete it or lower the days limit.');
+	case 'transport':
+	case 'server': return _('EasyWRT Cloud did not answer. It will try again later.');
+	case 'expired': return _('This day is older than the cloud copy keeps.');
+	case 'disabled': return _('Cloud history is turned off on the server.');
+	case 'wrong_passphrase': return _('The backup passphrase is wrong. Nothing was changed.');
+	case 'damaged': return _('A cloud piece is damaged. Nothing was changed.');
+	case 'needs_passphrase':
+	case 'no_passphrase': return _('Set a backup passphrase first.');
+	case 'needs_encryption':
+	case 'unavailable': return _('Install openssl-util in Software first.');
+	case 'not_paired': return _('Connect this router to EasyWRT Cloud first.');
+	default: return _('Cloud history could not finish. Check the router and try again.');
+	}
+}
+
+function historyPanel(opts = {}) {
+	const readonly = !!opts?.readonly;
+	const body = el('div', 'ew-stack ew-history');
+	const section = set.box(_('Keep history in EasyWRT Cloud'), null, [body]);
+	let info = null;
+	let busy = false;
+	let blocked = null;
+	let notice = null;
+	let noticeError = false;
+	let awaiting = null;
+	let timer = null;
+	let loaded = false;
+
+	const bytes = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
+	const hint = (icon, title, desc, tone = 'warn', extra = []) => E('div', { class: 'ew-notice ' + tone, role: tone === 'error' ? 'alert' : 'status' }, [
+		data.icon(icon),
+		E('span', {}, [E('strong', {}, [title]), desc ? E('div', {}, [desc]) : '']),
+		...extra
+	]);
+	const link = (href, text) => E('a', { class: 'btn cbi-button', href }, [text]);
+	const retry = () => button(_('Try again'), () => load(), 'ew-link');
+	const schedule = () => {
+		clearTimeout(timer);
+		if (typeof document !== 'undefined' && !document.body.contains(section)) return;
+		if (awaiting || info?.state === 'restoring' || (info?.enabled && info?.paired)) timer = setTimeout(load, awaiting || info?.state === 'restoring' ? 1500 : 6000);
+	};
+	const finishJob = (next) => {
+		const job = next?.job;
+		if (!awaiting || !job || job.running) return;
+		if (awaiting === 'restore') {
+			if (job.ok) { notice = _('History restored from EasyWRT Cloud.'); noticeError = false; }
+			else { notice = historyError(job.error); noticeError = true; }
+		} else if (awaiting === 'delete') {
+			if (job.ok) { notice = _('Cloud copy deleted.'); noticeError = false; }
+			else { notice = historyError(job.error); noticeError = true; }
+		}
+		awaiting = null;
+	};
+	async function load() {
+		try {
+			const next = await historyStatus();
+			if (next?.error) { info = { error: next.error }; }
+			else { info = next; finishJob(next); }
+		} catch { info = { error: 'rpc' }; }
+		loaded = true;
+		render();
+		schedule();
+	}
+	async function setEnabled(want, input) {
+		if (readonly || busy) return;
+		if (want) {
+			if (!info.passphrase) { blocked = 'needs_passphrase'; input.checked = false; render(); return; }
+			if (!info.backup_available) { blocked = 'needs_encryption'; input.checked = false; render(); return; }
+			if (!info.paired) { blocked = 'not_paired'; input.checked = false; render(); return; }
+		}
+		busy = true;
+		notice = null;
+		blocked = null;
+		render();
+		try {
+			const res = await historySave(want, info.days || 30);
+			if (res?.error) {
+				blocked = res.error;
+				info = await historyStatus().catch(() => info);
+			} else info = res;
+		} catch { notice = historyError('rpc'); noticeError = true; }
+		busy = false;
+		render();
+		schedule();
+	}
+	async function removeCopy() {
+		if (readonly || busy) return;
+		const ok = await approve(_('Delete the cloud copy?'), [
+			note(_('This removes the encrypted history copy from EasyWRT Cloud and turns cloud history off. Local history stays on this router. If this router is offline, the copy is deleted the next time it connects.'))
+		], _('Delete cloud copy'), true);
+		if (!ok) return;
+		busy = true;
+		notice = null;
+		render();
+		try {
+			const res = await historyDelete();
+			if (res?.error) { notice = historyError(res.error); noticeError = true; busy = false; }
+			else { awaiting = 'delete'; notice = _('Deleting the cloud copy…'); noticeError = false; busy = false; }
+		} catch { notice = historyError('rpc'); noticeError = true; busy = false; }
+		render();
+		schedule();
+	}
+	async function restoreCopy() {
+		if (readonly || busy) return;
+		busy = true;
+		notice = null;
+		render();
+		try {
+			const res = await historyRestore();
+			if (res?.error) { notice = historyError(res.error); noticeError = true; busy = false; }
+			else { awaiting = 'restore'; notice = null; busy = false; }
+		} catch { notice = historyError('rpc'); noticeError = true; busy = false; }
+		render();
+		schedule();
+	}
+
+	function sentInfo() {
+		const rows = [
+			[data.icon('activity'), _('Timeline'), _('When devices come and go.')],
+			[data.icon('hard-drive'), _('History and traffic totals'), _('How much each device used, by day, and regional totals.')]
+		];
+		return el('div', 'ew-stack', [
+			E('strong', {}, [_('What is sent')]),
+			...rows.map(([icon, title, desc]) => el('div', 'ew-row', [icon, el('div', 'ew-stack', [E('strong', {}, [title]), note(desc)])]))
+		]);
+	}
+
+	function render() {
+		if (!loaded) { body.replaceChildren(note(_('Checking cloud history…'))); return; }
+		if (info?.error === 'unavailable') {
+			body.replaceChildren(hint('triangle-alert', _('Cloud history is not available on this router.'), _('Local history is unchanged.'), 'error'));
+			return;
+		}
+		if (info?.error) {
+			body.replaceChildren(warn(_('Could not read cloud history settings. Check your connection and permissions.'), true), retry());
+			return;
+		}
+		const state = blocked || info.state || 'off';
+		const enabled = !!info.enabled;
+		const toggle = E('input', {
+			type: 'checkbox', class: 'u-toggle', role: 'switch',
+			'aria-label': _('Keep history in EasyWRT Cloud'),
+			checked: enabled ? '' : null,
+			disabled: readonly || busy ? '' : null,
+			change: (ev) => setEnabled(ev.currentTarget.checked, ev.currentTarget)
+		});
+		const parts = [];
+		parts.push(el('div', 'ew-cloud-row', [
+			el('div', 'ew-cloud-text', [
+				E('label', { class: 'u-fcheck u-ftoggle' }, [
+					E('span', {}, [
+						E('strong', {}, [enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.')])
+					]),
+					toggle
+				])
+			])
+		]));
+
+		if (notice) parts.push(warn(notice, noticeError));
+		if (state === 'needs_passphrase') {
+			parts.push(hint('key-round', _('No backup passphrase yet'), _('Set a backup passphrase in Backup. It stays on this router, and EasyWRT Cloud cannot read your history without it.'), 'warn', [
+				link(L.url('admin/settings/storage') + '?cloud=1', _('Set passphrase'))
+			]));
+		} else if (state === 'needs_encryption') {
+			parts.push(hint('triangle-alert', _('Encryption is missing'), _('Install openssl-util in Software, then come back.'), 'warn', [
+				link(L.url('admin/system/software'), _('Open Software'))
+			]));
+		} else if (state === 'not_paired') {
+			parts.push(hint('triangle-alert', _('Not connected to EasyWRT Cloud'), _('Connect this router first. Nothing was uploaded.'), 'warn', [
+				link(L.url('admin/settings/storage') + '?cloud=1', _('Open Cloud'))
+			]));
+		} else if (state === 'unavailable') {
+			parts.push(hint('triangle-alert', _('Cloud history is not available on this server'), _('Local history is unchanged. Update the server or router to use it.'), 'error'));
+		} else if (state === 'restoring') {
+			parts.push(hint('refresh-cw', _('Restoring history from EasyWRT Cloud'), _('You can use Timeline while this finishes. Nothing is removed from this router. Copied history is merged with what is here.'), 'info'));
+		} else if (state === 'failing') {
+			const when = info.last_attempt ? time(info.last_attempt) : _('just now');
+			const extra = [
+				link(L.url('admin/settings/storage') + '?cloud=1', _('Open Backup')),
+				button(_('Try again'), () => { busy = true; render(); historySave(true, info.days || 30).then(async () => { info = await historyStatus().catch(() => info); busy = false; render(); schedule(); }); }, 'ew-link')
+			];
+			parts.push(hint('triangle-alert', _('Last copy failed: %s').format(when), historyError(info.last_error), 'error', extra));
+			if (info.last_ok) parts.push(note(_('Last good copy: %s · %s').format(time(info.last_ok), bytes(info.size))));
+		} else if (state === 'on') {
+			parts.push(hint('circle-check', info.last_ok ? _('Last copy: %s · %s').format(time(info.last_ok), bytes(info.size)) : _('Waiting for the first copy.'), info.keep_days ? _('Cloud copy holds up to %s days.').format(info.keep_days) : '', 'ok'));
+			if (info.keep_days && info.days && info.keep_days < info.days)
+				parts.push(note(_('Your plan keeps %s days in EasyWRT Cloud, fewer than the %s days you chose.').format(info.keep_days, info.days)));
+		}
+		if (info.job && !info.job.running && info.job.op === 'restore' && info.job.error)
+			parts.push(warn(historyError(info.job.error), true));
+
+		parts.push(sentInfo());
+		parts.push(note(_('Clear history and the %s-day limit also apply to the cloud copy, even while this router is offline.').format(info.days || 30)));
+
+		if (info.paired && (info.enabled || info.pieces || info.used)) {
+			const actions = [];
+			if (!readonly && info.passphrase && info.backup_available && state !== 'restoring')
+				actions.push(button(_('Restore from EasyWRT Cloud'), restoreCopy, 'ew-link'));
+			if (!readonly && state !== 'restoring')
+				actions.push(button(_('Delete cloud copy'), removeCopy, 'ew-link'));
+			parts.push(el('div', 'ew-stack', [
+				E('strong', {}, [_('Unpairing this router')]),
+				note(_('Your cloud copy stays for 30 days, then is deleted. You can delete it now instead.')),
+				el('div', 'ew-row', actions)
+			]));
+		}
+		body.replaceChildren(...parts);
+	}
+
+	load();
+	return section;
+}
+
 function transfer(opts = {}) {
 	const readonly = !!opts?.readonly;
 	const downloadStatus = E('div', { role: 'status' });
@@ -623,7 +847,7 @@ function transfer(opts = {}) {
 		row(_('View a saved file'), _('Preview a file in this browser. Nothing is uploaded or restored.'), openFile), file, output]);
 }
 
-return baseclass.extend({ status, styles, editor, transfer,
+return baseclass.extend({ status, styles, editor, history: historyPanel, transfer,
 	async prompt() {
 		try {
 			const key = 'easywrt-storage-prompt';

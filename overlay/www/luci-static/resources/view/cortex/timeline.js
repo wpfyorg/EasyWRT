@@ -963,7 +963,7 @@ return view.extend({
 		const show = !!reply && reply.events === true && reply.running === true &&
 			reply.usb === true && reply.usbReady === false && typeof reply.pending === 'boolean';
 		if (show) {
-			const local = ' ' + _('Timeline history is never sent to EasyWRT Cloud.');
+			const local = ' ' + _('Timeline history is only sent to EasyWRT Cloud when cloud history is turned on.');
 			const settings = E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]);
 			if (reply.usbState === 'unapproved')
 				dom.content(this.usbNote, [ _('Your history drive needs your approval again. Until then, new history stays in memory and is lost if the router restarts. Choose Use this drive again in '), settings, '.', local ]);

@@ -582,7 +582,7 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 		backupBody.push(list, listStatus);
 		loadBackups();
 	}
-	root.append(set.box(_('Encrypted backups'), 'lock', backupBody));
+	root.append(set.box(_('Encrypted backups'), 'lock', backupBody, null, 'encrypted-backups'));
 
 	if (options.dns && info.configured && info.curl) root.append(cloudHistory(h, info, true));
 	return root;

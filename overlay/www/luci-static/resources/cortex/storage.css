@@ -106,3 +106,9 @@
 	.ew-file-row .btn, .ew-detail > .btn, .ew-detail > .ew-row > .btn, .ew-detail .ew-stack > .btn, .ew-detail .ew-between > .btn:not(.ew-link) { width: 100%; }
 	.ew-confirm { padding: 16px; }
 }
+
+.ew-history .ew-notice.ok > .cx-icon { color: var(--u-green); }
+.ew-history .ew-notice.info > .cx-icon { color: var(--u-blue); }
+.ew-history .ew-notice > .btn { margin-top: 6px; }
+.ew-history .ew-row { align-items: flex-start; }
+.ew-history .ew-row > .cx-icon { flex: none; width: 20px; height: 20px; color: var(--u-blue); }
