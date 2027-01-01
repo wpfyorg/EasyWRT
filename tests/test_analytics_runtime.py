@@ -557,6 +557,22 @@ print(sprintf('%J', {{ cleared: cleared, wrote: wrote, clients: keys(stored.key.
         self.assertFalse((self.fx.ram_dir / 'events.json').exists())
         self.assertFalse((self.fx.etc_dir / 'events.json').exists())
 
+    def test_clear_reports_a_drive_that_stopped_answering(self):
+        """A failed delete is not a finished one, even when the file cannot be seen."""
+        self.fx.etc_dir.mkdir(mode=0o700)
+        self.fx.ram_dir.mkdir(mode=0o700)
+        seed_events(self.fx.etc_dir / 'events.json', [old_event(int(time.time()) - 3600, 'WAN up')])
+        module = self.fx.modules / 'analyticsstore.uc'
+        text = module.read_text()
+        head = 'function gone(path) {\n'
+        self.assertEqual(text.count(head), 1)
+        # Below a regular file both unlink and lstat fail, but not with "missing".
+        text = text.replace(head, head + f"\tpath = '{self.fx.log_fixture}/x';\n")
+        module.write_text(text)
+        cleared = self.fx.run_expr(
+            "import * as s from 'cortex.analyticsstore'; print(sprintf('%J', s.clear(false)));")
+        self.assertEqual(cleared, {'error': 'storage'})
+
     def test_running_recorder_clear_drops_cached_history_and_keeps_new_events(self):
         fast_service(self.fx)
         self.fx.etc_dir.mkdir(mode=0o700)

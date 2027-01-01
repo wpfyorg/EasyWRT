@@ -108,9 +108,10 @@ function atomicWrite(base, name, data, max, before) {
 }
 
 // The recorder and the panel can both finish the same clear. A file the
-// other one deleted first is deleted all the same.
+// other one deleted first is deleted all the same. Any other error, such as
+// a drive that stopped answering, is a failure.
 function gone(path) {
-	return !!fs.unlink(path) || !fs.lstat(path);
+	return !!fs.unlink(path) || fs.error() == 'No such file or directory';
 }
 
 // Router copy of history the approved drive has not received yet.
