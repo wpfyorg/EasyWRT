@@ -10,7 +10,7 @@
 import * as fs from 'fs';
 import { cursor } from 'uci';
 import { autorate_state, ifb_name, autorate_for_iface } from 'cortex.autorate_scan';
-import { review as review_autorate, apply as apply_autorate } from 'cortex.sqm_autorate';
+import { review as review_autorate, apply as apply_autorate, recover as recover_autorate } from 'cortex.sqm_autorate';
 import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
 	restore_snapshot, begin_tx, update_tx, finish_tx, read_tx, TX_DIR
@@ -784,16 +784,23 @@ function apply_locked(action, options) {
 	};
 };
 
-export const apply = function(action, options) {
-	return with_lock(() => apply_locked(action, options));
-};
+function preflight_disable(options) {
+	if (options.confirm !== true)
+		return fail_result('disable', options, [ 'Confirm the reviewed Smart Queue changes.' ], [], [], { error: 'confirmation_required' });
+	let rv = review('disable', options);
+	if (!rv.can_apply)
+		return fail_result('disable', options, rv.blockers, rv.warnings, rv.steps, { error: 'blocked', base: rv.base });
+	if (!rv.base || options.base !== rv.base)
+		return fail_result('disable', options, [ 'The Smart Queue state changed. Review the changes again.' ], rv.warnings, rv.steps, { error: 'stale' });
+	return null;
+}
 
 function disable_managed_autorate(options) {
-	if (type(options) != 'object' || !options || type(options.wan) != 'string') return { ok: true };
+	if (type(options) != 'object' || !options || type(options.wan) != 'string') return { ok: true, disabled: false };
 	let rv = review_autorate('disable', { wan: options.wan });
-	if (!rv?.can_apply) return { ok: true };
+	if (!rv?.can_apply) return { ok: true, disabled: false };
 	let r = apply_autorate('disable', { wan: options.wan, base: rv.base, confirm: true });
-	if (r?.ok) return { ok: true };
+	if (r?.ok) return { ok: true, disabled: true };
 	return {
 		ok: false,
 		error: r?.error ?? 'autorate',
@@ -801,11 +808,33 @@ function disable_managed_autorate(options) {
 	};
 }
 
-export const disable = function(options) {
+function coordinated_disable(options) {
+	let pre = preflight_disable(options);
+	if (pre) return pre;
 	let off = disable_managed_autorate(options);
 	if (!off.ok)
 		return fail_result('disable', options, [ off.reason ], [], [], { error: off.error });
-	return apply('disable', options);
+	let result = with_lock(() => apply_locked('disable', options));
+	if (!result.ok && off.disabled) {
+		let back = recover_autorate({ confirm: true });
+		if (!back?.ok) {
+			result.blockers = [ ...(result.blockers ?? []), 'Automatic speed could not be turned back on. Check Automatic speed before retrying.' ];
+			result.partial = true;
+		}
+	}
+	return result;
+}
+
+export const apply = function(action, options) {
+	options = (type(options) == 'object' && options) ? options : {};
+	if (action == 'disable')
+		return coordinated_disable(options);
+	return with_lock(() => apply_locked(action, options));
+};
+
+export const disable = function(options) {
+	options = (type(options) == 'object' && options) ? options : {};
+	return coordinated_disable(options);
 };
 
 function recover_locked(options) {

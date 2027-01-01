@@ -306,6 +306,51 @@ class SqmAutorateTest(unittest.TestCase):
         cfg = self.fx.autorate_config.read_text()
         self.assertIn("option enabled '0'", cfg)
 
+    def test_sqm_apply_disable_turns_off_managed_autorate(self):
+        self.enable()
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        a = self.fx.run('apply', 'disable', {'wan': 'wan', 'base': sr['base'], 'confirm': True})
+        self.assertTrue(a['ok'], a)
+        self.assertFalse((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+        st = self.fx.run_autorate('status')
+        self.assertFalse(st['enabled'])
+        self.assertFalse(st['running'])
+
+    def test_invalid_sqm_disable_does_not_touch_automatic_speed(self):
+        self.enable()
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        for opts in ({'wan': 'wan', 'confirm': True},
+                     {'wan': 'wan', 'confirm': True, 'base': 'stale'}):
+            a = self.fx.run('apply', 'disable', opts)
+            self.assertFalse(a['ok'], a)
+            st = self.fx.run_autorate('status')
+            self.assertTrue(st['enabled'], a)
+            self.assertTrue(st['running'], a)
+            self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+
+    def test_failed_sqm_disable_restores_automatic_speed(self):
+        import sys
+        self.enable()
+        count = self.fx.root / 'sqm-restarts'
+        self.fx.sqm_init.write_text(
+            f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\n"
+            f"n = int(Path({str(count)!r}).read_text()) + 1 if Path({str(count)!r}).exists() else 1\n"
+            f"Path({str(count)!r}).write_text(str(n))\n"
+            "if len(sys.argv) > 1 and sys.argv[1] == 'restart' and n == 2:\n    sys.exit(1)\n"
+            "sys.exit(0)\n")
+        self.fx.sqm_init.chmod(0o755)
+        sr = self.fx.run('review', 'disable', {'wan': 'wan'})
+        self.assertTrue(sr['can_apply'], sr)
+        a = self.fx.run('disable', {'wan': 'wan', 'base': sr['base'], 'confirm': True})
+        self.assertFalse(a['ok'], a)
+        st = self.fx.run_autorate('status')
+        self.assertTrue(st['enabled'], a)
+        self.assertTrue(st['running'], a)
+        self.assertTrue((self.fx.our_conf_dir / 'config.ew_wan.sh').exists())
+        self.assertIn("option enabled '1'", self.fx.autorate_config.read_text())
+
     def test_turn_off_when_crashed_and_status_not_running(self):
         self.enable()
         self.fx.our_init_running.unlink()
