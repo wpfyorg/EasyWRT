@@ -2084,13 +2084,13 @@ class AddonsOpsTest(unittest.TestCase):
                 self.assertEqual(item['state'], 'broken')
                 self.assertEqual(item['action'], 'unavailable')
                 self.assertIsNone(item['route'])
-                self.assertIn('Integration files', item['reason'])
+                self.assertIn('Files are missing. Update EasyWRT to restore them.', item['reason'])
                 self.assertFalse(item['can_remove'])
                 for op in ('install', 'remove'):
                     r = fx.run(self.exe, 'review', ids=[addon], operation=op)
                     self.assertFalse(r['ok'])
                     self.assertFalse(r['can_apply'])
-                    self.assertTrue(any('Integration files' in b for b in r['blockers']), r['blockers'])
+                    self.assertTrue(any('Integration files are missing' in b for b in r['blockers']), r['blockers'])
                     args = {'ids': [addon], 'confirm': True}
                     if op == 'remove':
                         args['operation'] = 'remove'
