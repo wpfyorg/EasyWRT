@@ -406,7 +406,7 @@ function replyLater(req, method, args, run) {
 		if (bus) try { bus.disconnect(); } catch (e) {}
 		return run();
 	}
-	let started = bus.defer('file', 'exec', { command: jobHelper, params: [ method, json(args) ] },
+	let started = bus.defer('file', 'exec', { command: jobHelper, params: [ method, sprintf('%J', args) ] },
 		(rc, res) => {
 			let out = null;
 			if (!rc && res?.code === 0) try { out = json(res.stdout); } catch (e) {}
