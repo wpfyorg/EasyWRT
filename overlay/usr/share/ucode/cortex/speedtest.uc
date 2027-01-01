@@ -174,7 +174,7 @@ export function check_schedule(s) {
 		return { error: 'time', message: 'time must be HH:MM' };
 	if (out.interval == 'weekly' && !(out.weekday >= 0 && out.weekday <= 6))
 		return { error: 'weekday', message: 'weekday must be 0 (Sunday) to 6' };
-	if (out.server != '' && !match(out.server, /^[0-9]+$/))
+	if (out.server != '' && (common.has_linebreak(out.server) || !match(out.server, /^[0-9]+$/)))
 		return { error: 'server', message: 'server must be a speedtest.net server id' };
 
 	return out;

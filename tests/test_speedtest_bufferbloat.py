@@ -105,6 +105,8 @@ const auto = st.check_schedule({ enabled: true });
 assert(auto.server == '');
 const bad = st.check_schedule({ enabled: true, server: '1;rm' });
 assert(bad.error == 'server');
+for (let v in [ '1\n;rm', '1\n', '\n1', '1\r' ])
+	assert(st.check_schedule({ enabled: true, server: v }).error == 'server');
 const list = st.parse_servers('[{"id":"15525","host":"a.example:8080","name":"City","sponsor":"ISP","distance":2}]');
 assert(length(list) == 1 && list[0].id == '15525' && list[0].distance == 2);
 print('ok');
