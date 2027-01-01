@@ -65,7 +65,7 @@ class BackupAclAndSyntaxTest(unittest.TestCase):
 
     def test_recovery_hook_and_package_cleanup(self):
         init = (OVERLAY / 'etc/init.d/easywrt-backup-recover').read_text()
-        self.assertIn('START=9', init)
+        self.assertIn('\nSTART=09\n', init)
         self.assertIn('mkdir -p /var/lock', init)
         deactivate = (ROOT / 'packaging/deactivate.sh').read_text()
         self.assertIn('.restore-pending', deactivate)

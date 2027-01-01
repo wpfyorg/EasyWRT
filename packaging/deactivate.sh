@@ -13,6 +13,7 @@ if [ "$upgrade" = 1 ] && [ -e /etc/easywrt-backups/.restore-pending ]; then
 elif [ -x /etc/init.d/easywrt-backup-recover ]; then
     /etc/init.d/easywrt-backup-recover disable
 fi
+rm -f /etc/rc.d/S9easywrt-backup-recover
 if [ "$(uci -q get luci.main.mediaurlbase)" = /luci-static/easywrt ]; then
     previous=$(uci -q get luci.main.easywrt_previous)
     theme=${previous##*/}
