@@ -4,6 +4,8 @@ const read = path => require('node:fs').readFileSync(require('node:path').join(_
 	'../overlay/www/luci-static/resources', path), 'utf8');
 const source = read('view/cortex/clients.js');
 const cap = read('cortex/ui.js').match(/\tcap\(items,[\s\S]*?\n\t\},/)[0];
+const byteRate = n => { let v = (+n || 0) / 8, i = 0; const u = [ 'B/s', 'KB/s', 'MB/s', 'GB/s' ]; while (v >= 1000 && i < 3) { v /= 1000; i++; } return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`; };
+const bitRate = n => { let v = +n || 0, i = 0; const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ]; while (v >= 1000 && i < 3) { v /= 1000; i++; } return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`; };
 
 test('changing the page size before the first Flows update uses an empty row set', () => {
 	const init = read('cortex/ui.js').split('const Table = baseclass.extend({')[1].split('\n\tvisible(c)')[0];
@@ -22,9 +24,10 @@ async function clients(snapshot, opts = {}) {
 		{ mac: 'B', wireless: { iface: { ssid: 'Home' } }, online: true },
 		{ mac: 'C', online: true, port: 'lan2', via: 'LAN 2' }
 	];
-	const data = { CLASS_GROUP: {}, useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
+	const polls = [];
+	const data = { CLASS_GROUP: {}, useStyles() {}, poll(fn, interval) { polls.push({ fn, interval }); }, liveRates: opts.liveRates || (async () => ({ rates: {} })), icon() {}, experience: () => 'Good',
 		apMacAddresses: ap => [ ap?.mac, ...(ap?.mesh_macs || []), ...(ap?.ports || []).map(p => p?.mac) ].filter(Boolean).map(m => String(m).toUpperCase()),
-		fmtBytes: n => `${n} B`, signalBars: () => null,
+		fmtBytes: n => `${n} B`, fmtRate: byteRate, fmtBitRate: bitRate, svgEl: (tag, attrs) => ({ tag, attrs, children: [], appendChild() {} }), signalBars: () => null,
 		signalLevel: d => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Fair', tone: 'warn' }, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children,
 		setAttribute(key, value) { attrs[key] = value; },
@@ -45,7 +48,7 @@ async function clients(snapshot, opts = {}) {
 	const root = view.render(await view.load());
 	const [buttons, box, links] = root.children[0];
 	const option = (id, name) => box.children.find(g => g.id == `clients.${id}`).children.find(c => c.name == name);
-	return { view, native, buttons, option, clear: links[0][1], quick: root.children[1].children[0] };
+	return { view, native, buttons, option, clear: links[0][1], quick: root.children[1].children[0], polls };
 }
 
 test('Visibility filters live AP associations; Filters preserves active filters and selection', async () => {
@@ -221,21 +224,32 @@ test('live rates keep the last 40 polled samples per client, from WiFi counters 
 	finally { Date.now = now; }
 });
 
-test('the Live Rate cell draws mirrored bars and compact rates, and sorts by the newest sample', async () => {
+test('the Live Rate cell draws mirrored lines across the full width, compact rates, and sorts by the newest sample', async () => {
 	const svg = [];
 	const svgEl = (tag, attrs) => { const n = { tag, attrs, kids: [], appendChild: k => n.kids.push(k) }; if (tag == 'svg') svg.push(n); return n; };
 	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [] }, data: { svgEl }, nlbw: { dependencies: async () => ({ ok: true, missing: {} }) } });
 	view.rates = { A: [ [ 0, 0 ], [ 3.7e6, 445e3 ] ] };
 	const cell = view.liveCell({ mac: 'A' });
 	const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('');
-	assert.equal(text(cell.children[1]), '↑3.7 Mbps↓445 Kbps');
+	assert.equal(text(cell.children[1]), '↑463 KB/s↓55.6 KB/s');
 	const [ mid, up, down ] = svg[0].kids;
 	assert.equal(svg[0].attrs.viewBox, '0 0 110 26');
 	assert.equal(mid.attrs.d, 'M0 13H110');
-	assert.equal(up.attrs.d, 'M105.88 13v-1.0M108.63 13v-12.0');
-	assert.equal(down.attrs.d, 'M105.88 13v1.0M108.63 13v1.4');
+	assert.equal(up.attrs.d, 'M0.00 13.00L110.00 2.00');
+	assert.equal(down.attrs.d, 'M0.00 13.00L110.00 14.32');
+	view.rates.C = [ [ 0, 0 ] ];
+	view.liveCell({ mac: 'C' });
+	assert.equal(svg[1].kids[1].attrs.d, 'M0.00 13.00L110.00 13.00', 'no data is a flat full-width line');
+	assert.equal(svg[1].kids[2].attrs.d, 'M0.00 13.00L110.00 13.00');
 	assert.equal(view.liveCell({ mac: 'B' }), null);
 	assert.equal(view.table.cols.find(c => c.key == 'live').value({ mac: 'A' }), 3.7e6 + 445e3);
+});
+
+test('Live Rate starts from the router rate_history prefilled in the first snapshot', async () => {
+	const { view } = await clients(() => ({ aps: [] }), { snap: { clients: [] } });
+	view.snap = { clients: [ { mac: 'A', up: 400, down: 800, rate_history: [ [ 100, 200 ], [ 300, 400 ] ] } ] };
+	view.sample();
+	assert.deepEqual(view.rates.A, [ [ 100, 200 ], [ 300, 400 ], [ 400, 800 ] ]);
 });
 
 test('the client panel shows a head with live facts, the connection path and folded logs', async () => {
@@ -255,13 +269,15 @@ test('the client panel shows a head with live facts, the connection path and fol
 			wireless: { sta: {}, iface: { ssid: 'Home', radio: { band: '5 GHz', channel: 149, htmode: 'HE80' } } } };
 		const wired = { mac: 'B', display: 'NAS', online: true, via: 'LAN 1', port: 'lan1', tech: '1 GbE', ipaddrs: [] };
 		const snap = { board: { hostname: 'Gate' }, identify: false, clients: [wifi, wired] };
-		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { icon: name => ({ name }), fmtRate: n => `${n} bps`, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
+		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { icon: name => ({ name }), fmtRate: byteRate, fmtBitRate: bitRate, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
 		const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('|');
 		const facts = n => !n || typeof n != 'object' ? [] : n.tag == 'dt' ? [n.children[0]] : [].concat(n.children || []).flat(Infinity).flatMap(facts);
 
 		const head = view.head(wifi);
 		assert.match(text(head), /Phone\|Apple iPhone 15/);
 		assert.deepEqual(facts(head), ['Download', 'Upload', 'Signal', 'Link rate']);
+		assert.match(text(head), /250 KB\/s/);
+		assert.match(text(head), /866 Mbps \/ 433 Mbps/);
 		assert.match(text(head), /-58 dBm/);
 		assert.match(JSON.stringify(head), /"class":"u-ok"/);
 		assert.deepEqual(facts(view.head(wired)), ['Signal', 'Link rate']);
@@ -367,4 +383,27 @@ test('client drawer links to adding the device to parental controls', () => {
 	assert.ok(source.includes("_('Add to parental controls')"));
 	assert.ok(source.includes("'#device=' + encodeURIComponent(c.mac)"));
 	assert.ok(!source.includes("[ _('Parental controls') ] : ''"));
+});
+
+test('Live Rate polls intervals 10 s and 2 s; the light tick patches only the cells', async () => {
+	const live = { rates: { A: { up: 800, down: 1600 } } };
+	const { view, polls } = await clients(() => ({ aps: [] }), {
+		snap: { clients: [ { mac: 'A', up: 0, down: 0 }, { mac: 'B', up: 0, down: 0 } ] },
+		liveRates: async () => live
+	});
+	assert.deepEqual(polls.map(p => p.interval).sort((a, b) => a - b), [ 2, 10 ]);
+	const cell = () => ({ children: [] });
+	const tdA = cell(), tdB = cell();
+	view.table.node = { querySelectorAll: () => [
+		{ getAttribute: () => 'B', querySelector: (sel) => sel == 'td.u-c-live' ? tdB : null },
+		{ getAttribute: () => 'A', querySelector: (sel) => sel == 'td.u-c-live' ? tdA : null }
+	] };
+	const order = view.table.rows.slice();
+	let draws = 0;
+	view.draw = () => { draws++; };
+	await polls.find(p => p.interval == 2).fn();
+	assert.equal(draws, 0, '2 s tick does not redraw or reorder the table');
+	assert.deepEqual(view.table.rows.map(c => c.mac), order.map(c => c.mac));
+	assert.deepEqual(view.rates.A.slice(-1)[0], [ 800, 1600 ]);
+	assert.ok(tdA.children && tdA.children.tag, 'rate cell replaced');
 });

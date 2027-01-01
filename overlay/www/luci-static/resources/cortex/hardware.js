@@ -80,7 +80,7 @@ function fmtBytes(v) {
 
 function fmtRate(v) {
 	if (!finite(v)) return '-';
-	return data.fmtRate ? data.fmtRate(+v) : `${+v} bps`;
+	return data.fmtRate ? data.fmtRate(+v) : `${Math.round((+v || 0) / 8)} B/s`;
 }
 
 function fmtSaved(sec) {

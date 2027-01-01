@@ -76,6 +76,7 @@ const FEATURES = {
 	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
 	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
 	sqm: { name: 'Smart Queues', packages: [ 'sqm-scripts' ] },
+	autorate: { name: 'Automatic speed', packages: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ] },
 	history: { name: 'Traffic history', packages: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ] },
 	measurements: { name: 'Internet measurements', packages: [ 'ucode-mod-socket', 'curl' ] },
 	cloud: { name: 'Cloud History', packages: [ 'curl' ] },

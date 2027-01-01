@@ -1036,3 +1036,98 @@ test('behavior is unchanged when cake-autorate is absent', async () => {
   assert.match(card.textContent, /Smart Queues on eth0: ↓ 100, ↑ 20 Mbit\/s\./);
   assert.doesNotMatch(card.textContent, /cake-autorate/);
 });
+
+test('reviewed disable follows a background job and sends confirm with the reviewed base', async () => {
+  const status = ownedStatus();
+  let started = false, disableOpts = null, statusCalls = 0;
+  const job = { id: 'd1', op: 'sqm', action: 'disable', state: 'running', done: false, ok: null };
+  const offStatus = ownedStatus({ configured: { queues: [{ ...status.configured.queues[0], enabled: false }], owned: true, external: false, mixed: false, orphans: [] } });
+  const handlers = {
+    review: async (action) => ({ ok: true, can_apply: true, action, base: 'newbase', before: { download: '100000', upload: '20000' }, after: { download: '100000', upload: '20000' }, steps: [], warnings: [], blockers: [] }),
+    disable: async (opts) => { disableOpts = opts; started = true; return { ok: true, pending: true, job }; },
+    status: async () => {
+      if (!started) return status;
+      statusCalls++;
+      if (statusCalls === 1) return { ...offStatus, busy: false, job: { ...job, state: 'done', done: true, ok: true } };
+      return offStatus;
+    }
+  };
+  const ctx = makeContext({ present: true, status, handlers });
+  await ctx.mod.load();
+  const { form } = ctx.mod.build(wanSection, ctxFor());
+  form.values = () => ({ advmode: 'manual', proto: 'pppoe', port: 'eth2', tagged: false, vlan: '', sqm: false });
+  const row = form.rows.find((r) => r.key === 'sqmact');
+  row.ctl.querySelector('button').dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 6; i++) await tick();
+  const wrap = ctx.E('div', {}, ctx.calls.modal.content);
+  [...wrap.querySelectorAll('button')].find((n) => n.textContent === 'Apply').dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(disableOpts.confirm, true);
+  assert.equal(disableOpts.base, 'newbase');
+  assert.equal(statusCalls, 2);
+  assert.match(row.ctl.textContent, /Smart Queues turned off\./);
+});
+
+test('Smart Queue apply shows a failed background job error and refreshes status', async () => {
+  const status = ownedStatus();
+  const updated = ownedStatus({ recoverable: true, restore_wan: 'wan' });
+  let started = false, statusCalls = 0;
+  const job = { id: 'a1', op: 'sqm', action: 'update', state: 'running', done: false, ok: null };
+  const handlers = {
+    review: async (action) => ({ ok: true, can_apply: true, action, base: 'newbase', before: { download: '100000', upload: '20000' }, after: { download: '90000', upload: '18000' }, steps: [], warnings: [], blockers: [] }),
+    apply: async () => { started = true; return { ok: true, pending: true, job }; },
+    status: async () => {
+      if (!started) return status;
+      statusCalls++;
+      if (statusCalls === 1) return { ...updated, busy: false, job: { ...job, state: 'failed', done: true, ok: false, blockers: ['Could not restart the Smart Queue.'] } };
+      return updated;
+    }
+  };
+  const ctx = makeContext({ present: true, status, handlers });
+  await ctx.mod.load();
+  const { form } = ctx.mod.build(wanSection, ctxFor());
+  form.values = () => ({ advmode: 'manual', proto: 'dhcp', port: 'eth0', tagged: false, vlan: '', sqm: true, sqmdown: '90', sqmup: '18' });
+  const row = form.rows.find((r) => r.key === 'sqmact');
+  row.ctl.querySelector('button').dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 6; i++) await tick();
+  const wrap = ctx.E('div', {}, ctx.calls.modal.content);
+  [...wrap.querySelectorAll('button')].find((n) => n.textContent === 'Apply').dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(statusCalls, 1);
+  assert.match(row.ctl.textContent, /Could not restart the Smart Queue\./);
+  assert.equal(row.ctl.querySelectorAll('button')[1].hidden, false);
+});
+
+test('recover follows a background job and updates the page after it settles', async () => {
+  const status = ownedStatus({
+    configured: { queues: [{ id: 'wanq', interface: 'eth0', enabled: true, download: '100000', upload: '20000', owned: false, drifted: false, external: true }], owned: false, external: true, mixed: false, orphans: [] },
+    observed: { tc: true, offload: { risk: false }, queues: [{ id: 'wanq', interface: 'eth0', live: true, traffic: false }] },
+    problem: 'external', recoverable: true, restore_wan: 'wan'
+  });
+  const restored = ownedStatus();
+  let started = false, recoverOpts = null, statusCalls = 0;
+  const job = { id: 'r1', op: 'sqm', action: 'recover', state: 'running', done: false, ok: null };
+  const handlers = {
+    recover: async (opts) => { recoverOpts = opts; started = true; return { ok: true, pending: true, job }; },
+    status: async () => {
+      if (!started) return status;
+      statusCalls++;
+      if (statusCalls === 1) return { ...restored, busy: false, job: { ...job, state: 'done', done: true, ok: true } };
+      return restored;
+    }
+  };
+  const ctx = makeContext({ present: true, sqmSections: [{ '.name': 'wanq', interface: 'eth0', enabled: '1', download: '100000', upload: '20000' }], status, handlers });
+  await ctx.mod.load();
+  const { form } = ctx.mod.build(wanSection, ctxFor());
+  const row = form.rows.find((r) => r.key === null && r.ctl?.textContent?.includes('read-only'));
+  const restore = [...row.ctl.querySelectorAll('button')].find((b) => b.textContent === 'Restore previous settings');
+  restore.dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 4; i++) await tick();
+  const wrap = ctx.E('div', {}, ctx.calls.modal.content);
+  [...wrap.querySelectorAll('button')].find((b) => b.textContent === 'Restore').dispatchEvent(new ctx.window.Event('click'));
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(recoverOpts.confirm, true);
+  assert.equal(recoverOpts.base, 'base1');
+  assert.equal(statusCalls, 2);
+  assert.match(row.ctl.textContent, /Previous Smart Queue settings restored\./);
+});

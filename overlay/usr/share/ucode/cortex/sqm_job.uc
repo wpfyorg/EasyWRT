@@ -34,13 +34,29 @@ function current_pid() {
 	return int(split(raw, ' ')[0], 10) || 0;
 }
 
-function proc_alive(pid) {
+function proc_start(raw) {
+	if (raw == null) return null;
+	let m = match(raw, /\) ([A-Z]) (.*)/);
+	if (!m) return null;
+	let fields = split(m[2], ' ');
+	return int(fields[18] ?? 0, 10) || null;
+}
+
+function current_start() {
+	return proc_start(fs.readfile('/proc/self/stat', 512));
+}
+
+function proc_alive(pid, starttime) {
 	if (!(pid > 0)) return false;
 	let raw = fs.readfile('/proc/' + pid + '/stat', 4096);
 	if (raw != null) {
 		let m = match(raw, /\) ([A-Z]) /);
-		return !m || (m[1] != 'Z' && m[1] != 'X');
+		if (!m || m[1] == 'Z' || m[1] == 'X') return false;
+		if (starttime != null && starttime != 0)
+			return proc_start(raw) == int(starttime, 10);
+		return true;
 	}
+	if (starttime != null && starttime != 0) return false;
 	let p = fs.popen('kill -0 ' + pid + ' >/dev/null 2>&1', 'r');
 	if (!p) return false;
 	return p.close() == 0;
@@ -73,7 +89,7 @@ function job_write(job) {
 function job_running(job) {
 	if (!job || (job.state != 'starting' && job.state != 'running')) return false;
 	let pid = int(job.pid ?? 0, 10);
-	if (pid > 0) return proc_alive(pid);
+	if (pid > 0) return proc_alive(pid, job.starttime);
 	return time() - (job.t0 ?? 0) < 10;
 }
 
@@ -103,8 +119,11 @@ function job_public(job) {
 	let state = running ? 'running' : (job.state == 'done' ? 'done' : 'failed');
 	let phase = running ? (job.state == 'starting' || job.phase == 'queued' ? 'starting' : 'running') : 'finished';
 	let t1 = running ? null : (job.t1 ?? null);
+	let payload = type(job.options) == 'object' && job.options ? job.options : {};
+	let opts = type(payload.options) == 'object' && payload.options ? payload.options : payload;
+	let wan = type(opts.wan) == 'string' ? opts.wan : (type(result?.wan) == 'string' ? result.wan : null);
 	return {
-		id: job.id, op: job.op, service: job.service, action: job.action,
+		id: job.id, op: job.op, service: job.service, action: job.action, wan: wan,
 		state: state, done: !running, ok: running ? null : state == 'done',
 		error: result?.error ?? null, reason: result?.reason ?? null,
 		blockers: type(result?.blockers) == 'array' ? result.blockers : [],
@@ -234,6 +253,7 @@ export const job_claim = function(expected_id) {
 		job.state = 'running';
 		job.phase = 'running';
 		job.pid = current_pid();
+		job.starttime = current_start();
 		if (!job_write(job)) return null;
 		return job;
 	});
