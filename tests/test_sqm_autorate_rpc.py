@@ -480,6 +480,45 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertFalse(d['can_apply'])
         self.assertEqual(cfg.read_text(), before)
 
+    def test_kept_config_without_ownership_is_off_and_can_be_turned_on(self):
+        self.fx.autorate_config.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.autorate_config.write_text(
+            "config autorate 'ew_wan'\n"
+            "\toption wan 'wan'\n"
+            "\toption enabled '0'\n"
+            "\toption easywrt_kept '1'\n"
+            "\toption download_min '25000'\n"
+            "\toption download_base '90000'\n"
+            "\toption download_max '120000'\n"
+            "\toption upload_min '5000'\n"
+            "\toption upload_base '18000'\n"
+            "\toption upload_max '30000'\n")
+        st = self.fx.run_autorate('status')
+        self.assertIsNone(st['problem'])
+        self.assertFalse(st['external'])
+        self.assertFalse(st['enabled'])
+        wan = [w for w in st['wans'] if w['wan'] == 'wan'][0]
+        self.assertEqual(wan['state'], 'off')
+        self.assertTrue(wan['kept'])
+        self.assertFalse(wan['enabled'])
+        self.assertEqual(wan['options']['download'],
+                         {'min': '25', 'base': '90', 'max': '120'})
+        self.assertEqual(wan['options']['upload'],
+                         {'min': '5', 'base': '18', 'max': '30'})
+        r = self.review('enable', opts())
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('apply', 'enable', dict(
+            opts(), base=r['base'], confirm=True))
+        self.assertTrue(a['ok'], a)
+        cfg = self.fx.autorate_config.read_text()
+        self.assertIn("option enabled '1'", cfg)
+        self.assertIn("option download_base '90000'", cfg)
+        self.assertIn('ew_wan', self.fx.ownership()['services']['autorate']['wans'])
+        st = self.fx.run_autorate('status')
+        self.assertIsNone(st['problem'])
+        self.assertTrue(st['enabled'])
+        self.assertTrue(st['running'])
+
     def test_wan_renamed_can_still_be_turned_off_and_blocks_new_enable(self):
         self.enable()
         text = self.fx.network_config.read_text()

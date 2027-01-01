@@ -15,6 +15,7 @@ ROOT=${EASYWRT_ROOT:-}
 action=${EASYWRT_PILOT_ACTION:-${1:-}}
 INIT="$ROOT/etc/init.d/easywrt-cake-autorate"
 CONF_DIR="$ROOT/etc/easywrt-cake-autorate"
+AUTORATE_CONFIG="$ROOT/etc/config/easywrt-autorate"
 JOB_DIR="$ROOT/tmp/easywrt-sqm-jobs"
 RUN_DIR="$ROOT/var/run/easywrt-cake-autorate"
 say() { echo "EasyWRT: $*" >&2; }
@@ -75,6 +76,45 @@ remove_generated() {
     done
 }
 
+keep_config() {
+    [ -f "$AUTORATE_CONFIG" ] || return 0
+    tmp="$AUTORATE_CONFIG.easywrt.$$"
+    rm -f "$tmp" 2>/dev/null || :
+    if awk '
+        function flush_config() {
+            if (kind == "autorate") {
+                if (!seen) print "\toption enabled '\''0'\''"
+                if (!kept) print "\toption easywrt_kept '\''1'\''"
+            }
+        }
+        BEGIN { kind = ""; seen = 0; kept = 0 }
+        /^[[:space:]]*config[[:space:]]+/ {
+            flush_config()
+            kind = (tolower($2) == "autorate") ? "autorate" : "other"
+            seen = 0
+            kept = 0
+            print
+            next
+        }
+        kind == "autorate" && /^[[:space:]]*option[[:space:]]+enabled[[:space:]]/ {
+            print "\toption enabled '\''0'\''"
+            seen = 1
+            next
+        }
+        kind == "autorate" && /^[[:space:]]*option[[:space:]]+easywrt_kept[[:space:]]/ {
+            print "\toption easywrt_kept '\''1'\''"
+            kept = 1
+            next
+        }
+        { print }
+        END { flush_config() }
+    ' "$AUTORATE_CONFIG" > "$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$AUTORATE_CONFIG"; then
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || :
+    say 'Could not save Automatic speed settings for the next install.'
+}
+
 clean_ownership() {
     state="$ROOT/etc/easywrt/service-ownership.json"
     [ -f "$state" ] || return 0
@@ -95,10 +135,17 @@ if (!fs.rename(tmp, p)) fs.unlink(tmp);
 ' >/dev/null 2>&1 || :
 }
 
+discard_new_config() {
+    rm -f "$AUTORATE_CONFIG.apk-new" "$AUTORATE_CONFIG-opkg" 2>/dev/null || :
+}
+
 case "$action" in
-    install) reload_luci ;;
+    install)
+        discard_new_config
+        reload_luci ;;
     upgrade)
         wait_jobs || exit 1
+        discard_new_config
         cleanup_runtime
         if [ -x "$INIT" ]; then
             "$INIT" enabled >/dev/null 2>&1 && "$INIT" restart >/dev/null 2>&1 || :
@@ -124,7 +171,7 @@ case "$action" in
         cleanup_runtime
         remove_generated
         rmdir "$CONF_DIR" 2>/dev/null || :
-        rm -f "$ROOT/etc/config/easywrt-autorate"
+        keep_config
         rm -f "$ROOT/etc/easywrt/transactions/autorate.json"
         rm -f "$ROOT/etc/easywrt/transactions/sqm.json"
         rm -rf "$ROOT/etc/easywrt/backups/autorate" 2>/dev/null || :

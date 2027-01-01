@@ -293,6 +293,27 @@ test('turning Automatic speed on prefills suggested rates, explains pings and id
   assert.match(auto.textContent, /Download now: 97 Mbit\/s/);
 });
 
+test('kept settings from a removed add-on prefill the previous limits when turning on again', async () => {
+  const ctx = makeContext({
+    status: autoStatus({
+      kept: true,
+      options: autoOptions({ min: '25', base: '90', max: '110' }, { min: '5', base: '18', max: '22' })
+    })
+  });
+  const { auto } = ctx.open();
+  await ctx.refresh();
+  const toggle = auto.querySelector('input[type="checkbox"]');
+  toggle.checked = true;
+  toggle.dispatchEvent(new ctx.window.Event('change'));
+  await ctx.refresh(1);
+  assert.equal(inputByLabel(auto, 'Lowest download (Mbit/s)').value, '25');
+  assert.equal(inputByLabel(auto, 'Normal download (Mbit/s)').value, '90');
+  assert.equal(inputByLabel(auto, 'Highest download (Mbit/s)').value, '110');
+  assert.equal(inputByLabel(auto, 'Lowest upload (Mbit/s)').value, '5');
+  assert.equal(inputByLabel(auto, 'Normal upload (Mbit/s)').value, '18');
+  assert.equal(inputByLabel(auto, 'Highest upload (Mbit/s)').value, '22');
+});
+
 test('missing packages show an install action and continue to the rate form after install', async () => {
   const missing = autoStatus({}, { packages: { required: [ 'bash', 'fping', 'sqm-scripts', 'kmod-sched-cake' ], present: [ 'sqm-scripts' ], missing: [ 'bash', 'fping' ] } });
   const ready = autoStatus();

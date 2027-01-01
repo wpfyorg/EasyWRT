@@ -507,7 +507,7 @@ return baseclass.extend({
 			return { af, row, input };
 		};
 
-		const rateValues = (e, action) => action == 'update' ? autoOptionsFrom(e?.options) : autoSuggestedFrom(e?.suggested);
+		const rateValues = (e, action) => (action == 'update' || e?.kept) ? autoOptionsFrom(e?.options) : autoSuggestedFrom(e?.suggested);
 
 		const restoreButton = (msg) => {
 			if (!canRestore()) return null;

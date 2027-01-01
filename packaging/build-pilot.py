@@ -174,6 +174,7 @@ STORAGE = frozenset({
     'usr/share/luci/menu.d/easywrt-storage.json',
 })
 SQM = frozenset({
+    'etc/config/easywrt-autorate',
     'www/luci-static/resources/cortex/sqm.js',
     'usr/share/rpcd/acl.d/easywrt-sqm.json',
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
@@ -513,6 +514,11 @@ def resolve_apk():
 def build_apk(apk, path, name, version, depends, description, files, scripts, work):
     files_dir = work / f'{name}-files'
     files_dir.mkdir()
+    files = dict(files)
+    config_files = sorted(rel for rel in files if rel.startswith('etc/config/'))
+    if config_files:
+        files[f'etc/apk/protected_paths.d/{name}.list'] = ''.join(
+            f'+{rel}\n' for rel in config_files).encode()
     for rel in sorted(files):
         dest = files_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)

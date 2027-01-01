@@ -164,6 +164,7 @@ STORAGE = {
     'usr/share/luci/menu.d/easywrt-storage.json',
 }
 SQM = {
+    'etc/config/easywrt-autorate',
     'www/luci-static/resources/cortex/sqm.js',
     'usr/share/rpcd/acl.d/easywrt-sqm.json',
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
@@ -238,7 +239,8 @@ NEW_PACKAGES = {
     'analytics': ('easywrt-addon-analytics', ['luci-theme-easywrt'], [], ANALYTICS),
     'cloud': ('easywrt-addon-cloud', ['luci-theme-easywrt', 'easywrt-addon-storage'], [], CLOUD),
     'storage': ('easywrt-addon-storage', ['luci-theme-easywrt'], [], STORAGE),
-    'sqm': ('easywrt-addon-sqm', ['luci-theme-easywrt'], [], SQM),
+    'sqm': ('easywrt-addon-sqm', ['luci-theme-easywrt'],
+            ['/etc/config/easywrt-autorate'], SQM),
     'parental': ('easywrt-addon-parental', ['luci-theme-easywrt'], [], PARENTAL),
     'vpn': ('easywrt-addon-vpn', ['luci-theme-easywrt'], [], VPN),
     'multiwan': ('easywrt-addon-multiwan', ['luci-theme-easywrt'],
@@ -706,6 +708,10 @@ esac
             self.assertIn(f'name: {pkg}', dump)
             if key == 'clientid':
                 self.assertIn('name: oui.gz', dump)
+            if key == 'sqm':
+                self.assertIn('etc/config/easywrt-autorate', dump)
+                self.assertIn(
+                    'etc/apk/protected_paths.d/easywrt-addon-sqm.list', dump)
             for dep in depends:
                 self.assertIn(f'- {dep}', dump)
             self.assertIn('pre-deinstall:', dump)

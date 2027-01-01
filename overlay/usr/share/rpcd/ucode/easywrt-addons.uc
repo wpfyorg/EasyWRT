@@ -515,7 +515,8 @@ const ADDONS = [
 			'/usr/lib/easywrt-cake-autorate/README.easywrt.md',
 			'/usr/lib/easywrt-cake-autorate/cake-autorate.sh',
 			'/usr/lib/easywrt-cake-autorate/defaults.sh',
-			'/usr/lib/easywrt-cake-autorate/lib.sh'
+			'/usr/lib/easywrt-cake-autorate/lib.sh',
+			'/etc/config/easywrt-autorate'
 		],
 		route: 'admin/settings/internet',
 		dependencies: []
@@ -1996,7 +1997,7 @@ function review(args) {
 
 		if (op.value == 'remove') {
 			if (id == 'parental') push(warnings, 'Pauses and schedules will stop. Profiles and settings are kept.');
-			if (id == 'sqm') push(warnings, 'Removing the panel leaves Smart Queue settings and traffic shaping unchanged.');
+			if (id == 'sqm') push(warnings, 'Removing the panel keeps Smart Queue and Automatic speed settings. Automatic speed will be off if you install it again.');
 			let special = special_removal_blocker(def);
 			if (special) add_blocker(blockers, special);
 		}

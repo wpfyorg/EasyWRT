@@ -160,6 +160,7 @@ STORAGE = {
     'usr/share/luci/menu.d/easywrt-storage.json',
 }
 SQM = {
+    'etc/config/easywrt-autorate',
     'www/luci-static/resources/cortex/sqm.js',
     'usr/share/rpcd/acl.d/easywrt-sqm.json',
     'usr/share/rpcd/ucode/easywrt-sqm.uc',
