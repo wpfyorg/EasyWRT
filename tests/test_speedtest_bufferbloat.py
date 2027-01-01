@@ -35,7 +35,7 @@ class SpeedtestBufferbloatTest(unittest.TestCase):
                           "save: function() { return true; }, commit: function() { return true; } }; }")
         src = src.replace("import * as st from 'cortex.speedtest';",
                           "const st = { RUN_DIR: '/tmp/speedtest-test', HISTORY: '/tmp/speedtest-history.json' };")
-        src = src.replace("import { readfile, writefile, access, popen } from 'fs';",
+        src = src.replace("import { readfile, writefile, access, popen, lstat, chmod, unlink, open, mkdir } from 'fs';",
                           "import { readfile, writefile, access } from 'fs';\nlet lastCmd = '';\n"
                           "function popen(cmd) { lastCmd = cmd; return { read: function() { return sprintf('%J', { ok: true }); }, close: function() { return 0; } }; }")
         src = src.replace("return { 'cortex.speedtest': methods };",
