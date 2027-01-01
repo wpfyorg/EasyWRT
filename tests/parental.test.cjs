@@ -217,8 +217,9 @@ function setup({ status = baseStatus(), review, readonly = false, leases = LEASE
       return Widget;
     }
   };
+  const marks = window.Function('baseclass', fs.readFileSync(path.join(resources, 'cortex/marks.js'), 'utf8'))(baseclass);
   const env = {
-    window, document, E, _: (s) => s, view: { extend: (x) => x },
+    window, document, E, _: (s) => s, view: { extend: (x) => x }, marks,
     rpc: { declare: ({ object, method }) => {
       if (object !== 'easywrt.parental') return async () => ({ ok: true });
       return handlers[method] || (async () => ({ ok: true }));
@@ -371,6 +372,7 @@ test('Block lists: presets, apps and own domains save and are listed; deleting r
   await h.click('Block lists');
   assert.match(h.text(), /Games after school/);
   assert.doesNotMatch(h.text(), /Standard/);
+  assert.deepEqual([ ...h.find('.ew-parental-listblocks').querySelectorAll('.u-chip') ].map((c) => c.textContent), [ 'Steam', 'Discord', 'roblox.com' ]);
   await h.click('Make a block list');
   assert.equal(h.drawerState.title, 'Make a block list');
   const name = h.input('List name');
@@ -421,7 +423,9 @@ test('Rules wizard builds an internet rule with a schedule and shows a plain sen
   const h = setup();
   await h.mount();
   await h.click('Rules');
-  assert.match(h.text(), /Ram can't use the internet on school nights\./);
+  assert.match(h.text(), /Ram can't use the internet\./);
+  assert.doesNotMatch(h.find('.ew-parental-rulecell').textContent, /school nights/);
+  assert.match(h.text(), /Mon, Tue, 21:00 to 07:00/);
   await h.click('Make a rule');
   assert.equal(h.drawerState.title, 'Make a rule');
   // Step 1: who
@@ -448,8 +452,8 @@ test('Rules wizard builds an internet rule with a schedule and shows a plain sen
   // Summary sentence
   assert.match(h.drawer.textContent, /Check and save/);
   const sentence = h.drawer.querySelector('.ew-parental-sentence').textContent;
-  assert.match(sentence, /Ram can't use the internet/);
-  assert.match(sentence, /20:00 to 06:30/);
+  assert.equal(sentence, "Ram can't use the internet.");
+  assert.match(h.drawer.querySelector('.ew-parental-summary-list').textContent, /20:00 to 06:30/);
   assert.doesNotMatch(h.drawer.textContent, /object HTMLElement/);
   assert.match(h.drawer.querySelector('.ew-parental-summary-list').textContent, /Ram/);
   await h.click('Save rule', h.drawer);
@@ -463,6 +467,88 @@ test('Rules wizard builds an internet rule with a schedule and shows a plain sen
   assert.equal(rule.start, '20:00');
   assert.equal(rule.end, '06:30');
   assert.ok(rule.days.length > 0);
+});
+
+test('rules that need AdGuard Home never claim a block when it is missing', async () => {
+  const model = sampleModel({
+    people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ sampleModel().rules[1] ]
+  });
+  const h = setup({ status: baseStatus({ model, dns: { available: false } }) });
+  await h.mount();
+  assert.match(h.text(), /Sita is not blocked: a rule needs AdGuard Home\./);
+  assert.doesNotMatch(h.text(), /Sita is blocked/);
+  assert.doesNotMatch(h.text(), /Blocked now/);
+  let chip = [ ...h.find('tbody').querySelectorAll('.u-chip') ].find((c) => c.textContent.includes('Not working: needs AdGuard Home'));
+  assert.ok(chip);
+  assert.ok(chip.classList.contains('warn'));
+  await h.click('Rules');
+  const row = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes("Sita can't use Games after school"));
+  assert.ok(row);
+  assert.match(row.textContent, /Not working: needs AdGuard Home/);
+  assert.doesNotMatch(row.textContent, /Blocking now/);
+  chip = [ ...row.querySelectorAll('.u-chip') ].find((c) => c.textContent.includes('Not working'));
+  assert.ok(chip.classList.contains('warn'));
+});
+
+test('imported DNS levels say what filter is used', async () => {
+  const cases = [
+    [ 'kids', 'Ram uses the family-safe filter (kids level).' ],
+    [ 'standard', 'Ram uses the standard filter (standard level).' ],
+    [ 'strict', 'Ram uses the strict filter (strict level).' ]
+  ];
+  for (const [ level, expected ] of cases) {
+    const model = sampleModel({
+      people: [ { id: 'ram', name: 'Ram', macs: [] } ],
+      lists: [ { id: 'b_' + level, name: 'DNS ' + level, builtin: level, preset: '', apps: [], domains: [] } ],
+      rules: [ { id: 'r', name: '', who: 'person', person: 'ram', macs: [], network: '', what: 'lists', lists: [ 'b_' + level ], always: true, days: [], start: '', end: '', enabled: true } ]
+    });
+    const h = setup({ status: baseStatus({ model }) });
+    await h.mount();
+    await h.click('Rules');
+    assert.ok(h.text().includes(expected), level);
+    assert.doesNotMatch(h.text(), /can't use DNS/);
+  }
+});
+
+test('rule sentences leave out the name and show the schedule below', async () => {
+  const cases = [
+    { days: [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ], start: '00:00', end: '23:59', when: 'Every day, all day' },
+    { days: [ 'mon', 'tue', 'wed', 'thu', 'fri' ], start: '21:00', end: '07:00', when: 'Mon to Fri, 21:00 to 07:00' }
+  ];
+  for (const c of cases) {
+    const base = sampleModel().rules[0];
+    const model = sampleModel({
+      people: [ { id: 'ram', name: 'Ram', macs: [] } ],
+      rules: [ { ...base, name: 'Kid schedule', days: c.days, start: c.start, end: c.end } ]
+    });
+    const h = setup({ status: baseStatus({ model }) });
+    await h.mount();
+    await h.click('Rules');
+    const cell = h.find('.ew-parental-rulecell');
+    assert.equal(cell.querySelector('button').textContent.trim(), "Ram can't use the internet.");
+    assert.equal(cell.querySelector('small').textContent.trim(), c.when);
+    assert.doesNotMatch(cell.textContent, /Kid schedule/);
+  }
+});
+
+test('app names use the panel app table', async () => {
+  const model = sampleModel({
+    lists: [
+      { id: 'apps', name: 'Apps', preset: '', apps: [ 'instagram', 'tiktok', 'youtube', 'epic-games' ], domains: [] },
+      { id: 'chat', name: 'Chat', preset: '', apps: [ 'whatsapp' ], domains: [] }
+    ],
+    rules: []
+  });
+  const h = setup({ status: baseStatus({ model }) });
+  await h.mount();
+  await h.click('Block lists');
+  const chips = [ ...h.find('tbody').querySelectorAll('.u-chip') ].map((c) => c.textContent);
+  assert.deepEqual(chips, [ 'Instagram', 'TikTok', '+2', 'WhatsApp' ]);
+  await h.click('Edit Apps');
+  assert.match(h.drawer.textContent, /Epic Games/);
+  assert.match(h.drawer.textContent, /YouTube/);
+  assert.doesNotMatch(h.drawer.textContent, /epic-games/);
 });
 
 test('a whole-network rule always blocks all internet and never app lists', async () => {

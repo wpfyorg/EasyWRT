@@ -8,6 +8,7 @@
 'require poll';
 'require tools.widgets as widgets';
 'require cortex.ui as cui';
+'require cortex.marks as marks';
 
 const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status', params: [], expect: {} });
 const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ], expect: {} });
@@ -29,9 +30,22 @@ const PRESETS = [
 	{ id: 'adult', title: _('Adult content'), desc: _('Adult websites and dating apps'), icon: 'ban', apps: [ 'adult-sites', 'dating' ] }
 ];
 
+const APP_NAMES = {};
+Object.keys((marks && marks.apps) || {}).forEach((name) => {
+	const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+	if (id && !APP_NAMES[id]) APP_NAMES[id] = name;
+});
+
+function appLabel(id) {
+	const key = String(id || '');
+	if (APP_NAMES[key]) return APP_NAMES[key];
+	const words = key.split(/[-_\s]+/).filter(Boolean);
+	return words.length ? words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : key;
+}
+
 const APP_CHOICES = (() => {
 	const seen = {}, out = [];
-	PRESETS.forEach((p) => p.apps.forEach((a) => { if (!seen[a]) { seen[a] = true; out.push([ a, a ]); } }));
+	PRESETS.forEach((p) => p.apps.forEach((a) => { if (!seen[a]) { seen[a] = true; out.push([ a, appLabel(a) ]); } }));
 	return out;
 })();
 
@@ -137,9 +151,15 @@ function untilLabel(exp, s) {
 
 function dayList(days) {
 	const d = days || [];
-	if (d.length === 7) return _('every day');
-	if (d.length === 5 && WEEK.every((x) => d.indexOf(x) >= 0)) return _('weekdays');
+	if (d.length === 7) return _('Every day');
+	if (d.length === 5 && WEEK.every((x) => d.indexOf(x) >= 0)) return _('Mon to Fri');
 	return d.map((x) => DAY_SHORT[x] || x).join(', ');
+}
+
+function scheduleText(r) {
+	if (r.always) return _('All the time');
+	if (r.start === '00:00' && r.end === '23:59') return _('%s, all day').format(dayList(r.days));
+	return _('%s, %s to %s').format(dayList(r.days), r.start, r.end);
 }
 
 function newId(prefix) {
@@ -184,11 +204,6 @@ function validDomain(d) {
 	return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d);
 }
 
-function isSchoolNights(r) {
-	const d = (r.days || []).slice().sort().join(',');
-	return d === WEEK.slice().sort().join(',') && r.start === '21:00' && r.end === '07:00';
-}
-
 return view.extend({
 	load() {
 		return Promise.all([
@@ -228,6 +243,27 @@ return view.extend({
 			return names.length ? names.join(_(' or ')) : _('blocked apps and websites');
 		}
 
+		function listLevel(l) {
+			const v = (l && (l.builtin || l.preset)) || '';
+			return v === 'standard' || v === 'kids' || v === 'strict' ? v : '';
+		}
+
+		function ruleLevel(r) {
+			if (!r || r.what !== 'lists' || !(r.lists || []).length) return '';
+			const levels = r.lists.map((id) => listLevel(lists().find((l) => l.id === id)));
+			return levels.every((lv) => lv && lv === levels[0]) ? levels[0] : '';
+		}
+
+		function levelLabel(level) {
+			if (level === 'kids') return _('family-safe filter (kids level)');
+			if (level === 'strict') return _('strict filter (strict level)');
+			return _('standard filter (standard level)');
+		}
+
+		function ruleNeedsAdguard(r) {
+			return !!r && r.what === 'lists';
+		}
+
 		function whoPhrase(r) {
 			if (r.who === 'network') return _('Everyone');
 			if (r.who === 'devices') {
@@ -242,14 +278,9 @@ return view.extend({
 			if (r.who === 'network')
 				return _('All internet is blocked for everyone on the network.');
 			const who = whoPhrase(r);
-			const what = whatPhrase(r);
-			if (r.always)
-				return _('%s can\'t use %s.').format(who, what);
-			let when;
-			if (r.name) when = _('on %s').format(r.name);
-			else if (isSchoolNights(r)) when = _('on school nights');
-			else when = _('from %s to %s on %s').format(r.start, r.end, dayList(r.days));
-			return _('%s can\'t use %s %s.').format(who, what, when);
+			const level = ruleLevel(r);
+			if (level) return _('%s uses the %s.').format(who, levelLabel(level));
+			return _('%s can\'t use %s.').format(who, whatPhrase(r));
 		}
 
 		function ruleActive(r) {
@@ -281,10 +312,6 @@ return view.extend({
 			if (days.indexOf(today) >= 0 && t >= st) return en + 1440 - t;
 			if (days.indexOf(yest) >= 0 && t < en) return en - t;
 			return null;
-		}
-
-		function activeRuleFor(p) {
-			return rules().find((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
 		}
 
 		function pauseOf(p) {
@@ -321,13 +348,15 @@ return view.extend({
 			if (pv && pv > t) return statusChip(_('Paused until %s').format(untilLabel(pv, s)), 'warn', 'pause');
 			const av = allowOf(p);
 			if (av && av > t) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
-			const r = activeRuleFor(p);
+			const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
+			const r = active.find((x) => !ruleNeedsAdguard(x) || dns().available === true);
 			if (r) {
 				const rem = ruleRemaining(r);
 				if (rem == null) return statusChip(_('Blocked now'), 'bad', 'lock');
 				const endAt = routerMinute(s) + rem;
 				return statusChip(_('Blocked until %s').format(clockLabel(endAt)), 'bad', 'lock');
 			}
+			if (active.length) return statusChip(_('Not working: needs AdGuard Home'), 'warn', 'triangle-alert');
 			const next = rules().find((x) => x.enabled !== false && x.who === 'person' && x.person === p.id && !x.always);
 			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
 			return statusChip(_('Free'), 'off');
@@ -336,6 +365,8 @@ return view.extend({
 		function ruleChip(r) {
 			const s = state.status;
 			if (!r.enabled) return statusChip(_('Off'), 'off');
+			if (ruleNeedsAdguard(r) && dns().available !== true)
+				return statusChip(_('Not working: needs AdGuard Home'), 'warn', 'triangle-alert');
 			const t = now();
 			const pause = (s.pauses || {})['rule:' + r.id];
 			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
@@ -360,12 +391,16 @@ return view.extend({
 				const p = people()[i], pv = pauseOf(p);
 				if (pv && pv > t) return _('%s is paused until %s.').format(p.name, untilLabel(pv, s));
 			}
+			let failing = '';
 			for (let i = 0; i < people().length; i++) {
 				const p = people()[i], av = allowOf(p);
 				if (av && av > t) continue;
-				const r = activeRuleFor(p);
-				if (r) return _('%s is blocked by %s.').format(p.name, r.name || _('a rule'));
+				const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
+				const working = active.find((r) => !ruleNeedsAdguard(r) || dns().available === true);
+				if (working) return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
+				if (active.length && !failing) failing = p.name;
 			}
+			if (failing) return _('%s is not blocked: a rule needs AdGuard Home.').format(failing);
 			return _('Everything is allowed right now.');
 		}
 
@@ -1014,8 +1049,8 @@ return view.extend({
 			function stepSummary() {
 				const rows = [
 					[ _('Who'), whoPhrase(draft) ],
-					[ _('What'), draft.who === 'network' ? _('All internet') : (draft.what === 'internet' ? _('All internet') : whatPhrase(draft)) ],
-					[ _('When'), draft.always ? _('All the time') : (draft.name ? _('%s · %s to %s').format(draft.name, draft.start, draft.end) : _('%s, %s to %s').format(dayList(draft.days), draft.start, draft.end)) ]
+					[ _('What'), draft.who === 'network' ? _('All internet') : (draft.what === 'internet' ? _('All internet') : (ruleLevel(draft) ? levelLabel(ruleLevel(draft)) : whatPhrase(draft))) ],
+					[ _('When'), scheduleText(draft) ]
 				];
 				return E('div', { 'class': 'ew-parental-summary' }, [
 					E('p', { 'class': 'ew-parental-sentence' }, [ ruleSentence(draft) ]),
@@ -1244,7 +1279,7 @@ return view.extend({
 					if ((l.apps || []).length) parts.push(_('%d apps').format(l.apps.length));
 					if ((l.domains || []).length) parts.push(_('%d websites').format(l.domains.length));
 					const chips = [];
-					(l.apps || []).slice(0, 2).forEach((a) => chips.push(E('span', { 'class': 'u-chip' }, [ a ])));
+					(l.apps || []).slice(0, 2).forEach((a) => chips.push(E('span', { 'class': 'u-chip' }, [ appLabel(a) ])));
 					(l.domains || []).slice(0, 2).forEach((d) => chips.push(E('span', { 'class': 'u-chip' }, [ d ])));
 					const more = (l.apps || []).length + (l.domains || []).length - chips.length;
 					if (more > 0) chips.push(E('span', { 'class': 'u-chip' }, [ '+%d'.format(more) ]));
@@ -1267,7 +1302,7 @@ return view.extend({
 			const table = set.table([
 				[ _('Rule'), (r) => E('div', { 'class': 'ew-parental-rulecell' }, [
 					E('button', { 'type': 'button', 'class': 'u-link ew-parental-name', 'aria-label': _('Edit rule: %s').format(ruleSentence(r)), 'click': () => openRuleDrawer(r, 1) }, [ ruleSentence(r) ]),
-					E('small', { 'class': 'u-muted' }, [ r.always ? _('All the time') : _('%s, %s to %s').format(dayList(r.days), r.start, r.end) ])
+					E('small', { 'class': 'u-muted' }, [ scheduleText(r) ])
 				]), 'ew-parental-col-rule' ],
 				[ _('Status'), (r) => ruleChip(r), 'ew-parental-col-status' ],
 				[ _('Actions'), (r) => E('div', { 'class': 'ew-parental-actions' }, [
