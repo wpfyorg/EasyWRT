@@ -1,1025 +1,1418 @@
 'use strict';
 'require view';
+'require dom';
 'require ui';
 'require rpc';
-'require cortex.set as set';
-'require cortex.data as data';
-'require cortex.ui as cui';
+'require set';
+'require data';
+'require poll';
+'require tools.widgets as widgets';
+'require cortex.set.ui as cui';
 
-/*
- * Settings > Parental Controls.
- * Network pause policy and per-profile DNS filtering; firewall settings are not edited here.
- * Licensed under the GNU General Public License v2.0 only.
- */
-
-const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status' });
-const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ] });
-const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ] });
-const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
-const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'profile', 'confirm', 'minutes' ] });
-const callAllow = rpc.declare({ object: 'easywrt.parental', method: 'allow', params: [ 'profile', 'minutes', 'confirm', 'caller_ip' ] });
-const callDisable = rpc.declare({ object: 'easywrt.parental', method: 'disable', params: [ 'confirm' ] });
-const callRecover = rpc.declare({ object: 'easywrt.parental', method: 'recover' });
-
-/* the address this page was served to, so the router can refuse to block it */
-const callerIp = () => document.querySelector('meta[name="cx-remote"]')?.content || undefined;
+const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status', params: [], expect: {} });
+const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ], expect: {} });
+const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ], expect: {} });
+const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
+const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'target', 'confirm', 'caller_ip' ], expect: {} });
+const callAllow = rpc.declare({ object: 'easywrt.parental', method: 'allow', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
 
 const DAYS = [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ];
-const DAY_LABEL = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), thu: _('Thu'), fri: _('Fri'), sat: _('Sat') };
-const DAY_NAMES = [ _('Sunday'), _('Monday'), _('Tuesday'), _('Wednesday'), _('Thursday'), _('Friday'), _('Saturday') ];
-const DAY_CHOICES = DAYS.map((d) => [ d, DAY_LABEL[d] ]);
-const PAUSE_CHOICES = [ 30, 60, 120, 240, 480, 720, 1440 ];
-const DNS_HELP = {
-	off: _('No DNS filter for this profile. AdGuard Home\'s own settings still apply.'),
-	standard: _('Blocks known malware and phishing sites.'),
-	kids: _('Blocks adult content, turns on Safe Search and blocks malware and phishing.'),
-	strict: _('Kids filtering plus social media and video services such as TikTok, Instagram, Snapchat, Twitch, Discord, Reddit and Roblox.')
-};
-const DNS_DELAY = _('Changes apply within about a minute; a device needs an IP address first.');
-const SCOPE_ICONS = { network: 'network', devices: 'monitor-smartphone', person: 'circle-user-round' };
-let nextId = 0;
+const WEEK = [ 'mon', 'tue', 'wed', 'thu', 'fri' ];
+const DAY_SHORT = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), thu: _('Thu'), fri: _('Fri'), sat: _('Sat') };
+
+const PRESETS = [
+	{ id: 'social', title: _('Social media'), desc: _('Instagram, TikTok, Snapchat, Reddit, Discord and Facebook'), icon: 'users', apps: [ 'instagram', 'tiktok', 'snapchat', 'reddit', 'discord', 'facebook' ] },
+	{ id: 'video', title: _('Video'), desc: _('YouTube, Twitch, Netflix and TikTok'), icon: 'video', apps: [ 'youtube', 'twitch', 'netflix', 'tiktok' ] },
+	{ id: 'gaming', title: _('Games'), desc: _('Roblox, Steam, Epic Games and Minecraft'), icon: 'gamepad-2', apps: [ 'roblox', 'steam', 'epic-games', 'minecraft' ] },
+	{ id: 'shopping', title: _('Shopping'), desc: _('Amazon, eBay and Flipkart'), icon: 'tag', apps: [ 'amazon', 'ebay', 'flipkart' ] },
+	{ id: 'news', title: _('News'), desc: _('News websites'), icon: 'file', apps: [ 'news-sites' ] },
+	{ id: 'adult', title: _('Adult content'), desc: _('Adult websites and dating apps'), icon: 'ban', apps: [ 'adult-sites', 'dating' ] }
+];
+
+const APP_CHOICES = (() => {
+	const seen = {}, out = [];
+	PRESETS.forEach((p) => p.apps.forEach((a) => { if (!seen[a]) { seen[a] = true; out.push([ a, a ]); } }));
+	return out;
+})();
 
 const ERROR_TEXT = {
-	drift: _('Saved profiles changed outside EasyWRT. Restore the original settings before making changes.'),
-	recovery: _('A previous change did not finish. Repair parental controls before continuing.'),
-	startup: _('Could not update startup settings.'),
-	nft_read: _('Could not check the router’s access rules.'),
-	confirm: _('Confirm this change before continuing.'),
-	lock: _('Another parental controls change is in progress. Try again.'),
-	stale: _('The configuration changed. Review the changes again before applying.'),
-	offload: _('Turn off flow offloading in Firewall settings before using parental controls.'),
-	nft_missing: _('The firewall tool is not available on this router.'),
-	collision: _('A different firewall table uses the parental controls name. It was left unchanged.'),
-	nft_validate: _('The router rejected the generated firewall rules. The previous rules were kept.'),
-	nft_apply: _('The router could not apply the firewall rules. The previous rules were kept.'),
-	cron: _('The router could not update the schedule entry.'),
-	not_enabled: _('Turn on parental controls before pausing a network.'),
-	not_found: _('That profile no longer exists. Refresh the page.'),
-	minutes: _('Choose a pause length between 1 minute and 24 hours.'),
-	not_configured: _('Set up parental controls first.'),
-	write: _('The router could not save the configuration.'),
-	snapshot: _('The router could not save a recovery copy of the configuration.'),
-	state: _('The router could not save the feature state.'),
-	runtime: _('The router could not save temporary pause state.'),
-	hash: _('The router cannot verify file changes right now.')
+	invalid: _('Some of the details are not valid. Check the form and try again.'),
+	exception: _('The router could not finish the change. Nothing was saved.'),
+	rollback: _('The change failed and the previous settings were restored.'),
+	tx: _('The router was busy and did not save the change. Try again.'),
+	verify: _('The new settings did not start correctly. The previous settings were restored.'),
+	v2_config: _('The saved settings could not be read. Nothing was changed.'),
+	target: _('That person or rule no longer exists. Refresh and try again.'),
+	minutes: _('Choose a time between 1 minute and 24 hours.'),
+	protected_device: _('This device is protected by another rule and cannot be paused.'),
+	config_size: _('There are too many entries to save. Remove something first.'),
+	batch_write: _('The router could not save the settings. Nothing was changed.'),
+	drift: _('The settings were changed elsewhere. Refresh and try again.'),
+	lock: _('Another change is still running. Wait a moment and try again.'),
+	offload: _('Turn off flow offloading in Firewall settings first.'),
+	stale: _('The settings were changed elsewhere. Refresh and try again.'),
+	not_found: _('That item was not found. Refresh and try again.'),
+	not_enabled: _('Parental controls are off. Turn them on first.'),
+	recovery: _('The saved settings need repair. Refresh and check the message at the top.'),
+	snapshot: _('The router could not make a backup before saving. Nothing was changed.'),
+	write: _('The router could not save the settings. Nothing was changed.'),
+	state: _('The router could not save its state. Try again.'),
+	startup: _('The startup script could not be updated. Nothing was changed.'),
+	cron: _('The schedule could not be updated. Nothing was changed.'),
+	nft_validate: _('The firewall rules are not valid. Nothing was changed.'),
+	nft_apply: _('The firewall rules could not be started. The previous rules were restored.'),
+	nft_delete: _('The old firewall rules could not be removed. Try again.'),
+	nft_missing: _('The firewall is not ready. Try again in a moment.'),
+	nft_read: _('The firewall rules could not be read. Try again.'),
+	collision: _('A rule name is already in use. Choose another name.'),
+	confirm: _('Please confirm the change before saving.'),
+	timeout: _('The router took too long to answer. Refresh to see what happened.')
 };
 
-function text(v) { return typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim(); }
-function plural(n, one, many) { return n === 1 ? one : many; }
+function callerIp() {
+	const m = document.querySelector('meta[name="cx-route"]');
+	return m ? m.getAttribute('content') || '' : '';
+}
 
+function routeWritable() {
+	return Promise.resolve(ui.menu.load()).then((tree) => {
+		let node = null;
+		const walk = (n, key) => {
+			if (!n || typeof n !== 'object' || node) return;
+			const p = Array.isArray(n.path) ? n.path.join('/') : n.path;
+			if (key === 'parental' || p === 'admin/settings/parental') { node = n; return; }
+			const kids = Array.isArray(n.children) ? n.children : Object.values(n.children || {});
+			kids.forEach((k, i) => walk(k, Array.isArray(n.children) ? null : Object.keys(n.children || {})[i]));
+		};
+		walk(tree, null);
+		return node ? node.readonly !== true : true;
+	}).catch(() => true);
+}
 function errorText(r) {
-	if (r && Array.isArray(r.blockers) && r.blockers.length)
-		return r.blockers.map((b) => text(b.message || b.code)).filter(Boolean).join(' ');
-	const code = text(r && r.error);
-	return ERROR_TEXT[code] || (code ? _('The router did not complete the change (%s).').format(code) : _('The router did not complete the change.'));
+	const code = r && (r.error || r.code);
+	if (!code) return ERROR_TEXT.exception;
+	const msg = r && (r.message || r.detail);
+	if (typeof msg === 'string' && msg && !ERROR_TEXT[code])
+		return msg;
+	return ERROR_TEXT[code] || _('Something went wrong. Nothing was changed.');
 }
 
-async function routeWritable() {
-	if (typeof L !== 'undefined' && typeof L.hasViewPermission === 'function' && L.hasViewPermission() === false)
-		return false;
-	if (typeof ui === 'undefined' || !ui.menu || typeof ui.menu.load !== 'function') return false;
-	try {
-		const tree = await ui.menu.load();
-		const node = [ 'admin', 'settings', 'parental' ].reduce((n, k) => n?.children?.[k], tree);
-		return !!node && node.satisfied !== false && node.readonly !== true;
-	} catch (e) { return false; }
+function statusChip(t, cls, icon) {
+	return E('span', { 'class': 'u-chip' + (cls ? ' ' + cls : '') }, [ icon ? data.icon(icon) : '', t ]);
 }
 
-function cloneWindow(w) {
-	return {
-		id: w.id || '', profile: w.profile || '',
-		days: Array.isArray(w.days) ? w.days.slice() : [],
-		start: w.start || '22:00', end: w.end || '07:00', enabled: w.enabled !== false
-	};
+function textOf(n) {
+	if (!n) return '';
+	if (typeof n === 'string') return n;
+	return n.message || n.detail || n.code || '';
 }
 
-function configFromStatus(s) {
-	return {
-		profiles: (s?.config?.profiles || []).map((p) => ({
-			id: p.id, name: p.name || '', network: p.network || '',
-			scope: p.scope || 'network', macs: (p.macs || []).slice(), dns: p.dns || ''
-		})),
-		windows: (s?.config?.windows || []).map(cloneWindow)
-	};
-}
-
-function sameConfig(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
-
-function pauseLabel(m) {
-	return m < 60 ? _('%d minutes').format(m) : m === 60 ? _('1 hour') : _('%d hours').format(m / 60);
-}
-
-const MORNING_MINUTE = 7 * 60;
-
-function clockLabel(minute) {
-	const m = ((minute % 1440) + 1440) % 1440;
-	return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function toMin(hhmm) {
+	const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || ''));
+	if (!m) return null;
+	const h = +m[1], mi = +m[2];
+	if (h > 23 || mi > 59) return null;
+	return h * 60 + mi;
 }
 
 function routerMinute(s) {
-	const c = s?.clock;
-	return c && Number.isInteger(c.hour) && Number.isInteger(c.min) ? c.hour * 60 + c.min : null;
-}
-
-// Router clock time a number of minutes from now, or '' when the clock is unknown.
-function endsAt(s, minutes) {
-	const now = routerMinute(s);
-	return now === null ? '' : clockLabel(now + minutes);
-}
-
-const WEEK_ORDER = [ 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun' ];
-
-function deviceKind(name) {
-	const n = String(name || '').toLowerCase();
-	if (/ipad|tablet|kindle|\btab\b/.test(n)) return 'tablet';
-	if (/\btv\b|androidtv|appletv|smarttv|chromecast|roku|firestick|shield|bravia/.test(n)) return 'tv';
-	if (/iphone|pixel|galaxy|phone/.test(n)) return 'phone';
-	if (/macbook|laptop|notebook|thinkpad|\bmac\b/.test(n) && !/imac|mac-?mini/.test(n)) return 'laptop';
-	if (/imac|mac-?mini|desktop|\bpc\b|workstation/.test(n)) return 'desktop';
-	if (/nas|server|raspberry|proxmox|synology|qnap|unraid/.test(n)) return 'server';
-	if (/speaker|echo|homepod|sonos/.test(n)) return 'speaker';
-	if (/printer|print/.test(n)) return 'printer';
-	if (/doorbell|camera|cam\b|tapo/.test(n)) return 'camera';
-	if (/console|playstation|xbox|switch/.test(n)) return 'console';
-	if (/watch/.test(n)) return 'watch';
-	if (/router|gateway|udm|access-?point|mesh/.test(n)) return 'router';
-	return 'generic';
-}
-
-function daySummary(days) {
-	const set = new Set((days || []).map((d) => text(d).toLowerCase()));
-	const picked = WEEK_ORDER.filter((d) => set.has(d));
-	if (!picked.length) return _('No days');
-	if (picked.length === 7) return _('Every day');
-	if (picked.length === 5 && [ 'mon', 'tue', 'wed', 'thu', 'fri' ].every((d) => set.has(d))) return _('Weekdays');
-	if (picked.length === 2 && set.has('sat') && set.has('sun')) return _('Weekends');
-	const runs = [];
-	let start = null, prev = null;
-	for (const d of picked) {
-		const idx = WEEK_ORDER.indexOf(d);
-		if (prev != null && idx === prev + 1) prev = idx;
-		else {
-			if (start != null) runs.push([ start, prev ]);
-			start = prev = idx;
-		}
+	const c = s && s.clock;
+	if (!c || c.hour == null) {
+		const d = new Date();
+		return d.getHours() * 60 + d.getMinutes();
 	}
-	if (start != null) runs.push([ start, prev ]);
-	return runs.map(([ a, b ]) => a === b ? DAY_LABEL[WEEK_ORDER[a]] : `${DAY_LABEL[WEEK_ORDER[a]]}–${DAY_LABEL[WEEK_ORDER[b]]}`).join(', ');
+	return c.hour * 60 + c.min;
 }
 
-function scheduleText(w) {
-	const days = daySummary(w.days);
-	return w.enabled === false ? _('%s · %s–%s (off)').format(days, w.start, w.end) : `${days} · ${w.start}–${w.end}`;
+function clockLabel(m) {
+	m = ((Math.round(m) % 1440) + 1440) % 1440;
+	const h = Math.floor(m / 60), mi = m % 60;
+	return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
 }
 
-function clockText(s) {
-	const c = s?.clock;
-	if (!c) return '';
-	const hh = String(c.hour).padStart(2, '0'), mm = String(c.min).padStart(2, '0');
-	return _('Router time: %s %s:%s').format(DAY_NAMES[c.wday] || '', hh, mm);
+function untilLabel(exp, s) {
+	const mins = Math.max(1, Math.ceil((exp - (s.time || Math.floor(Date.now() / 1000))) / 60));
+	return clockLabel(routerMinute(s) + mins);
 }
 
-function pauseText(s, a) {
-	if (!a) return _('Not paused');
-	const parts = [];
-	if (a.reasons.includes('manual')) {
-		const exp = s?.pauses?.[a.profile] || a.manual_expires;
-		const mins = exp ? Math.max(1, Math.ceil((exp - (s?.time || 0)) / 60)) : 0;
-		const end = mins ? endsAt(s, mins) : '';
-		parts.push(end ? _('Until %s').format(end) : mins ? _('%d min left').format(mins) : _('Manual pause'));
-	}
-	if (a.reasons.includes('schedule')) parts.push(_('Paused by schedule'));
-	return parts.join('; ');
+function dayList(days) {
+	const d = days || [];
+	if (d.length === 7) return _('every day');
+	if (d.length === 5 && WEEK.every((x) => d.indexOf(x) >= 0)) return _('weekdays');
+	return d.map((x) => DAY_SHORT[x] || x).join(', ');
 }
 
-function confirmDialog(title, children, okLabel) {
-	if (typeof ui === 'undefined' || typeof ui.showModal !== 'function')
-		return Promise.resolve(typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(title));
-	return new Promise((resolve) => {
-		let done = false;
-		const close = (val) => {
-			if (done) return;
-			done = true;
-			ui.hideModal();
-			resolve(val);
-		};
-		set.openModal(title, [
-			...children,
-			E('div', { class: 'right' }, [
-				E('button', { type: 'button', class: 'btn', click: () => close(false) }, [ _('Cancel') ]),
-				E('button', { type: 'button', class: 'btn primary', click: () => close(true) }, [ okLabel ])
-			])
-		], '', () => close(false));
+function newId(prefix) {
+	return prefix + Math.random().toString(36).slice(2, 8);
+}
+
+function cloneModel(s) {
+	const m = (s && s.model) || {};
+	const copy = (o) => (o && typeof o === 'object') ? JSON.parse(JSON.stringify(o)) : {};
+	return {
+		schema: 2,
+		enabled: s && s.enabled === true,
+		people: (m.people || []).map((p) => ({ id: p.id, name: p.name || '', macs: (p.macs || []).slice() })),
+		lists: (m.lists || []).map((l) => ({ id: l.id, name: l.name || '', builtin: l.builtin || '', preset: l.preset || '', apps: (l.apps || []).slice(), domains: (l.domains || []).slice() })),
+		rules: (m.rules || []).map((r) => ({
+			id: r.id, name: r.name || '', who: r.who || 'person', person: r.person || '',
+			macs: (r.macs || []).slice(), network: r.network || '', what: r.what || 'internet',
+			lists: (r.lists || []).slice(), always: !!r.always, days: (r.days || []).slice(),
+			start: r.start || '', end: r.end || '', enabled: r.enabled !== false
+		})),
+		pauses: copy(m.pauses), allows: copy(m.allows), pause_set: copy(m.pause_set),
+		pause_boot: copy(m.pause_boot), pause_uptime: copy(m.pause_uptime)
+	};
+}
+
+function cleanTarget(cfg, key) {
+	[ cfg.pauses, cfg.allows, cfg.pause_set, cfg.pause_boot, cfg.pause_uptime ].forEach((m) => {
+		if (m && typeof m === 'object') delete m[key];
 	});
 }
 
-function confirmAction(title, message, okLabel) {
-	return confirmDialog(title, [ E('p', {}, [ message ]) ], okLabel);
+function normalizeDomain(raw) {
+	let s = String(raw || '').trim().toLowerCase();
+	s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
+	s = s.replace(/^\/\//, '');
+	s = s.split(/[\/?#]/)[0];
+	s = s.replace(/^www\./, '');
+	return s;
 }
 
-function reviewSummary(r, enabled, wasEnabled, okLabel) {
-	const draft = r.draft || {};
-	const profiles = draft.profiles || [];
-	const windows = draft.windows || [];
-	const pn = plural(profiles.length, _('profile'), _('profiles'));
-	const wn = plural(windows.length, _('schedule'), _('schedules'));
-	let question;
-	if (enabled && !wasEnabled)
-		question = _('Turn on parental controls for %d %s and %d %s?').format(profiles.length, pn, windows.length, wn);
-	else if (enabled)
-		question = _('Save %d %s and %d %s?').format(profiles.length, pn, windows.length, wn);
-	else
-		question = _('Save %d %s and %d %s with parental controls off?').format(profiles.length, pn, windows.length, wn);
-	const nodes = [ E('p', {}, [ question ]) ];
-	const byId = Object.create(null);
-	for (const p of profiles) byId[p.id] = p;
-	for (const p of profiles)
-		nodes.push(E('p', {}, [ p.scope === 'person'
-			? _('%s (a person, on any network): %s').format(p.name, (p.macs || []).join(', '))
-			: _('%s on %s: %s').format(p.name, p.network,
-				p.scope === 'devices' ? (p.macs || []).join(', ') : _('Whole network')) ]));
-	for (const w of windows) {
-		const p = byId[w.profile];
-		nodes.push(E('p', {}, [ _('%s: %s, %s to %s').format(p ? p.name : w.profile,
-			(w.days || []).map((d) => DAY_LABEL[d] || d).join(', '), w.start, w.end) ]));
-	}
-	for (const n of (r.notices || []))
-		nodes.push(E('p', { class: 'u-muted' }, [ text(n.message || n.code) ]));
-	nodes.push(E('p', { class: 'u-muted' }, [ _('A network pause blocks routed traffic both ways. Device rules only block outgoing requests. Saving ends temporary overrides. Other firewall rules still apply.') ]));
-	return confirmDialog(_('Review changes'), [ E('div', { class: 'ew-parental-review' }, nodes) ], okLabel);
+function validDomain(d) {
+	return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(d);
 }
 
-function pauseDialog(p, mode, status) {
-	const title = mode === 'pause' ? _('Pause access?') : _('Allow temporary access?');
-	const okLabel = mode === 'pause' ? _('Pause') : _('Allow');
-	const detailText = (label) => mode === 'pause'
-		? (p.scope === 'person'
-			? _('Block requests from %s\'s devices %s? This will not block all incoming traffic.').format(p.name, label)
-			: p.scope === 'devices'
-			? _('Block requests from %s on %s %s? This will not block all incoming traffic.').format(p.name, p.network, label)
-			: _('Pause routed traffic on %s %s? Devices on the same network can still reach each other.').format(p.name, label))
-		: _('Skip this schedule for %s %s? Other firewall rules still apply.').format(p.name, label);
-	if (typeof ui === 'undefined' || typeof ui.showModal !== 'function') {
-		const ok = typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm(detailText(_('for %s').format(pauseLabel(60))));
-		return Promise.resolve(ok ? 60 : null);
-	}
-	return new Promise((resolve) => {
-		let done = false;
-		const id = `ew-parental-pause-${++nextId}`;
-		const now = routerMinute(status);
-		const choices = PAUSE_CHOICES.map((m) => ({ value: String(m), minutes: m, label: pauseLabel(m), when: _('for %s').format(pauseLabel(m)) }));
-		if (now !== null) {
-			const morning = clockLabel(MORNING_MINUTE);
-			choices.push({ value: 'morning', minutes: 'morning',
-				label: _('Until %s (router time)').format(morning), when: _('until %s').format(morning) });
-		}
-		const select = E('select', { class: 'cbi-input-select', 'aria-label': _('Pause length'), id }, choices.map((c) =>
-			E('option', { value: c.value, selected: c.minutes === 60 && c.value !== 'morning' ? '' : null }, [ c.label ])));
-		const chosen = () => choices.find((c) => c.value === select.value) || choices[1];
-		const detail = E('p', { class: 'ew-parental-pause-detail' }, [ detailText(chosen().when) ]);
-		select.addEventListener('change', () => { detail.textContent = detailText(chosen().when); });
-		const close = (val) => {
-			if (done) return;
-			done = true;
-			ui.hideModal();
-			resolve(val);
-		};
-		set.openModal('', [
-			E('div', { class: 'ew-parental-modal-head' }, [
-				E('span', { class: `ew-parental-modal-icon${mode === 'allow' ? ' ew-parental-modal-icon-allow' : ''}` }, [
-					data.icon(mode === 'pause' ? 'pause' : 'clock')
-				]),
-				E('h4', { class: 'ew-parental-modal-title' }, [ title ])
-			]),
-			detail,
-			E('div', { class: 'ew-parental-pause' }, [
-				E('label', { for: id }, [ _('Pause length') ]),
-				select
-			]),
-			E('div', { class: 'right ew-parental-modal-actions' }, [
-				E('button', { type: 'button', class: 'btn', click: () => close(null) }, [ _('Cancel') ]),
-				E('button', { type: 'button', class: 'btn primary', click: () => close(chosen().minutes) }, [
-					data.icon(mode === 'pause' ? 'pause' : 'clock'), okLabel
-				])
-			])
-		], 'ew-parental-pause-dialog', () => close(null));
-	});
+function isSchoolNights(r) {
+	const d = (r.days || []).slice().sort().join(',');
+	return d === WEEK.slice().sort().join(',') && r.start === '21:00' && r.end === '07:00';
 }
 
 return view.extend({
-	async load() {
-		let status = null, failed = false;
-		try { status = await callStatus(); } catch (e) { failed = true; }
-		try { await set.useStyles(); } catch (e) {}
-		let leases = [];
-		try { leases = (await set.leases())?.dhcp_leases || []; } catch (e) {}
-		const readOnly = !(await routeWritable());
-		return { status, failed, readOnly, leases };
+	load() {
+		return Promise.all([
+			callStatus().catch(() => null),
+			set.leases().catch(() => ({ dhcp_leases: [] })),
+			routeWritable().catch(() => true)
+		]).then(([ status, leases, writable ]) => ({ status, leases: (leases && leases.dhcp_leases) || [], writable }));
 	},
 
 	render(loaded) {
+		const { status: initial, leases, writable } = loaded || {};
 		const state = {
-			status: loaded?.status || null,
-			failed: loaded?.failed === true,
-			readOnly: loaded?.readOnly !== false,
-			leases: (loaded?.leases || []).filter((l) => l && l.macaddr),
-			busy: false,
-			openDrawer: false,
-			message: '',
-			error: ''
+			status: initial,
+			leases: leases || [],
+			writable: writable !== false,
+			tab: 'people',
+			error: '',
+			info: ''
 		};
-		const root = E('div', { class: 'u-set ew-parental' });
-		const fromClient = new URLSearchParams(window.location.hash.slice(1)).get('device');
-		const selected = data.MAC.test(fromClient || '') ? fromClient.toLowerCase() : '';
+		const root = E('div', { 'class': 'u-set ew-parental' });
 
-		const READ_ERROR = _('Could not read parental controls state.');
-		const refresh = async () => {
-			try {
-				const s = await callStatus();
-				if (!s) throw new Error('empty');
-				state.status = s;
-				state.failed = false;
-				if (state.error === READ_ERROR) state.error = '';
-				return true;
-			} catch (e) {
-				state.error = READ_ERROR;
-				if (!state.status) state.failed = true;
-				return false;
+
+		const model = () => (state.status && state.status.model) || {};
+		const people = () => model().people || [];
+		const lists = () => model().lists || [];
+		const rules = () => model().rules || [];
+		const dns = () => (state.status && state.status.dns) || {};
+		const now = () => (state.status && state.status.time) || Math.floor(Date.now() / 1000);
+
+		const personName = (id) => (people().find((p) => p.id === id) || {}).name || _('Someone');
+		const listName = (id) => (lists().find((l) => l.id === id) || {}).name || id;
+
+		function whatPhrase(r) {
+			if (r.what === 'internet') return _('the internet');
+			const names = (r.lists || []).map(listName);
+			return names.length ? names.join(_(' or ')) : _('blocked apps and websites');
+		}
+
+		function whoPhrase(r) {
+			if (r.who === 'network') return _('Everyone');
+			if (r.who === 'devices') {
+				const known = knownDevices();
+				const names = (r.macs || []).map((m) => (known[m] || {}).name || m);
+				return names.length ? names.join(', ') : _('Chosen devices');
 			}
-		};
+			return personName(r.person);
+		}
 
-		const refreshAndPaint = async () => {
-			await refresh();
-			if (root.isConnected) paint();
-		};
+		function ruleSentence(r) {
+			if (r.who === 'network')
+				return _('All internet is blocked for everyone on the network.');
+			const who = whoPhrase(r);
+			const what = whatPhrase(r);
+			if (r.always)
+				return _('%s can\'t use %s.').format(who, what);
+			let when;
+			if (r.name) when = _('on %s').format(r.name);
+			else if (isSchoolNights(r)) when = _('on school nights');
+			else when = _('from %s to %s on %s').format(r.start, r.end, dayList(r.days));
+			return _('%s can\'t use %s %s.').format(who, what, when);
+		}
 
-		const run = async (fn, okMessage) => {
-			if (state.busy || state.readOnly) return;
-			state.busy = true;
-			state.error = '';
-			state.message = '';
-			paint();
-			try {
-				const r = await fn();
-				if (r && r.ok === true) {
-					state.message = typeof okMessage === 'function' ? okMessage(r) : okMessage;
-					await refresh();
-				} else {
-					state.error = errorText(r);
-					await refresh();
-				}
-			} catch (e) {
-				state.error = _('The router did not answer. Check the connection and try again.');
+		function ruleActive(r) {
+			if (!r || r.enabled === false) return false;
+			if (r.always) return true;
+			const c = state.status && state.status.clock;
+			if (!c || c.wday == null) return false;
+			const t = c.hour * 60 + c.min;
+			const st = toMin(r.start), en = toMin(r.end);
+			if (st == null || en == null || st === en) return false;
+			const days = r.days || [];
+			const today = DAYS[c.wday], yest = DAYS[(c.wday + 6) % 7];
+			const onToday = days.indexOf(today) >= 0, onYest = days.indexOf(yest) >= 0;
+			if (st < en) return onToday && t >= st && t < en;
+			return (onToday && t >= st) || (onYest && t < en);
+		}
+
+		function ruleRemaining(r) {
+			if (!r || r.always) return null;
+			const c = state.status && state.status.clock;
+			if (!c || c.wday == null) return null;
+			const t = c.hour * 60 + c.min;
+			const st = toMin(r.start), en = toMin(r.end);
+			if (st == null || en == null || st === en) return null;
+			const days = r.days || [];
+			const today = DAYS[c.wday], yest = DAYS[(c.wday + 6) % 7];
+			if (st < en)
+				return (days.indexOf(today) >= 0 && t >= st && t < en) ? en - t : null;
+			if (days.indexOf(today) >= 0 && t >= st) return en + 1440 - t;
+			if (days.indexOf(yest) >= 0 && t < en) return en - t;
+			return null;
+		}
+
+		function activeRuleFor(p) {
+			return rules().find((r) => r.who === 'person' && r.person === p.id && ruleActive(r));
+		}
+
+		function pauseOf(p) {
+			const m = state.status.pauses || {};
+			return m['person:' + p.id] != null ? m['person:' + p.id] : m[p.id];
+		}
+
+		function allowOf(p) {
+			const m = state.status.allows || {};
+			return m['person:' + p.id] != null ? m['person:' + p.id] : m[p.id];
+		}
+
+		function knownDevices() {
+			const map = {};
+			(state.leases || []).forEach((l) => {
+				const mac = String(l.macaddr || l.mac || '').toLowerCase();
+				if (!mac) return;
+				map[mac] = { mac: mac, name: l.hostname || l.ipaddr || mac };
+			});
+			people().forEach((p) => {
+				(p.macs || []).forEach((m) => {
+					const mac = String(m).toLowerCase();
+					if (!map[mac]) map[mac] = { mac: mac, name: mac };
+				});
+			});
+			return map;
+		}
+
+		function personChip(p) {
+			const s = state.status;
+			const t = now();
+			if (!s.enabled) return statusChip(_('Off'), 'off');
+			const pv = pauseOf(p);
+			if (pv && pv > t) return statusChip(_('Paused until %s').format(untilLabel(pv, s)), 'warn', 'pause');
+			const av = allowOf(p);
+			if (av && av > t) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
+			const r = activeRuleFor(p);
+			if (r) {
+				const rem = ruleRemaining(r);
+				if (rem == null) return statusChip(_('Blocked now'), 'bad', 'lock');
+				const endAt = routerMinute(s) + rem;
+				return statusChip(_('Blocked until %s').format(clockLabel(endAt)), 'bad', 'lock');
 			}
-			state.busy = false;
-			paint();
-		};
+			const next = rules().find((x) => x.enabled !== false && x.who === 'person' && x.person === p.id && !x.always);
+			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
+			return statusChip(_('Free'), 'off');
+		}
 
-		const reviewAndApply = async (config, enabled, opts) => {
+		function ruleChip(r) {
+			const s = state.status;
+			if (!r.enabled) return statusChip(_('Off'), 'off');
+			const t = now();
+			const pause = (s.pauses || {})['rule:' + r.id];
+			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
+			const allow = (s.allows || {})['rule:' + r.id];
+			if (allow && allow > t) return statusChip(_('Allowed until %s').format(untilLabel(allow, s)), 'ok', 'play');
+			if (ruleActive(r)) {
+				const rem = ruleRemaining(r);
+				if (rem == null) return statusChip(_('Blocking now'), 'bad', 'lock');
+				return statusChip(_('Blocking until %s').format(clockLabel(routerMinute(s) + rem)), 'bad', 'lock');
+			}
+			if (!r.always && r.start) return statusChip(_('Next %s').format(r.start), 'off');
+			return statusChip(_('Ready'), 'off');
+		}
+
+		function topStatus() {
+			const s = state.status;
+			if (!s) return _('Could not load the settings.');
+			if (!people().length && !rules().length) return _('Off — add a person to begin.');
+			if (!s.enabled) return _('Off — nothing is blocked.');
+			const t = now();
+			for (let i = 0; i < people().length; i++) {
+				const p = people()[i], pv = pauseOf(p);
+				if (pv && pv > t) return _('%s is paused until %s.').format(p.name, untilLabel(pv, s));
+			}
+			for (let i = 0; i < people().length; i++) {
+				const p = people()[i], av = allowOf(p);
+				if (av && av > t) continue;
+				const r = activeRuleFor(p);
+				if (r) return _('%s is blocked by %s.').format(p.name, r.name || _('a rule'));
+			}
+			return _('Everything is allowed right now.');
+		}
+
+		function showError(msg) {
+			state.error = msg || '';
+			state.info = '';
+			paint();
+		}
+
+		async function saveConfig(config, enabled, opts) {
+			const opts2 = opts || {};
 			let r;
-			try { r = await callReview(config, enabled, callerIp()); }
-			catch (e) { throw new Error(_('Could not review these changes.')); }
+			try {
+				r = await callReview(config, enabled === true, callerIp());
+			} catch {
+				throw new Error(errorText(null));
+			}
 			if (!r || r.ok !== true) throw new Error(errorText(r));
-			if (opts.unchanged && !opts.unchanged()) throw new Error(ERROR_TEXT.stale);
-			const ok = await reviewSummary(r, enabled, opts.wasEnabled, opts.okLabel);
-			if (!ok) return false;
+			const notes = []
+				.concat(r.notices || [], r.warnings || [], r.blockers || [])
+				.map(textOf).filter(Boolean);
+			if (notes.length) {
+				const ok = await confirmModal(_('Check before saving'), notes, _('Save anyway'));
+				if (!ok) return false;
+			}
 			let res;
-			try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
-			catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
+			try {
+				res = await callApply(config, enabled === true, true, r.fingerprint, callerIp());
+			} catch {
+				throw new Error(errorText(null));
+			}
 			if (!res || res.ok !== true) throw new Error(errorText(res));
-			return true;
-		};
-
-		const turnOn = async () => {
-			if (state.busy || state.readOnly || !state.status) return;
-			const s = state.status;
-			const config = configFromStatus(s);
-			state.busy = true;
+			state.status = res;
 			state.error = '';
-			state.message = '';
-			paint();
-			let r;
-			try { r = await callReview(config, true, callerIp()); }
-			catch (e) {
-				state.error = _('Could not review these changes.');
-				state.busy = false;
-				paint();
-				return;
-			}
-			if (!r || r.ok !== true) {
-				state.error = errorText(r);
-				state.busy = false;
-				paint();
-				return;
-			}
-			state.busy = false;
-			paint();
-			if (!sameConfig(config, configFromStatus(state.status)))
-				return;
-			const ok = await reviewSummary(r, true, false, _('Turn on parental controls'));
-			if (!ok) return;
-			await run(() => callApply(config, true, true, r.fingerprint, callerIp()), _('Parental controls are on.'));
-		};
+			state.info = opts2.info || '';
+			return true;
+		}
 
-		const turnOff = async () => {
-			if (state.busy || state.readOnly) return;
-			const ok = await confirmAction(_('Turn off parental controls?'),
-				_('Turn off parental controls? Saved profiles and schedules are kept, but no networks will be paused.'), _('Turn off'));
-			if (ok) await run(() => callDisable(true), _('Parental controls are off. Saved profiles and schedules were kept.'));
-		};
+		function confirmModal(title, lines, okLabel) {
+			return new Promise((resolve) => {
+				let done = false;
+				const finish = (v) => {
+					if (done) return;
+					done = true;
+					ui.hideModal();
+					resolve(v);
+				};
+				const body = E('div', { 'class': 'ew-parental-modal' }, [
+					E('div', { 'class': 'ew-parental-modal-body' }, lines.map((t) => E('p', {}, [ t ]))),
+					E('div', { 'class': 'ew-parental-modal-actions' }, [
+						E('button', { 'type': 'button', 'class': 'btn', 'click': () => finish(false) }, [ _('Cancel') ]),
+						E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => finish(true) }, [ okLabel || _('Continue') ])
+					])
+				]);
+				set.openModal(title, body, 'ew-parental-confirm-dialog', () => finish(false));
+			});
+		}
 
-		// The page's copy of the router clock can be old, so "until morning" asks again.
-		// Without an answer nothing is sent: run() reports the error.
-		const toMinutes = async (choice) => {
-			if (choice !== 'morning') return choice;
-			const now = routerMinute(await callStatus());
-			if (now === null) throw new Error('no router clock');
-			return (MORNING_MINUTE - now + 1440) % 1440 || 1440;
-		};
-
-		const pauseProfile = async (p) => {
-			const minutes = await pauseDialog(p, 'pause', state.status);
-			if (!minutes) return;
-			await run(async () => callPause(p.id, await toMinutes(minutes), true, callerIp()), _('Applied the restriction for %s.').format(p.name));
-		};
-
-		const allowTemporarily = async (p) => {
-			const minutes = await pauseDialog(p, 'allow', state.status);
-			if (!minutes) return;
-			await run(async () => callAllow(p.id, await toMinutes(minutes), true, callerIp()), _('Temporary access allowed.'));
-		};
-
-		const resumeProfile = async (p, allowed) => {
-			const ok = await confirmAction(allowed ? _('End temporary access?') : _('Resume access?'),
-				_('Use the saved rules for %s? If a schedule is active, the restriction stays in place until the schedule ends.').format(p.name),
-				_('Confirm'));
-			if (!ok) return;
-			await run(() => callResume(p.id, true, 0), (r) => r.still_paused
-				? _('%s is still restricted by a schedule.').format(p.name)
-				: _('Resumed %s.').format(p.name));
-		};
-
-		const edit = (p, prefillMac, addMac, from) => {
-			if (state.readOnly || !state.status) return;
+		function pauseModal(p, mode) {
 			const s = state.status;
-			const creating = !p;
-			const title = p ? p.name : _('Add person or group');
-			const wins = p ? (s.config.windows || []).filter((w) => w.profile === p.id) : [];
-			const schedules = wins.map(cloneWindow);
-			const known = [];
-			const seen = new Set();
-			for (const l of state.leases) {
-				const mac = text(l.macaddr).toLowerCase();
-				if (!data.MAC.test(mac) || seen.has(mac)) continue;
-				seen.add(mac);
-				const name = text(l.hostname) || text(l.ipaddr) || mac;
-				known.push({ mac, name, note: name === mac ? '' : mac });
-			}
-			const savedMacs = p ? (p.macs || []).map((m) => text(m).toLowerCase()).filter(Boolean) : [];
-			for (const mac of savedMacs) {
-				if (seen.has(mac)) continue;
-				seen.add(mac);
-				known.push({ mac, name: mac, note: _('Offline') });
-			}
-			const initialMacs = savedMacs.slice();
-			let offerChanged = false;
-			const extraMacs = [ creating ? text(prefillMac).toLowerCase() : '', text(addMac).toLowerCase() ]
-				.filter((m) => data.MAC.test(m));
-			for (const mac of extraMacs) {
-				if (!seen.has(mac)) {
-					seen.add(mac);
-					known.push({ mac, name: mac, note: _('Selected device') });
-				}
-				if (!initialMacs.includes(mac)) {
-					initialMacs.push(mac);
-					if (!creating) offerChanged = true;
-				}
-			}
-
-			const chosen = (v) => (v.scope === 'devices' || v.scope === 'person')
-				? [ ...new Set((v.macs || []).concat(data.splitList(v.more || '')).map((m) => text(m).toLowerCase()).filter(Boolean)) ]
-				: [];
-
-			const defaultScope = p ? (p.scope || 'network') : 'person';
-			const wordsFor = (scope) => scope === 'person'
-				? { placeholder: _('e.g. a child\'s name'), devices: _('Their devices') }
-				: { placeholder: scope === 'devices' ? _('e.g. Kids\' tablets') : _('e.g. Kids Wi-Fi'), devices: _('Devices') };
-			const words = wordsFor(defaultScope);
-			const f = new set.Form();
-			const nameField = f.input('name', _('Name'), p?.name || '', { placeholder: words.placeholder, validate: (v) => text(v) ? null : _('Enter a name.') });
-			const nets = (s.networks || []).map((n) => [ n.name, n.device ? `${n.name} (${n.device})` : n.name ]);
-			if (p?.network && !nets.some(([ v ]) => v === p.network)) nets.push([ p.network, p.network ]);
-			f.select('network', _('Network'), p?.network || nets[0]?.[0] || '', nets, {
-				show: (v) => v.scope !== 'person',
-				validate: (v, all) => all.scope === 'person' || v ? null : _('Choose a network.')
-			});
-			const scopeField = f.radios('scope', _('Applies to'), defaultScope, [
-				[ 'person', _('A person\'s devices') ], [ 'devices', _('Devices on one network') ], [ 'network', _('Whole network') ]
-			]);
-			if (creating && !s.enabled && !(s.config?.profiles || []).length)
-				f.text('', E('p', { class: 'u-muted' }, [ data.icon('info'), ' ', _('Adding the first profile turns parental controls on. You can switch them off at the top of the page.') ]));
-			scopeField.ctl.querySelectorAll('label.u-fcheck').forEach((l) => {
-				const r = l.querySelector('input[type="radio"]');
-				const icon = r && SCOPE_ICONS[r.value];
-				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
-			});
-			const selected = new Set(initialMacs);
-			const people = p && addMac && !from ? (s.config?.profiles || []).filter((x) => x.scope === 'person' && x.id !== p.id) : [];
-			if (from || people.length) {
-				/* a device belongs to one profile, and a device profile cannot be empty */
-				const only = !from && savedMacs.length === 1;
-				f.add({
-					key: 'offer', label: '', ctl: E('div', {}, [
-						E('p', { class: 'u-muted' }, [ data.icon('info'), ' ',
-							from ? _('Saving moves this device from %s to %s.').format(from.name, p.name)
-								: only ? _('This is the only device in %s. To give it to someone else, add another device here or remove %s first.').format(p.name, p.name)
-									: _('This device is in %s. To move it to a person instead:').format(p.name) ]),
-						from || only ? '' : E('div', { class: 'u-acts-row' }, people.map((person) => E('button', {
-							type: 'button', class: 'btn', click: () => edit(person, null, addMac, p)
-						}, [ data.icon('user'), _('Move to %s').format(person.name) ])))
-					]),
-					get: () => '', validate: () => null
-				});
-			}
-			const pickerTitle = E('strong', {}, [ words.devices ]);
-			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': words.devices });
-			const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: _('Search devices'), 'aria-label': _('Search devices') });
-			const list = E('div', { class: 'ew-parental-device-list' });
-			const count = E('span', { class: 'ew-parental-picker-count' });
-			const paintPicker = () => {
-				const q = text(search.value).toLowerCase();
-				const items = known.filter((d) => !q || d.name.toLowerCase().includes(q) || d.mac.includes(q) || text(d.note).toLowerCase().includes(q));
-				list.replaceChildren(...(items.length ? items.map((d) => {
-					const on = selected.has(d.mac);
-					const box = E('input', { type: 'checkbox', checked: on ? '' : null, change: (ev) => {
-						const label = ev.currentTarget.closest('label');
-						if (ev.target.checked) selected.add(d.mac); else selected.delete(d.mac);
-						if (label) label.classList.toggle('sel', ev.target.checked);
-						count.textContent = selected.size ? _('%d selected').format(selected.size) : _('None selected');
-						f.changed();
-					} });
-					const priv = (parseInt(d.mac.slice(0, 2), 16) & 2) !== 0;
-					return E('label', { class: `ew-parental-device${on ? ' sel' : ''}` }, [
-						box,
-						data.icon(`d-${deviceKind(d.name)}`, 'cx-icon u-glyph'),
-						E('span', { class: 'ew-parental-device-text' }, [
-							E('strong', {}, [ d.name ]),
-							d.note ? E('small', {}, [ d.note ]) : '',
-							priv ? E('small', {}, [ _('Private address — this device may change it.') ]) : ''
-						])
-					]);
-				}) : [ E('p', { class: 'u-muted' }, [ _('No matching devices.') ]) ]));
-				count.textContent = selected.size ? _('%d selected').format(selected.size) : _('None selected');
-			};
-			search.addEventListener('input', paintPicker);
-			paintPicker();
-			const pickerHelp = E('p', { class: 'u-muted ew-parental-picker-help' });
-			const syncPickerHelp = () => {
-				const scope = f.values().scope;
-				pickerHelp.textContent = scope === 'person'
-					? _('Blocks this person\'s devices on whichever network they use. Only outgoing requests are blocked; incoming traffic may still get through. Private addresses may change.')
-					: _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through.');
-			};
-			picker.append(
-				E('div', { class: 'ew-parental-picker-head' }, [ pickerTitle, count ]),
-				search, list, pickerHelp
-			);
-			const syncScopeWording = () => {
-				const scope = f.values().scope;
-				const w = wordsFor(scope);
-				nameField.ctl.placeholder = w.placeholder;
-				pickerTitle.textContent = w.devices;
-				picker.setAttribute('aria-label', w.devices);
-				syncPickerHelp();
-			};
-			scopeField.ctl.addEventListener('change', syncScopeWording);
-			f.add({
-				key: 'macs', label: '', cls: 'ew-parental-devices-row', ctl: picker,
-				show: (v) => v.scope === 'devices' || v.scope === 'person',
-				get: () => known.filter((d) => selected.has(d.mac)).map((d) => d.mac),
-				validate: (v, all) => (all.scope !== 'devices' && all.scope !== 'person') || chosen(all).length ? null : _('Select at least one device.')
-			});
-			f.input('more', _('Other MAC addresses'), '', {
-				show: (v) => v.scope === 'devices' || v.scope === 'person', placeholder: '02:00:00:00:00:01',
-				help: _('Use this only if the device is not listed. Separate addresses with spaces.'),
-				validate: (v) => data.splitList(v).every((m) => data.MAC.test(m)) ? null : _('Enter valid MAC addresses separated by spaces.')
-			});
-			const dnsField = f.select('dns', _('DNS filter'), p?.dns || 'off', [
-				[ 'off', _('Off') ],
-				[ 'standard', _('Standard') ],
-				[ 'kids', _('Kids') ],
-				[ 'strict', _('Strict') ]
-			], {
-				show: (v) => v.scope === 'devices' || v.scope === 'person'
-			});
-			const DNS_ICONS = { off: 'circle-dashed', standard: 'shield', kids: 'users', strict: 'lock' };
-			const dnsText = (v) => (DNS_HELP[v] || DNS_HELP.off) + ' ' + DNS_DELAY;
-			const dnsState = s.dns || {};
-			const dnsUnavailable = !dnsState.installed || !dnsState.paired || dnsState.available === false;
-			const dnsHelp = E('p', { class: 'u-fhelp ew-parental-dns-hint' });
-			const syncDnsHelp = () => {
-				if (dnsUnavailable) {
-					dnsHelp.className = 'u-fhelp ew-parental-dns-hint ew-parental-dns-warn';
-					dnsHelp.replaceChildren(data.icon('triangle-alert'), E('span', {}, [
-						_('The saved DNS filter level is not applied now. It needs AdGuard Home. '),
-						E('a', { href: L.url('admin/settings/protection') }, [ _('Open Protection') ])
-					]));
-					return;
-				}
-				const v = dnsField.ctl.value in DNS_ICONS ? dnsField.ctl.value : 'off';
-				dnsHelp.className = `u-fhelp ew-parental-dns-hint ew-parental-dns-${v}`;
-				dnsHelp.replaceChildren(data.icon(DNS_ICONS[v]), E('span', {}, [ dnsText(v) ]));
-			};
-			syncDnsHelp();
-			dnsField.row.querySelector('.u-fctl').appendChild(dnsHelp);
-			dnsField.ctl.addEventListener('change', syncDnsHelp);
-			if (dnsUnavailable) dnsField.ctl.disabled = true;
-
-			const schedBox = E('div', { class: 'ew-parental-schedules' });
-			const paintSchedules = () => {
-				const blocks = schedules.map((w, idx) => {
-					const sf = new set.Form(() => {
-						const sv = sf.values();
-						w.days = sv.days || [];
-						w.enabled = sv.enabled !== false;
-						f.changed();
-					});
-					const dayBox = E('div', { class: 'ew-parental-days', role: 'group', 'aria-label': _('Days') });
-					const paintDays = () => {
-						const on = new Set(w.days || []);
-						dayBox.replaceChildren(...DAY_CHOICES.map(([ d, label ]) => E('button', {
-							type: 'button', class: 'ew-parental-day', 'aria-pressed': on.has(d) ? 'true' : 'false',
-							click: () => {
-								if (on.has(d)) on.delete(d); else on.add(d);
-								w.days = DAYS.filter((x) => on.has(x));
-								paintDays();
-								sf.changed();
-							}
-						}, [ label ])));
-					};
-					sf.add({
-						key: 'days', ctl: dayBox,
-						get: () => (w.days || []).slice(),
-						validate: (v) => v && v.length ? null : _('Choose at least one day.')
-					}, _('Days'));
-					paintDays();
-					const startForm = new set.Form(() => {
-						w.start = startForm.values().start;
-						f.changed();
-					});
-					startForm.input('start', _('Pause at'), w.start, { type: 'time', validate: data.vHHMM, cls: 'ew-parental-time' });
-					const endForm = new set.Form(() => {
-						w.end = endForm.values().end;
-						f.changed();
-					});
-					endForm.input('end', _('Resume at'), w.end, { type: 'time', validate: data.vHHMM, cls: 'ew-parental-time' });
-					sf.add({
-						key: 'times', label: '', cls: 'ew-parental-times-row',
-						ctl: E('div', { class: 'ew-parental-times' }, [ startForm.node, endForm.node ]),
-						get: () => [ w.start, w.end ]
-					});
-					sf.check('enabled', '', w.enabled !== false, _('Enabled'));
-					return E('div', { class: 'ew-parental-schedule' }, [
-						E('div', { class: 'ew-parental-schedule-head' }, [
-							E('strong', {}, [ data.icon('clock'), _('Schedule %d').format(idx + 1) ]),
-							E('button', { type: 'button', class: 'btn u-bad', 'aria-label': _('Remove schedule %d').format(idx + 1), click: () => {
-								schedules.splice(idx, 1);
-								paintSchedules();
-								f.changed();
-							} }, [ data.icon('trash-2'), _('Remove') ])
-						]),
-						sf.node
-					]);
-				});
-				const add = E('button', { type: 'button', class: 'btn', 'aria-label': _('Add schedule'), click: () => {
-					schedules.push({ id: '', profile: p?.id || '', days: [ 'mon', 'tue', 'wed', 'thu', 'fri' ], start: '22:00', end: '07:00', enabled: true });
-					paintSchedules();
-					f.changed();
-				} }, [ data.icon('plus'), _('Add') ]);
-				schedBox.replaceChildren(
-					E('div', { class: 'ew-parental-schedules-head' }, [ E('strong', {}, [ data.icon('calendar-days'), _('Schedules') ]), add ]),
-					...(schedules.length ? blocks : [ E('p', { class: 'u-muted' }, [ _('No schedules. Access stays allowed until paused.') ]) ])
-				);
-			};
-			f.add({
-				key: 'schedules', label: '', cls: 'ew-parental-sched-row', ctl: schedBox,
-				get: () => schedules.map((w) => ({
-					id: w.id || '', days: (w.days || []).slice(), start: w.start, end: w.end, enabled: w.enabled !== false
-				})),
-				validate: (v) => {
-					for (const w of v || []) {
-						if (!w.days || !w.days.length) return _('Choose at least one day for each schedule.');
-						if (data.vHHMM(w.start) || data.vHHMM(w.end)) return _('Enter a time (HH:MM) for each schedule.');
-						if (w.start === w.end) return _('Start and end times must differ.');
+			const isPause = mode === 'pause';
+			const title = isPause ? _('Pause %s').format(p.name) : _('Allow %s').format(p.name);
+			const choices = [
+				[ '30', _('30 minutes') ],
+				[ '60', _('1 hour') ],
+				[ '120', _('2 hours') ],
+				[ '240', _('4 hours') ]
+			];
+			if (!isPause) choices.push([ '480', _('8 hours') ]);
+			if (isPause) {
+				let best = null;
+				rules().forEach((r) => {
+					if (r.who === 'person' && r.person === p.id) {
+						const rem = ruleRemaining(r);
+						if (rem != null && rem > 0 && rem <= 1440 && (best == null || rem < best)) best = rem;
 					}
+				});
+				if (best != null && choices.every((c) => +c[0] !== Math.max(1, Math.round(best))))
+					choices.push([ String(Math.max(1, Math.round(best))), _('Until the current block ends (%s)').format(clockLabel(routerMinute(s) + Math.round(best))) ]);
+			}
+			return new Promise((resolve) => {
+				let done = false;
+				const finish = (v) => {
+					if (done) return;
+					done = true;
+					ui.hideModal();
+					resolve(v);
+				};
+				const err = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+				const f = new set.Form();
+				f.select('minutes', _('For how long'), '60', choices, { validate: (v) => (+v >= 1 && +v <= 1440) ? null : _('Choose a time between 1 minute and 24 hours.') });
+				let pv = null;
+				if (isPause) pv = _('All internet stops for %s\'s devices right away, even outside a schedule.').format(p.name);
+				else if ((pauseOf(p) || 0) > now())
+					pv = _('%s is paused right now. Allow skips schedules only; Resume ends the pause.').format(p.name);
+				else
+					pv = _('%s\'s schedules are skipped for a while. Everything stays open until then.').format(p.name);
+				const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => finish(null) }, [ _('Cancel') ]);
+				const ok = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
+					if (!f.validate()) return;
+					const minutes = +f.values().minutes;
+					ok.disabled = true; cancel.disabled = true;
+					err.textContent = '';
+					try {
+						const res = isPause
+							? await callPause('person:' + p.id, minutes, true, callerIp())
+							: await callAllow('person:' + p.id, minutes, true, callerIp());
+						if (!res || res.ok !== true) throw new Error(errorText(res));
+						state.status = res;
+						state.error = '';
+						state.info = '';
+						finish(true);
+						paint();
+					} catch (e) {
+						err.textContent = e.message || errorText(null);
+						ok.disabled = false; cancel.disabled = false;
+					}
+				} }, [ isPause ? _('Pause now') : _('Allow now') ]);
+				const body = E('div', { 'class': 'ew-parental-modal ew-parental-pause-dialog' }, [
+					E('p', {}, [ pv ]),
+					f.node,
+					err,
+					E('div', { 'class': 'ew-parental-modal-actions' }, [ cancel, ok ])
+				]);
+				set.openModal(title, body, 'ew-parental-pause-dialog', () => finish(null));
+			});
+		}
+
+		async function resumePerson(p) {
+			try {
+				const res = await callResume('person:' + p.id, true, callerIp());
+				if (!res || res.ok !== true) throw new Error(errorText(res));
+				state.status = res;
+				state.error = '';
+				state.info = '';
+				paint();
+			} catch (e) {
+				showError(e.message || errorText(null));
+			}
+		}
+
+		function devicePicker(initial, opts) {
+			const o = opts || {};
+			const known = {};
+			(state.leases || []).forEach((l) => {
+				const mac = String(l.macaddr || l.mac || '').toLowerCase();
+				if (mac) known[mac] = { mac: mac, name: l.hostname || l.ipaddr || mac };
+			});
+			people().forEach((p) => (p.macs || []).forEach((m) => {
+				const mac = String(m).toLowerCase();
+				if (!known[mac]) known[mac] = { mac: mac, name: mac };
+			}));
+			(initial || []).forEach((m) => {
+				const mac = String(m).toLowerCase();
+				if (!known[mac]) known[mac] = { mac: mac, name: mac };
+			});
+			const selected = {};
+			(initial || []).forEach((m) => { selected[String(m).toLowerCase()] = true; });
+			const owners = {};
+			if (o.ownerOf) {
+				people().forEach((p) => (p.macs || []).forEach((m) => {
+					owners[String(m).toLowerCase()] = { id: p.id, name: p.name, count: (p.macs || []).length };
+				}));
+			}
+			const list = E('div', { 'class': 'ew-parental-picker' });
+			const note = E('div', { 'class': 'ew-parental-move' });
+			const manualErr = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+			const onChange = o.onChange || (() => {});
+			let manualInput = null;
+
+			function updateNote() {
+				const moving = [];
+				Object.keys(selected).forEach((mac) => {
+					const own = owners[mac];
+					if (selected[mac] && own && own.id !== o.selfId && moving.indexOf(own.name) < 0) moving.push(own.name);
+				});
+				note.textContent = moving.length ? _('Moving from %s.').format(moving.join(', ')) : '';
+			}
+
+			function render() {
+				dom.content(list, Object.keys(known).sort().map((mac) => {
+					const d = known[mac];
+					const own = owners[mac];
+					const foreign = own && own.id !== o.selfId;
+					const blocked = foreign && own.count <= 1;
+					const cb = E('input', {
+						'type': 'checkbox', 'checked': selected[mac] ? '' : null, 'disabled': blocked ? '' : null,
+						'change': (ev) => {
+							selected[mac] = ev.target.checked;
+							if (!ev.target.checked) delete selected[mac];
+							updateNote();
+							onChange();
+						}
+					});
+					const sub = blocked
+						? _('Only device for %s — add another device there first.').format(own.name)
+						: (foreign ? _('Belongs to %s — moving from them.').format(own.name) : mac);
+					return E('label', { 'class': 'ew-parental-device' + (blocked ? ' u-fdis' : '') }, [
+						cb, data.icon('d-generic', 'cx-icon u-glyph'),
+						E('span', { 'class': 'ew-parental-device-txt' }, [ E('strong', {}, [ d.name ]), E('small', {}, [ sub ]) ])
+					]);
+				}));
+				if (manualInput) list.appendChild(manualInput);
+				updateNote();
+			}
+
+			const box = E('div', { 'class': 'ew-parental-picker-wrap' }, [ list, note, manualErr ]);
+			if (o.allowManual) {
+				manualInput = E('div', { 'class': 'ew-parental-manual' }, [
+					E('input', { 'type': 'text', 'class': 'u-input', 'placeholder': 'aa:bb:cc:dd:ee:ff', 'aria-label': _('MAC address'), 'spellcheck': 'false', 'autocapitalize': 'off' }),
+					E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => {
+						const inp = manualInput.querySelector('input');
+						const mac = String(inp.value || '').trim().toLowerCase();
+						if (!data.MAC.test(mac)) { manualErr.textContent = _('Enter a MAC address like aa:bb:cc:dd:ee:ff.'); return; }
+						manualErr.textContent = '';
+						if (!known[mac]) known[mac] = { mac: mac, name: mac };
+						selected[mac] = true;
+						inp.value = '';
+						render();
+						onChange();
+					} }, [ _('Add by hand') ])
+				]);
+				manualInput.querySelector('input').addEventListener('keydown', (ev) => {
+					if (ev.key === 'Enter') { ev.preventDefault(); manualInput.querySelector('button').click(); }
+				});
+			}
+			render();
+			return {
+				node: box,
+				get: () => Object.keys(known).filter((m) => selected[m]),
+				validate: () => Object.keys(selected).length ? null : _('Pick at least one device.')
+			};
+		}
+
+		function openPersonDrawer(person) {
+			const editing = person || null;
+			const draft = editing
+				? { id: editing.id, name: editing.name || '', macs: (editing.macs || []).slice() }
+				: { id: newId('p'), name: '', macs: [] };
+			let closeDrawer = null;
+			let busy = false;
+			const err = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+			const f = new set.Form();
+			f.input('name', _('Name'), draft.name, {
+				placeholder: _('For example, Ram'),
+				validate: (v) => {
+					v = String(v || '').trim();
+					if (!v) return _('Enter a name.');
+					if (v.length > 64) return _('Use 64 characters or fewer.');
 					return null;
 				}
 			});
-			paintSchedules();
-
-			const buildConfig = (v) => {
-				const base = configFromStatus(state.status);
-				let id = p ? p.id : '';
-				if (!id) {
-					const prefix = v.scope === 'person' ? 'p_person' : 'p_' + text(v.network).replace(/[^A-Za-z0-9_]/g, '_').slice(0, 24);
-					id = prefix;
-					let n = 2;
-					while (base.profiles.some((x) => x.id === id)) { id = prefix + '_' + n; n++; }
-				}
-				const profile = {
-					id, name: text(v.name), network: v.scope === 'person' ? '' : text(v.network), scope: v.scope,
-					macs: (v.scope === 'devices' || v.scope === 'person') ? chosen(v) : [],
-					dns: (v.scope === 'devices' || v.scope === 'person') ? text(v.dns) : ''
-				};
-				const windows = (v.schedules || []).map((w) => ({
-					id: w.id || '', profile: id, days: (w.days || []).slice(),
-					start: text(w.start), end: text(w.end), enabled: w.enabled !== false
-				}));
-				if (from && profile.macs.includes(text(addMac).toLowerCase()))
-					base.profiles = base.profiles.map((x) => x.id !== from.id ? x
-						: { ...x, macs: x.macs.filter((m) => text(m).toLowerCase() !== text(addMac).toLowerCase()) });
-				if (p) {
-					base.profiles = base.profiles.map((x) => x.id === p.id ? profile : x);
-					base.windows = base.windows.filter((w) => w.profile !== p.id).concat(windows);
-				} else {
-					base.profiles.push(profile);
-					base.windows = base.windows.concat(windows);
-				}
-				return base;
-			};
-
-			syncScopeWording();
-			state.openDrawer = true;
-			cui.drawer(title, (close) => {
-				const done = () => {
-					state.openDrawer = false;
-					close();
-					refreshAndPaint();
-				};
-				const editor = set.editor({
-					title, form: f, creating, applyLabel: creating ? _('Add profile') : null,
-					back: done, saved: done,
-					save: async (v) => {
-						const config = buildConfig(v);
-						const enabled = creating ? true : state.status.enabled === true;
-						const wasEnabled = state.status.enabled === true;
-						const ok = await reviewAndApply(config, enabled, {
-							okLabel: creating ? _('Add profile') : _('Save changes'), wasEnabled,
-							unchanged: () => sameConfig(config, buildConfig(f.values()))
-						});
-						if (!ok) throw new Error(_('Changes were not saved.'));
-						state.message = creating ? _('Added %s.').format(text(v.name))
-							: enabled && !wasEnabled ? _('Parental controls are on.') : _('Changes saved.');
-						return false;
-					},
-					remove: p ? async () => {
-						const config = configFromStatus(state.status);
-						config.profiles = config.profiles.filter((x) => x.id !== p.id);
-						config.windows = config.windows.filter((w) => w.profile !== p.id);
-						// Controls need a profile, so removing the last one also turns them off.
-						const enabled = state.status.enabled === true && config.profiles.length > 0;
-						let r;
-						try { r = await callReview(config, enabled, callerIp()); }
-						catch (e) { throw new Error(_('Could not review these changes.')); }
-						if (!r || r.ok !== true) throw new Error(errorText(r));
-						let res;
-						try { res = await callApply(config, enabled, true, r.fingerprint, callerIp()); }
-						catch (e) { throw new Error(_('The router did not answer. Check the connection and try again.')); }
-						if (!res || res.ok !== true) throw new Error(errorText(res));
-						state.message = _('Removed %s.').format(p.name);
-						return false;
-					} : null,
-					removeLabel: _('Remove Profile'),
-					removeText: p ? (() => {
-						const n = wins.length;
-						const ask = n ? _('Remove %s? Its %d %s will also be removed.').format(p.name, n, plural(n, _('schedule'), _('schedules')))
-							: _('Remove %s? This cannot be undone.').format(p.name);
-						const last = state.status.enabled === true && configFromStatus(state.status).profiles.length === 1;
-						return last ? `${ask} ${_('It is the last profile, so parental controls will turn off.')}` : ask;
-					})() : null
-				});
-				editor.classList.add('ew-parental-editor');
-				if (offerChanged) {
-					f.markClean({ ...f.values(), macs: savedMacs });
-					f.changed();
-				}
-				const removeBtn = editor.querySelector('.u-frow .u-link.u-bad');
-				if (removeBtn) removeBtn.prepend(data.icon('trash-2'));
-				return editor;
-			}, () => {
-				if (!state.openDrawer) return;
-				state.openDrawer = false;
-				if (root.isConnected) paint();
+			const picker = devicePicker(draft.macs, {
+				allowManual: true,
+				ownerOf: true,
+				selfId: editing ? editing.id : null,
+				onChange: () => f.changed()
 			});
-		};
-
-		const rowButton = (label, icon, fn, cls) => E('button', {
-			type: 'button', class: `btn${cls ? ' ' + cls : ''}`, disabled: state.busy ? '' : null,
-			keydown: (ev) => ev.stopPropagation(),
-			click: (ev) => { ev.stopPropagation(); if (!state.busy) fn(); }
-		}, [ icon ? data.icon(icon) : '', label ]);
-
-		const paint = () => {
-			const s = state.status;
-			const nodes = [];
-			if (state.failed && !s) {
-				nodes.push(E('header', { class: 'ew-parental-head' }, [ E('h2', {}, [ _('Parental Controls') ]) ]));
-				nodes.push(E('p', { class: 'alert-message error', role: 'alert' }, [ state.error || READ_ERROR ]));
-				nodes.push(E('button', { type: 'button', class: 'btn', click: () => refreshAndPaint() }, [ _('Refresh') ]));
-				root.replaceChildren(...nodes);
-				return;
-			}
-			if (!s) {
-				nodes.push(E('header', { class: 'ew-parental-head' }, [ E('h2', {}, [ _('Parental Controls') ]) ]));
-				nodes.push(E('p', { class: 'u-muted' }, [ _('Parental controls are not available on this router.') ]));
-				root.replaceChildren(...nodes);
-				return;
-			}
-			const profiles = s.config?.profiles || [];
-			const windows = s.config?.windows || [];
-			const pausedCount = (s.active || []).length;
-			const pnoun = plural(profiles.length, _('profile'), _('profiles'));
-			const summary = s.enabled
-				? _('%d %s · %d paused').format(profiles.length, pnoun, pausedCount)
-				: _('%d %s saved').format(profiles.length, pnoun);
-
-			const statusActions = [];
-			if (!state.readOnly) {
-				const sw = E('input', { type: 'checkbox', class: 'u-toggle', role: 'switch', 'aria-label': _('Parental controls'),
-					checked: s.enabled ? '' : null, disabled: state.busy ? '' : null,
-					change: async (ev) => {
-						if (ev.target.checked) {
-							await turnOn();
-							if (!state.status?.enabled) ev.target.checked = false;
-						} else {
-							await turnOff();
-							if (state.status?.enabled) ev.target.checked = true;
+			f.add({ key: 'macs', label: _('Devices'), ctl: picker.node, get: picker.get, validate: picker.validate }, _('Devices'));
+			const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => closeDrawer && closeDrawer() }, [ _('Cancel') ]);
+			const save = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
+				if (busy) return;
+				if (!f.validate()) return;
+				const vals = f.values();
+				const name = String(vals.name || '').trim();
+				const macs = (vals.macs || []).map((m) => String(m).toLowerCase());
+				const config = cloneModel(state.status);
+				const old = config.people.find((p) => p.id === draft.id);
+				for (let i = 0; i < macs.length; i++) {
+					const mac = macs[i];
+					for (let j = 0; j < config.people.length; j++) {
+						const other = config.people[j];
+						if (other.id === draft.id) continue;
+						const idx = other.macs.indexOf(mac);
+						if (idx >= 0) {
+							if (other.macs.length <= 1) {
+								err.textContent = _('Moving this device would leave %s with no devices. Add another device to %s first.').format(other.name, other.name);
+								return;
+							}
+							other.macs.splice(idx, 1);
 						}
+					}
+				}
+				if (old) { old.name = name; old.macs = macs; }
+				else config.people.push({ id: draft.id, name: name, macs: macs });
+				const enable = config.enabled || (!old && config.people.length === 1);
+				config.enabled = enable;
+				busy = true; save.disabled = true; cancel.disabled = true; err.textContent = '';
+				try {
+					const ok = await saveConfig(config, enable);
+					if (!ok) { busy = false; save.disabled = false; cancel.disabled = false; return; }
+					busy = false;
+					if (closeDrawer) closeDrawer();
+					paint();
+				} catch (e) {
+					busy = false; save.disabled = false; cancel.disabled = false;
+					err.textContent = e.message || errorText(null);
+				}
+			} }, [ _('Save person') ]);
+
+			const title = editing ? _('Edit person') : _('Add a person');
+			const body = E('div', { 'class': 'ew-parental-drawer' }, [
+				E('p', { 'class': 'ew-parental-lead' }, [ _('Each device belongs to one person. Tick the devices that belong to %s.').format(editing ? editing.name : _('this person')) ]),
+				f.node,
+				err,
+				E('div', { 'class': 'ew-parental-drawer-foot' }, [
+					E('div', { 'class': 'ew-parental-drawer-foot-l' }, [
+						editing && state.writable ? E('button', { 'type': 'button', 'class': 'btn ew-parental-danger', 'click': async () => {
+							if (busy) return;
+							const ok = await confirmModal(_('Remove %s?').format(editing.name), [
+								_('Their devices become free to add to someone else.'),
+								_('Any rules for %s are deleted too.').format(editing.name)
+							], _('Remove person'));
+							if (!ok) return;
+							const config = cloneModel(state.status);
+							config.people = config.people.filter((p) => p.id !== editing.id);
+							const removed = config.rules.filter((r) => r.who === 'person' && r.person === editing.id).map((r) => r.id);
+							config.rules = config.rules.filter((r) => !(r.who === 'person' && r.person === editing.id));
+							cleanTarget(config, 'person:' + editing.id);
+							removed.forEach((id) => cleanTarget(config, 'rule:' + id));
+							busy = true; save.disabled = true; cancel.disabled = true; err.textContent = '';
+							try {
+								const done = await saveConfig(config, config.enabled);
+								if (!done) { busy = false; save.disabled = false; cancel.disabled = false; return; }
+								busy = false;
+								if (closeDrawer) closeDrawer();
+								paint();
+							} catch (e) {
+								busy = false; save.disabled = false; cancel.disabled = false;
+								err.textContent = e.message || errorText(null);
+							}
+						} }, [ _('Remove person') ]) : ''
+					]),
+					E('div', { 'class': 'ew-parental-drawer-foot-r' }, [ cancel, state.writable ? save : '' ])
+				])
+			]);
+			cui.drawer(title, (close) => {
+				closeDrawer = close;
+				return body;
+			}, () => {});
+		}
+
+		function openListDrawer(list, onSaved) {
+			const editing = list || null;
+			const draft = editing
+				? { id: editing.id, name: editing.name || '', preset: editing.preset || 'social', apps: (editing.apps || []).slice(), domains: (editing.domains || []).slice() }
+				: { id: newId('l'), name: '', preset: 'social', apps: (PRESETS[0].apps || []).slice(), domains: [] };
+			if (!PRESETS.some((p) => p.id === draft.preset)) draft.preset = PRESETS[0].id;
+			let closeDrawer = null;
+			let busy = false;
+			const err = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+			const domainErr = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+			const appsBox = E('div', { 'class': 'ew-parental-apps' });
+			const chips = E('div', { 'class': 'ew-parental-domains' });
+			const domInput = E('input', { 'type': 'text', 'class': 'u-input', 'placeholder': 'example.com', 'aria-label': _('Website or link'), 'spellcheck': 'false', 'autocapitalize': 'off' });
+
+			function renderApps() {
+				dom.content(appsBox, APP_CHOICES.map(([ id, label ]) => {
+					const cb = E('input', { 'type': 'checkbox', 'checked': draft.apps.indexOf(id) >= 0 ? '' : null, 'change': (ev) => {
+						if (ev.target.checked) { if (draft.apps.indexOf(id) < 0) draft.apps.push(id); }
+						else draft.apps = draft.apps.filter((a) => a !== id);
+						f.changed();
 					} });
-				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [ sw ]));
-				statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
-					click: () => edit(null) }, [ data.icon('plus'), _('Add person or group') ]));
-				if (s.recovery || (s.enabled && s.boot !== false && (s.runtime?.last_error || !s.checked || !s.cron?.present)))
-					statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
-						click: () => run(() => callRecover(), _('Parental controls were refreshed.')) }, [ data.icon('refresh-cw'), _('Repair') ]));
+					return E('label', { 'class': 'ew-parental-app' }, [ cb, E('span', {}, [ label ]) ]);
+				}));
 			}
-			const clk = clockText(s);
-			nodes.push(E('header', { class: 'ew-parental-head' }, [ E('h2', {}, [ _('Parental Controls') ]) ]));
-			nodes.push(set.box(null, null, E('div', { class: 'ew-parental-status-card' }, [
-				E('div', { class: 'ew-parental-status-text' }, [
-					E('strong', {}, [ s.enabled ? _('Parental controls are on') : _('Parental controls are off') ]),
-					E('div', { class: 'ew-parental-status-meta' }, [
-						E('span', {}, [ summary ]),
-						clk ? E('span', { class: 'ew-parental-line-sub' }, [ '· ' + clk ]) : ''
-					])
-				]),
-				statusActions.length ? E('div', { class: 'ew-parental-status-actions' }, statusActions) : ''
-			])));
 
-			if (s.drift || s.recovery || (s.enabled && (!s.cron?.present || s.checked === false))) {
-				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [
-					s.drift ? ERROR_TEXT.drift : s.recovery ? ERROR_TEXT.recovery : s.boot === false
-						? _('Saved profiles are inactive. Review them before turning controls back on.')
-						: _('Access rules could not be verified. Check the network and schedule service.')
-				]));
-			}
-			for (const w of (s.warnings || []))
-				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [ text(w.message || w.code) ]));
-			if (s.table?.error === 'nft_missing') {
-				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [ _('Install nftables before turning on parental controls.') ]));
-			}
-			if (s.offload?.active) {
-				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [
-					_('Flow offloading is on. Turn off software and hardware flow offloading in '),
-					E('a', { href: L.url('admin/network/firewall') }, [ _('Firewall settings') ]),
-					_(' before using parental controls.')
-				]));
-			}
-			if (s.dns && !s.dns.applied && s.dns.message) {
-				const link = s.dns.state === 'not_installed' || s.dns.state === 'not_paired';
-				nodes.push(E('p', { class: 'alert-message warning', role: 'alert' }, [
-					s.dns.message,
-					link ? ' ' : '',
-					link ? E('a', { href: L.url('admin/settings/protection') }, [ _('Open Protection') ]) : ''
-				]));
-			}
-			if (state.error) nodes.push(E('p', { class: 'alert-message error', role: 'alert' }, [ state.error ]));
-			if (state.message) nodes.push(E('p', { class: 'alert-message success', role: 'status' }, [ state.message ]));
-			if (state.readOnly)
-				nodes.push(E('p', { class: 'u-muted' }, [ _('Read-only access. Changing parental controls requires administrator write access.') ]));
-
-			const activeBy = Object.create(null);
-			for (const a of (s.active || [])) activeBy[a.profile] = a;
-			const netLabel = (name) => {
-				const n = (s.networks || []).find((x) => x.name === name);
-				return n?.device ? `${n.name} (${n.device})` : name;
-			};
-			const deviceLabel = (mac) => {
-				const lower = text(mac).toLowerCase();
-				const lease = state.leases.find((l) => text(l.macaddr).toLowerCase() === lower);
-				return lease ? (text(lease.hostname) || text(lease.ipaddr) || lower) : lower;
-			};
-			const scopeLabel = (p) => {
-				if (p.scope !== 'devices' && p.scope !== 'person') return _('Whole network');
-				const names = (p.macs || []).map(deviceLabel).filter(Boolean);
-				if (!names.length) return p.scope === 'person' ? _('Person\'s devices') : _('Selected devices');
-				return names.length <= 2 ? names.join(', ') : _('%s +%d').format(names[0], names.length - 1);
-			};
-			const statusCell = (p) => {
-				const active = activeBy[p.id];
-				const allowed = s.allows?.[p.id] > s.time;
-				let label, cls = '', icon = '';
-				if (allowed) {
-					const mins = Math.max(1, Math.ceil((s.allows[p.id] - s.time) / 60)), end = endsAt(s, mins);
-					label = end ? _('Allowed until %s').format(end) : _('Allowed for %d more minutes').format(mins);
-					cls = 'info'; icon = 'clock';
-				}
-				else if (active) {
-					if (s.checked === false) { label = _('Pause not verified'); cls = 'warn'; icon = 'triangle-alert'; }
-					else if (p.scope === 'devices' || p.scope === 'person') { label = _('Outgoing requests restricted'); cls = 'warn'; icon = 'ban'; }
-					else { label = _('Paused'); cls = 'warn'; icon = 'pause'; }
-				} else label = _('Active');
-				const main = cls ? E('span', { class: `u-chip ${cls}` }, [ data.icon(icon), label ])
-					: E('span', { class: 'ew-parental-active' }, [ data.icon('circle-check'), label ]);
-				const detail = active ? pauseText(s, active) : '';
-				return detail ? E('div', { class: 'u-two' }, [ main, E('small', {}, [ detail ]) ]) : main;
-			};
-			const actionCell = (p) => {
-				if (state.readOnly || !s.enabled || s.boot === false) return '';
-				const active = activeBy[p.id];
-				const manual = active && active.reasons.includes('manual');
-				const allowed = s.allows?.[p.id] > s.time;
-				const actions = [];
-				if (manual || allowed) {
-					actions.push(rowButton(allowed ? _('End temporary access') : _('Resume'),
-						allowed ? 'rotate-ccw' : 'play', () => resumeProfile(p, allowed),
-						allowed ? 'ew-parental-btn-pause' : 'ew-parental-btn-resume'));
-				} else {
-					actions.push(rowButton(_('Pause'), 'pause', () => pauseProfile(p), 'ew-parental-btn-pause'));
-					if (active?.schedule) actions.push(rowButton(_('Allow temporarily'), 'clock', () => allowTemporarily(p), 'ew-parental-btn-allow'));
-				}
-				return E('div', { class: 'ew-parental-actions' }, actions);
-			};
-			const scheduleCell = (p) => {
-				const ws = windows.filter((w) => w.profile === p.id);
-				return ws.length ? E('div', { class: 'u-two' }, ws.map((w) => E('span', { class: 'ew-parental-line' }, [
-					data.icon('clock'), scheduleText(w)
-				]))) : _('No schedule');
-			};
-			const cols = [
-				[ _('Name'), (p) => E('strong', {}, [ p.name ]), 'ew-p-name' ],
-				[ _('Status'), statusCell, 'ew-p-status' ],
-				[ _('Network'), (p) => E('div', { class: 'u-two' }, [
-					E('span', { class: 'ew-parental-line' }, [ data.icon('network'), p.scope === 'person' ? _('Any network') : netLabel(p.network) ]),
-					E('small', { class: 'ew-parental-line ew-parental-line-sub' }, [
-						SCOPE_ICONS[p.scope] && p.scope !== 'network' ? data.icon(SCOPE_ICONS[p.scope]) : '', scopeLabel(p)
-					])
-				]), 'ew-p-net' ],
-				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]
-			];
-			if (!state.readOnly) cols.push([ '', actionCell, 'ew-p-action' ]);
-			const table = set.table(cols, profiles, !state.readOnly ? (p) => edit(p) : null,
-				_('No profiles yet. Add a person, a group of devices, or a whole network.'));
-
-			nodes.push(set.box(_('Profiles'), null, table, null));
-			root.replaceChildren(...nodes);
-		};
-
-		let observedTimer = null;
-		let observedDirty = false;
-		const updateObserved = async () => {
-			try {
-				const s = await callStatus();
-				if (!s) return;
-				if (!root.isConnected) {
-					if (observedTimer) { window.clearInterval(observedTimer); observedTimer = null; }
+			function renderDomains() {
+				if (!draft.domains.length) {
+					dom.content(chips, [ E('span', { 'class': 'u-muted' }, [ _('No websites yet.') ]) ]);
 					return;
 				}
-				state.status = s;
-				if (state.openDrawer || state.busy) return;
-				if (root.contains(document.activeElement)) { observedDirty = true; return; }
-				observedDirty = false;
-				paint();
-			} catch (e) {}
-		};
-		root.addEventListener('focusout', () => {
-			if (!observedDirty) return;
-			window.setTimeout(() => {
-				if (!root.contains(document.activeElement) && !state.openDrawer && !state.busy) {
-					observedDirty = false;
-					paint();
+				dom.content(chips, draft.domains.map((d) => E('span', { 'class': 'u-chip ew-parental-chip' }, [
+					E('span', {}, [ d ]),
+					E('button', { 'type': 'button', 'class': 'ew-parental-chip-x', 'aria-label': _('Remove %s').format(d), 'click': () => {
+						draft.domains = draft.domains.filter((x) => x !== d);
+						renderDomains();
+						f.changed();
+					} }, [ data.icon('x') ])
+				])));
+			}
+
+			function addDomain() {
+				const d = normalizeDomain(domInput.value);
+				if (!d) { domainErr.textContent = _('Type a website or a link.'); return; }
+				if (!validDomain(d)) { domainErr.textContent = _('That does not look like a website. Try example.com.'); return; }
+				domainErr.textContent = '';
+				if (draft.domains.indexOf(d) < 0) draft.domains.push(d);
+				domInput.value = '';
+				renderDomains();
+				f.changed();
+			}
+
+			let lastPreset = draft.preset;
+			const f = new set.Form(() => {
+				const p = f.values().preset;
+				if (p && p !== lastPreset) {
+					lastPreset = p;
+					const preset = PRESETS.find((x) => x.id === p) || PRESETS[0];
+					draft.preset = p;
+					draft.apps = (preset.apps || []).slice();
+					renderApps();
 				}
-			}, 0);
-		});
-		observedTimer = window.setInterval(updateObserved, 30000);
+			});
+			f.input('name', _('List name'), draft.name, {
+				placeholder: _('For example, Games after school'),
+				validate: (v) => {
+					v = String(v || '').trim();
+					if (!v) return _('Enter a name for the list.');
+					if (v.length > 64) return _('Use 64 characters or fewer.');
+					return null;
+				}
+			});
+			f.cards('preset', _('Start from a preset'), draft.preset, PRESETS.map((p) => [ p.id, p.title, p.desc, p.icon ]));
+			f.add({ key: 'apps', label: _('Apps'), ctl: appsBox, get: () => draft.apps.slice() }, _('Apps'));
+			f.add({
+				key: 'domains', label: _('Websites'),
+				ctl: E('div', {}, [
+					E('div', { 'class': 'ew-parental-domain-add' }, [ domInput, E('button', { 'type': 'button', 'class': 'btn sm', 'click': addDomain }, [ _('Add website') ]) ]),
+					domainErr, chips
+				]),
+				get: () => draft.domains.slice()
+			}, _('Websites'));
+			domInput.addEventListener('keydown', (ev) => {
+				if (ev.key === 'Enter') { ev.preventDefault(); addDomain(); }
+			});
+			renderApps();
+			renderDomains();
+
+			const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => closeDrawer && closeDrawer() }, [ _('Cancel') ]);
+			const save = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
+				if (busy) return;
+				if (!f.validate()) return;
+				const vals = f.values();
+				const config = cloneModel(state.status);
+				const item = { id: draft.id, name: String(vals.name || '').trim(), builtin: '', preset: draft.preset, apps: draft.apps.slice(), domains: draft.domains.slice() };
+				const idx = config.lists.findIndex((l) => l.id === draft.id);
+				if (idx >= 0) config.lists[idx] = item;
+				else config.lists.push(item);
+				busy = true; save.disabled = true; cancel.disabled = true; err.textContent = '';
+				try {
+					const ok = await saveConfig(config, config.enabled);
+					if (!ok) { busy = false; save.disabled = false; cancel.disabled = false; return; }
+					busy = false;
+					if (closeDrawer) closeDrawer();
+					paint();
+					if (onSaved) onSaved(draft.id);
+				} catch (e) {
+					busy = false; save.disabled = false; cancel.disabled = false;
+					err.textContent = e.message || errorText(null);
+				}
+			} }, [ _('Save list') ]);
+
+			const usedBy = () => rules().filter((r) => (r.lists || []).indexOf(draft.id) >= 0).map((r) => r.id);
+			const title = editing ? _('Edit block list') : _('Make a block list');
+			const body = E('div', { 'class': 'ew-parental-drawer' }, [
+				E('p', { 'class': 'ew-parental-lead' }, [ _('Pick a preset to start, then add or remove apps and websites.') ]),
+				f.node,
+				err,
+				E('div', { 'class': 'ew-parental-drawer-foot' }, [
+					E('div', { 'class': 'ew-parental-drawer-foot-l' }, [
+						editing && state.writable ? E('button', { 'type': 'button', 'class': 'btn ew-parental-danger', 'click': async () => {
+							if (busy) return;
+							const used = usedBy();
+							const lines = used.length
+								? [ _('This list is used by %d rule(s). Those rules will be deleted too.').format(used.length) ]
+								: [ _('The list and its apps and websites will be removed.') ];
+							const ok = await confirmModal(_('Delete %s?').format(editing.name), lines, _('Delete list'));
+							if (!ok) return;
+							const config = cloneModel(state.status);
+							config.lists = config.lists.filter((l) => l.id !== editing.id);
+							const removed = config.rules.filter((r) => (r.lists || []).indexOf(editing.id) >= 0).map((r) => r.id);
+							config.rules = config.rules.filter((r) => (r.lists || []).indexOf(editing.id) < 0);
+							removed.forEach((id) => cleanTarget(config, 'rule:' + id));
+							busy = true; save.disabled = true; cancel.disabled = true; err.textContent = '';
+							try {
+								const done = await saveConfig(config, config.enabled);
+								if (!done) { busy = false; save.disabled = false; cancel.disabled = false; return; }
+								busy = false;
+								if (closeDrawer) closeDrawer();
+								paint();
+							} catch (e) {
+								busy = false; save.disabled = false; cancel.disabled = false;
+								err.textContent = e.message || errorText(null);
+							}
+						} }, [ _('Delete list') ]) : ''
+					]),
+					E('div', { 'class': 'ew-parental-drawer-foot-r' }, [ cancel, state.writable ? save : '' ])
+				])
+			]);
+			cui.drawer(title, (close) => {
+				closeDrawer = close;
+				return body;
+			}, () => {});
+		}
+
+		function openRuleDrawer(rule, startStep) {
+			const editing = rule || null;
+			const draft = editing ? JSON.parse(JSON.stringify(editing)) : {
+				id: newId('r'), name: '', who: people().length ? 'person' : (Object.keys(knownDevices()).length ? 'devices' : 'network'),
+				person: (people()[0] || {}).id || '', macs: [], network: ((state.status.networks || [])[0] || {}).name || '',
+				what: 'internet', lists: [], always: true, days: [ 'mon', 'tue', 'wed', 'thu', 'fri' ], start: '21:00', end: '07:00', enabled: true
+			};
+			if (!draft.who) draft.who = 'person';
+			if (!draft.what) draft.what = 'internet';
+			if (!draft.days || !draft.days.length) draft.days = [ 'mon', 'tue', 'wed', 'thu', 'fri' ];
+			if (!draft.start) draft.start = '21:00';
+			if (!draft.end) draft.end = '07:00';
+			let step = startStep || 1;
+			let closeDrawer = null;
+			let busy = false;
+			const err = E('div', { 'class': 'ew-parental-formerr', 'role': 'alert' });
+			const body = E('div', { 'class': 'ew-parental-drawer ew-parental-wizard' });
+
+			function listChoices() {
+				const builtin = lists().filter((l) => l.builtin);
+				const own = lists().filter((l) => !l.builtin);
+				return { builtin: builtin, own: own };
+			}
+
+			function stepWho() {
+				const f = new set.Form(() => {
+					const v = f.values().who;
+					if (v && v !== draft.who) { draft.who = v; renderStep(); }
+				});
+				const devs = Object.keys(knownDevices()).length;
+				const net = (state.status.networks || [])[0];
+				const choices = [
+					[ 'person', _('A person'), _('Everything that belongs to them'), 'circle-user-round', !people().length ],
+					[ 'devices', _('Chosen devices'), _('Only the devices you pick'), 'monitor-smartphone', !devs ],
+					[ 'network', _('Whole network'), _('All internet, for everyone'), 'globe', !net ]
+				];
+				f.cards('who', _('Who is this rule for?'), draft.who, choices);
+				if (draft.who === 'person') {
+					if (!people().length)
+						f.text(_('People'), E('p', { 'class': 'u-muted' }, [ _('Add a person first, then make a rule for them.') ]));
+					else
+						f.select('person', _('Person'), draft.person || people()[0].id, people().map((p) => [ p.id, p.name ]), {
+							validate: (v) => v ? null : _('Choose a person.')
+						});
+				}
+				else if (draft.who === 'devices') {
+					const picker = devicePicker(draft.macs, { onChange: () => f.changed() });
+					f.add({ key: 'macs', label: _('Devices'), ctl: picker.node, get: picker.get, validate: picker.validate }, _('Devices'));
+				}
+				else if (draft.who === 'network') {
+					const nets = state.status.networks || [];
+					f.select('network', _('Network'), draft.network || (nets[0] || {}).name || '', nets.map((n) => [ n.name, n.device ? '%s (%s)'.format(n.name, n.device) : n.name ]), {
+						validate: (v) => v ? null : _('Choose a network.')
+					});
+				}
+				return f;
+			}
+
+			function stepWhat() {
+				const f = new set.Form(() => {
+					const v = draft.who === 'network' ? 'internet' : f.values().what;
+					if (v && v !== draft.what) { draft.what = v; renderStep(); }
+				});
+				const available = dns().available === true;
+				const listsDisabled = draft.who === 'network' || (!available && draft.what !== 'lists');
+				const choices = [
+					[ 'internet', _('All internet'), _('Blocks every connection, including apps that ignore DNS.'), 'wifi-off' ],
+					[ 'lists', _('Block lists'), _('Blocks apps and websites through AdGuard Home.'), 'list', listsDisabled ]
+				];
+				f.cards('what', _('What should be blocked?'), draft.who === 'network' ? 'internet' : draft.what, choices);
+				if (draft.who === 'network') {
+					f.text(_('Note'), E('p', { 'class': 'u-muted' }, [ _('A whole-network rule always blocks all internet. It never uses block lists.') ]));
+				}
+				else {
+					if (!available) {
+						f.text(_('Note'), E('p', { 'class': 'ew-parental-inline-note' }, [
+							_('Block lists need AdGuard Home with DNS filtering on this router. If it is not set up, only All internet works. '),
+							E('a', { 'href': L.url('admin/settings/protection') }, [ _('Open Protection') ])
+						]));
+					}
+					if (draft.what !== 'lists') return f;
+					const all = listChoices();
+					const allLists = all.builtin.concat(all.own);
+					if (!allLists.length) {
+						f.text(_('Your lists'), E('div', {}, [
+							E('p', { 'class': 'u-muted' }, [ _('No block lists yet.') ]),
+							E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => {
+								openListDrawer(null, (id) => {
+									if (draft.lists.indexOf(id) < 0) draft.lists.push(id);
+									openRuleDrawer(draft, 2);
+								});
+							} }, [ _('Make a block list') ])
+						]));
+					}
+					else {
+						const choices2 = allLists.map((l) => [ l.id, l.name ]);
+						f.multi('lists', _('Block lists'), draft.lists.filter((id) => allLists.some((l) => l.id === id)), choices2, {
+							validate: (v) => (v && v.length) ? null : _('Pick at least one block list.')
+						});
+						f.text(_('Need another list?'), E('div', {}, [
+							E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => {
+								openListDrawer(null, (id) => {
+									if (draft.lists.indexOf(id) < 0) draft.lists.push(id);
+									openRuleDrawer(draft, 2);
+								});
+							} }, [ _('Make a block list') ])
+						]));
+					}
+				}
+				return f;
+			}
+
+			function stepWhen() {
+				const f = new set.Form(() => {
+					const v = f.values().always === 'always';
+					if (v !== draft.always) { draft.always = v; renderStep(); }
+				});
+				f.cards('always', _('When?'), draft.always ? 'always' : 'schedule', [
+					[ 'always', _('All the time'), _('Stays on until you turn the rule off.'), 'clock' ],
+					[ 'schedule', _('On a schedule'), _('Choose days and times.'), 'calendar-days' ]
+				]);
+				if (!draft.always) {
+					const daysBox = E('div', { 'class': 'ew-parental-days', 'role': 'group', 'aria-label': _('Days') });
+					const renderDays = () => {
+						dom.content(daysBox, DAYS.slice(1).concat([ 'sun' ]).map((d) => {
+							const on = draft.days.indexOf(d) >= 0;
+							return E('button', {
+								'type': 'button', 'class': 'ew-parental-day' + (on ? ' on' : ''), 'aria-pressed': String(on),
+								'click': () => {
+									if (draft.days.indexOf(d) >= 0) draft.days = draft.days.filter((x) => x !== d);
+									else draft.days.push(d);
+									renderDays();
+									f.changed();
+								}
+							}, [ DAY_SHORT[d] ]);
+						}));
+					};
+					renderDays();
+					f.add({ key: 'days', label: _('Days'), ctl: daysBox, get: () => draft.days.slice(), validate: (v) => (v && v.length) ? null : _('Pick at least one day.') }, _('Days'));
+					f.input('start', _('Starts'), draft.start, { type: 'time', validate: (v) => toMin(v) != null ? null : _('Enter a start time.') });
+					f.input('end', _('Ends'), draft.end, { type: 'time', validate: (v) => toMin(v) != null ? null : _('Enter an end time.') });
+					f.input('name', _('Name this time (optional)'), draft.name || '', {
+						placeholder: _('For example, school nights'),
+						validate: (v) => (String(v || '').trim().length <= 64) ? null : _('Use 64 characters or fewer.')
+					});
+				}
+				return f;
+			}
+
+			function stepSummary() {
+				const rows = [
+					[ _('Who'), whoPhrase(draft) ],
+					[ _('What'), draft.who === 'network' ? _('All internet') : (draft.what === 'internet' ? _('All internet') : whatPhrase(draft)) ],
+					[ _('When'), draft.always ? _('All the time') : (draft.name ? _('%s · %s to %s').format(draft.name, draft.start, draft.end) : _('%s, %s to %s').format(dayList(draft.days), draft.start, draft.end)) ]
+				];
+				return E('div', { 'class': 'ew-parental-summary' }, [
+					E('p', { 'class': 'ew-parental-sentence' }, [ ruleSentence(draft) ]),
+					E('dl', { 'class': 'ew-parental-summary-list' }, rows.map(([ k, v ]) => [ E('dt', {}, [ k ]), E('dd', {}, [ v ]) ]))
+				]);
+			}
+
+			function renderStep() {
+				let f = null;
+				if (step === 1) f = stepWho();
+				else if (step === 2) f = stepWhat();
+				else if (step === 3) f = stepWhen();
+				const titles = [ _('Who'), _('What'), _('When'), _('Check and save') ];
+				const content = E('div', { 'class': 'ew-parental-wizard-body' }, [
+					E('ol', { 'class': 'ew-parental-steps', 'aria-label': _('Steps') }, titles.map((t, i) => E('li', {
+						'class': (i + 1 === step ? 'on' : '') + (i + 1 < step ? ' done' : ''),
+						'aria-current': i + 1 === step ? 'step' : null
+					}, [ E('span', {}, [ String(i + 1) ]), E('span', {}, [ t ]) ]))),
+					step === 4 ? stepSummary() : (f ? f.node : ''),
+					err
+				]);
+				const back = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
+					if (busy) return;
+					if (step > 1) { step--; renderStep(); }
+					else if (closeDrawer) closeDrawer();
+				} }, [ step > 1 ? _('Back') : _('Cancel') ]);
+				const next = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
+					if (busy) return;
+					err.textContent = '';
+					if (step < 4) {
+						if (f && !f.validate()) return;
+						const vals = f ? f.values() : {};
+						if (step === 1) {
+							draft.who = vals.who;
+							if (draft.who === 'person') {
+								draft.person = vals.person || (people()[0] || {}).id || '';
+								draft.macs = []; draft.network = '';
+							}
+							else if (draft.who === 'devices') {
+								draft.macs = (vals.macs || []).slice();
+								draft.person = ''; draft.network = '';
+							}
+							else {
+								draft.network = vals.network || ((state.status.networks || [])[0] || {}).name || '';
+								draft.person = ''; draft.macs = [];
+								draft.what = 'internet'; draft.lists = [];
+							}
+						}
+						else if (step === 2) {
+							draft.what = draft.who === 'network' ? 'internet' : vals.what;
+							draft.lists = draft.what === 'lists' ? (vals.lists || []).slice() : [];
+						}
+						else if (step === 3) {
+							draft.always = vals.always === 'always';
+							if (!draft.always) {
+								draft.days = (vals.days || []).slice();
+								draft.start = vals.start || '';
+								draft.end = vals.end || '';
+								if (toMin(draft.start) === toMin(draft.end)) {
+									err.textContent = _('The start and end times must be different.');
+									return;
+								}
+								draft.name = String(vals.name || '').trim();
+							}
+							else {
+								draft.days = []; draft.start = ''; draft.end = ''; draft.name = '';
+							}
+						}
+						step++;
+						renderStep();
+						return;
+					}
+					const config = cloneModel(state.status);
+					const item = {
+						id: draft.id, name: draft.name || '', who: draft.who, person: draft.person || '',
+						macs: (draft.macs || []).slice(), network: draft.network || '', what: draft.what,
+						lists: (draft.lists || []).slice(), always: !!draft.always, days: (draft.days || []).slice(),
+						start: draft.start || '', end: draft.end || '', enabled: draft.enabled !== false
+					};
+					const idx = config.rules.findIndex((r) => r.id === draft.id);
+					if (idx >= 0) config.rules[idx] = item;
+					else config.rules.push(item);
+					busy = true; next.disabled = true; back.disabled = true; err.textContent = '';
+					try {
+						const ok = await saveConfig(config, config.enabled);
+						if (!ok) { busy = false; next.disabled = false; back.disabled = false; return; }
+						busy = false;
+						if (closeDrawer) closeDrawer();
+						paint();
+					} catch (e) {
+						busy = false; next.disabled = false; back.disabled = false;
+						err.textContent = e.message || errorText(null);
+					}
+				} }, [ step < 4 ? _('Next') : _('Save rule') ]);
+				dom.content(body, [
+					content,
+					E('div', { 'class': 'ew-parental-drawer-foot' }, [
+						E('div', { 'class': 'ew-parental-drawer-foot-l' }, [
+							step === 4 && editing && state.writable ? E('button', { 'type': 'button', 'class': 'btn ew-parental-danger', 'click': async () => {
+								if (busy) return;
+								const ok = await confirmModal(_('Delete this rule?'), [ _('The rule is removed. Pauses and allows for it end too.') ], _('Delete rule'));
+								if (!ok) return;
+								const config = cloneModel(state.status);
+								config.rules = config.rules.filter((r) => r.id !== draft.id);
+								cleanTarget(config, 'rule:' + draft.id);
+								busy = true; next.disabled = true; back.disabled = true; err.textContent = '';
+								try {
+									const done = await saveConfig(config, config.enabled);
+									if (!done) { busy = false; next.disabled = false; back.disabled = false; return; }
+									busy = false;
+									if (closeDrawer) closeDrawer();
+									paint();
+								} catch (e) {
+									busy = false; next.disabled = false; back.disabled = false;
+									err.textContent = e.message || errorText(null);
+								}
+							} }, [ _('Delete rule') ]) : ''
+						]),
+						E('div', { 'class': 'ew-parental-drawer-foot-r' }, [ back, (state.writable || step < 4) ? next : '' ])
+					])
+				]);
+			}
+			renderStep();
+			const title = editing ? _('Edit rule') : _('Make a rule');
+			cui.drawer(title, (close) => {
+				closeDrawer = close;
+				return body;
+			}, () => {});
+		}
+
+		async function toggleRule(r, enabled) {
+			const config = cloneModel(state.status);
+			const item = config.rules.find((x) => x.id === r.id);
+			if (!item) return;
+			item.enabled = enabled;
+			try {
+				const ok = await saveConfig(config, config.enabled);
+				if (ok) paint();
+				else paint();
+			} catch (e) {
+				showError(e.message || errorText(null));
+			}
+		}
+
+		async function toggleMaster(on) {
+			const config = cloneModel(state.status);
+			config.enabled = on;
+			try {
+				const ok = await saveConfig(config, on);
+				if (ok) paint();
+				else paint();
+			} catch (e) {
+				showError(e.message || errorText(null));
+			}
+		}
+
+		function switchEl(checked, label, disabled, onChange) {
+			const input = E('input', {
+				'type': 'checkbox', 'class': 'u-toggle', 'role': 'switch', 'aria-label': label,
+				'checked': checked ? '' : null, 'disabled': disabled ? '' : null,
+				'change': (ev) => onChange(ev.target.checked)
+			});
+			return input;
+		}
+
+		function peopleTab() {
+			const rows = people();
+			const actions = (p) => {
+				if (!state.writable) return E('span', { 'class': 'u-muted' }, [ _('Read only') ]);
+				const t = now();
+				const pv = pauseOf(p), av = allowOf(p);
+				const paused = pv && pv > t;
+				const allowed = av && av > t;
+				const out = [];
+				if (paused) {
+					out.push(E('button', { 'type': 'button', 'class': 'btn sm primary', 'click': () => resumePerson(p) }, [ data.icon('play'), _('Resume') ]));
+				}
+				else {
+					out.push(E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => pauseModal(p, 'pause') }, [ data.icon('pause'), _('Pause') ]));
+					if (allowed)
+						out.push(E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => resumePerson(p) }, [ data.icon('rotate-ccw'), _('Stop allowing') ]));
+					else
+						out.push(E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => pauseModal(p, 'allow') }, [ data.icon('play'), _('Allow') ]));
+				}
+				return E('div', { 'class': 'ew-parental-actions' }, out);
+			};
+			const table = set.table([
+				[ _('Person'), (p) => E('button', { 'type': 'button', 'class': 'u-link ew-parental-name', 'aria-label': _('Edit %s').format(p.name), 'click': () => openPersonDrawer(p) }, [ p.name ]), 'ew-parental-col-name' ],
+				[ _('Devices'), (p) => {
+					const known = knownDevices();
+					return E('span', { 'class': 'ew-parental-devlist' }, (p.macs || []).map((m) => {
+						const d = known[String(m).toLowerCase()] || { name: m };
+						return E('span', { 'class': 'u-chip' }, [ d.name ]);
+					}));
+				}, 'ew-parental-col-devs' ],
+				[ _('Status'), (p) => personChip(p), 'ew-parental-col-status' ],
+				[ _('Actions'), actions, 'ew-parental-col-actions' ]
+			], rows, null, _('No people yet.'));
+			const body = [
+				table,
+				E('div', { 'class': 'ew-parental-foot' }, [
+					E('p', { 'class': 'u-muted' }, [ _('Pause stops all internet now. Allow skips schedules but never ends a manual Pause.') ]),
+					state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => openPersonDrawer(null) }, [ data.icon('plus'), _('Add a person') ]) : ''
+				])
+			];
+			return set.box(_('People'), 'circle-user-round', body);
+		}
+
+		function listsTab() {
+			const userLists = lists().filter((l) => !l.builtin);
+			const dnsInfo = dns();
+			const available = dnsInfo.available === true;
+			const note = available ? '' : E('div', { 'class': 'ew-parental-note', 'role': 'note' }, [
+				data.icon('info'),
+				E('span', {}, [
+					_('Block lists need AdGuard Home. '),
+					E('a', { 'href': L.url('admin/settings/protection') }, [ _('Open Protection') ]),
+					_(' to set it up. Internet blocking works without it.')
+				])
+			]);
+			const countUse = (id) => rules().filter((r) => (r.lists || []).indexOf(id) >= 0).length;
+			const table = set.table([
+				[ _('List'), (l) => E('button', { 'type': 'button', 'class': 'u-link ew-parental-name', 'aria-label': _('Edit %s').format(l.name), 'click': () => openListDrawer(l) }, [ l.name ]), 'ew-parental-col-name' ],
+				[ _('Blocks'), (l) => {
+					const parts = [];
+					if ((l.apps || []).length) parts.push(_('%d apps').format(l.apps.length));
+					if ((l.domains || []).length) parts.push(_('%d websites').format(l.domains.length));
+					const chips = [];
+					(l.apps || []).slice(0, 2).forEach((a) => chips.push(E('span', { 'class': 'u-chip' }, [ a ])));
+					(l.domains || []).slice(0, 2).forEach((d) => chips.push(E('span', { 'class': 'u-chip' }, [ d ])));
+					const more = (l.apps || []).length + (l.domains || []).length - chips.length;
+					if (more > 0) chips.push(E('span', { 'class': 'u-chip' }, [ '+%d'.format(more) ]));
+					return E('div', { 'class': 'ew-parental-listblocks' }, [ E('div', { 'class': 'u-chips' }, chips), E('small', { 'class': 'u-muted' }, [ parts.length ? parts.join(', ') : _('No apps or websites yet') ]) ]);
+				}, 'ew-parental-col-blocks' ],
+				[ _('Used in'), (l) => { const n = countUse(l.id); return n ? _('%d rule(s)').format(n) : _('Not used'); }, 'ew-parental-col-used' ]
+			], userLists, null, _('No block lists yet.'));
+			const body = [
+				note,
+				table,
+				E('div', { 'class': 'ew-parental-foot' }, [
+					E('p', { 'class': 'u-muted' }, [ _('Pick a preset, then add or remove apps and websites. A list can be used by many rules.') ]),
+					state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => openListDrawer(null) }, [ data.icon('plus'), _('Make a block list') ]) : ''
+				])
+			];
+			return set.box(_('Block lists'), 'list', body);
+		}
+
+		function rulesTab() {
+			const table = set.table([
+				[ _('Rule'), (r) => E('div', { 'class': 'ew-parental-rulecell' }, [
+					E('button', { 'type': 'button', 'class': 'u-link ew-parental-name', 'aria-label': _('Edit rule: %s').format(ruleSentence(r)), 'click': () => openRuleDrawer(r, 1) }, [ ruleSentence(r) ]),
+					E('small', { 'class': 'u-muted' }, [ r.always ? _('All the time') : _('%s, %s to %s').format(dayList(r.days), r.start, r.end) ])
+				]), 'ew-parental-col-rule' ],
+				[ _('Status'), (r) => ruleChip(r), 'ew-parental-col-status' ],
+				[ _('Actions'), (r) => E('div', { 'class': 'ew-parental-actions' }, [
+					switchEl(r.enabled !== false, _('Turn rule on or off'), !state.writable, (v) => toggleRule(r, v)),
+					state.writable ? E('button', { 'type': 'button', 'class': 'ew-parental-iconbtn', 'aria-label': _('Edit rule'), 'title': _('Edit rule'), 'click': () => openRuleDrawer(r, 1) }, [ data.icon('pencil') ]) : '',
+					state.writable ? E('button', { 'type': 'button', 'class': 'ew-parental-iconbtn ew-parental-danger', 'aria-label': _('Delete rule'), 'title': _('Delete rule'), 'click': async () => {
+						const ok = await confirmModal(_('Delete this rule?'), [ _('The rule is removed. Pauses and allows for it end too.') ], _('Delete rule'));
+						if (!ok) return;
+						const config = cloneModel(state.status);
+						config.rules = config.rules.filter((x) => x.id !== r.id);
+						cleanTarget(config, 'rule:' + r.id);
+						try {
+							const done = await saveConfig(config, config.enabled);
+							if (done) paint();
+						} catch (e) { showError(e.message || errorText(null)); }
+					} }, [ data.icon('trash-2') ]) : ''
+				]), 'ew-parental-col-actions' ]
+			], rules(), null, _('No rules yet.'));
+			const body = [
+				table,
+				E('div', { 'class': 'ew-parental-foot' }, [
+					E('p', { 'class': 'u-muted' }, [ _('A rule says who is blocked from what, and when. Pause still works on top of rules.') ]),
+					state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => openRuleDrawer(null, 1) }, [ data.icon('plus'), _('Make a rule') ]) : ''
+				])
+			];
+			return set.box(_('Rules'), 'list-checks', body);
+		}
+
+		function emptyFirst() {
+			return set.box(null, null, E('div', { 'class': 'ew-parental-empty' }, [
+				E('span', { 'class': 'ew-parental-empty-ic' }, [ data.icon('shield') ]),
+				E('h3', {}, [ _('No one is set up yet') ]),
+				E('p', {}, [ _('Add a person and tick their devices. Then choose what to block and when.') ]),
+				state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => openPersonDrawer(null) }, [ data.icon('plus'), _('Add a person') ]) : ''
+			]));
+		}
+
+		function tabsBar() {
+			const tabs = [
+				[ 'people', _('People'), people().length ],
+				[ 'lists', _('Block lists'), lists().filter((l) => !l.builtin).length ],
+				[ 'rules', _('Rules'), rules().length ]
+			];
+			return E('div', { 'class': 'ew-parental-tabs', 'role': 'tablist', 'aria-label': _('Parental controls sections') }, tabs.map(([ id, label, count ]) => E('button', {
+				'type': 'button', 'role': 'tab', 'id': 'ew-parental-tab-' + id, 'aria-controls': 'ew-parental-panel-' + id,
+				'aria-selected': String(state.tab === id), 'tabindex': state.tab === id ? 0 : -1,
+				'class': 'ew-parental-tab' + (state.tab === id ? ' on' : ''),
+				'click': () => { state.tab = id; state.error = ''; state.info = ''; paint(); },
+				'keydown': (ev) => {
+					const idx = tabs.findIndex((t) => t[0] === id);
+					let n = -1;
+					if (ev.key === 'ArrowRight') n = (idx + 1) % tabs.length;
+					else if (ev.key === 'ArrowLeft') n = (idx + tabs.length - 1) % tabs.length;
+					else if (ev.key === 'Home') n = 0;
+					else if (ev.key === 'End') n = tabs.length - 1;
+					if (n >= 0) {
+						ev.preventDefault();
+						state.tab = tabs[n][0];
+						paint();
+						const el = root.querySelector('#ew-parental-tab-' + state.tab);
+						if (el) el.focus();
+					}
+				}
+			}, [ E('span', {}, [ label ]), count ? E('span', { 'class': 'ew-parental-count' }, [ String(count) ]) : '' ])));
+		}
+
+		function build() {
+			const s = state.status;
+			const writable = state.writable;
+			const hasAny = people().length || rules().length || lists().filter((l) => !l.builtin).length;
+			const head = E('div', { 'class': 'ew-parental-head' }, [
+				E('div', { 'class': 'ew-parental-title' }, [
+					E('h2', {}, [ _('Parental Controls') ]),
+					E('p', { 'class': 'ew-parental-sub' }, [ topStatus() ])
+				]),
+				E('label', { 'class': 'ew-parental-switch' }, [
+					E('span', { 'class': 'ew-parental-switch-txt' }, [ s && s.enabled ? _('On') : _('Off') ]),
+					switchEl(!!(s && s.enabled), _('Parental controls on or off'), !writable, toggleMaster)
+				])
+			]);
+			const out = [ head ];
+			if (!writable) out.push(set.readOnlyNote());
+			if (!s) {
+				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Could not load the parental controls settings.') ]));
+				out.push(E('div', { 'class': 'ew-parental-foot' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => loadAll() }, [ _('Refresh') ]) ]));
+				return out;
+			}
+			if (state.error) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ state.error ]));
+			if (state.info) out.push(E('div', { 'class': 'u-sinfo', 'role': 'status' }, [ state.info ]));
+			if (s.failed) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ _('Could not refresh the settings. ') + (textOf(s.failed) || '') ]));
+			const notes = []
+				.concat(s.blockers || [], s.warnings || [], s.notices || [])
+				.map(textOf).filter(Boolean);
+			const unique = [];
+			notes.forEach((n) => { if (unique.indexOf(n) < 0) unique.push(n); });
+			unique.forEach((n) => out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'status' }, [ n ])));
+			const mig = s.migration;
+			if (mig && (mig.needed || mig.error)) {
+				const mlines = []
+					.concat(mig.notes || [], mig.blockers || [])
+					.map(textOf).filter(Boolean);
+				if (mig.error) mlines.push(textOf(mig.error));
+				if (mlines.length) out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'status' }, [ mlines.join(' ') ]));
+			}
+			if (s.offload && s.offload.active && s.enabled)
+				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Flow offloading is on. Turn it off in Firewall settings so blocking works for every device.') ]));
+			if (!hasAny) {
+				out.push(emptyFirst());
+				return out;
+			}
+			out.push(tabsBar());
+			out.push(E('div', {
+				'class': 'ew-parental-panel', 'role': 'tabpanel', 'id': 'ew-parental-panel-' + state.tab,
+				'aria-labelledby': 'ew-parental-tab-' + state.tab
+			}, [ state.tab === 'lists' ? listsTab() : (state.tab === 'rules' ? rulesTab() : peopleTab()) ]));
+			return out;
+		}
+
+		function paint() {
+			dom.content(root, build());
+		}
+
+		async function loadAll() {
+			try {
+				const s = await callStatus();
+				state.status = s;
+				state.error = '';
+				paint();
+			} catch {
+				showError(errorText(null));
+			}
+		}
 
 		paint();
-		if (selected && !state.readOnly && state.status) {
-			const owner = (state.status.config?.profiles || []).find((p) =>
-				(p.macs || []).some((m) => text(m).toLowerCase() === selected));
-			if (owner) edit(owner, null, selected);
-			else edit(null, selected);
-		}
+		poll.add(() => {
+			if (document.hidden || !state.writable) return;
+			if (root.querySelector('.ew-parental-drawer')) return;
+			return callStatus().then((s) => {
+				if (!s) return;
+				const a = JSON.stringify(state.status && state.status.model);
+				const b = JSON.stringify(s.model);
+				if (a !== b || (state.status && state.status.enabled) !== s.enabled)
+					{ state.status = s; paint(); }
+			}).catch(() => {});
+		}, 5);
+
 		return root;
 	},
 
