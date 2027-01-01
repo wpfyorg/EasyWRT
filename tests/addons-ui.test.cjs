@@ -43,7 +43,9 @@ async function mount(handlers = {}, inventoryResult, options = {}) {
 			if (typeof v === 'function') el.addEventListener(k, v);
 			else if (v != null) el.setAttribute(k, v);
 		}
-		for (const child of [children].flat(Infinity)) {
+		// like LuCI: one list of children; a list inside it is printed as text
+		for (const child of [children].flat(1)) {
+			if (Array.isArray(child)) throw new Error('nested child list: ' + child);
 			if (child == null || child === false) continue;
 			if (typeof child === 'string' || typeof child === 'number') el.append(String(child));
 			else el.append(child);
@@ -526,7 +528,8 @@ test('mobile heading clears the settings menu button without changing desktop la
 	const { document } = await mount({}, fixture(packages()));
 	const style = document.getElementById('ew-addons-mobile-style');
 	assert.ok(style);
-	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \} \}/);
+	assert.match(style.textContent, /@media \(max-width: 768px\) \{ \.ew-addons \{ padding-top: 60px; \} /);
+	assert.match(style.textContent, /\.ew-addons \.btn \{[^}]*white-space: normal;/, 'long button labels wrap on phones');
 });
 
 
