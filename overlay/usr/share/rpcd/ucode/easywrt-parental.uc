@@ -4,7 +4,7 @@
 // blockers?: [ { code, message, ... } ], detail? }.
 // Common errors: confirm, drift, stale, lock, recovery, snapshot, tx, write,
 // backup, state, startup, cron, offload, nft_validate, nft_apply, collision,
-// verify, runtime, exception.
+// verify, runtime, v2_config, exception.
 //
 // Existing calls (unchanged in PR 1):
 //   status()
@@ -25,7 +25,8 @@
 //     -> state response; minutes > 0 grants a temporary allow, 0 clears both
 //        errors: confirm, not_enabled, not_found, lock
 //   allow({ target | profile, minutes, confirm: true, caller_ip })
-//     -> state response (same as resume with minutes > 0)
+//     -> state response; skips scheduled rules only, never clears a manual pause
+//        errors: confirm, minutes, not_enabled, not_found, lock
 //   disable({ confirm: true }) -> state response
 //   recover() -> state response
 //
@@ -35,7 +36,7 @@
 //            "social"|"video"|"gaming"|"shopping"|"news"|"adult",
 //            apps:[string], domains:[string] }]
 //   rules:  [{ id, name, who:"network"|"devices"|"person", person?, macs?,
-//            network?, what:"internet"|"apps"|"lists", lists?, always,
+//            network?, what:"internet"|"lists", lists?, always,
 //            days?, start?, end?, enabled }]
 //   pauses/allows: { "<target>": unix_timestamp } with target
 //            "person:<id>" | "rule:<id>" (legacy ids also accepted)
@@ -84,17 +85,27 @@ return { 'easywrt.parental': {
 		}
 	},
 	pause: {
-		args: { profile: '', minutes: 60, confirm: false, caller_ip: '' },
+		args: { target: '', profile: '', minutes: 60, confirm: false, caller_ip: '' },
 		call: function(req) {
 			let a = args(req);
-			return parental.pause({ profile: a.profile, minutes: a.minutes, confirm: a.confirm, caller_ip: a.caller_ip });
+			return parental.pause({ target: a.target || a.profile, profile: a.profile,
+				minutes: a.minutes, confirm: a.confirm, caller_ip: a.caller_ip });
 		}
 	},
 	resume: {
-		args: { profile: '', confirm: false, minutes: 0 },
+		args: { target: '', profile: '', confirm: false, minutes: 0 },
 		call: function(req) {
 			let a = args(req);
-			return parental.resume({ profile: a.profile, confirm: a.confirm, minutes: a.minutes });
+			return parental.resume({ target: a.target || a.profile, profile: a.profile,
+				confirm: a.confirm, minutes: a.minutes });
+		}
+	},
+	allow: {
+		args: { target: '', profile: '', minutes: 60, confirm: false, caller_ip: '' },
+		call: function(req) {
+			let a = args(req);
+			return parental.allow({ target: a.target || a.profile, profile: a.profile,
+				minutes: a.minutes, confirm: a.confirm, caller_ip: a.caller_ip });
 		}
 	},
 	disable: {

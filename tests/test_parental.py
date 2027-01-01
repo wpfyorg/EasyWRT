@@ -74,6 +74,15 @@ def validate(text, apply=False):
     if 'iifname @net_ifaces counter drop' not in table or 'oifname @net_ifaces counter drop' not in table:
         print('Error: missing rules', file=sys.stderr)
         return 1
+    for line in table.splitlines():
+        line = line.strip()
+        if line.startswith('elements = {'):
+            inner = line[len('elements = {'):].rstrip(' }')
+            entries = [e.strip() for e in inner.split(',') if e.strip()]
+            keys = [e.split(' timeout ')[0] for e in entries]
+            if len(keys) != len(set(keys)):
+                print('Error: duplicate set element', file=sys.stderr)
+                return 1
     if apply:
         if flag('PARENTAL_TEST_FAIL_APPLY'):
             print('Error: synthetic apply failure', file=sys.stderr)
@@ -265,6 +274,8 @@ else if (op == 'review') r = p.review(args[0]);
 else if (op == 'apply') r = p.apply(args[0]);
 else if (op == 'pause') r = p.pause(args[0]);
 else if (op == 'resume') r = p.resume(args[0]);
+else if (op == 'allow') r = p.allow(args[0], args[1]);
+else if (op == 'allow') r = p.allow(args[0]);
 else if (op == 'disable') r = p.disable(args[0]);
 else if (op == 'recover') r = p.recover();
 else if (op == 'reconcile') r = p.reconcile();
@@ -294,18 +305,75 @@ else if (op == 'dns_cleanup') r = p.dns_cleanup(args[0]);
 else if (op == 'compare_migration') {
 	let oldC = args[0], newC = args[1], nets = args[2];
 	let start = args[3], end = args[4], step = args[5], pauses = args[6], allows = args[7];
+	let DI = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 0 };
+	let old_window = function(w, now) {
+		if (!w || w.enabled === false || now < 1577836800) return false;
+		let lt = localtime(now), mins = lt.hour * 60 + lt.min, day = lt.wday % 7;
+		let sm = match(w.start, /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
+		let em = match(w.end, /^([01]?[0-9]|2[0-3]):([0-5][0-9])$/);
+		if (!sm || !em) return false;
+		let s = int(sm[1]) * 60 + int(sm[2]), e = int(em[1]) * 60 + int(em[2]);
+		if (s == e) return false;
+		let has = function(idx) { for (let d in (w.days ?? [])) if (DI[lc(trim('' + d))] == idx) return true; return false; };
+		if (s < e) return has(day) && mins >= s && mins < e;
+		return (has(day) && mins >= s) || (has((day + 6) % 7) && mins < e);
+	};
+	let old_eval = function(config, now, pauses, allows) {
+		let states = [];
+		if (config?.enabled === false) return states;
+		for (let p in (config?.profiles ?? [])) {
+			let reasons = [], manual_expires = null, schedule = false;
+			let exp = pauses ? pauses[p.id] : null;
+			if (type(exp) == 'int' && exp > now) { push(reasons, 'manual'); manual_expires = exp; }
+			for (let w in (config?.windows ?? [])) {
+				if (w.profile == p.id && old_window(w, now) && !((allows?.[p.id] ?? 0) > now)) {
+					push(reasons, 'schedule'); schedule = true; break;
+				}
+			}
+			if (length(reasons)) push(states, { profile: p.id, name: p.name, network: p.network, scope: p.scope ?? 'network', macs: p.macs ?? [], reasons: reasons, manual_expires: manual_expires, schedule: schedule });
+		}
+		return states;
+	};
+	let old_members = function(config, networks, now, pauses, allows) {
+		let netMap = {}; for (let n in (networks ?? [])) netMap[n.name] = n.device;
+		let states = old_eval(config, now, pauses, allows), out = [];
+		for (let s in states) {
+			let timeout = 180;
+			if (!s.schedule && s.manual_expires - now < timeout) timeout = s.manual_expires - now;
+			if (timeout <= 0) continue;
+			if (s.scope == 'person') {
+				let seen = {};
+				for (let n in (networks ?? [])) {
+					let dev = n?.device;
+					if (!dev || !match(dev, /^[A-Za-z0-9_.:-]{1,32}$/) || seen[dev]) continue;
+					seen[dev] = true; push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
+				}
+				continue;
+			}
+			let dev = netMap[s.network];
+			if (!dev || !match(dev, /^[A-Za-z0-9_.:-]{1,32}$/)) continue;
+			push(out, { device: dev, timeout, profiles: [ s.profile ], macs: s.macs });
+		}
+		return out;
+	};
+	let old_dns = function(config) {
+		let out = [];
+		for (let p in (config?.profiles ?? []))
+			if ((p.scope == 'devices' || p.scope == 'person') && p.dns && p.dns != 'off') push(out, p);
+		return out;
+	};
 	let bad = null, count = 0;
 	for (let t = start; t <= end; t += step) {
-		let mo = p.device_memberships(oldC, nets, t, pauses, allows);
+		let mo = old_members(oldC, nets, t, pauses, allows);
 		let mn = p.device_memberships(newC, nets, t, pauses, allows);
 		let mk = (x) => x.device + '|' + (type(x.profiles) == 'array' ? join(',', x.profiles) : '') + '|' + x.timeout + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '');
 		let so = sort(map(mo, mk)), sn = sort(map(mn, mk));
 		if (sprintf('%J', so) != sprintf('%J', sn)) { bad = { t: t, kind: 'members', old: so, new: sn }; break; }
 		let dk = (x) => x.id + ':' + x.dns + ':' + (type(x.macs) == 'array' ? join(',', x.macs) : '');
-		let dpo = sort(map(p.dns_profiles(oldC), dk)), dpn = sort(map(p.dns_profiles(newC), dk));
+		let dpo = sort(map(old_dns(oldC), dk)), dpn = sort(map(p.dns_profiles(newC), dk));
 		if (sprintf('%J', dpo) != sprintf('%J', dpn)) { bad = { t: t, kind: 'dns', old: dpo, new: dpn }; break; }
 		let ek = (x) => x.profile + '|' + (x.name == null ? '' : x.name) + '|' + (x.network == null ? '' : x.network) + '|' + (x.scope == null ? '' : x.scope) + '|' + (type(x.macs) == 'array' ? join(',', x.macs) : '') + '|' + (type(x.reasons) == 'array' ? join(',', x.reasons) : '') + '|' + (x.manual_expires == null ? '' : x.manual_expires) + '|' + (x.schedule == null ? '' : x.schedule);
-		let eo = sort(map(p.evaluate(oldC, t, pauses, allows), ek));
+		let eo = sort(map(old_eval(oldC, t, pauses, allows), ek));
 		let en = sort(map(p.evaluate(newC, t, pauses, allows), ek));
 		if (sprintf('%J', eo) != sprintf('%J', en)) { bad = { t: t, kind: 'eval', old: eo, new: en }; break; }
 		count++;
@@ -483,6 +551,7 @@ class ParentalPureTest(unittest.TestCase):
             'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
             'enabled': True, 'updated': int(time.time())}))
         (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
         rec = self.fx.run('reconcile')
         self.assertTrue(rec.get('ok'), rec)
         migrated = self.fx.config_path.read_text()
@@ -569,6 +638,7 @@ class ParentalPureTest(unittest.TestCase):
             'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
             'enabled': True, 'updated': int(time.time())}))
         (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
         r = self.fx.run('reconcile', env={'PARENTAL_TEST_FAIL_VALIDATE': '1'})
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'nft_validate')
@@ -801,6 +871,52 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual([b['code'] for b in blockers], ['protected_device', 'protected_device'])
         self.assertEqual([b['mac'] for b in blockers], ['aa:bb:cc:dd:ee:01', '10:22:33:44:55:66'])
 
+    def test_two_non_legacy_people_are_not_collapsed(self):
+        config = {'schema': 2, 'enabled': True,
+                  'people': [{'id': 'p_a', 'name': 'Internet off', 'macs': []},
+                             {'id': 'p_b', 'name': 'Internet off', 'macs': []}],
+                  'lists': [], 'rules': [
+                      {'id': 'r_a', 'name': 'Internet off', 'who': 'person', 'person': 'p_a',
+                       'what': 'internet', 'always': True, 'enabled': True},
+                      {'id': 'r_b', 'name': 'Internet off', 'who': 'person', 'person': 'p_b',
+                       'what': 'internet', 'always': True, 'enabled': True}]}
+        text = self.fx.run('render_config', config)
+        parsed = self.fx.run('parse_config', text)
+        self.assertEqual(len(parsed['profiles']), 2)
+        self.assertEqual(sorted(p['id'] for p in parsed['profiles']), ['a', 'b'])
+        self.assertEqual(len(self.fx.run('evaluate', parsed, 1000000000, {})), 2)
+
+    def test_duplicate_nft_members_keep_longest_timeout(self):
+        table = self.fx.run('render_table', [
+            {'device': 'br-lan', 'timeout': 600, 'profiles': ['a']},
+            {'device': 'br-lan', 'timeout': 1200, 'profiles': ['b']},
+            {'device': 'br-lan.20', 'timeout': 300, 'profiles': ['a'], 'macs': ['02:00:00:00:00:01']},
+            {'device': 'br-lan.20', 'timeout': 900, 'profiles': ['b'], 'macs': ['02:00:00:00:00:01']},
+        ])
+        self.assertEqual(table.count('"br-lan" timeout 1200s'), 1)
+        self.assertNotIn('"br-lan" timeout 600s', table)
+        self.assertEqual(table.count('"br-lan.20" . 02:00:00:00:00:01 timeout 900s'), 1)
+        self.assertNotIn('timeout 300s', table)
+
+    def test_validation_accepts_empty_rule_name_and_rejects_network_dns_injection(self):
+        base = {'schema': 2, 'enabled': True, 'people': [],
+                'lists': [{'id': 'l', 'name': 'L', 'builtin': 'strict', 'domains': ['example.com']}],
+                'rules': [{'id': 'r', 'name': '', 'who': 'network', 'network': 'kids',
+                           'what': 'internet', 'always': True, 'enabled': True}]}
+        r = self.fx.run('validate', base, NETWORKS, OFF, True)
+        self.assertTrue(r['ok'], r)
+        bad = dict(base)
+        bad['lists'] = [{'id': 'l', 'name': 'L', 'builtin': 'strict', 'domains': ['bad..example.com']}]
+        r = self.fx.run('validate', bad, NETWORKS, OFF, True)
+        self.assertFalse(r['ok'])
+        legacy = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids', 'days': ['mon'],
+                                         'start': '22:00', 'end': '07:00', 'enabled': True}])
+        legacy['profiles'][0]['dns'] = 'strict\noption x y'
+        text = self.fx.run('render_config', legacy)
+        parsed = self.fx.run('parse_config', text)
+        self.assertNotIn('strict\n', json.dumps(parsed))
+
+
 
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ParentalRuntimeTest(unittest.TestCase):
@@ -808,6 +924,21 @@ class ParentalRuntimeTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.fx = Fixture(tmp.name, self.addCleanup)
+
+    def write_legacy_config(self, text, init=True):
+        self.fx.config_path.write_text(text)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(text.encode()).hexdigest(),
+            'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        flag = self.fx.root / 'fake-init.on'
+        if init:
+            flag.touch()
+        elif flag.exists():
+            flag.unlink()
 
     def test_review_apply_creates_private_config_table_and_cron(self):
         rev = self.fx.run('review', {'config': self.fx.draft(), 'enabled': True})
@@ -1357,6 +1488,112 @@ class ParentalRuntimeTest(unittest.TestCase):
         draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa']
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertEqual([b.get('mac') for b in rev['blockers']], [two])
+
+
+    def test_long_legacy_ids_are_bounded_and_unique(self):
+        longname = 'N' * 60
+        longid = 'i' * 32
+        legacy = self.fx.draft(windows=[{'id': 'w' * 32, 'profile': longid, 'days': ['mon'],
+                                         'start': '22:00', 'end': '07:00', 'enabled': True}],
+                               name=longname)
+        legacy['profiles'][0]['id'] = longid
+        text = self.fx.run('render_config', legacy)
+        self.write_legacy_config(text)
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['ok'], st['migration'])
+        r = self.fx.run('reconcile')
+        self.assertTrue(r.get('ok'), r)
+        parsed = self.fx.run('parse_config', self.fx.config_path.read_text())
+        self.assertEqual(len(parsed['profiles']), 1)
+        self.assertTrue(0 < len(parsed['profiles'][0]['id']) <= 32)
+        self.assertTrue(0 < len(parsed['windows'][0]['id']) <= 32)
+
+    def test_allow_skips_schedule_but_never_ends_manual_pause(self):
+        draft = self.fx.draft(windows=[{'id': 'all', 'profile': 'kids',
+                                        'days': ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+                                        'start': '00:00', 'end': '23:59', 'enabled': True}])
+        self.assertTrue(self.fx.apply_draft(draft)['ok'])
+        self.assertIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('allow', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('allow', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r.get('still_paused'))
+        self.assertIn('br-lan.20', self.fx.table_text())
+        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('br-lan.20', self.fx.table_text())
+
+    def test_runtime_target_keys_survive_and_resume_clears(self):
+        config = {'schema': 2, 'enabled': True,
+                  'people': [{'id': 'p1', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
+                  'lists': [],
+                  'rules': [{'id': 'r1', 'name': 'Internet', 'who': 'person', 'person': 'p1',
+                             'what': 'internet', 'always': True, 'enabled': True}]}
+        rev = self.fx.run('review', {'config': config, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        r = self.fx.run('apply', {'config': config, 'enabled': True, 'confirm': True, 'fingerprint': rev['fingerprint']})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('02:00:00:00:00:01', self.fx.table_text())
+        r = self.fx.run('pause', {'target': 'rule:r1', 'minutes': 60, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIn('rule:r1', st.get('pauses', {}))
+        self.assertIn('02:00:00:00:00:01', self.fx.table_text())
+        r = self.fx.run('allow', {'target': 'rule:r1', 'minutes': 30, 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r.get('still_paused'))
+        self.assertIn('rule:r1', self.fx.run('status').get('pauses', {}))
+        r = self.fx.run('resume', {'target': 'rule:r1', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('rule:r1', self.fx.run('status').get('pauses', {}))
+
+    def test_migration_keeps_network_profile_and_dns(self):
+        legacy = self.fx.draft(windows=[{'id': 'school', 'profile': 'kids', 'days': ['mon'],
+                                         'start': '22:00', 'end': '07:00', 'enabled': True}])
+        legacy['profiles'][0]['dns'] = 'strict'
+        text = self.fx.run('render_config', legacy)
+        self.write_legacy_config(text)
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['ok'], st['migration'])
+        self.assertTrue(st['migration']['needed'])
+        r = self.fx.run('reconcile')
+        self.assertTrue(r.get('ok'), r)
+        parsed = self.fx.run('parse_config', self.fx.config_path.read_text())
+        self.assertEqual(parsed['profiles'][0]['network'], 'kids')
+        self.assertEqual(parsed['profiles'][0]['dns'], '')
+
+    def test_old_page_cannot_destroy_v2_only_data(self):
+        config = {'schema': 2, 'enabled': True,
+                  'people': [{'id': 'p1', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
+                  'lists': [{'id': 'l1', 'name': 'Bad', 'builtin': 'strict', 'domains': ['bad.example.com']}],
+                  'rules': [{'id': 'r1', 'name': 'Always off', 'who': 'person', 'person': 'p1',
+                             'what': 'internet', 'always': True, 'enabled': True}]}
+        rev = self.fx.run('review', {'config': config, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        r = self.fx.run('apply', {'config': config, 'enabled': True, 'confirm': True, 'fingerprint': rev['fingerprint']})
+        self.assertTrue(r['ok'], r)
+        before = self.fx.config_path.read_text()
+        legacy = self.fx.draft()
+        r = self.fx.run('review', {'config': legacy, 'enabled': True})
+        self.assertTrue(r['ok'], r)
+        saved = self.fx.run('apply', {'config': legacy, 'enabled': True, 'confirm': True, 'fingerprint': r['fingerprint']})
+        self.assertFalse(saved.get('ok', True))
+        self.assertEqual(saved.get('error'), 'v2_config')
+        self.assertEqual(self.fx.config_path.read_text(), before)
+
+    def test_disabled_init_does_not_migrate(self):
+        legacy = self.fx.draft()
+        text = self.fx.run('render_config', legacy)
+        self.write_legacy_config(text, init=False)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r.get('ok'), r)
+        self.assertEqual(self.fx.config_path.read_text(), text)
+        self.assertFalse(self.fx.run('status')['migration'].get('migrated'))
 
 
 class FakeAdGuardHandler(BaseHTTPRequestHandler):
@@ -2068,6 +2305,8 @@ class ParentalDnsTest(unittest.TestCase):
         r = self.fx.run('dns_sync', {})
         self.assertTrue(r['ok'], r)
         self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
+
+
 
 if __name__ == '__main__':
     unittest.main()
