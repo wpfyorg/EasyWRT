@@ -478,27 +478,30 @@ export function merge(a, b) {
         self.assertTrue(st['pending_clear'])
         self.assertEqual(st['epoch'], after['epoch'])
         self.assertFalse(list(base.glob('ram-*')))
-        # "Reboot": a fresh process still holds the pending clear and sends it first.
+        # "Reboot": a fresh process still holds the pending clear and sends it first,
+        # even when the clock is not set, but it sends no uploads.
         (base / 'down').unlink()
+        (base / 'clock.json').write_text(json.dumps({'ok': False}))
         reset_attempt()
         store.requests.clear()
         old_epoch = store.epoch
-        res = sync()
-        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(sync().get('skipped'), 'clock')
+        self.assertFalse(state()['pending_clear'])
         self.assertEqual(state()['epoch'], store.epoch)
         self.assertGreater(store.epoch, old_epoch)
-        self.assertFalse(state()['pending_clear'])
         self.assertEqual(store.pieces, {})
         self.assertEqual(store.shas, {})
+        self.assertEqual(state()['last_size'], 0)
         methods = [(r['method'], r['path']) for r in store.requests]
-        clear_i = methods.index(('POST', '/v1/history-store/clear'))
-        put_i = [i for i, m in enumerate(methods) if m[0] == 'PUT']
-        self.assertFalse([i for i in put_i if i < clear_i], 'upload before clear')
+        self.assertIn(('POST', '/v1/history-store/clear'), methods)
+        self.assertFalse([m for m in methods if m[0] == 'PUT'], 'upload with clock unset')
+        (base / 'clock.json').unlink()
         # Cleared data does not return after another run.
         reset_attempt()
         store.requests.clear()
         self.assertTrue(sync().get('ok'))
         self.assertEqual(store.pieces, {})
+        self.assertFalse([m for m in store.requests if m['method'] == 'PUT'])
 
         # Re-upload fresh history for restore tests.
         write_data({'events': [{'time': now - 20, 'id': 'e3', 'kind': 'z'}],

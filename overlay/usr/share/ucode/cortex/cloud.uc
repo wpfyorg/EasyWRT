@@ -1613,6 +1613,7 @@ history_sync_run = function(c, hs, st, tmp, now) {
 			st.pending_clear = false;
 			st.pieces = {};
 			st.server_used = 0;
+			st.last_size = 0;
 			st.server_enabled = true;
 			st.server_days = st.days;
 			server = {};
@@ -1756,6 +1757,7 @@ history_send_clear = function(c, tmp, hs, st) {
 		st.pending_clear = false;
 		st.pieces = {};
 		st.server_used = 0;
+		st.last_size = 0;
 		hs.save(st);
 		return { ok: true };
 	}
