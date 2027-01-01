@@ -225,7 +225,7 @@ function statesPieces(raw, keepDays, now) {
 		let snap = copyObj(doc.key) || { clients: {}, aps: {} };
 		for (let delta in before) stateApply(snap, delta);
 		if (!within(d, keepDays, now)) continue;
-		let last = dayDeltas.length ? dayDeltas[length(dayDeltas) - 1].t : start;
+		let last = length(dayDeltas) ? dayDeltas[length(dayDeltas) - 1].t : start;
 		push(out, {
 			kind: 'states', day: d,
 			data: { v: 1, kind: 'states', day: d, first: start, last, key: snap, d: dayDeltas }
