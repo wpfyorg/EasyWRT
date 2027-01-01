@@ -16,6 +16,7 @@ STOP=0
 SLEEP_PID=
 TICK=0
 STOP_DEADLINE=
+IFUP_WAIT=15
 trap 'STOP=1' TERM INT HUP
 
 mkdir -p "$RUN_DIR" 2>/dev/null
@@ -128,7 +129,7 @@ read_config() {
 }
 
 wan_ready() {
-	ip link show dev "$1" 2>/dev/null | grep -q 'UP'
+	ip -o addr show dev "$1" scope global 2>/dev/null | grep -Eq ' (inet|inet6) '
 }
 
 cake_ready() {
@@ -150,9 +151,26 @@ start_instance() {
 		return 1
 	fi
 	if ! wan_ready "$ul_if"; then
+		eval "WAN_SINCE_$inst="
 		write_state "$inst" waiting
 		write_error "$inst" "Waiting for the Internet connection on $ul_if."
 		return 1
+	fi
+	if [ ! -f "$RUN_DIR/ifup-${inst#ew_}" ]; then
+		eval "since=\${WAN_SINCE_$inst:-}"
+		if [ -z "$since" ]; then
+			eval "WAN_SINCE_$inst=$(now_sec)"
+			write_state "$inst" waiting
+			write_error "$inst" "Waiting for the Internet connection on $ul_if."
+			return 1
+		fi
+		if [ $(( $(now_sec) - since )) -lt "$IFUP_WAIT" ]; then
+			write_state "$inst" waiting
+			write_error "$inst" "Waiting for the Internet connection on $ul_if."
+			return 1
+		fi
+	else
+		eval "WAN_SINCE_$inst="
 	fi
 	if ! cake_ready "$ul_if" "$dl_if"; then
 		write_state "$inst" waiting

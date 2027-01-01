@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs after 11-sqm has restarted Smart Queue on a WAN ifup. Record the
+# settled fixed queue so Automatic speed starts after it, not before.
+RUN_DIR=/var/run/easywrt-cake-autorate
+[ -n "$INTERFACE" ] || exit 0
+case "$ACTION" in
+	ifup)
+		mkdir -p "$RUN_DIR" 2>/dev/null
+		: > "$RUN_DIR/ifup-$INTERFACE"
+		;;
+	ifdown)
+		rm -f "$RUN_DIR/ifup-$INTERFACE" 2>/dev/null
+		;;
+esac

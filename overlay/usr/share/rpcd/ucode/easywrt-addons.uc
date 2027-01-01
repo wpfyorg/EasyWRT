@@ -508,6 +508,7 @@ const ADDONS = [
 			'/usr/share/ucode/cortex/sqm_job.uc',
 			'/usr/share/ucode/cortex/autorate_scan.uc',
 			'/etc/init.d/easywrt-cake-autorate',
+			'/etc/hotplug.d/iface/99-easywrt-cake-autorate',
 			'/usr/libexec/easywrt-cake-autorate',
 			'/usr/libexec/easywrt-autorate-rpc',
 			'/usr/lib/easywrt-cake-autorate/LICENCE.md',

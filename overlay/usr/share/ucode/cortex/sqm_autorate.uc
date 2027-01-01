@@ -418,6 +418,23 @@ function shaped_rates(iface, tc) {
 	return out;
 }
 
+function fixed_rates_restored(wan, iface) {
+	let sid = 'ew_' + wan;
+	let found = null;
+	for (let s in read_queues()) if (s['.name'] == sid) { found = s; break; }
+	if (!found || scalar(found.enabled) != '1' || scalar(found.interface) != iface) return false;
+	let dl = parse_stored_kbit(scalar(found.download));
+	let ul = parse_stored_kbit(scalar(found.upload));
+	if (!dl || !ul) return false;
+	let rates = shaped_rates(iface, find_tool(TC_PATHS));
+	let close = function(got, want) {
+		if (got == null) return false;
+		let diff = got > want ? got - want : want - got;
+		return diff <= int(want / 100);
+	};
+	return close(rates.download_kbps, dl) && close(rates.upload_kbps, ul);
+}
+
 function last_error(instance) {
 	let st = fs.lstat(RUN_DIR + '/' + instance + '.error');
 	if (!st || st.type != 'file') return null;
@@ -729,30 +746,30 @@ export const review = function(action, options) {
 	let active = [];
 	for (let v in all_views) if (v.enabled && v.owned) push(active, v);
 	if (sid) for (let v in all_views) if (v.id == sid && v.owned) before = v;
-	if (!net.error) {
-		if (action != 'disable') {
-			let sqm_owned = sqm_owned_queues();
-			let elig = sqm_queue_for(wanName, iface, sqm_owned);
-			if (!elig.ok) add_blocker(blockers, elig.requirement);
-			let ext_match = external_match(iface, ext);
-			if (ext_match)
-				add_blocker(blockers, 'cake-autorate is already installed for ' + iface + ' (' + ext_match.instance + '). Turn it off or remove it first.');
-			else if (external_running())
-				add_blocker(blockers, 'Another cake-autorate is already running. Turn it off or remove it first.');
-			for (let e in ext) if (e.instance == instance)
-				add_blocker(blockers, 'The cake-autorate instance name ' + instance + ' is already in use.');
-			for (let v in active) {
-				if (v.wan == wanName) continue;
-				let onet = network_wan(v.wan);
-				if (!onet.error && onet.iface == iface)
-					add_blocker(blockers, 'Automatic speed is already on for another connection using ' + iface + '.');
-			}
-			if (action == 'update' && (!before || !before.enabled))
-				add_blocker(blockers, 'Automatic speed is off for this connection.');
-			if (action == 'enable' && before && before.enabled)
-				add_blocker(blockers, 'Automatic speed is already on for this connection.');
-		} else if (before?.enabled && external_running())
+	if (action == 'disable') {
+		if (before?.enabled && external_running())
 			add_blocker(blockers, 'Another cake-autorate is already running. Turn it off before changing Smart Queue speeds.');
+	} else if (!net.error) {
+		let sqm_owned = sqm_owned_queues();
+		let elig = sqm_queue_for(wanName, iface, sqm_owned);
+		if (!elig.ok) add_blocker(blockers, elig.requirement);
+		let ext_match = external_match(iface, ext);
+		if (ext_match)
+			add_blocker(blockers, 'cake-autorate is already installed for ' + iface + ' (' + ext_match.instance + '). Turn it off or remove it first.');
+		else if (external_running())
+			add_blocker(blockers, 'Another cake-autorate is already running. Turn it off or remove it first.');
+		for (let e in ext) if (e.instance == instance)
+			add_blocker(blockers, 'The cake-autorate instance name ' + instance + ' is already in use.');
+		for (let v in active) {
+			if (v.wan == wanName) continue;
+			let onet = network_wan(v.wan);
+			if (!onet.error && onet.iface == iface)
+				add_blocker(blockers, 'Automatic speed is already on for another connection using ' + iface + '.');
+		}
+		if (action == 'update' && (!before || !before.enabled))
+			add_blocker(blockers, 'Automatic speed is off for this connection.');
+		if (action == 'enable' && before && before.enabled)
+			add_blocker(blockers, 'Automatic speed is already on for this connection.');
 	}
 	if (action == 'enable' || action == 'update') {
 		let rates = {};
@@ -926,7 +943,7 @@ function restore_previous(tx, expected_hash) {
 }
 
 function with_lock(fn) {
-	let lock = fs.open(CONFIG_DIR, 'r');
+	let lock = fs.open(CONFIG_DIR, 're');
 	if (!lock || !lock.lock('xn')) {
 		if (lock) lock.close();
 		return { ok: false, error: 'lock', reason: 'Could not lock Automatic speed settings.' };
@@ -1009,8 +1026,12 @@ function apply_locked(action, options) {
 		if (!set_service_enabled(true) || !init_call('restart').ok) return failed('service', after_hash);
 		if (action == 'disable' && !wait_instance_stopped(rv.instance)) return failed('service', after_hash);
 	} else {
-		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false) || !restart_sqm())
+		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false))
 			return failed('service', after_hash);
+	}
+	if (action == 'disable') {
+		if (!restart_sqm()) return failed('service', after_hash);
+		if (rv.interface && !fixed_rates_restored(rv.wan, rv.interface)) return failed('service', after_hash);
 	}
 	let verify = verify_after(action, rv.section, rv.instance, action != 'disable');
 	if (!verify.ok) return failed(verify.error, after_hash);

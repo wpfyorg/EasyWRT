@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 
 const JOB_DIR = '/tmp/easywrt-sqm-jobs';
+const JOB_UID = 0;
 const JOB_FILE = JOB_DIR + '/job.json';
 const JOB_HELPER = '/usr/libexec/easywrt-autorate-rpc';
 const JOB_SERVICE = 'easywrt-sqm-job';
@@ -24,7 +25,7 @@ function job_dir(create) {
 		if (!create) return false;
 		return !!(fs.mkdir(JOB_DIR, 0o700) && fs.chmod(JOB_DIR, 0o700));
 	}
-	return st.type == 'directory' && !(st.mode & 0o077);
+	return st.type == 'directory' && st.uid == JOB_UID && !(st.mode & 0o077);
 }
 
 function current_pid() {
@@ -48,7 +49,7 @@ function proc_alive(pid) {
 function job_read() {
 	if (!job_dir(false)) return null;
 	let st = fs.lstat(JOB_FILE);
-	if (!st || st.type != 'file' || st.nlink != 1 || (st.mode & 0o077)) return null;
+	if (!st || st.type != 'file' || st.uid != JOB_UID || st.nlink != 1 || (st.mode & 0o077)) return null;
 	let raw = fs.readfile(JOB_FILE, JOB_MAX + 1);
 	if (raw == null || length(raw) > JOB_MAX) return null;
 	let job;
@@ -63,7 +64,9 @@ function job_write(job) {
 	if (length(raw) > JOB_MAX) return false;
 	fs.unlink(path);
 	if (fs.writefile(path, raw) !== length(raw)) return false;
-	if (!fs.chmod(path, 0o600) || !fs.rename(path, JOB_FILE)) { fs.unlink(path); return false; }
+	let st = fs.lstat(path);
+	if (!st || st.type != 'file' || st.uid != JOB_UID || st.nlink != 1 ||
+	    !fs.chmod(path, 0o600) || !fs.rename(path, JOB_FILE)) { fs.unlink(path); return false; }
 	return true;
 }
 
@@ -133,18 +136,37 @@ function job_reap_locked() {
 	return job;
 }
 
-function job_lock(fn) {
-	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
-	let lock = fs.open(JOB_DIR, 'r');
-	if (!lock || !lock.lock('xn')) {
-		if (lock) lock.close();
-		return busy_result(job_read());
-	}
+function run_locked(lock, fn) {
 	let result;
 	try { result = fn(); }
 	catch (e) { result = { ok: false, error: 'job' }; }
 	lock.close();
 	return result;
+}
+
+function job_lock(fn) {
+	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
+	let lock = fs.open(JOB_DIR, 're');
+	if (!lock || !lock.lock('xn')) {
+		if (lock) lock.close();
+		return busy_result(job_read());
+	}
+	return run_locked(lock, fn);
+}
+
+function job_lock_wait(fn) {
+	if (!job_dir(true)) return { ok: false, error: 'jobdir' };
+	let lock = null;
+	for (let i = 0; i < 600; i++) {
+		lock = fs.open(JOB_DIR, 're');
+		if (lock && lock.lock('xn')) break;
+		if (lock) lock.close();
+		lock = null;
+		let p = fs.popen('sleep 0.05 2>/dev/null || sleep 1', 'r');
+		if (p) p.close();
+	}
+	if (!lock) return { ok: false, error: 'busy' };
+	return run_locked(lock, fn);
 }
 
 function lock_busy(path) {
@@ -193,7 +215,7 @@ function router_busy() {
 export const job_status = function() {
 	let job = null;
 	if (job_dir(false)) {
-		let lock = fs.open(JOB_DIR, 'r');
+		let lock = fs.open(JOB_DIR, 're');
 		if (lock && lock.lock('xn')) {
 			try { job = job_reap_locked(); }
 			catch (e) { job = job_read(); }
@@ -208,7 +230,7 @@ export const job_status = function() {
 };
 
 export const job_claim = function(expected_id) {
-	return job_lock(() => {
+	return job_lock_wait(() => {
 		let job = job_read();
 		if (!job || job.state != 'starting') return null;
 		if (expected_id != null && job.id != expected_id) return null;
@@ -221,7 +243,7 @@ export const job_claim = function(expected_id) {
 };
 
 export const job_finish = function(id, result) {
-	return job_lock(() => {
+	return job_lock_wait(() => {
 		let job = job_read();
 		if (!job || job.id != id) return { ok: false, error: 'job' };
 		let copy = copy_result(result) ?? { ok: false, error: 'failed' };

@@ -47,10 +47,14 @@ exit((time() - (j.t0 ?? 0) < 10) ? 0 : 1);
 wait_jobs() {
     i=0
     while job_running; do
-        [ "$i" -ge 30 ] && break
+        if [ "$i" -ge 30 ]; then
+            say 'A Smart Queue change is still running. Wait for it to finish and try again.'
+            return 1
+        fi
         sleep 1
         i=$((i + 1))
     done
+    return 0
 }
 
 cleanup_runtime() {
@@ -89,7 +93,7 @@ if (!fs.rename(tmp, p)) fs.unlink(tmp);
 case "$action" in
     install) reload_luci ;;
     upgrade)
-        wait_jobs
+        wait_jobs || exit 1
         cleanup_runtime
         if [ -x "$INIT" ]; then
             "$INIT" enabled >/dev/null 2>&1 && "$INIT" restart >/dev/null 2>&1 || :
@@ -99,7 +103,7 @@ case "$action" in
         ;;
     pre-upgrade) : ;;
     remove|post-remove)
-        wait_jobs
+        wait_jobs || exit 1
         was_enabled=0
         had_generated=0
         if [ -x "$INIT" ] && "$INIT" enabled >/dev/null 2>&1; then
