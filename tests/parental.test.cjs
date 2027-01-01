@@ -233,14 +233,14 @@ test('static contract: ACL is narrow, menu path matches view, helper and init ar
   const rule = acl['easywrt-parental'];
   assert.ok(rule);
   assert.deepEqual(rule.read.ubus['easywrt.parental'], ['status', 'review']);
-  assert.deepEqual(rule.write.ubus['easywrt.parental'], ['apply', 'pause', 'resume', 'disable', 'recover']);
+  assert.deepEqual(rule.write.ubus['easywrt.parental'], ['apply', 'pause', 'resume', 'allow', 'disable', 'recover']);
   assert.equal(rule.write.uci, undefined);
   assert.equal(rule.write.file, undefined);
   const menu = JSON.parse(fs.readFileSync(path.join(root, 'overlay/usr/share/luci/menu.d/easywrt-parental.json'), 'utf8'));
   assert.equal(menu['admin/settings/parental'].action.path, 'cortex/set/parental');
   assert.deepEqual(menu['admin/settings/parental'].depends.acl, ['easywrt-parental']);
   const rpcd = fs.readFileSync(path.join(root, 'overlay/usr/share/rpcd/ucode/easywrt-parental.uc'), 'utf8');
-  for (const m of ['status', 'review', 'apply', 'pause', 'resume', 'disable', 'recover'])
+  for (const m of ['status', 'review', 'apply', 'pause', 'resume', 'allow', 'disable', 'recover'])
     assert.match(rpcd, new RegExp(`\\b${m}:`));
   assert.ok(fs.statSync(path.join(root, 'overlay/usr/libexec/easywrt-parental')).mode & 0o111);
   assert.ok(fs.statSync(path.join(root, 'overlay/etc/init.d/easywrt-parental')).mode & 0o111);
