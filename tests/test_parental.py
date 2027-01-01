@@ -404,6 +404,31 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(parsed['profiles'][0]['network'], 'kids')
         self.assertEqual(parsed['windows'][0]['days'], ['mon', 'tue'])
 
+    def test_rejects_line_breaks_in_config_fields(self):
+        def breaks(value):
+            return [value + '\nx', value + '\n', '\n' + value]
+        for v in breaks('kids'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['id'] = v
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('profile_id', [b['code'] for b in r['blockers']])
+        for v in breaks('kids'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['network'] = v
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('network_required', [b['code'] for b in r['blockers']])
+        for v in breaks('02:00:00:00:00:21'):
+            draft = self.fx.draft()
+            draft['profiles'][0]['scope'] = 'devices'
+            draft['profiles'][0]['macs'] = [v]
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('device', [b['code'] for b in r['blockers']])
+        for v in breaks('school'):
+            draft = self.fx.draft(windows=[{'id': v, 'profile': 'kids', 'days': ['mon'],
+                                            'start': '22:00', 'end': '07:00'}])
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('window_id', [b['code'] for b in r['blockers']])
+
     def test_rejects_bad_windows_networks_and_device_scope(self):
         bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '22:00'}])
         r = self.fx.run('validate', bad, NETWORKS, OFF, True)
@@ -878,6 +903,60 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertTrue(r['table']['exists'])
         self.assertTrue(r['cron']['present'])
+
+    def test_a_save_cut_short_by_power_loss_is_settled_at_the_next_start(self):
+        module = self.fx.mod / 'parental.uc'
+        source = module.read_text()
+        self.assertTrue(self.fx.apply_draft()['ok'])
+        old = self.fx.config_path.read_text()
+        draft = self.fx.draft(windows=[], name='Children')
+        cuts = {
+            'let error = null;\n\tif (current_generation() !== gen': 'old',
+            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": 'old',
+            "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": 'new',
+        }
+        for line, kept in cuts.items():
+            with self.subTest(line=line):
+                self.assertEqual(source.count(line), 1)
+                rev = self.fx.run('review', {'config': draft, 'enabled': True})
+                module.write_text(source.replace(line, 'exit(9);\n' + line))
+                with self.assertRaisesRegex(AssertionError, 'rc=9'):
+                    self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                          'fingerprint': rev['fingerprint']})
+                module.write_text(source)
+                self.fx.nft_state.unlink(missing_ok=True)
+                self.assertTrue(self.fx.run('status')['recovery'])
+                started = self.fx.run('start')
+                self.assertTrue(started['ok'], started)
+                status = self.fx.run('status')
+                self.assertFalse(status['recovery'])
+                self.assertTrue(status['enabled'] and status['table']['exists'] and status['cron']['present'])
+                self.assertEqual(self.fx.config_path.read_text() == old, kept == 'old')
+                self.assertTrue(self.fx.apply_draft(self.fx.draft())['ok'], 'saving works again')
+                self.assertEqual(self.fx.config_path.read_text(), old)
+
+    def test_turning_unchanged_controls_back_on_survives_a_power_loss(self):
+        module = self.fx.mod / 'parental.uc'
+        source = module.read_text()
+        self.assertTrue(self.fx.apply_draft()['ok'])
+        for line, on in {
+            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": False,
+            "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": True,
+        }.items():
+            with self.subTest(on=on):
+                (self.fx.root / 'fake-init.on').unlink()
+                rev = self.fx.run('review', {'config': self.fx.draft(), 'enabled': True})
+                module.write_text(source.replace(line, 'exit(9);\n' + line))
+                with self.assertRaisesRegex(AssertionError, 'rc=9'):
+                    self.fx.run('apply', {'config': self.fx.draft(), 'enabled': True, 'confirm': True,
+                                          'fingerprint': rev['fingerprint']})
+                module.write_text(source)
+                self.assertTrue(self.fx.run('start')['ok'])
+                status = self.fx.run('status')
+                self.assertFalse(status['recovery'])
+                self.assertEqual((self.fx.root / 'fake-init.on').exists(), on)
+                self.assertEqual(status['table']['exists'], on)
+                self.assertTrue(self.fx.apply_draft()['ok'])
 
     def test_absent_config_is_safe_noop(self):
         st = self.fx.run('status')

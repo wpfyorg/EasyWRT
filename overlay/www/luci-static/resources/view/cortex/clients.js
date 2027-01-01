@@ -400,11 +400,12 @@ return view.extend({
 		const ap = routeState(tree, [ 'admin', 'settings', 'accesspoints' ]);
 		if (apModule && !ap.allowed) apModule = null;
 		apWritable = !!apModule && ap.writable;
-		wifiRoute = routeState(tree, [ 'admin', 'settings', 'wifi' ]).allowed;
+		wifiRoute = routeState(tree, [ 'admin', 'wifi' ]).allowed;
 		portsRoute = routeState(tree, [ 'admin', 'ports' ]).allowed;
 		const dhcp = routeState(tree, [ 'admin', 'network', 'dhcp' ]);
 		dhcpWritable = dhcp.writable;
-		clientWritable = routeState(tree, [ 'admin', 'clients' ]).writable;
+		/* The Clients page itself needs read access only; its settings write the DHCP and firewall configuration. */
+		clientWritable = routeState(tree, [ 'admin', 'settings', 'networks' ]).writable;
 		settingsWritable = clientWritable && dhcpWritable;
 		parentalRoute = !!tree && routeState(tree, [ 'admin', 'settings', 'parental' ]).allowed;
 		nlbwModule = await optionalModule('cortex.nlbw', (m) => m && typeof m.dependencies == 'function');
@@ -825,7 +826,7 @@ return view.extend({
 
 		const w = c.wireless, r = w?.iface?.radio || {};
 		const width = /(\d+)$/.exec(r.htmode || '')?.[1];
-		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/settings/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
+		const href = c.ap ? (apModule ? 'admin/settings/accesspoints' : null) : w ? (wifiRoute ? 'admin/wifi' : null) : (wired(c) && portsRoute ? 'admin/ports' : null);
 		const link = w
 			? [ r.band ? _('%s radio').format(r.band) : _('WiFi'), r.channel ? [ _('Ch. %s').format(r.channel), width ? `${width} MHz` : '' ].filter(Boolean).join(', ') : '' ].filter(Boolean).join(' · ')
 			: wired(c) ? [ c.via, c.tech ].filter(Boolean).join(' · ') : c.via || '—';
@@ -1393,7 +1394,7 @@ return view.extend({
 				host ? E('p', { 'class': 'u-muted' }, [ _('Reserved: %s').format(host.ip || '-') ]) : ''
 			], { id: 'client.ip' }),
 			cui.section(_('Quick Actions'), [ E('div', { 'class': 'u-qacts' }, quickActions) ], { id: 'client.quick' }),
-			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Parental controls') ]) : '',
+			parentalRoute && !synthetic ? E('a', { 'class': 'u-link', href: L.url('admin/settings/parental') + '#device=' + encodeURIComponent(c.mac) }, [ _('Add to parental controls') ]) : '',
 			rule ? cui.section(null, [ E('div', { 'class': 'u-acts-row' }, [ E('span', { 'class': 'u-bad' }, [ _('Blocked') ]),
 				E('button', { 'class': 'btn', 'click': () => { uci.remove('firewall', rule['.name']); return stage(_('Unblock staged.')); } }, [ _('Unblock') ]) ]) ]) : '',
 			cui.danger([

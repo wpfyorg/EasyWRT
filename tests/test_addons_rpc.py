@@ -515,7 +515,7 @@ class AddonsRpcTest(unittest.TestCase):
         self.assertEqual(by_id['multiap']['action'], 'open')
         self.assertEqual(by_id['multiap']['route'], 'admin/settings/accesspoints')
         self.assertEqual(by_id['wifi']['action'], 'open')
-        self.assertEqual(by_id['wifi']['route'], 'admin/settings/wifi')
+        self.assertEqual(by_id['wifi']['route'], 'admin/wifi')
         self.assertEqual(by_id['speedtest']['action'], 'open')
         self.assertEqual(by_id['speedtest']['route'], 'admin/settings/internet#speedtest')
         self.assertEqual(by_id['speedtest']['version'], '1.0.0-r1')

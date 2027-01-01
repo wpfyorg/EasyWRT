@@ -64,10 +64,10 @@ async function simulate() {
   await call('cancel');
   assert.equal((await call('status')).state, 'cancelled');
   assert.equal((await call('set_schedule')).ok, false);
-  assert.equal(L.url('admin/network/wireless'), '?settings/wifi');
+  assert.equal(L.url('admin/network/wireless'), '?wifi');
   assert.equal(L.url('admin/network/diagnostics'), '?settings/internet#latency');
   assert.equal(L.url('admin/network/network', '#lan'), '?settings/networks#lan');
-  assert.equal(L.url('admin/status/channel_analysis'), '?settings/wifi/chanai');
+  assert.equal(L.url('admin/status/channel_analysis'), '?wifi/chanai');
   const rpc = (object, method, ...args) => modules.rpc.declare({ object, method })(...args);
   const update = await rpc('easywrt.update', 'status');
   assert.equal(update.current, '25.12.6-r29');

@@ -1,6 +1,6 @@
 # Activity storage
 
-Settings → Log Storage chooses a destination for EasyWRT’s optional DNS counters, not the resolver log, system configuration, client data or credentials. Dismiss the dashboard prompt to stay in RAM for this browser session; saving any choice (including RAM) records it on the controller. Collection is still off until explicitly enabled. Reserve `easywrt-storage` write access for administrators trusted with domain names and aggregate exports.
+Settings → Storage & Cloud chooses a destination for EasyWRT’s optional DNS counters, not the resolver log, system configuration, client data or credentials. Dismiss the dashboard prompt to stay in RAM for this browser session; saving any choice (including RAM) records it on the controller. Collection is still off until explicitly enabled. Reserve `easywrt-storage` write access for administrators trusted with domain names and aggregate exports.
 
 - **RAM** (default): no persistent counts. A source such as AdGuard Home can still replay its own log.
 - **Internal NAND / flash**: one private, atomically replaced `counts-<generation>` under `/etc/easywrt-activity/`, alongside `storage.json`. Avoid on constrained flash.
@@ -24,7 +24,7 @@ Choose an upload interval of 1, 5, 15, 30 or 60 minutes (default 30). A separate
 
 ### EasyWRT Cloud
 
-Select **Cloud → EasyWRT Cloud** and connect the router with a pairing code. Open [EasyWRT Cloud](https://easywrt.bricksgenius.com), sign in or create an account, and approve the router; the pairing page fills in the code. Check-ins and uploads start after approval. By default the router sends a status check-in every minute, router health, internet status and remote action results, DNS totals, the top 20 devices by traffic every five minutes when nlbwmon is installed, and encrypted backups once a day when a passphrase is set. DNS uploads only include domain names when DNS Activity is collecting and the router's cloud scope is set to domain names. Turn these options off in **Settings → Log Storage**.
+Select **Cloud → EasyWRT Cloud** and connect the router with a pairing code. Open [EasyWRT Cloud](https://easywrt.bricksgenius.com), sign in or create an account, and approve the router; the pairing page fills in the code. Check-ins and uploads start after approval. By default the router sends a status check-in every minute, router health, internet status and remote action results, DNS totals, the top 20 devices by traffic every five minutes when nlbwmon is installed, and encrypted backups once a day when a passphrase is set. DNS uploads only include domain names when DNS Activity is collecting and the router's cloud scope is set to domain names. Turn these options off in **Settings → Storage & Cloud**.
 
 Backups encrypt the router configuration on the router with your passphrase before upload. They need OpenSSL 3, which is included in OpenWrt 23.05 and newer; older routers can still use check-ins and uploads. A lost passphrase cannot be recovered. **Disconnect EasyWRT Cloud** stops check-ins and uploads, removes the router token and scheduled jobs, and leaves existing backups in EasyWRT Cloud. Delete the router in EasyWRT Cloud to erase stored data.
 
@@ -34,6 +34,6 @@ Follow the [Worker, D1 and R2 setup guide](../cloudflare/README.md). Update the 
 
 ### Turso
 
-Sign up at [turso.tech](https://turso.tech), create a database, copy its URL (starts with `libsql://` or `https://`), create a database token, and paste both into **Settings → Log Storage → Cloud**. The router stores the URL with `https://`. Turso keeps rows for 365 days; no separate archive is created. Expired rows (older than 365 days) are deleted only when the router uploads again. History queries skip them, so if uploads stop EasyWRT does not delete old data. Delete the database in Turso to erase it.
+Sign up at [turso.tech](https://turso.tech), create a database, copy its URL (starts with `libsql://` or `https://`), create a database token, and paste both into **Settings → Storage & Cloud → Cloud**. The router stores the URL with `https://`. Turso keeps rows for 365 days; no separate archive is created. Expired rows (older than 365 days) are deleted only when the router uploads again. History queries skip them, so if uploads stop EasyWRT does not delete old data. Delete the database in Turso to erase it.
 
 Run `python3 -m unittest discover -s tests -p test_storage.py` with local `.work/ctest*/ucode` builds and `fs.so`. Tests use temporary fixtures, not real disks or router configuration.

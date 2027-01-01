@@ -200,10 +200,10 @@ test('dashboard skips AP and Channel AI polling when their routes are not permit
       'cortex.accesspoints': { __calls: apCalls, value: { snapshot: async () => ({ aps: [] }) } },
       'cortex.chanai': { __calls: chanaiCalls, value: { status: async () => ({ radios: [] }) } }
     });
-    env.ui = { menu: { load: async () => ({ children: { admin: { children: { settings: { children: {
+    env.ui = { menu: { load: async () => ({ children: { admin: { children: {
       wifi: { satisfied: true, children: { chanai: { satisfied: false } } },
-      accesspoints: { satisfied: false }
-    } } } } } }) } };
+      settings: { children: { accesspoints: { satisfied: false } } }
+    } } } }) } };
     const source = fs.readFileSync(path.join(copy, 'view/cortex/dashboard.js'), 'utf8');
     const view = Function(...Object.keys(env), source)(...Object.values(env));
     await view.load();
@@ -267,7 +267,8 @@ function clientsEnv(copy, modules, remote, permission, options = {}) {
   admin.clients = options.clients || { satisfied: true };
   admin.ports = options.ports || { satisfied: true };
   admin.network = { children: { dhcp: options.dhcp || { satisfied: true } } };
-  if (options.wifi) admin.settings.children.wifi = options.wifi;
+  admin.settings.children.networks = options.networks || { satisfied: true };
+  if (options.wifi) admin.wifi = options.wifi;
   const env = {
     view: { extend: o => o }, dom, E, window, document, L, data, cui,
     rpc: { declare: () => async () => [] },
@@ -352,6 +353,7 @@ test('clients keep read-only data without edit, settings or add-client actions',
       identify: true,
       clients: { satisfied: true, readonly: true },
       dhcp: { satisfied: true, readonly: true },
+      networks: { satisfied: true, readonly: true },
       ports: { satisfied: true, readonly: true },
       wifi: { satisfied: true, readonly: true }
     });
@@ -700,7 +702,7 @@ test('profiles works without accesspoints.js and chanai.js, hides Manage link an
     assert.equal(chanaiCalls.length, 0);
     assert.equal(root.querySelector('a[href="/admin/settings/accesspoints"]'), null);
     assert.equal(root.textContent.includes('Channel AI'), false);
-    assert.equal(root.textContent.includes('Wi-Fi Optimization'), true);
+    assert.equal(root.textContent.includes('WiFi Optimization'), true);
     assert.equal(root.textContent.includes('Steering'), true);
     assert.equal(root.textContent.includes('Devices'), true);
     assert.equal(L.required.includes('cortex.accesspoints'), true);

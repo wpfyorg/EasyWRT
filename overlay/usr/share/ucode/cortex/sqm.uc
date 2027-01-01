@@ -9,6 +9,8 @@
 
 import * as fs from 'fs';
 import { cursor } from 'uci';
+import { autorate_state, ifb_name, autorate_for_iface } from 'cortex.autorate_scan';
+import { review as review_autorate, apply as apply_autorate } from 'cortex.sqm_autorate';
 import {
 	service, set_service, snapshot, delete_snapshot, verify_snapshot, sha256_file, sha256_text,
 	restore_snapshot, begin_tx, update_tx, finish_tx, read_tx, TX_DIR
@@ -23,10 +25,6 @@ const NETWORK_CONFIG = '/etc/config/network';
 const FIREWALL_CONFIG = '/etc/config/firewall';
 const SQM_INIT = '/etc/init.d/sqm';
 const RC_DIR = '/etc/rc.d';
-const AUTORATE_INIT = '/etc/init.d/cake-autorate';
-const AUTORATE_DIRS = [ '/root/cake-autorate', '/etc/cake-autorate', '/usr/lib/cake-autorate' ];
-const AUTORATE_RUN_DIR = '/var/run/cake-autorate';
-const AUTORATE_MAX_BYTES = 65536;
 const TC_PATHS = [ '/sbin/tc', '/usr/sbin/tc', '/usr/bin/tc', '/bin/tc' ];
 const WAN_RE = /^[A-Za-z0-9_]{1,32}$/;
 const IFACE_RE = /^[A-Za-z0-9_.:@-]{1,32}$/;
@@ -199,156 +197,6 @@ function valid_iface(v) {
 	return type(v) == 'string' && !!match(v, IFACE_RE);
 }
 
-function extract_sh_value(v) {
-	v = replace(v ?? '', /[ \t]+$/, '');
-	if (!length(v)) return null;
-	let q = substr(v, 0, 1);
-	if (q == '"' || q == "'") {
-		let rest = substr(v, 1);
-		let close = index(rest, q);
-		if (close < 0) return null;
-		let inner = substr(rest, 0, close);
-		let tail = replace(substr(rest, close + 1), /^[ \t]+/, '');
-		if (length(tail) > 0 && substr(tail, 0, 1) != '#') return null;
-		return inner;
-	}
-	if (substr(v, 0, 1) == '#') return null;
-	v = replace(v, /[ \t]+#.*$/, '');
-	v = replace(v, /[ \t]+$/, '');
-	return length(v) ? v : null;
-}
-
-function parse_autorate_kbit(v) {
-	if (type(v) != 'string' || !match(v, /^[0-9]+$/)) return null;
-	let norm = replace(v, /^0+/, '');
-	if (!length(norm)) norm = '0';
-	if (length(norm) > 8) return null;
-	let n = int(norm, 10);
-	if (n < 0 || n > MAX_RATE_KBIT) return null;
-	return sprintf('%d', n);
-}
-
-function parse_autorate_file(path, name) {
-	let st = fs.lstat(path);
-	if (!st || st.type != 'file' || st.size > AUTORATE_MAX_BYTES) return null;
-	let raw = fs.readfile(path, AUTORATE_MAX_BYTES + 1);
-	if (raw == null || length(raw) > AUTORATE_MAX_BYTES || index(raw, '\0') >= 0) return null;
-	let inst = {
-		instance: name,
-		running: false,
-		dl_if: null,
-		ul_if: null,
-		adjust_dl: true,
-		adjust_ul: true,
-		min_dl: null,
-		base_dl: null,
-		max_dl: null,
-		min_ul: null,
-		base_ul: null,
-		max_ul: null
-	};
-	for (let raw_line in split(raw, '\n')) {
-		let line = replace(replace(raw_line, /\r$/, ''), /^[ \t]+/, '');
-		if (!length(line) || substr(line, 0, 1) == '#') continue;
-		let m = match(line, /^(export[ \t]+)?([A-Za-z0-9_]+)=(.*)$/);
-		if (!m) continue;
-		let key = m[2];
-		let val = extract_sh_value(m[3]);
-		if (key == 'dl_if') inst.dl_if = valid_iface(val) ? val : null;
-		else if (key == 'ul_if') inst.ul_if = valid_iface(val) ? val : null;
-		else if (key == 'adjust_dl_shaper_rate') {
-			if (val == '0') inst.adjust_dl = false;
-			else if (val == '1') inst.adjust_dl = true;
-		} else if (key == 'adjust_ul_shaper_rate') {
-			if (val == '0') inst.adjust_ul = false;
-			else if (val == '1') inst.adjust_ul = true;
-		} else if (key == 'min_dl_shaper_rate_kbps') inst.min_dl = parse_autorate_kbit(val);
-		else if (key == 'base_dl_shaper_rate_kbps') inst.base_dl = parse_autorate_kbit(val);
-		else if (key == 'max_dl_shaper_rate_kbps') inst.max_dl = parse_autorate_kbit(val);
-		else if (key == 'min_ul_shaper_rate_kbps') inst.min_ul = parse_autorate_kbit(val);
-		else if (key == 'base_ul_shaper_rate_kbps') inst.base_ul = parse_autorate_kbit(val);
-		else if (key == 'max_ul_shaper_rate_kbps') inst.max_ul = parse_autorate_kbit(val);
-	}
-	if (inst.min_dl != null && inst.max_dl != null && int(inst.min_dl, 10) > int(inst.max_dl, 10)) {
-		inst.min_dl = null;
-		inst.base_dl = null;
-		inst.max_dl = null;
-	}
-	if (inst.min_ul != null && inst.max_ul != null && int(inst.min_ul, 10) > int(inst.max_ul, 10)) {
-		inst.min_ul = null;
-		inst.base_ul = null;
-		inst.max_ul = null;
-	}
-	return inst;
-}
-
-function autorate_state() {
-	let instances = [];
-	let seen = {};
-	for (let dir in AUTORATE_DIRS) {
-		if (length(instances) >= MAX_QUEUES) break;
-		let entries = fs.lsdir(dir);
-		if (!entries) continue;
-		sort(entries);
-		for (let fname in entries) {
-			if (length(instances) >= MAX_QUEUES) break;
-			let m = match(fname, /^config\.([A-Za-z0-9._-]+)\.sh$/);
-			if (!m) continue;
-			let name = m[1];
-			if (name == '.' || name == '..' || seen[name]) continue;
-			let inst = parse_autorate_file(dir + '/' + fname, name);
-			if (!inst) continue;
-			seen[name] = true;
-			push(instances, inst);
-		}
-	}
-	let has_init = fs.stat(AUTORATE_INIT)?.type == 'file' && !!fs.access(AUTORATE_INIT, 'x');
-	let enabled = false;
-	for (let n in (fs.lsdir(RC_DIR) ?? [])) {
-		if (match(n, /^S[0-9]+cake-autorate$/)) {
-			enabled = true;
-			break;
-		}
-	}
-	let init_running = has_init ? sh(shq(AUTORATE_INIT) + ' running >/dev/null 2>&1').rc == 0 : false;
-	let run_flags = [];
-	let any_run_dir = false;
-	for (let inst in instances) {
-		let has_run_dir = fs.lstat(AUTORATE_RUN_DIR + '/' + inst.instance)?.type == 'directory';
-		push(run_flags, has_run_dir);
-		if (has_run_dir) any_run_dir = true;
-	}
-	for (let i = 0; i < length(instances); i++)
-		instances[i].running = init_running ? (any_run_dir ? run_flags[i] : true) : false;
-	return {
-		installed: has_init || length(instances) > 0,
-		enabled: enabled,
-		running: init_running,
-		instances: instances
-	};
-}
-
-function ifb_name(iface) {
-	return substr('ifb4' + iface, 0, 15);
-}
-
-function autorate_for_iface(ar, iface, obs_ifb) {
-	if (!ar || !length(ar.instances) || !valid_iface(iface)) return null;
-	let want_ifb = ifb_name(iface);
-	let obs = (obs_ifb && valid_iface(obs_ifb)) ? substr(obs_ifb, 0, 15) : null;
-	let fallback = null;
-	for (let inst in ar.instances) {
-		let dl = type(inst.dl_if) == 'string' ? inst.dl_if : null;
-		if (inst.ul_if == iface || dl == iface || dl == want_ifb ||
-		    (dl && substr(dl, 0, 15) == want_ifb) ||
-		    (obs && dl && substr(dl, 0, 15) == obs)) {
-			if (inst.running) return inst;
-			if (!fallback) fallback = inst;
-		}
-	}
-	return fallback;
-}
-
 function ingress_ifb(iface, tc) {
 	if (!tc || !valid_iface(iface)) return null;
 	let f = sh(shq(tc) + ' filter show dev ' + shq(iface) + ' ingress 2>/dev/null').out;
@@ -362,8 +210,8 @@ function autorate_restart_conflict(ar, queues, tc, by_id) {
 		if (!q.enabled) continue;
 		let obs_ifb = by_id?.[q.id]?.ifb ?? (tc ? ingress_ifb(q.interface, tc) : null);
 		let m = autorate_for_iface(ar, q.interface, obs_ifb);
-		/* a stopped instance has no live rates for a restart to reset */
-		if (m?.running) return { queue: q, autorate: m };
+		/* managed instances are restarted after SQM reloads; stopped ones have no live rates */
+		if (m?.running && !m.managed) return { queue: q, autorate: m };
 	}
 	return null;
 }
@@ -527,6 +375,8 @@ export const status = function() {
 	return {
 		ok: true,
 		available: fs.lstat(SQM_CONFIG) != null || !!fs.access(SQM_INIT, 'x'),
+		/* the settings file stays behind when the package is removed */
+		installed: !!fs.access(SQM_INIT, 'x'),
 		service_enabled: service_enabled(),
 		autorate: ar,
 		configured: {
@@ -642,7 +492,12 @@ export const review = function(action, options) {
 				ar_match = autorate_for_iface(ar, before.interface, before_ifb);
 				matchIface = before.interface;
 			}
-			if (ar_match)
+			if (ar_match?.managed) {
+				let can_off = action == 'disable' && type(options.wan) == 'string' &&
+					review_autorate('disable', { wan: options.wan })?.can_apply === true;
+				if (!can_off)
+					add_blocker(blockers, 'Automatic speed is on for ' + matchIface + '. Turn off Automatic speed before changing or turning off its Smart Queue.');
+			} else if (ar_match)
 				add_blocker(blockers, 'The Smart Queue on ' + matchIface + ' is dynamically managed by cake-autorate (' + ar_match.instance + '). Manage rate bounds in cake-autorate instead of setting fixed rates here.');
 			else if (restart_conflict)
 				add_blocker(blockers, 'The Smart Queue on ' + restart_conflict.queue.interface + ' is dynamically managed by cake-autorate (' + restart_conflict.autorate.instance + '). Changing Smart Queues restarts SQM and would reset its dynamic rates. Stop cake-autorate first, then start it again afterwards.');
@@ -758,8 +613,18 @@ function snapshot_before(label) {
 	return { ok: true, id: r.id, had_config: true };
 }
 
+function restart_managed_autorate() {
+	if (!fs.access('/etc/init.d/easywrt-cake-autorate', 'x')) return;
+	let enabled = false;
+	for (let n in (fs.lsdir(RC_DIR) ?? []))
+		if (match(n, /^S[0-9]+easywrt-cake-autorate$/)) enabled = true;
+	if (!enabled) return;
+	sh("'/etc/init.d/easywrt-cake-autorate' restart >/dev/null 2>&1");
+}
+
 function reload_service() {
 	let r = init_call('restart');
+	if (r.ok) restart_managed_autorate();
 	return r.ok;
 }
 
@@ -923,7 +788,23 @@ export const apply = function(action, options) {
 	return with_lock(() => apply_locked(action, options));
 };
 
+function disable_managed_autorate(options) {
+	if (type(options) != 'object' || !options || type(options.wan) != 'string') return { ok: true };
+	let rv = review_autorate('disable', { wan: options.wan });
+	if (!rv?.can_apply) return { ok: true };
+	let r = apply_autorate('disable', { wan: options.wan, base: rv.base, confirm: true });
+	if (r?.ok) return { ok: true };
+	return {
+		ok: false,
+		error: r?.error ?? 'autorate',
+		reason: r?.blockers?.[0] ?? 'Automatic speed could not be turned off. Try again.'
+	};
+}
+
 export const disable = function(options) {
+	let off = disable_managed_autorate(options);
+	if (!off.ok)
+		return fail_result('disable', options, [ off.reason ], [], [], { error: off.error });
 	return apply('disable', options);
 };
 
@@ -937,6 +818,10 @@ function recover_locked(options) {
 	let ar = autorate_state();
 	let tc = length(ar.instances) ? find_tool(TC_PATHS) : null;
 	let ar_match = tx_autorate_match(ar, tx, tc, null);
+	if (ar_match?.autorate?.managed)
+		return fail_result('recover', options, [
+			'Automatic speed is on for ' + ar_match.iface + '. Turn off Automatic speed before restoring Smart Queue settings.'
+		], [], [], { error: 'autorate' });
 	if (ar_match)
 		return fail_result('recover', options, [
 			'The Smart Queue on ' + ar_match.iface + ' is dynamically managed by cake-autorate (' + ar_match.autorate.instance + '). Recovery was refused so fixed rates do not overwrite dynamic shaping.'

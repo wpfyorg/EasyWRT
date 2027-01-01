@@ -51,7 +51,7 @@ function familyOf(msg) {
 function relatedLink(r) {
 	if (/^(dnsmasq|dnsmasq-dhcp|odhcpd)$/.test(r.prog)) return [ _('DNS Activity'), 'admin/settings/activity' ];
 	if (r.prog === 'netifd') return [ _('Internet settings'), 'admin/settings/internet' ];
-	if (r.prog === 'hostapd') return [ _('WiFi settings'), 'admin/settings/wifi' ];
+	if (r.prog === 'hostapd') return [ _('WiFi settings'), 'admin/wifi' ];
 	if (r.prog === 'dropbear') return [ _('Security settings'), 'admin/settings/security' ];
 
 	return null;

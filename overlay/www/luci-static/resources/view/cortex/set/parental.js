@@ -234,7 +234,7 @@ function reviewSummary(r, enabled, wasEnabled, okLabel) {
 	for (const p of profiles) byId[p.id] = p;
 	for (const p of profiles)
 		nodes.push(E('p', {}, [ p.scope === 'person'
-			? _('%s: %s').format(p.name, (p.macs || []).join(', '))
+			? _('%s (a person, on any network): %s').format(p.name, (p.macs || []).join(', '))
 			: _('%s on %s: %s').format(p.name, p.network,
 				p.scope === 'devices' ? (p.macs || []).join(', ') : _('Whole network')) ]));
 	for (const w of windows) {
@@ -458,11 +458,11 @@ return view.extend({
 				: _('Resumed %s.').format(p.name));
 		};
 
-		const edit = (p, prefillMac) => {
+		const edit = (p, prefillMac, addMac, from) => {
 			if (state.readOnly || !state.status) return;
 			const s = state.status;
 			const creating = !p;
-			const title = p ? p.name : _('Create Profile');
+			const title = p ? p.name : _('Add person or group');
 			const wins = p ? (s.config.windows || []).filter((w) => w.profile === p.id) : [];
 			const schedules = wins.map(cloneWindow);
 			const known = [];
@@ -481,37 +481,67 @@ return view.extend({
 				known.push({ mac, name: mac, note: _('Offline') });
 			}
 			const initialMacs = savedMacs.slice();
-			const prefill = text(prefillMac).toLowerCase();
-			if (creating && prefill && data.MAC.test(prefill)) {
-				if (!seen.has(prefill)) {
-					seen.add(prefill);
-					known.push({ mac: prefill, name: prefill, note: _('Selected device') });
+			let offerChanged = false;
+			const extraMacs = [ creating ? text(prefillMac).toLowerCase() : '', text(addMac).toLowerCase() ]
+				.filter((m) => data.MAC.test(m));
+			for (const mac of extraMacs) {
+				if (!seen.has(mac)) {
+					seen.add(mac);
+					known.push({ mac, name: mac, note: _('Selected device') });
 				}
-				if (!initialMacs.includes(prefill)) initialMacs.push(prefill);
+				if (!initialMacs.includes(mac)) {
+					initialMacs.push(mac);
+					if (!creating) offerChanged = true;
+				}
 			}
 
 			const chosen = (v) => (v.scope === 'devices' || v.scope === 'person')
 				? [ ...new Set((v.macs || []).concat(data.splitList(v.more || '')).map((m) => text(m).toLowerCase()).filter(Boolean)) ]
 				: [];
 
+			const defaultScope = p ? (p.scope || 'network') : 'person';
+			const wordsFor = (scope) => scope === 'person'
+				? { placeholder: _('e.g. a child\'s name'), devices: _('Their devices') }
+				: { placeholder: scope === 'devices' ? _('e.g. Kids\' tablets') : _('e.g. Kids Wi-Fi'), devices: _('Devices') };
+			const words = wordsFor(defaultScope);
 			const f = new set.Form();
-			f.input('name', _('Name'), p?.name || '', { placeholder: _('e.g. Kids Wi-Fi'), validate: (v) => text(v) ? null : _('Enter a name.') });
+			const nameField = f.input('name', _('Name'), p?.name || '', { placeholder: words.placeholder, validate: (v) => text(v) ? null : _('Enter a name.') });
 			const nets = (s.networks || []).map((n) => [ n.name, n.device ? `${n.name} (${n.device})` : n.name ]);
 			if (p?.network && !nets.some(([ v ]) => v === p.network)) nets.push([ p.network, p.network ]);
 			f.select('network', _('Network'), p?.network || nets[0]?.[0] || '', nets, {
 				show: (v) => v.scope !== 'person',
 				validate: (v, all) => all.scope === 'person' || v ? null : _('Choose a network.')
 			});
-			const scopeField = f.radios('scope', _('Applies to'), p?.scope || (prefill ? 'devices' : 'network'), [
-				[ 'network', _('Whole network') ], [ 'devices', _('Devices on one network') ], [ 'person', _('A person\'s devices') ]
+			const scopeField = f.radios('scope', _('Applies to'), defaultScope, [
+				[ 'person', _('A person\'s devices') ], [ 'devices', _('Devices on one network') ], [ 'network', _('Whole network') ]
 			]);
+			if (creating && !s.enabled && !(s.config?.profiles || []).length)
+				f.text('', E('p', { class: 'u-muted' }, [ data.icon('info'), ' ', _('Adding the first profile turns parental controls on. You can switch them off at the top of the page.') ]));
 			scopeField.ctl.querySelectorAll('label.u-fcheck').forEach((l) => {
 				const r = l.querySelector('input[type="radio"]');
 				const icon = r && SCOPE_ICONS[r.value];
 				if (icon) l.querySelector('span')?.prepend(data.icon(icon));
 			});
 			const selected = new Set(initialMacs);
-			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': _('Devices') });
+			const people = p && addMac && !from ? (s.config?.profiles || []).filter((x) => x.scope === 'person' && x.id !== p.id) : [];
+			if (from || people.length) {
+				/* a device belongs to one profile, and a device profile cannot be empty */
+				const only = !from && savedMacs.length === 1;
+				f.add({
+					key: 'offer', label: '', ctl: E('div', {}, [
+						E('p', { class: 'u-muted' }, [ data.icon('info'), ' ',
+							from ? _('Saving moves this device from %s to %s.').format(from.name, p.name)
+								: only ? _('This is the only device in %s. To give it to someone else, add another device here or remove %s first.').format(p.name, p.name)
+									: _('This device is in %s. To move it to a person instead:').format(p.name) ]),
+						from || only ? '' : E('div', { class: 'u-acts-row' }, people.map((person) => E('button', {
+							type: 'button', class: 'btn', click: () => edit(person, null, addMac, p)
+						}, [ data.icon('user'), _('Move to %s').format(person.name) ])))
+					]),
+					get: () => '', validate: () => null
+				});
+			}
+			const pickerTitle = E('strong', {}, [ words.devices ]);
+			const picker = E('div', { class: 'ew-parental-picker', role: 'group', 'aria-label': words.devices });
 			const search = E('input', { type: 'search', class: 'cbi-input-text', placeholder: _('Search devices'), 'aria-label': _('Search devices') });
 			const list = E('div', { class: 'ew-parental-device-list' });
 			const count = E('span', { class: 'ew-parental-picker-count' });
@@ -550,11 +580,18 @@ return view.extend({
 					: _('Only requests sent from these devices are blocked. Incoming traffic and devices using a different address may still get through.');
 			};
 			picker.append(
-				E('div', { class: 'ew-parental-picker-head' }, [ E('strong', {}, [ _('Devices') ]), count ]),
+				E('div', { class: 'ew-parental-picker-head' }, [ pickerTitle, count ]),
 				search, list, pickerHelp
 			);
-			syncPickerHelp();
-			scopeField.ctl.addEventListener('change', syncPickerHelp);
+			const syncScopeWording = () => {
+				const scope = f.values().scope;
+				const w = wordsFor(scope);
+				nameField.ctl.placeholder = w.placeholder;
+				pickerTitle.textContent = w.devices;
+				picker.setAttribute('aria-label', w.devices);
+				syncPickerHelp();
+			};
+			scopeField.ctl.addEventListener('change', syncScopeWording);
 			f.add({
 				key: 'macs', label: '', cls: 'ew-parental-devices-row', ctl: picker,
 				show: (v) => v.scope === 'devices' || v.scope === 'person',
@@ -697,6 +734,9 @@ return view.extend({
 					id: w.id || '', profile: id, days: (w.days || []).slice(),
 					start: text(w.start), end: text(w.end), enabled: w.enabled !== false
 				}));
+				if (from && profile.macs.includes(text(addMac).toLowerCase()))
+					base.profiles = base.profiles.map((x) => x.id !== from.id ? x
+						: { ...x, macs: x.macs.filter((m) => text(m).toLowerCase() !== text(addMac).toLowerCase()) });
 				if (p) {
 					base.profiles = base.profiles.map((x) => x.id === p.id ? profile : x);
 					base.windows = base.windows.filter((w) => w.profile !== p.id).concat(windows);
@@ -707,6 +747,7 @@ return view.extend({
 				return base;
 			};
 
+			syncScopeWording();
 			state.openDrawer = true;
 			cui.drawer(title, (close) => {
 				const done = () => {
@@ -757,6 +798,10 @@ return view.extend({
 					})() : null
 				});
 				editor.classList.add('ew-parental-editor');
+				if (offerChanged) {
+					f.markClean({ ...f.values(), macs: savedMacs });
+					f.changed();
+				}
 				const removeBtn = editor.querySelector('.u-frow .u-link.u-bad');
 				if (removeBtn) removeBtn.prepend(data.icon('trash-2'));
 				return editor;
@@ -812,7 +857,7 @@ return view.extend({
 					} });
 				statusActions.push(E('label', { class: 'u-fcheck ew-parental-switch' }, [ sw ]));
 				statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
-					click: () => edit(null) }, [ data.icon('plus'), _('Create New') ]));
+					click: () => edit(null) }, [ data.icon('plus'), _('Add person or group') ]));
 				if (s.recovery || (s.enabled && s.boot !== false && (s.runtime?.last_error || !s.checked || !s.cron?.present)))
 					statusActions.push(E('button', { type: 'button', class: 'btn', disabled: state.busy ? '' : null,
 						click: () => run(() => callRecover(), _('Parental controls were refreshed.')) }, [ data.icon('refresh-cw'), _('Repair') ]));
@@ -932,7 +977,8 @@ return view.extend({
 				[ _('Schedule'), scheduleCell, 'ew-p-sched' ]
 			];
 			if (!state.readOnly) cols.push([ '', actionCell, 'ew-p-action' ]);
-			const table = set.table(cols, profiles, !state.readOnly ? (p) => edit(p) : null, _('No profiles yet.'));
+			const table = set.table(cols, profiles, !state.readOnly ? (p) => edit(p) : null,
+				_('No profiles yet. Add a person, a group of devices, or a whole network.'));
 
 			nodes.push(set.box(_('Profiles'), null, table, null));
 			root.replaceChildren(...nodes);
@@ -967,7 +1013,12 @@ return view.extend({
 		observedTimer = window.setInterval(updateObserved, 30000);
 
 		paint();
-		if (selected && !state.readOnly && state.status) edit(null, selected);
+		if (selected && !state.readOnly && state.status) {
+			const owner = (state.status.config?.profiles || []).find((p) =>
+				(p.macs || []).some((m) => text(m).toLowerCase() === selected));
+			if (owner) edit(owner, null, selected);
+			else edit(null, selected);
+		}
 		return root;
 	},
 

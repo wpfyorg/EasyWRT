@@ -1,6 +1,6 @@
 {
 	"admin/settings/storage": {
-		"title": "Log Storage",
+		"title": "Storage & Cloud",
 		"order": 8,
 		"action": {
 			"type": "view",

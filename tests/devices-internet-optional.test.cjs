@@ -58,8 +58,9 @@ function devicesEnv({ modules = {}, wifiRoute = false, apModule } = {}) {
   const { window, document, E } = makeDom('https://router.test/admin/devices');
   const pollers = [];
   const settings = { accesspoints: { satisfied: true } };
-  if (wifiRoute) settings.wifi = { satisfied: true };
-  const tree = { children: { admin: { children: { settings: { children: settings }, system: { children: { flash: { satisfied: true } } } } } } };
+  const admin = { settings: { children: settings }, system: { children: { flash: { satisfied: true } } } };
+  if (wifiRoute) admin.wifi = { satisfied: true };
+  const tree = { children: { admin: { children: admin } } };
   const snap = {
     board: { hostname: 'Gateway', model: 'Test', board_name: 'test,board', release: { distribution: 'OpenWrt', version: '25.12.6', description: 'OpenWrt 25.12.6', target: 'test/target' } },
     clients: [], radios: [], ports: [], devices: {}, lan: { 'ipv4-address': [{ address: '192.168.1.1' }] }, info: { uptime: 100 }
@@ -218,8 +219,9 @@ test('devices settings still reads Channel AI when radios and Wi-Fi route are av
 
 function internetEnv({ modules = {}, wifiRoute = false, wans = [] } = {}) {
   const { window, document, E } = makeDom('https://router.test/admin/settings/internet');
-  const settings = wifiRoute ? { wifi: { satisfied: true } } : {};
-  const tree = { children: { admin: { children: { settings: { children: settings } } } } };
+  const admin = { settings: { children: {} } };
+  if (wifiRoute) admin.wifi = { satisfied: true };
+  const tree = { children: { admin: { children: admin } } };
   const calls = { uciLoad: [], setRadios: 0, build: [], wanformBuild: [], drawer: [], freqs: 0, chanai: 0 };
   const snap = { board: { hostname: 'Gateway' }, uplink: { iface: { interface: 'wan' } }, ports: [], ifaces: [], netcfg: {}, wifaces: [] };
   const L = makeLoader(modules);
@@ -303,7 +305,7 @@ test('Internet settings gate Channel AI and Wi-Fi links when optional Wi-Fi help
   });
   assert.equal(view.wifi, null);
   const links = [...root.querySelectorAll('a')].map(a => a.getAttribute('href'));
-  assert.equal(links.some(href => /admin\/settings\/(wifi|wifi\/chanai)/.test(href || '')), false);
+  assert.equal(links.some(href => /admin\/(wifi|settings\/wifi)/.test(href || '')), false);
 
   view.editWifi(null);
   await tick();
@@ -330,7 +332,7 @@ test('Internet settings do not open the Ethernet editor for a WiFi WAN when Wi-F
   assert.match(body.textContent, /uses WiFi/);
   assert.match(body.textContent, /WiFi management is not installed/);
   const links = [...body.querySelectorAll('a')].map(a => a.getAttribute('href'));
-  assert.equal(links.some(href => /admin\/settings\/(wifi|wifi\/chanai)/.test(href || '')), false);
+  assert.equal(links.some(href => /admin\/(wifi|settings\/wifi)/.test(href || '')), false);
   assert.equal(env.document.querySelector('.u-bad'), null);
 });
 

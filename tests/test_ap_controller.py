@@ -281,6 +281,32 @@ esac
         self.assertEqual(len(self.run_rpc('groups_list')['groups']), 1)
         self.assertTrue(self.run_rpc('group_remove', id='group1')['ok'])
 
+    def test_line_breaks_rejected_in_shell_and_payload_fields(self):
+        def breaks(value):
+            return [value + '\nx', value + '\n', '\n' + value]
+        base = {'name': 'Office', 'ssid': 'Office', 'encryption': 'psk2', 'key': 'password1', 'network': 'lan', 'bands': ['2g']}
+        for v in breaks('wifi1'):
+            self.assertEqual(self.run_rpc('wifi_save', id=v, **base), {'error': 'invalid'})
+        for v in breaks('lan'):
+            self.assertEqual(self.run_rpc('wifi_save', **{**base, 'network': v}), {'error': 'invalid'})
+        for v in breaks('wifi1'):
+            self.assertEqual(self.run_rpc('wifi_remove', id=v), {'error': 'invalid'})
+        for v in breaks('group1'):
+            self.assertEqual(self.run_rpc('group_save', id=v, name='Office', members=[MAC]), {'error': 'invalid'})
+            self.assertEqual(self.run_rpc('group_remove', id=v), {'error': 'invalid'})
+        for v in breaks('192.168.1.5'):
+            self.assertEqual(self.run_rpc('prepare', name='Office', address=v, port=22, mac=MAC), {'error': 'invalid'})
+        for v in breaks(MAC):
+            self.assertEqual(self.run_rpc('ping', mac=v), {'error': 'invalid'})
+        for v in breaks('123456789'):
+            self.assertEqual(self.run_rpc('rollback', mac=MAC, ts=v, confirm=True), {'error': 'invalid'})
+        for v in breaks('02:00:00:00:00:01'):
+            self.assertEqual(self.run_rpc('kick_client', mac=MAC, client=v), {'error': 'invalid'})
+        for v in breaks('radio0'):
+            self.assertEqual(self.run_rpc('channel_write', mac=MAC, action='apply', radio=v, plan_id='radio0-1'), {'error': 'invalid'})
+        for v in breaks('radio0-1'):
+            self.assertEqual(self.run_rpc('channel_write', mac=MAC, action='apply', radio='radio0', plan_id=v), {'error': 'invalid'})
+
     def test_device_details_actions_and_permissions(self):
         state = self.run_rpc('list')
         ap = state['aps'][0]

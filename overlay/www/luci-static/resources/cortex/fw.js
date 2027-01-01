@@ -10,7 +10,7 @@
 // Modified by EasyWRT on 2026-12-28; based on luci-cortex by dtechterminal.
 
 /*
- * Policy Engine for the Cortex settings pages: UniFi-style zones, the zone
+ * Firewall for the Cortex settings pages: UniFi-style zones, the zone
  * matrix and firewall policies on top of fw4, which is zone-based already.
  *
  * fw4 terms used here:
@@ -614,7 +614,7 @@ return baseclass.extend({
 				mv(p, -1, 'chevron-up', _('Move up')), mv(p, 1, 'chevron-down', _('Move down'))
 			]) : '', 'u-mvc' ] : null,
 			[ _('Name'), (p) => E('span', { 'class': 'u-pname' }, [
-				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it in the Policy Table') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
+				p.kind == 'builtin' ? E('span', { 'data-tip': p.why }, [ data.icon('lock') ]) : p.kind == 'redirect' ? E('span', { 'data-tip': _('Port forward; edit it in the Rules') }, [ data.icon('external-link') ]) : data.icon('list-checks'),
 				E('strong', {}, [ p.name ]),
 				p.enabled === false ? set.chip(_('Disabled'), 'off') : '',
 				p.sched ? E('span', { 'class': 'u-muted' }, [ p.sched ]) : ''
@@ -885,7 +885,7 @@ return baseclass.extend({
 		/* fw4 renders a rule without target as a bare match (counter only) */
 		const tgt = (r ? (r.target || 'NONE') : 'DROP').toUpperCase();
 		const known = [ 'ACCEPT', 'DROP', 'REJECT' ].indexOf(tgt) >= 0;
-		/* Objects (Policy Engine › Objects, fw4 ipsets): one per rule */
+		/* Objects (Firewall › Objects, fw4 ipsets): one per rule */
 		const so = setOf(r);
 		const objs = uci.sections('firewall', 'ipset').map((x) => x.name).filter(Boolean);
 		const ob = (d) => so && !so.neg && so.dir == d;

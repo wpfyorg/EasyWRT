@@ -3,7 +3,7 @@
 'require cortex.set as set';
 
 /*
- * Settings > Log Storage.
+ * Settings > Storage & Cloud.
  * Licensed to the public under the Apache License 2.0.
  */
 
@@ -88,7 +88,11 @@ return view.extend({
 				related('ew-related-top')
 			]),
 			canEdit ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
-			editor || E('p', { class: 'u-muted' }, [_('Cloud storage controls require the Cloud module. Existing storage settings are kept.')]),
+			editor || E('p', { class: 'u-muted' }, [
+				_('Cloud storage controls require the Cloud module. Existing storage settings are kept.'),
+				' ',
+				E('a', { href: L.url('admin/settings/addons') }, [_('Open Add-ons')])
+			]),
 			storageMod.transfer({ readonly: !canEdit }),
 			related('ew-related-bottom')
 		]);

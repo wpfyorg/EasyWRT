@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as store from 'cortex.analyticsstore';
 import * as history from 'cortex.eventhistory';
+import * as timeline from 'cortex.timeline';
 import * as regional from 'cortex.regional';
 import * as devicestate from 'cortex.devicestate';
 
@@ -22,9 +23,15 @@ const failed = {};
 signal('TERM', () => { stopping = true; });
 signal('INT', () => { stopping = true; });
 
+function on(path) {
+	return fs.lstat(path)?.type == 'file';
+}
+function events_on() { return on(EVENTS); }
+
 function attempt(name, fn) {
 	let ok = false;
 	try { ok = fn() !== false; } catch (e) { ok = false; }
+	if (!ok && (name == 'events' || name == 'states') && !events_on()) return false;
 	if (ok) {
 		if (failed[name]) warn('easywrt-analytics: ' + name + ' recovered');
 		failed[name] = false;
@@ -35,11 +42,6 @@ function attempt(name, fn) {
 	warn('easywrt-analytics: ' + name + ' failed');
 	return false;
 }
-
-function on(path) {
-	return fs.lstat(path)?.type == 'file';
-}
-function events_on() { return on(EVENTS); }
 function regions_on() { return on(REGIONS); }
 function enabled() { return events_on() || regions_on(); }
 function mode() { return on(USB) ? 'usb' : 'flash'; }
@@ -77,6 +79,18 @@ while (!stopping && enabled()) {
 	sleep(1000);
 }
 let ready = false;
+let lastEvents = null;
+let lastEventsStamp;
+
+function eventDigest(events) {
+	if (type(events) != 'array') return null;
+	let n = length(events);
+	if (!n) return '0';
+	let a = events[0], b = events[n - 1];
+	return sprintf('%d|%d|%s|%s|%s|%s|%d|%s|%s|%s|%s', n,
+		a.time, a.category, a.device, a.action, a.detail,
+		b.time, b.category, b.device, b.action, b.detail);
+}
 
 while (!stopping && enabled()) {
 	if (!ready) {
@@ -90,8 +104,20 @@ while (!stopping && enabled()) {
 	}
 	if (regions_on()) attempt('regions', () => regional.sample());
 	if (events_on()) {
-		attempt('events', () => history.capture());
+		let recent = null;
+		try { recent = timeline.recent(); } catch (e) {}
+		let sig = eventDigest(recent);
+		let stamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
+		if (sig == null || sig != lastEvents || stamp != lastEventsStamp) {
+			if (attempt('events', () => history.capture(recent))) {
+				lastEvents = sig;
+				lastEventsStamp = type(store.stamp) == 'function' ? store.stamp('events') : null;
+			}
+		}
 		attempt('states', () => devicestate.capture());
+	} else {
+		lastEvents = null;
+		lastEventsStamp = null;
 	}
 	let saved = ready && attempt('checkpoint', () => {
 		let r = store.checkpoint();

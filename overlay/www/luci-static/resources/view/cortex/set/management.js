@@ -179,8 +179,8 @@ async function probeFeatureModules() {
 		load('cortex.latency', (m) => typeof m.status == 'function' && typeof m.settings == 'function'),
 		load('cortex.speedtest', (m) => typeof m.schedule == 'function' && typeof m.history == 'function'),
 		load('cortex.chanai', (m) => typeof m.status == 'function'),
-		routeAllowed([ 'admin', 'settings', 'wifi' ]),
-		routeAllowed([ 'admin', 'settings', 'wifi', 'chanai' ]),
+		routeAllowed([ 'admin', 'wifi' ]),
+		routeAllowed([ 'admin', 'wifi', 'chanai' ]),
 		routeAllowed([ 'admin', 'settings', 'internet' ])
 	]);
 	return {
@@ -196,7 +196,7 @@ return view.extend({
 	async load() {
 		this.featureAvail = await probeFeatureModules();
 		return Promise.all([ set.useStyles(), set.loadOpt([ 'system', 'luci', 'dropbear' ]), set.timezones(), set.countries(), data.info(), data.board(), data.isp(null), L.resolveDefault(dependencies(), {}), L.resolveDefault(callUpdateStatus(), null),
-			routeWritable([ 'admin', 'settings', 'wifi' ]), routeWritable([ 'admin', 'settings', 'onboarding' ]),
+			routeWritable([ 'admin', 'wifi' ]), routeWritable([ 'admin', 'settings', 'onboarding' ]),
 			Promise.resolve().then(() => callModeInventory()).catch(() => null), routeWritable([ 'admin', 'settings', 'management' ]) ]);
 	},
 
@@ -1517,7 +1517,7 @@ return view.extend({
 	async refreshRoutes() {
 		try { if (ui && ui.menu && typeof ui.menu.flushCache === 'function') ui.menu.flushCache(); } catch (e) {}
 		const [ wifi, onboarding, management ] = await Promise.all([
-			routeWritable([ 'admin', 'settings', 'wifi' ]),
+			routeWritable([ 'admin', 'wifi' ]),
 			routeWritable([ 'admin', 'settings', 'onboarding' ]),
 			routeWritable([ 'admin', 'settings', 'management' ])
 		]);

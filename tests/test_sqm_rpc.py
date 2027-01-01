@@ -39,7 +39,7 @@ class Fixture:
         self.initd = self.etc / 'init.d'
         self.rcd = self.etc / 'rc.d'
         self.mod = self.root / 'mod'
-        for d in (self.config, self.initd, self.rcd, self.mod / 'cortex', self.etc / 'easywrt'):
+        for d in (self.config, self.initd, self.rcd, self.mod / 'cortex', self.etc / 'easywrt', self.root / 'var/run'):
             d.mkdir(parents=True, exist_ok=True)
         self.sqm_config = self.config / 'sqm'
         self.network_config = self.config / 'network'
@@ -50,6 +50,11 @@ class Fixture:
         self.autorate_etc_dir = self.etc / 'cake-autorate'
         self.autorate_lib_dir = self.root / 'usr/lib/cake-autorate'
         self.autorate_run_dir = self.root / 'var/run/cake-autorate'
+        self.our_init = self.initd / 'easywrt-cake-autorate'
+        self.our_init_running = self.root / 'var/run/our-init-running'
+        self.our_conf_dir = self.etc / 'easywrt-cake-autorate'
+        self.our_run_dir = self.root / 'var/run/easywrt-cake-autorate'
+        self.autorate_config = self.config / 'easywrt-autorate'
         self.tc_state = self.root / 'tc-state'
         self.tc_log = self.root / 'tc.log'
         self.init_log = self.root / 'init.log'
@@ -71,6 +76,21 @@ else if (op == 'review') r = sqm.review(args[0], args[1]);
 else if (op == 'apply') r = sqm.apply(args[0], args[1]);
 else if (op == 'disable') r = sqm.disable(args[0]);
 else if (op == 'recover') r = sqm.recover(args[0]);
+else { print('{"error":"op"}\\n'); exit(1); }
+print(sprintf('%J\\n', r));
+""")
+        self.autorate_harness = self.root / 'harness-autorate.uc'
+        self.autorate_harness.write_text("""'use strict';
+import * as ar from 'cortex.sqm_autorate';
+const op = ARGV[0];
+const args = [];
+for (let i = 1; i < length(ARGV); i++) push(args, json(ARGV[i]));
+let r;
+if (op == 'status') r = ar.status();
+else if (op == 'review') r = ar.review(args[0], args[1]);
+else if (op == 'apply') r = ar.apply(args[0], args[1]);
+else if (op == 'disable') r = ar.disable(args[0]);
+else if (op == 'recover') r = ar.recover(args[0]);
 else { print('{"error":"op"}\\n'); exit(1); }
 print(sprintf('%J\\n', r));
 """)
@@ -121,11 +141,11 @@ if (root / 'fail-tc').exists():
 if 'qdisc' in args:
     dev = args[-1]
     if state and state[0] == 'on' and dev == state[1]:
-        print('qdisc cake 8001: root refcnt 2 bandwidth 90Mbit besteffort')
+        print('qdisc cake 8001: root refcnt 2 bandwidth 18Mbit besteffort')
         print('qdisc ingress ffff: parent ffff:fff1 ----------------')
         print('Sent 1234 bytes 10 pkt (dropped 0, overlimits 0 requeues 0)')
     elif state and state[0] == 'on' and dev == state[2]:
-        print('qdisc cake 8002: root refcnt 2 bandwidth 18Mbit besteffort')
+        print('qdisc cake 8002: root refcnt 2 bandwidth 90Mbit besteffort')
         print('Sent 100 bytes 1 pkt')
     else:
         print('qdisc noqueue 0: root refcnt 2')
@@ -136,6 +156,37 @@ elif 'filter' in args:
         print('\\taction order 1: mirred (Egress Redirect to device ' + state[2] + ') stolen')
 """)
         self.tc.chmod(0o755)
+
+    def write_our_init(self):
+        self.our_init.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+root = Path({str(self.root)!r})
+action = sys.argv[1] if len(sys.argv) > 1 else ''
+with open({str(self.init_log)!r}, 'a') as f:
+    f.write('easywrt-cake-autorate ' + action + '\\n')
+running = Path({str(self.our_init_running)!r})
+if action == 'enable':
+    Path({str(self.rcd)!r}, 'S97easywrt-cake-autorate').write_text('')
+elif action == 'disable':
+    p = Path({str(self.rcd)!r}, 'S97easywrt-cake-autorate')
+    if p.exists(): p.unlink()
+elif action == 'restart':
+    running.write_text('1')
+    run_dir = Path({str(self.our_run_dir)!r})
+    run_dir.mkdir(parents=True, exist_ok=True)
+    for f in Path({str(self.our_conf_dir)!r}).glob('config.ew_*.sh'):
+        (run_dir / (f.stem[len('config.'):] + '.state')).write_text('running')
+elif action == 'stop':
+    if running.exists(): running.unlink()
+    run_dir = Path({str(self.our_run_dir)!r})
+    if run_dir.exists():
+        for f in run_dir.glob('*.state'): f.unlink()
+elif action == 'running':
+    sys.exit(0 if running.exists() else 1)
+sys.exit(0)
+""")
+        self.our_init.chmod(0o755)
 
     def write_network(self, extra=''):
         self.network_config.write_text(
@@ -185,9 +236,33 @@ elif 'filter' in args:
             "const AUTORATE_DIRS = [ '/root/cake-autorate', '/etc/cake-autorate', '/usr/lib/cake-autorate' ];": f"const AUTORATE_DIRS = [ {str(self.autorate_root_dir)!r}, {str(self.autorate_etc_dir)!r}, {str(self.autorate_lib_dir)!r} ];",
             "const AUTORATE_RUN_DIR = '/var/run/cake-autorate';": f"const AUTORATE_RUN_DIR = {str(self.autorate_run_dir)!r};",
             "const TC_PATHS = [ '/sbin/tc', '/usr/sbin/tc', '/usr/bin/tc', '/bin/tc' ];": f"const TC_PATHS = [ {str(self.tc)!r} ];",
+            "const BASH_PATHS = [ '/bin/bash', '/usr/bin/bash' ];": f"const BASH_PATHS = [ {str(self.root / 'bin/bash')!r} ];",
+            "const FPING_PATHS = [ '/usr/bin/fping', '/sbin/fping', '/bin/fping', '/usr/sbin/fping' ];": f"const FPING_PATHS = [ {str(self.root / 'usr/bin/fping')!r} ];",
+            "const SQM_QOS_PATH = '/usr/lib/sqm/piece_of_cake.qos';": f"const SQM_QOS_PATH = {str(self.root / 'usr/lib/sqm/piece_of_cake.qos')!r};",
+            "const MODULE_DIRS = '/lib/modules';": f"const MODULE_DIRS = {str(self.root / 'lib/modules')!r};",
         }
         src = rewrite(SQM.read_text(), mapping)
         (self.mod / 'cortex/sqm.uc').write_text(src)
+        scan_mapping = {
+            "const EXTERNAL_INIT = '/etc/init.d/cake-autorate';": f"const EXTERNAL_INIT = {str(self.autorate_init)!r};",
+            "const EXTERNAL_DIRS = [ '/root/cake-autorate', '/etc/cake-autorate', '/usr/lib/cake-autorate' ];": f"const EXTERNAL_DIRS = [ {str(self.autorate_root_dir)!r}, {str(self.autorate_etc_dir)!r}, {str(self.autorate_lib_dir)!r} ];",
+            "const EXTERNAL_RUN_DIR = '/var/run/cake-autorate';": f"const EXTERNAL_RUN_DIR = {str(self.autorate_run_dir)!r};",
+            "const MANAGED_INIT = '/etc/init.d/easywrt-cake-autorate';": f"const MANAGED_INIT = {str(self.our_init)!r};",
+            "const MANAGED_CONF_DIR = '/etc/easywrt-cake-autorate';": f"const MANAGED_CONF_DIR = {str(self.our_conf_dir)!r};",
+            "const MANAGED_RUN_DIR = '/var/run/easywrt-cake-autorate';": f"const MANAGED_RUN_DIR = {str(self.our_run_dir)!r};",
+            "const RC_DIR = '/etc/rc.d';": f"const RC_DIR = {str(self.rcd)!r};",
+        }
+        scan = rewrite((OVERLAY / 'usr/share/ucode/cortex/autorate_scan.uc').read_text(), scan_mapping)
+        (self.mod / 'cortex/autorate_scan.uc').write_text(scan)
+        ar_mapping = dict(mapping)
+        ar_mapping.update({
+            "const CONFIG_PATH = '/etc/config/easywrt-autorate';": f"const CONFIG_PATH = {str(self.autorate_config)!r};",
+            "const INIT = '/etc/init.d/easywrt-cake-autorate';": f"const INIT = {str(self.our_init)!r};",
+            "const CONF_DIR = '/etc/easywrt-cake-autorate';": f"const CONF_DIR = {str(self.our_conf_dir)!r};",
+            "const RUN_DIR = '/var/run/easywrt-cake-autorate';": f"const RUN_DIR = {str(self.our_run_dir)!r};",
+        })
+        ar_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_autorate.uc').read_text(), ar_mapping)
+        (self.mod / 'cortex/sqm_autorate.uc').write_text(ar_src)
 
     def write_autorate_init(self, running=True, enabled=True):
         code = 0 if running else 1
@@ -235,6 +310,57 @@ elif 'filter' in args:
             raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
         return json.loads(out.strip().splitlines()[-1])
 
+    def start_autorate(self, op, *args):
+        cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
+               '-L', str(self.mod / '*.uc'), str(self.autorate_harness), op]
+        cmd += [json.dumps(a) for a in args]
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def run_autorate(self, op, *args):
+        proc = self.start_autorate(op, *args)
+        out, err = proc.communicate(timeout=20)
+        if proc.returncode != 0:
+            raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
+        return json.loads(out.strip().splitlines()[-1])
+
+    def install_packages(self, skip=()):
+        files = {
+            'bash': self.root / 'bin/bash',
+            'fping': self.root / 'usr/bin/fping',
+            'sqm-scripts': self.root / 'usr/lib/sqm/piece_of_cake.qos',
+            'kmod-sched-cake': self.root / 'lib/modules/6.6/sch_cake.ko',
+        }
+        for name, path in files.items():
+            if name in skip:
+                if path.exists():
+                    path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('')
+            if name in ('bash', 'fping'):
+                path.chmod(0o755)
+
+    def make_owned_sqm(self, wan='wan', download='90000', upload='18000'):
+        opts = {'wan': wan, 'download': str(int(download) // 1000),
+                'upload': str(int(upload) // 1000)}
+        r = self.run('review', 'enable', opts)
+        assert r.get('can_apply'), r
+        a = self.run('apply', 'enable', dict(opts, base=r['base'], confirm=True))
+        assert a.get('ok'), a
+        return a
+
+    def network_iface(self, wan):
+        text = self.network_config.read_text()
+        lines = text.splitlines()
+        in_block = False
+        for line in lines:
+            t = line.strip()
+            if t.startswith('config interface'):
+                in_block = (f"'{wan}'" in t)
+            elif in_block and t.startswith("option device '"):
+                return t.split("'")[1]
+        return 'eth0'
+
 
 @unittest.skipUnless(BIN, 'requires local ucode with fs.so')
 class SqmRpcTest(unittest.TestCase):
@@ -253,6 +379,14 @@ class SqmRpcTest(unittest.TestCase):
         src = RPCD.read_text()
         for fn in ('status', 'review', 'apply', 'disable', 'recover'):
             self.assertIn(fn, src)
+
+    def test_status_says_when_the_package_was_removed_but_settings_stayed(self):
+        self.assertTrue(self.fx.run('status')['installed'])
+        (self.fx.config / 'sqm').touch()
+        self.fx.sqm_init.unlink()
+        st = self.fx.run('status')
+        self.assertTrue(st['available'])
+        self.assertFalse(st['installed'])
 
     def test_enable_decimal_rates_ownership_live_and_recover(self):
         r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '0.5', 'upload': '0.25'})
