@@ -70,7 +70,8 @@ return view.extend({
 			if (!s) return dom.content(root, [set.box(_('DNS Activity'), 'globe', activity.message(s), [[_('Refresh'), refresh]])]);
 			const rows = recognition.ranking(s, tab);
 			const ok = s.available && !s.stale && !s.unavailable;
-			const status = !s.enabled ? _('Off') : ok ? sources[s.source] : s.queryLogging === false
+			const sourceLabel = s.source === 'dnsmasq' ? E('span', { 'data-tip': _('The DNS service built into the router that answers and logs lookups.') }, [ sources[s.source] ]) : sources[s.source];
+			const status = !s.enabled ? _('Off') : ok ? sourceLabel : s.queryLogging === false
 				? E('a', { class: 'u-link', href: L.url('admin/network/dhcp') }, [ activity.message(s) ]) : activity.message(s);
 			const sourceInfo = [set.status(ok, status),
 				s.source === 'adguard' ? E('p', {}, [_('Counts update when AdGuard Home writes its log.')]) : '',
