@@ -48,7 +48,7 @@ import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
 import * as fp from 'cortex.clientid.fingerprint';
 import { read_override, apply_override } from 'cortex.clientid.override';
 import { RUNDIR, CLIENTS as DATA, RATES, icons_on } from 'cortex.clientid.state';
-import { SAMPLE_S } from 'cortex.clientid.history';
+import { LIVE_S } from 'cortex.clientid.history';
 
 const CONFIG = '/etc/config/cortex';
 const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
@@ -71,14 +71,14 @@ function catalog() {
 }
 
 /* the collector's live per-MAC rates; null when it has not sampled
-   nlbwmon in the last three periods (stopped, or nlbwmon missing) */
+   nlbwmon in the last three live periods (stopped, or nlbwmon missing) */
 function rates() {
 	let r = null;
 
 	try { r = json(readfile(RATES) ?? 'null'); }
 	catch (e) { r = null; }
 
-	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r.rates : null;
+	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * LIVE_S) ? r.rates : null;
 }
 
 /* A small change token for pollers: the daemon and UCI both replace their

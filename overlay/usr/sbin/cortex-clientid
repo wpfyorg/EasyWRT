@@ -18,10 +18,10 @@
 // (cortex.clientid.fingerprint). No network or cloud service is contacted
 // and nothing of it is kept on flash.
 //
-// Traffic history: every 30 s the per-MAC byte counters of nlbwmon
-// are sampled into in-RAM ring buffers (cortex.clientid.history; 1 h at
-// 1 min, 24 h at 5 min, 64 clients), served by the ubus method history.
-// The same samples give each client's live rate (RUNDIR/rates.json),
+// Traffic history: the per-MAC byte counters of nlbwmon are sampled into
+// in-RAM ring buffers (cortex.clientid.history; 1 h at 1 min, 24 h at
+// 5 min, 64 clients), served by the ubus method history. The same samples,
+// taken every LIVE_S (2 s), give each client's live rate (RUNDIR/rates.json),
 // which rpcd "list" hands to the UI as "rates".
 'use strict';
 
@@ -1208,7 +1208,7 @@ function sample_traffic() {
 
 	// live rates for the UI (rpcd "list" serves them as "rates"), so the
 	// browser does not run nlbw itself
-	const o = { updated: now, rates: hist.rates(rate_state, now, rows) };
+	const o = { updated: now, rates: hist.rates(rate_state, now, rows, undefined, hist.LIVE_S) };
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);
@@ -1433,8 +1433,7 @@ out_timer = uloop.timer(2000, () => {
 uloop.interval(30000, timed('tick', tick));
 
 if (fs.access(NLBW, 'x')) {
-	uloop.timer(5000, timed('traffic', sample_traffic));
-	uloop.interval(hist.SAMPLE_S * 1000, timed('traffic', sample_traffic));   // nlbwmon's refresh
+	uloop.interval(hist.LIVE_S * 1000, timed('traffic', sample_traffic));   // live rates
 }
 
 uloop.interval(60000, timed('neigh', poll_neigh));

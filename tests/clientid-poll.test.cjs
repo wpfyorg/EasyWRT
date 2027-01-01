@@ -135,6 +135,48 @@ function dataEnv(listImpl) {
 
 const listCalls = (calls) => calls.filter(c => c.object === 'cortex.clientid' && c.method === 'list');
 
+test('data.liveRates makes one lite-only call and returns its rates', async () => {
+  const { data, calls } = dataEnv((spec) => {
+    assert.ok(spec.params && spec.params.includes('lite'), 'full list must not be requested');
+    return { rates: { [MAC]: { conns: 1, rx: 10, tx: 20, down: 900, up: 800 } }, token: 't1', now: 110 };
+  });
+  const lite = await data.liveRates();
+  assert.equal(lite.rates[MAC].down, 900);
+  assert.equal(listCalls(calls).length, 1);
+  assert.equal(listCalls(calls)[0].params.includes('lite'), true);
+  assert.equal(calls.filter(c => c.method === 'list' && !c.params.includes('lite')).length, 0);
+});
+
+test('history live rates use the 2 s period for the stale cutoff', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-history-live-'));
+  try {
+    const runner = path.join(tmp, 'run.uc');
+    fs.writeFileSync(runner, `
+      import * as h from 'cortex.clientid.history';
+      let st = {};
+      let first = h.rates(st, 100, [['AA:BB:CC:DD:EE:FF', 0, 0]], undefined, h.LIVE_S);
+      let second = h.rates(st, 102, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.LIVE_S);
+      let stale = h.rates(st, 112, [['AA:BB:CC:DD:EE:FF', 1000, 2000]], undefined, h.LIVE_S);
+      print(sprintf('%J', { live: h.LIVE_S, first: first['AA:BB:CC:DD:EE:FF'], second: second['AA:BB:CC:DD:EE:FF'], stale: stale['AA:BB:CC:DD:EE:FF'] }));
+    `);
+    const res = spawnSync(builds[0].exe, [
+      '-L', path.join(builds[0].dir, '*.so'),
+      '-L', path.join(root, 'overlay/usr/share/ucode/*.uc'),
+      runner
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    assert.equal(out.live, 2);
+    assert.equal(out.first.down, null);
+    assert.equal(out.second.down, 4000);
+    assert.equal(out.second.up, 8000);
+    assert.equal(out.stale.down, 0, 'unchanged counters are stale after 2 * 2 s + 5 s');
+    assert.equal(out.stale.up, 0);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('data poll asks for lite rates and reuses the cached list while the token matches', async () => {
   let full = 0;
   const { data, calls } = dataEnv((spec, args) => {

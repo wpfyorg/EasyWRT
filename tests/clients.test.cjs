@@ -22,9 +22,10 @@ async function clients(snapshot, opts = {}) {
 		{ mac: 'B', wireless: { iface: { ssid: 'Home' } }, online: true },
 		{ mac: 'C', online: true, port: 'lan2', via: 'LAN 2' }
 	];
-	const data = { CLASS_GROUP: {}, useStyles() {}, poll() {}, icon() {}, experience: () => 'Good',
+	const polls = [];
+	const data = { CLASS_GROUP: {}, useStyles() {}, poll(fn, interval) { polls.push({ fn, interval }); }, liveRates: opts.liveRates || (async () => ({ rates: {} })), icon() {}, experience: () => 'Good',
 		apMacAddresses: ap => [ ap?.mac, ...(ap?.mesh_macs || []), ...(ap?.ports || []).map(p => p?.mac) ].filter(Boolean).map(m => String(m).toUpperCase()),
-		fmtBytes: n => `${n} B`, signalBars: () => null,
+		fmtBytes: n => `${n} B`, svgEl: (tag, attrs) => ({ tag, attrs, children: [], appendChild() {} }), signalBars: () => null,
 		signalLevel: d => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Fair', tone: 'warn' }, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children,
 		setAttribute(key, value) { attrs[key] = value; },
@@ -45,7 +46,7 @@ async function clients(snapshot, opts = {}) {
 	const root = view.render(await view.load());
 	const [buttons, box, links] = root.children[0];
 	const option = (id, name) => box.children.find(g => g.id == `clients.${id}`).children.find(c => c.name == name);
-	return { view, native, buttons, option, clear: links[0][1], quick: root.children[1].children[0] };
+	return { view, native, buttons, option, clear: links[0][1], quick: root.children[1].children[0], polls };
 }
 
 test('Visibility filters live AP associations; Filters preserves active filters and selection', async () => {
@@ -367,4 +368,27 @@ test('client drawer links to adding the device to parental controls', () => {
 	assert.ok(source.includes("_('Add to parental controls')"));
 	assert.ok(source.includes("'#device=' + encodeURIComponent(c.mac)"));
 	assert.ok(!source.includes("[ _('Parental controls') ] : ''"));
+});
+
+test('Live Rate polls intervals 10 s and 2 s; the light tick patches only the cells', async () => {
+	const live = { rates: { A: { up: 800, down: 1600 } } };
+	const { view, polls } = await clients(() => ({ aps: [] }), {
+		snap: { clients: [ { mac: 'A', up: 0, down: 0 }, { mac: 'B', up: 0, down: 0 } ] },
+		liveRates: async () => live
+	});
+	assert.deepEqual(polls.map(p => p.interval).sort((a, b) => a - b), [ 2, 10 ]);
+	const cell = () => ({ children: [] });
+	const tdA = cell(), tdB = cell();
+	view.table.node = { querySelectorAll: () => [
+		{ getAttribute: () => 'B', querySelector: (sel) => sel == 'td.u-c-live' ? tdB : null },
+		{ getAttribute: () => 'A', querySelector: (sel) => sel == 'td.u-c-live' ? tdA : null }
+	] };
+	const order = view.table.rows.slice();
+	let draws = 0;
+	view.draw = () => { draws++; };
+	await polls.find(p => p.interval == 2).fn();
+	assert.equal(draws, 0, '2 s tick does not redraw or reorder the table');
+	assert.deepEqual(view.table.rows.map(c => c.mac), order.map(c => c.mac));
+	assert.deepEqual(view.rates.A.slice(-1)[0], [ 800, 1600 ]);
+	assert.ok(tdA.children && tdA.children.tag, 'rate cell replaced');
 });

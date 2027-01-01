@@ -506,7 +506,7 @@ return view.extend({
 				render: (c) => c.ipaddrs?.[0] ? two(c.ipaddrs[0], staticIp(c) ? _('Static IP') : '') : null },
 			{ key: 'uplink', w: 150, title: _('Uplink'), value: (c) => uplink(c, this.snap).join(' '), render: (c) => two(...uplink(c, this.snap)) },
 			{ key: 'signal', w: 96, title: _('Signal'), value: (c) => c.wireless ? c.signal : null, render: (c) => signalCell(c) },
-			{ key: 'live', w: 170, title: _('Live Rate'), phone: true, value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
+			{ key: 'live', w: 170, title: _('Live Rate'), phone: true, cls: 'u-c-live', value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
 			{ key: 'total', w: 110, title: _('Total Traffic'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
 				value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null,
 				render: (c) => c.rx_bytes != null ? two(arrow(data.fmtBytes(c.tx_bytes || 0), 'u-up', '↑'), arrow(data.fmtBytes(c.rx_bytes || 0), 'u-down', '↓')) : this.usageCell(c) },
@@ -614,7 +614,49 @@ return view.extend({
 				this.open(this.table.selected, true);
 		}), 10);
 
+		/* The rates alone refresh every 2 s through the light call; cells are
+		   patched in place so focus, menus and scrolling stay, and the table
+		   reorders only on the 10 s snapshot draw above. */
+		data.poll(() => Promise.resolve().then(() => data.liveRates()).then((lite) => {
+			if (!lite || !lite.rates || typeof lite.rates != 'object') return;
+			this.applyLive(lite.rates);
+			this.updateLive();
+		}), 2);
+
 		return root;
+	},
+
+	/* apply one light rates reply, appending each client's newest sample */
+	applyLive(rates) {
+		const now = Date.now();
+
+		for (const c of this.snap.clients.concat(this.snap.llonly || [])) {
+			const e = rates[c.mac] ?? rates[String(c.mac || '').toUpperCase()];
+
+			if (!e) continue;
+			if (e.up != null) c.up = e.up;
+			if (e.down != null) c.down = e.down;
+			if (c.up != null && c.down != null) {
+				this.rates[c.mac] = (this.rates[c.mac] || []).concat([ [ c.up, c.down ] ]).slice(-40);
+				c.activity = c.up + c.down;
+			}
+		}
+
+		this.liveAt = now;
+	},
+
+	/* replace only the Live Rate cells already in the table */
+	updateLive() {
+		if (!this.table?.node?.querySelectorAll) return;
+
+		const byMac = {};
+		for (const c of this.all()) byMac[c.mac] = c;
+
+		this.table.node.querySelectorAll('tbody tr[data-key]').forEach((tr) => {
+			const td = tr.querySelector('td.u-c-live');
+			const c = byMac[tr.getAttribute('data-key')];
+			if (td && c) dom.content(td, this.liveCell(c) ?? '-');
+		});
 	},
 
 	all() {

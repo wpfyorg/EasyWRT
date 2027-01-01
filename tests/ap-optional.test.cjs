@@ -362,7 +362,7 @@ test('clients keep read-only data without edit, settings or add-client actions',
     assert.equal(root.isConnected, true);
     assert.ok(view.table.rows.some(c => c.display === 'Local'));
     assert.equal(root.textContent.includes('Add Client'), false);
-    assert.equal(pollers.length, 1);
+    assert.equal(pollers.length, 2);
     view.open('AA:00:00:00:00:01');
     assert.deepEqual(view.panel.tabs.map(t => t.id), ['overview', 'insights']);
     const box = overviewBox(view, snap.clients[0], env);
@@ -384,7 +384,7 @@ test('clients preserve data and polling when settings routes are missing or deni
     assert.equal(snap.clients.length, 2);
     assert.equal(root.isConnected, true);
     assert.equal(root.textContent.includes('Add Client'), false);
-    assert.equal(pollers.length, 1);
+    assert.equal(pollers.length, 2);
     view.open('AA:00:00:00:00:01');
     assert.deepEqual(view.panel.tabs.map(t => t.id), ['overview', 'insights']);
     const box = overviewBox(view, snap.clients[0], env);

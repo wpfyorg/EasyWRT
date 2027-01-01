@@ -188,6 +188,7 @@ body:not(.u-k-side) .u-fold-btn { display: none; }
 .u-cl-two { display: inline-flex; flex-direction: column; max-width: 100%; min-width: 0; vertical-align: middle; line-height: 16px; }
 .u-cl-two > * { overflow: hidden; text-overflow: ellipsis; }
 .u-cl-sub { color: var(--u-t3); font-size: 11px; }
+.u-c-live { white-space: nowrap; }
 .u-cl-live { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .u-cl-live .u-cl-sub { font-size: inherit; }
 .u-cl-spark { flex: none; width: 110px; height: 26px; }

@@ -1,8 +1,8 @@
 // Per-client traffic history in RAM: ring buffers of byte counts per
 // client, one hour at 1-minute and 24 hours at 5-minute resolution.
 //
-// sample() takes cumulative per-MAC counters (from nlbwmon, every 30 s)
-// and books the difference to the previous sample into the slot of now. A client gets a ring
+// sample() takes cumulative per-MAC counters (from nlbwmon) and books the
+// difference to the previous sample into the slot of now. A client gets a ring
 // buffer on its first traffic; at most max_clients (64) rings are kept and
 // the least recently active one makes way. Nothing is written to flash.
 //
@@ -16,10 +16,13 @@
 // seconds of the last slot have been sampled so far.
 'use strict';
 
-// how often the collector samples nlbwmon, in seconds (nlbwmon's own
-// refresh); the daemon's timer, the rate age here and in rpcd, and the
-// Clients page text (checked by the tests) follow it
+// the history bucket width (1 min / 5 min) is independent of the sample
+// cadence; SAMPLE_S is the bandwidth monitor's own refresh and the default
+// rate age here and in rpcd
 export const SAMPLE_S = 30;
+
+// live per-client rates are sampled this often while the collector runs
+export const LIVE_S = 2;
 
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
@@ -194,11 +197,12 @@ export function query(h, mac, range) {
  * Live rates from the same counters: st keeps the last different reading
  * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.
  * Returns MAC -> { conns, rx, tx, down, up } with down/up in bit/s from
- * the last two different readings (nlbwmon refreshes every SAMPLE_S, so
- * the rates are coarse); null until a MAC has two, 0 when nothing changed
- * for more than two periods (and 5 s). The only copy of this rule: the UI reads the result.
+ * the last two different readings; null until a MAC has two, 0 when nothing
+ * changed for more than two periods (default SAMPLE_S) and 5 s. The only
+ * copy of this rule: the UI reads the result.
  */
-export function rates(st, now, rows, max_macs) {
+export function rates(st, now, rows, max_macs, period) {
+	period = period ?? SAMPLE_S;
 	const out = {};
 
 	for (let row in rows) {
@@ -223,7 +227,7 @@ export function rates(st, now, rows, max_macs) {
 
 		const q = st[mac];
 
-		if (q.rate && now - q.t < 2 * SAMPLE_S + 5) {
+		if (q.rate && now - q.t < 2 * period + 5) {
 			e.down = q.rate[0];
 			e.up = q.rate[1];
 		}
