@@ -4,6 +4,8 @@ const read = path => require('node:fs').readFileSync(require('node:path').join(_
 	'../overlay/www/luci-static/resources', path), 'utf8');
 const source = read('view/cortex/clients.js');
 const cap = read('cortex/ui.js').match(/\tcap\(items,[\s\S]*?\n\t\},/)[0];
+const byteRate = n => { let v = (+n || 0) / 8, i = 0; const u = [ 'B/s', 'KB/s', 'MB/s', 'GB/s' ]; while (v >= 1000 && i < 3) { v /= 1000; i++; } return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`; };
+const bitRate = n => { let v = +n || 0, i = 0; const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ]; while (v >= 1000 && i < 3) { v /= 1000; i++; } return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`; };
 
 test('changing the page size before the first Flows update uses an empty row set', () => {
 	const init = read('cortex/ui.js').split('const Table = baseclass.extend({')[1].split('\n\tvisible(c)')[0];
@@ -25,7 +27,7 @@ async function clients(snapshot, opts = {}) {
 	const polls = [];
 	const data = { CLASS_GROUP: {}, useStyles() {}, poll(fn, interval) { polls.push({ fn, interval }); }, liveRates: opts.liveRates || (async () => ({ rates: {} })), icon() {}, experience: () => 'Good',
 		apMacAddresses: ap => [ ap?.mac, ...(ap?.mesh_macs || []), ...(ap?.ports || []).map(p => p?.mac) ].filter(Boolean).map(m => String(m).toUpperCase()),
-		fmtBytes: n => `${n} B`, svgEl: (tag, attrs) => ({ tag, attrs, children: [], appendChild() {} }), signalBars: () => null,
+		fmtBytes: n => `${n} B`, fmtRate: byteRate, fmtBitRate: bitRate, svgEl: (tag, attrs) => ({ tag, attrs, children: [], appendChild() {} }), signalBars: () => null,
 		signalLevel: d => d >= -70 ? { word: 'Good', tone: 'ok' } : { word: 'Fair', tone: 'warn' }, load: () => opts.snap || ({ clients: native }) };
 	const E = (tag, attrs, children) => ({ tag, attrs, children,
 		setAttribute(key, value) { attrs[key] = value; },
@@ -229,7 +231,7 @@ test('the Live Rate cell draws mirrored bars and compact rates, and sorts by the
 	view.rates = { A: [ [ 0, 0 ], [ 3.7e6, 445e3 ] ] };
 	const cell = view.liveCell({ mac: 'A' });
 	const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('');
-	assert.equal(text(cell.children[1]), '↑3.7 Mbps↓445 Kbps');
+	assert.equal(text(cell.children[1]), '↑463 KB/s↓55.6 KB/s');
 	const [ mid, up, down ] = svg[0].kids;
 	assert.equal(svg[0].attrs.viewBox, '0 0 110 26');
 	assert.equal(mid.attrs.d, 'M0 13H110');
@@ -256,13 +258,15 @@ test('the client panel shows a head with live facts, the connection path and fol
 			wireless: { sta: {}, iface: { ssid: 'Home', radio: { band: '5 GHz', channel: 149, htmode: 'HE80' } } } };
 		const wired = { mac: 'B', display: 'NAS', online: true, via: 'LAN 1', port: 'lan1', tech: '1 GbE', ipaddrs: [] };
 		const snap = { board: { hostname: 'Gate' }, identify: false, clients: [wifi, wired] };
-		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { icon: name => ({ name }), fmtRate: n => `${n} bps`, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
+		const { view } = await clients(() => ({ aps: [] }), { snap, cui, data: { icon: name => ({ name }), fmtRate: byteRate, fmtBitRate: bitRate, fmtBytes: n => `${n} B`, fmtDuration: s => `${s}s`, svgEl() {} } });
 		const text = n => n == null ? '' : typeof n != 'object' ? String(n) : [].concat(n.children || []).flat(Infinity).map(text).join('|');
 		const facts = n => !n || typeof n != 'object' ? [] : n.tag == 'dt' ? [n.children[0]] : [].concat(n.children || []).flat(Infinity).flatMap(facts);
 
 		const head = view.head(wifi);
 		assert.match(text(head), /Phone\|Apple iPhone 15/);
 		assert.deepEqual(facts(head), ['Download', 'Upload', 'Signal', 'Link rate']);
+		assert.match(text(head), /250 KB\/s/);
+		assert.match(text(head), /866 Mbps \/ 433 Mbps/);
 		assert.match(text(head), /-58 dBm/);
 		assert.match(JSON.stringify(head), /"class":"u-ok"/);
 		assert.deepEqual(facts(view.head(wired)), ['Signal', 'Link rate']);

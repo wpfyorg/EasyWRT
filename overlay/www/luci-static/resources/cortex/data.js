@@ -860,11 +860,12 @@ return baseclass.extend({
 		return `${n >= 100 || i == 0 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`;
 	},
 
-	/* a rate given in Mbit/s or kbit/s, with fmtRate's units; '-' when unknown or 0 */
-	fmtMbit(m) { return +m > 0 ? this.fmtRate(+m * 1e6) : '-'; },
-	fmtKbit(k) { return +k > 0 ? this.fmtRate(+k * 1e3) : '-'; },
+	/* a link rate given in Mbit/s or kbit/s; '-' when unknown or 0 */
+	fmtMbit(m) { return +m > 0 ? this.fmtBitRate(+m * 1e6) : '-'; },
+	fmtKbit(k) { return +k > 0 ? this.fmtBitRate(+k * 1e3) : '-'; },
 
-	fmtRate(bps) {
+	/* link rates: bits per second */
+	fmtBitRate(bps) {
 		bps = +bps || 0;
 		const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ];
 		let i = 0;
@@ -872,6 +873,17 @@ return baseclass.extend({
 		while (bps >= 1000 && i < u.length - 1) { bps /= 1000; i++; }
 
 		return `${bps >= 100 || i == 0 ? bps.toFixed(0) : bps.toFixed(1)} ${u[i]}`;
+	},
+
+	/* live traffic rates: bytes per second (1 KB = 1000 B), input in bit/s */
+	fmtRate(bps) {
+		let v = (+bps || 0) / 8;
+		const u = [ 'B/s', 'KB/s', 'MB/s', 'GB/s' ];
+		let i = 0;
+
+		while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+
+		return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
 	},
 
 	/* "3d 4h", "2h 5m", "7m", "40s"; o.long: every part, "3d 4h 5m 6s" */

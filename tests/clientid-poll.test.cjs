@@ -135,6 +135,18 @@ function dataEnv(listImpl) {
 
 const listCalls = (calls) => calls.filter(c => c.object === 'cortex.clientid' && c.method === 'list');
 
+test('data formatters use bytes for live rates and bits for link speeds', () => {
+  const { data } = dataEnv(() => ({}));
+  assert.equal(data.fmtRate(0), '0 B/s');
+  assert.equal(data.fmtRate(8 * 999), '999 B/s');
+  assert.equal(data.fmtRate(8 * 1500), '1.5 KB/s');
+  assert.equal(data.fmtRate(8 * 250000), '250 KB/s');
+  assert.equal(data.fmtRate(8 * 1500000), '1.5 MB/s');
+  assert.equal(data.fmtBitRate(1000), '1.0 Kbps');
+  assert.equal(data.fmtMbit(100), '100 Mbps');
+  assert.equal(data.fmtKbit(500), '500 Kbps');
+});
+
 test('data.liveRates makes one lite-only call and returns its rates', async () => {
   const { data, calls } = dataEnv((spec) => {
     assert.ok(spec.params && spec.params.includes('lite'), 'full list must not be requested');

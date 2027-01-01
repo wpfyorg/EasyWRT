@@ -100,7 +100,7 @@ test('demo exposes every route with clean, populated read-only fixtures', async 
     assert.match(text, /Top services/);
     assert.match(text, /Wi-Fi access point/);
     assert.match(text, /Load average 0\.42, 0\.31, 0\.27 · 4 cores/);
-    assert.match(text, /Download\s*\d+(?:\.\d+)? [KMG]bps/);
+    assert.match(text, /Download\s*\d+(?:\.\d+)? [KMG]B\/s/);
     assert.doesNotMatch(text, /No programs reported/);
   } finally { ports.w.close(); }
 });

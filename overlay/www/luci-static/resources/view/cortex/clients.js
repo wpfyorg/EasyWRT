@@ -128,15 +128,6 @@ function signalCell(c) {
 	return E('span', { 'class': `u-cl-sig u-${level.tone}`, 'title': level.word }, [ data.signalBars(c.signal), `${c.signal} dBm` ]);
 }
 
-/* 3.7 Mbps, 445 Kbps: a rate in bit/s with its unit in the Live Rate cell */
-function short(bps) {
-	let v = +bps || 0, i = 0;
-
-	while (v >= 1000 && i < 3) { v /= 1000; i++; }
-
-	return (v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)) + ' ' + [ 'bps', 'Kbps', 'Mbps', 'Gbps' ][i];
-}
-
 /* recent [ up, down ] samples as mirrored bars, newest right: upload above
    the midline, download below, scaled to the row's highest sample; idle
    samples keep a short stub, so an idle client shows a dotted midline */
@@ -707,7 +698,7 @@ return view.extend({
 
 		return E('span', { 'class': 'u-cl-live' }, [
 			spark(r),
-			E('span', { 'class': 'u-cl-two' }, [ arrow(short(up), 'u-up', '↑'), arrow(short(down), 'u-down', '↓') ])
+			E('span', { 'class': 'u-cl-two' }, [ arrow(data.fmtRate(up), 'u-up', '↑'), arrow(data.fmtRate(down), 'u-down', '↓') ])
 		]);
 	},
 
@@ -926,7 +917,7 @@ return view.extend({
 			[ _('Download'), rate(c.down, 'u-down', '↓') ],
 			[ _('Upload'), rate(c.up, 'u-up', '↑') ],
 			[ _('Signal'), w ? (level ? E('span', { 'class': `u-${level.tone}`, 'title': level.word }, [ `${c.signal} dBm` ]) : _('Not available')) : wired(c) ? _('Wired') : '—' ],
-			[ _('Link rate'), w ? (c.rxrate > 0 ? E('span', {}, [ rate(c.rxrate, '', '↓'), ' ', rate(c.txrate, '', '↑') ]) : null) : c.tech ]
+			[ _('Link rate'), w ? (c.rxrate > 0 ? `${data.fmtBitRate(c.rxrate)} / ${data.fmtBitRate(c.txrate)}` : null) : c.tech ]
 		].filter(([ , v ]) => v != null && v !== '');
 
 		const protectedWhy = c.gateway ? _('This is the upstream gateway.') : c.mac == '00:00:00:00:00:00' ? _('Not a real device.') : null;
@@ -1014,7 +1005,7 @@ return view.extend({
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 				[ _('Signal'), w?.sta.signal != null ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
 				[ _('Channel'), w ? [ w.iface.radio.band, w.iface.radio.channel ].filter(Boolean).join(' · ') : null ],
-				[ _('Rate ↓/↑'), w && !c.ap ? `${data.fmtRate(c.rxrate)} / ${data.fmtRate(c.txrate)}` : null ],
+				[ _('Rate ↓/↑'), w && !c.ap ? `${data.fmtBitRate(c.rxrate)} / ${data.fmtBitRate(c.txrate)}` : null ],
 				[ _('DHCP Lease'), c.lease ? (c.lease.expires > 0 ? `${_('expires in')} ${data.fmtDuration(c.lease.expires)}` : _('static / unlimited')) : null ]
 			]), { id: 'client.details', open: false })
 		];
