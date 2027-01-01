@@ -11,6 +11,7 @@
 'require cortex.ui as cui';
 'require ui';
 'require rpc';
+'require cortex.featureinstall as featureinstall';
 // Modified by EasyWRT on 2026-12-24; based on luci-cortex by dtechterminal.
 
 /*
@@ -23,6 +24,7 @@
 const TYPE = set.PROTO_LABEL;
 const EDITABLE = set.EDITABLE_PROTO;
 const callIspWans = rpc.declare({ object: 'cortex.isp', method: 'wans', params: [ 'interfaces' ], expect: { wans: {} } });
+const callInventory = rpc.declare({ object: 'easywrt.addons', method: 'inventory', reject: true });
 
 function getLoader() {
 	if (typeof L != 'undefined' && L && typeof L.require == 'function') return L;
@@ -89,7 +91,7 @@ async function loadWifi() {
 		load('cortex.repeaterui', (m) => typeof m.box == 'function' && typeof m.pending == 'function' && typeof m.extend == 'function')
 	]);
 	if (!wifiwan || !wwui || !repeater || !rpui) return null;
-	if (!(await routeAllowed([ 'admin', 'settings', 'wifi' ]))) return null;
+	if (!(await routeAllowed([ 'admin', 'wifi' ]))) return null;
 	return { wifiwan, wwui, repeater, rpui };
 }
 
@@ -102,10 +104,19 @@ return view.extend({
 		this.latency = await loadLatency();
 		this.multiwan = await loadMultiwan();
 		this.sqmAvailable = await loadSqmAvailability();
+		const inv = this.sqmAvailable ? null : await callInventory().catch(() => null);
+		const sqmAddon = inv?.packages?.find((p) => p.id === 'sqm') || null;
+		this.sqmInstalled = this.sqmAvailable ? true : inv ? !!sqmAddon?.installed : true;
+		this.sqmMissing = !this.sqmAvailable && sqmAddon?.installed === true && Array.isArray(sqmAddon.missing) && sqmAddon.missing.includes('sqm-scripts');
 		this.writable = typeof set.canWrite == 'function' ? (await set.canWrite([ 'admin', 'settings', 'internet' ])) !== false : true;
 		const sqm = this.sqmAvailable;
 		const wf = Promise.resolve().then(() => wanform.load()).then(() => {
-			if (!sqm && wanform.have) wanform.have.sqm = false;
+			/* settings left behind by a removed sqm-scripts package cannot run a queue */
+			if (sqm && wanform.sqm?.status?.installed === false) {
+				this.sqmAvailable = false;
+				this.sqmMissing = true;
+			}
+			if (!this.sqmAvailable && wanform.have) wanform.have.sqm = false;
 		});
 		const latP = this.latency ? Promise.resolve().then(() => this.latency.status()).catch(() => null) : Promise.resolve(null);
 		const mwanP = this.multiwan ? Promise.resolve().then(() => this.multiwan.status()).catch(() => null) : Promise.resolve(null);
@@ -313,6 +324,30 @@ return view.extend({
 
 			return mw ? `${Math.round(mw.rtt)} ms` : null;
 		};
+		const sqmCell = (s) => {
+			const n = s['.name'];
+			if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
+				const x = wanform.sqm.extras(s, n);
+				const state = x.autorate
+					? (x.autorate.running ? _('Automatic') : _('Automatic (stopped)'))
+					: x.configuredEnabled ? _('On') : _('Off');
+				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
+					E('span', {}, [ state ]),
+					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ x.configured ? _('Edit') : _('Set up') ]) : ''
+				]);
+			}
+			if (this.sqmMissing)
+				return E('span', { class: 'u-two', style: 'align-items:flex-start' }, [
+					E('span', { class: 'u-warn' }, [ data.icon('triangle-alert'), ' ', _('Needs sqm-scripts') ]),
+					this.writable ? E('button', { type: 'button', class: 'u-link', click: (ev) => { ev.stopPropagation(); this.openSqm(s); } }, [ _('Set up') ]) : ''
+				]);
+			if (this.sqmInstalled === false)
+				return E('span', { class: 'u-two' }, [
+					E('span', { class: 'u-muted' }, [ _('Not installed') ]),
+					E('a', { href: L.url('admin/settings/addons') }, [ _('Add-ons') ])
+				]);
+			return E('span', { class: 'u-warn' }, [ data.icon('triangle-alert'), ' ', _('Unavailable') ]);
+		};
 		const cols = [
 			[ _('Name'), (s) => {
 				const st = this.live[s['.name']];
@@ -343,7 +378,8 @@ return view.extend({
 			} ],
 			[ _('Uptime'), (s) => this.live[s['.name']]?.uptime ? data.fmtDuration(this.live[s['.name']].uptime) : null ],
 			[ _('24-hour peak ↓ / ↑'), (s) => this.peakUtil(s) ],
-			[ _('Latency'), lat ]
+			[ _('Latency'), lat ],
+			[ _('Smart Queues'), sqmCell ]
 		];
 		const wanOf = (dev) => wans.filter((s) => wan.baseDev(s.device).split('.')[0] == dev).map((s) => data.netLabel(s['.name']));
 		const portRows = (this.snap?.ports || []);
@@ -357,7 +393,7 @@ return view.extend({
 			/* speed test (package cortex-speedtest): only when it is installed */
 			this.speedtest && this.sched ? E('div', { 'id': 'u-speedtest' }, set.box(_('Speed Test'), 'gauge',
 				this.speedtest.settings(set, this.sched, this.hist, () => ui.changes.init(),
-					{ sqm: wanform.have?.sqm ? wanform.sqm : null, wan: speedWan, edit: (s) => this.edit(s) },
+					{ sqm: wanform.have?.sqm ? wanform.sqm : null, wan: speedWan, edit: (s) => this.openSqm(s) },
 					{ readonly: !this.writable }), null, 'internet-speedtest')) : '',
 			/* internet latency targets (package cortex-latency): applied at once, no Save & Apply */
 			this.latency && this.lat ? E('div', { 'id': 'u-latency' }, set.box(_('Internet Latency'), 'activity',
@@ -423,6 +459,38 @@ return view.extend({
 		]);
 	},
 
+	speedForWan(s) {
+		const n = s['.name'];
+		const iface = s.proto == 'pppoe' ? `pppoe-${n}` : s.device;
+		return (this.hist || []).filter((r) => iface && r.iface === iface && r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0];
+	},
+
+	openSqm(s) {
+		if (!this.writable || !s) return;
+		const n = s['.name'];
+		const title = data.netLabel(n) + ' · ' + _('Smart Queues');
+		if (this.sqmAvailable && wanform.have?.sqm && wanform.sqm) {
+			const f = wanform.sqm.direct(s, n, this.speedForWan(s));
+			cui.drawer(title, () => f.node, () => this.list());
+			return;
+		}
+		if (this.sqmMissing) {
+			const msg = E('div', {}, [
+				set.info(_('Smart Queues needs the sqm-scripts package. It is not installed yet.')),
+				E('button', { type: 'button', class: 'btn primary', click: async () => {
+					const res = await featureinstall.reviewInstall('sqm', 'sqm-scripts');
+					if (res?.ok) window.location.reload();
+				} }, [ data.icon('download'), _('Install sqm-scripts') ])
+			]);
+			cui.drawer(title, () => msg);
+			return;
+		}
+		cui.drawer(title, () => E('div', {}, [
+			set.info(this.sqmInstalled === false ? _('Smart Queues is not installed on this router.') : _('Smart Queues is not available on this router.')),
+			set.links([ [ _('Add-ons'), L.url('admin/settings/addons') ] ])
+		]));
+	},
+
 	edit(s) {
 		if (!this.writable) return;
 		const n = s ? s['.name'] : null;
@@ -457,6 +525,7 @@ return view.extend({
 		const { form: f, before } = wanform.build(s, {
 			ports, br: br.length > 0,
 			live: this.live,
+			sqmMissing: this.sqmMissing,
 			/* Use only tests from this link. */
 			speed: (this.hist || []).filter((r) => iface && r.iface === iface && r.down > 0 && r.up > 0).sort((a, b) => b.time - a.time)[0],
 			up: (p) => this.snap?.ports?.find((x) => x.device === p)?.up,

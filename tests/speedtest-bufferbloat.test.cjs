@@ -28,7 +28,8 @@ function load() {
   class Form {
     constructor() { this.v = {}; this.node = E('div'); }
     check(k, _l, v) { this.v[k] = v; }
-    select(k, _l, v) { this.v[k] = v; }
+    fold() { this.foldButton = document.createElement('button'); }
+    select(k, _l, v) { this.v[k] = v; return { ctl: E('select') }; }
     input(k, _l, v) { this.v[k] = v; }
     values() { return { ...this.v }; }
     validate() { return true; }
@@ -159,12 +160,16 @@ test('firewall offloading warns that traffic may skip Smart Queues', () => {
   assert.match(text, /Suggested 90%/);
 });
 
-test('missing Smart Queues add-on shows no broken link', () => {
-  const { nodes } = settings([ base ], { sqm: null, wan: () => wan });
+test('missing Smart Queues add-on still links to set up Smart Queues', () => {
+  const opened = [];
+  const { nodes } = settings([ base ], { sqm: null, wan: () => wan, edit: (s) => opened.push(s) });
   const text = textOf(nodes);
   assert.match(text, /High added delay: 50 ms/);
-  const links = nodes.flatMap((n) => n?.querySelectorAll ? [ ...n.querySelectorAll('a') ] : []);
-  assert.equal(links.length, 0);
+  const buttons = nodes.flatMap((n) => n?.querySelectorAll ? [ ...n.querySelectorAll('button') ] : []);
+  const btn = buttons.find((b) => b.textContent === 'Set up Smart Queues');
+  assert.ok(btn);
+  btn.click();
+  assert.equal(opened.length, 1);
 });
 
 test('failed probes show no suggestion', () => {
@@ -172,4 +177,10 @@ test('failed probes show no suggestion', () => {
   const text = textOf(settings([ rec ], { sqm: sqm(), wan: () => wan }).nodes);
   assert.match(text, /Added delay -/);
   assert.doesNotMatch(text, /Smart Queues/);
+});
+
+test('Smart Queue row buttons open Smart Queues without also opening the connection editor', () => {
+  const internet = fs.readFileSync(path.join(__dirname, '../overlay/www/luci-static/resources/view/cortex/set/internet.js'), 'utf8');
+  const clicks = internet.match(/click: \(ev\) => \{ ev\.stopPropagation\(\); this\.openSqm\(s\); \}/g) || [];
+  assert.equal(clicks.length, 2);
 });

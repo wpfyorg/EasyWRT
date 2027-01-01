@@ -172,10 +172,10 @@ return view.extend({
 		chanai = await L.require('cortex.chanai').catch(() => null) || basicPlan;
 		const [ sched, writable ] = await Promise.all([
 			callSchedules ? callSchedules().catch(() => null) : null,
-			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'settings', 'wifi' ]) :
+			typeof set.canWrite == 'function' ? set.canWrite([ 'admin', 'wifi' ]) :
 				(typeof ui == 'object' && typeof ui?.menu?.load == 'function'
 					? ui.menu.load().then((tree) => {
-						const n = tree?.children?.admin?.children?.settings?.children?.wifi;
+						const n = tree?.children?.admin?.children?.wifi;
 						return !(typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false) &&
 							!!n && n.satisfied !== false && n.readonly !== true;
 					}).catch(() => false)
@@ -203,7 +203,10 @@ return view.extend({
 		this.freq = {};
 		uci.sections('wireless', 'wifi-device').forEach((d, i) => this.freq[d['.name']] = (freqs || [])[i] || []);
 		this.snap = snap;
-		this.root = E('div', { 'class': 'u-set' });
+		this.root = E('div', { 'class': 'u-set ew-wifi' });
+
+		if ((location.pathname || '').indexOf('/admin/settings/wifi') >= 0)
+			history.replaceState(null, '', location.pathname.replace('/admin/settings/wifi', '/admin/wifi') + location.search + location.hash);
 
 		const hash = location.hash;
 		const m = /^#radio=(\w+)/.exec(hash);
@@ -214,7 +217,7 @@ return view.extend({
 		else if (!this.readOnly && hash == '#new') this.edit(null);
 
 		if (hash == '#plan')
-			requestAnimationFrame(() => document.getElementById('u-plan')?.scrollIntoView());
+			requestAnimationFrame(() => setTimeout(() => document.getElementById('u-plan')?.scrollIntoView({ block: 'start' }), 0));
 
 		return this.root;
 	},
@@ -275,18 +278,77 @@ return view.extend({
 		return (this.snap?.wifaces || []).filter((w) => secs.indexOf(w.section) >= 0).reduce((n, w) => n + w.clients.length, 0);
 	},
 
+	netState(g) {
+		const devs = this.devices();
+		const dev = (s) => devs.find((d) => d['.name'] == s.device);
+		const live = g.ifaces.filter((s) => !on(s.disabled));
+		const sending = live.some((s) => !on(dev(s)?.disabled));
+
+		return { on: live.length > 0, sending };
+	},
+
+	toggle(g) {
+		if (this.readOnly || g.mode != 'ap' || (this.scheduleOf(g.ssid)?.enabled && this.scheduleOf(g.ssid)?.paused))
+			return;
+		const off = this.netState(g).on;
+		/* applying here would also apply edits nobody reviewed in this dialog */
+		if (Object.keys(ui.changes.changes || {}).length)
+			return set.openModal(_('Apply other changes first'), [
+				E('p', {}, [ _('There are unsaved changes from another page. Apply or revert them under Unsaved Changes, then try again.') ]),
+				E('div', { 'class': 'right' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Close') ]) ])
+			]);
+		const n = this.clients(g);
+		const go = async (ev) => {
+			const btn = ev.currentTarget;
+			btn.disabled = true;
+			try {
+				g.ifaces.forEach((s) => set.put('wireless', s['.name'], 'disabled', off ? '1' : null));
+				await uci.save();
+				await ui.changes.init();
+				ui.hideModal();
+				/* the checked apply undoes the change if this browser loses the router */
+				ui.changes.apply(true);
+			}
+			catch (e) {
+				btn.disabled = false;
+				dom.content(msg, e?.message || String(e));
+			}
+		};
+		const msg = E('p', { 'class': 'u-bad', 'role': 'alert' });
+
+		set.openModal(off ? _('Turn off %s?').format(g.ssid) : _('Turn on %s?').format(g.ssid), [
+			E('p', {}, [ off ? (n ? (n == 1 ? _('1 connected device will lose this WiFi.') : _('%d connected devices will lose this WiFi.').format(n)) : _('No devices are connected to it now.')) :
+				_('WiFi restarts for a few seconds.') ]),
+			off ? E('p', { 'class': 'u-muted' }, [ _('If you are using this WiFi now, connect with a cable or another network first. Otherwise the router turns it back on by itself.') ]) : '',
+			msg,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'type': 'button', 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ',
+				E('button', { 'type': 'button', 'class': `btn ${off ? 'cbi-button-negative' : 'cbi-button-positive'} important`, 'click': go }, [ off ? _('Turn Off') : _('Turn On') ])
+			])
+		]);
+	},
+
+	action(label, icon, fn, opts) {
+		return E('button', { 'type': 'button', 'class': 'u-link u-wf-actbtn', 'data-tip': opts?.tip || null,
+			'aria-label': opts?.aria || null, 'disabled': opts?.disabled ? '' : null,
+			'click': (ev) => { ev.stopPropagation(); if (!opts?.disabled) fn(); } }, [ icon ? data.icon(icon) : '', label ]);
+	},
+
 	list() {
 		const devs = this.devices();
 		const dev = (s) => devs.find((d) => d['.name'] == s.device);
 		const band = (s) => BAND[dev(s)?.band] || s.device;
 		const groups = this.groups();
+		const go = (g) => {
+			if (g.mode == 'ap') return this.edit(g);
+			location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless');
+		};
+		const view = (g) => g.mode == 'ap' ? this.view(g) : go(g);
 
 		history.replaceState(null, '', location.pathname);
-		/* Channel AI is reached from the Channel Plan (its own page keeps the
-		   way back), so the list starts at the top like the other settings */
 		dom.content(this.root, [
 			this.readOnly && typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : '',
-			set.box(null, null, set.table([
+			E('div', { 'class': 'u-wf-nets' }, set.box(_('WiFi Networks'), 'wifi', set.table([
 				[ _('Name'), (g) => {
 					const s = g.mode == 'ap' ? this.scheduleOf(g.ssid) : null;
 					if (!s || !s.enabled)
@@ -296,29 +358,98 @@ return view.extend({
 						set.chip(s.paused ? _('Paused by schedule') : _('Scheduled'), s.paused ? 'off' : '')
 					]);
 				}, 'u-wfc-n' ],
-				[ _('Network'), (g) => L.toArray(g.ifaces[0].network).map((n) => this.netName(n)).join(', '), 'u-wfc-net' ],
-				[ _('Broadcasting APs'), (g) => this.snap?.wifaces && g.mode == 'ap' ?
-					(this.snap.wifaces.some((w) => w.up && g.ifaces.some((s) => s['.name'] == w.section)) ? 1 : 0) : null, 'u-wfc-ap' ],
-				/* a band whose radio is off is greyed out (Channel Plan and the
-				   width rows below say "Off" too), so no separate notice */
-				[ _('Radio Band'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => {
+				[ _('State'), (g) => {
+					const st = this.netState(g);
+					return set.status(st.on && st.sending, !st.on ? _('Off') : st.sending ? _('On') : _('Radio off'));
+				}, 'u-wfc-st' ],
+				/* a band whose radio is off is greyed out (the radio section and the
+				   Channel Plan say "Off" too), so no separate notice */
+				[ _('Band'), (g) => E('span', { 'class': 'u-chips-ro' }, g.ifaces.map((s) => {
 					const c = set.chip(band(s), on(s.disabled) || on(dev(s)?.disabled) ? 'off' : '');
 					if (on(dev(s)?.disabled)) c.title = _('Radio Off');
 					return c;
 				})), 'u-wfc-b' ],
-				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
 				/* a station joins another network: the WiFi Internet connection */
-				[ _('Security'), (g) => g.mode == 'ap' ? (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0])) :
+				[ _('Security'), (g) => g.mode == 'ap' ? (enc(g.ifaces[0]) == 'none' ? E('span', { 'class': 'u-wf-open' }, [ data.icon('triangle-alert'), _('No password') ]) : (SEC_NAME[enc(g.ifaces[0])] || enc(g.ifaces[0]))) :
 					g.mode == 'sta' ? (g.ifaces.some((x) => x['.name'] == repeater.find()?.sid) ? _('WiFi Repeater') : _('Internet connection')) : `${_('Mode')}: ${g.mode}`, 'u-wfc-s' ],
+				[ _('Clients'), (g) => String(this.clients(g)), 'u-wfc-c' ],
 				...(this.readOnly ? [ [ _('Schedule'), (g) => {
 					const s = g.mode == 'ap' ? this.scheduleOf(g.ssid) : null;
 					return s && s.enabled ? `${formatScheduleSummary(s)}${s.paused ? ' · ' + _('Paused') : ''}` : '-';
-				}, 'u-wfc-sched' ] ] : [])
-			], groups, this.readOnly ? (g) => g.mode == 'ap' ? this.view(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless') : (g) => g.mode == 'ap' ? this.edit(g) : location.href = g.mode == 'sta' ? `${L.url('admin/settings/internet')}#wifi` : L.url('admin/network/wireless'),
-			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')), [ !this.readOnly && devs.length && [ _('Create New'), () => this.edit(null) ], !this.readOnly && devs.length && set.wanZone() && [ _('Create Guest Network'), () => this.edit(null, 'guest') ], !this.readOnly && devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ], [ _('Manage'), L.url('admin/network/wireless') ] ].filter(Boolean)),
+				}, 'u-wfc-sched' ] ] : []),
+				[ _('Actions'), (g) => {
+					if (this.readOnly)
+						return this.action(_('View'), 'eye', () => view(g), { aria: `${_('View')} ${g.ssid}` });
+					const sched = g.mode == 'ap' ? this.scheduleOf(g.ssid) : null;
+					const paused = !!(sched && sched.enabled && sched.paused);
+					const btns = [ this.action(_('Edit'), 'pencil', () => go(g), { aria: `${_('Edit')} ${g.ssid}` }) ];
+					if (g.mode == 'ap' && qrPayload(g.ifaces[0]))
+						btns.push(this.action(_('Share / QR'), 'scan', () => this.showQr(g), { aria: `${_('Share / QR')} ${g.ssid}` }));
+					if (g.mode == 'ap')
+						btns.push(this.action(this.netState(g).on ? _('Turn Off') : _('Turn On'), 'power', () => this.toggle(g),
+							{ aria: `${this.netState(g).on ? _('Turn Off') : _('Turn On')} ${g.ssid}`, disabled: paused, tip: paused ? _('Paused by schedule') : null }));
+					return E('div', { 'class': 'u-wf-acts' }, btns);
+				}, 'u-wfc-a' ]
+			], groups, this.readOnly ? view : go,
+			devs.length ? _('No WiFi networks yet.') : _('This router has no WiFi radios.')),
+			[ !this.readOnly && devs.length && [ _('Create New'), () => this.edit(null) ], !this.readOnly && devs.length && set.wanZone() && [ _('Create Guest Network'), () => this.edit(null, 'guest') ], !this.readOnly && devs.some((d) => d.band == '2g') && [ _('Create IoT Network'), () => this.edit(null, 'iot') ]].filter(Boolean))),
+			devs.length ? this.radios(devs) : '',
+			devs.length ? this.tools(devs) : '',
 			devs.length ? this.plan(devs.filter((d) => d.type == 'mac80211' && [ '2g', '5g' ].includes(d.band))) : '',
-			devs.length ? this.globals(devs) : '',
 			set.links([ [ _('Advanced WiFi settings (LuCI)'), L.url('admin/network/wireless') ] ])
+		]);
+	},
+
+	radios(devs) {
+		const rows = devs.map((d) => {
+			const name = d['.name'];
+			const off = on(d.disabled);
+			const info = this.rinfo?.[name] || {};
+			const iw = info.iwinfo || {};
+			const down = !off && Object.keys(info).length > 0 && info.up === false;
+			const state = E('span', { 'class': `u-wf-rstate ${off ? 'off' : 'on'}` }, [ data.icon(off ? 'wifi-off' : 'wifi'), E('span', {}, [ off ? _('Off') : _('On') ]) ]);
+			const warn = down ? E('span', { 'class': 'u-wf-warn', 'title': _('This radio is on but not active yet.'),
+				'aria-label': _('This radio is on but not active yet.') }, [ data.icon('triangle-alert') ]) : '';
+			const head = E('div', { 'class': 'u-wf-rhead' }, [
+				E('div', { 'class': 'u-two' }, [ E('strong', {}, [ BAND[d.band] || d.band ]), E('small', {}, [ iw.hardware?.name || name ]) ]),
+				E('span', { 'class': 'u-wf-rstat' }, [ state, warn ]),
+				this.readOnly ? '' : E('button', { 'type': 'button', 'class': 'u-link u-wf-actbtn', 'click': () => this.editRadio(name) }, [ data.icon('pencil'), _('Edit') ])
+			]);
+			const kv = (label, val) => E('div', { 'class': 'u-kv' }, [ E('span', {}, [ label ]), E('span', {}, [ val ]) ]);
+			const width = widthOf(d.htmode);
+			const caps = this.caps(d);
+			const countryWarn = !d.country && d.band == '5g' && caps && (!caps.dfs.available || !caps.w160.available);
+			const country = d.country ? d.country : countryWarn ? E('span', { 'class': 'u-wf-cwarn' }, [
+				E('span', { 'class': 'u-wf-warn' }, [ data.icon('triangle-alert'), _('Not set') ]),
+				this.readOnly ? '' : E('button', { 'type': 'button', 'class': 'u-link u-wf-actbtn', 'click': () => this.editRadio(name) }, [ _('Set') ])
+			]) : _('Not set');
+
+			return E('div', { 'class': 'u-wf-radio' }, [ head, E('div', { 'class': 'u-wf-rkv' }, [
+				kv(_('Channel'), d.channel && d.channel != 'auto' ? String(d.channel) : _('Auto')),
+				kv(_('Width'), width ? `${width} MHz` : _('Auto')),
+				kv(_('Power'), d.txpower ? `${d.txpower} dBm` : _('Auto')),
+				kv(_('Country'), country)
+			]) ]);
+		});
+
+		return set.box(_('WiFi Radios'), 'radio-tower', rows);
+	},
+
+	tools(devs) {
+		const aps = this.readOnly ? [] : this.groups().filter((g) => g.mode == 'ap');
+		const row = (icon, title, desc, action) => E('div', { 'class': 'u-wf-tool' }, [
+			E('span', { 'class': 'u-wf-tool-i' }, [ data.icon(icon) ]),
+			E('div', { 'class': 'u-two' }, [ E('strong', {}, [ title ]), E('small', {}, [ desc ]) ]),
+			E('span', { 'class': 'u-wf-tool-a' }, [ action ])
+		]);
+
+		return set.box(_('Related Tools'), 'grid-2x2', [
+			row('wand-sparkles', _('Channel AI'), _('Finds the best channel and keeps your radios on it.'),
+				this.aiPage ? E('a', { 'href': L.url('admin/wifi/chanai') }, [ _('Open') ]) : E('span', { 'class': 'u-muted' }, [ _('Not installed') ])),
+			row('route', _('WiFi Optimization'), _('Keeps devices connected to the best access point as you move around.'),
+				E('a', { 'href': L.url('admin/settings/profiles') }, [ _('Open') ])),
+			row('calendar-days', _('WiFi Schedule'), _('Pause a WiFi network at set times each day. Open a network and choose Pause Schedule.'),
+				aps.length == 1 ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.edit(aps[0]) }, [ _('Open') ]) : '')
 		]);
 	},
 
@@ -450,15 +581,20 @@ return view.extend({
 		const planLinks = [
 			!this.readOnly && pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => this.savePlan() }, [ _('Save Channel Plan') ]) : '',
 			!this.readOnly && pending ? E('button', { 'type': 'button', 'class': 'u-link', 'click': () => { this.cpEdit = {}; this.cpMsg = null; this.list(); } }, [ _('Discard') ]) : '',
-			this.aiPage ? E('a', { 'href': L.url('admin/settings/wifi/chanai') }, [ _('Open Channel AI') ]) : '',
+			this.aiPage ? E('a', { 'href': L.url('admin/wifi/chanai') }, [ _('Open Channel AI') ]) : '',
 			msg
 		].filter(Boolean);
 
-		const box = set.box(_('Channel Plan'), null, [
+		const planId = typeof data.store === 'function' ? 'wifi-plan' : null;
+		if (planId && data.store(`cortex.box.${planId}`) === null)
+			data.store(`cortex.box.${planId}`, true);
+		const summary = devs.map((d) => `${BAND[d.band] || d.band}: ${d.channel && d.channel != 'auto' ? d.channel : _('Auto')}`).join(' · ');
+		const box = set.box(`${_('Channel Plan')} · ${summary}`, null, [
 			this.readOnly ? '' : E('div', { 'class': 'u-muted u-cp-sub' }, [ _('Click a channel number to leave it out of automatic selection.') ]),
 			E('div', { 'class': 'u-cp' }, grids),
 			E('div', { 'class': 'u-cp-legend' }, [ [ 'use', _('In Use') ], [ 'on', _('Enabled') ], [ 'dfs', _('DFS') ], [ 'na', _('Not available') ], [ 'off', _('Left out') ] ]
 				.map(([ k, t ]) => E('span', {}, [ E('i', { 'class': `u-cp-${k}` }), t ]))),
+			E('p', { 'class': 'u-muted u-cp-sub' }, [ _('Not available means this radio cannot use the channel here: for example it is a DFS channel without radar detection, or the width is not allowed.') ]),
 			allNotes.length ? E('ul', { 'class': 'u-cp-notes' }, allNotes.map((t) => E('li', {}, [ t ]))) : '',
 			planLinks.length ? E('div', { 'class': 'u-slinks' }, planLinks) : '',
 			this.readOnly ? '' : E('div', { 'class': 'u-cp-restore' }, [
@@ -466,7 +602,7 @@ return view.extend({
 				E('button', { 'type': 'button', 'class': 'btn', 'disabled': anyOff ? null : '', 'data-tip': anyOff ? null : _('Nothing is left out.'),
 					'click': restore }, [ _('Restore to Defaults') ])
 			])
-		]);
+		], null, planId);
 
 		box.id = 'u-plan';
 
@@ -808,13 +944,13 @@ return view.extend({
 		if (g && this.schedAvailable) {
 			if (this.readOnly) {
 				if (curSched?.enabled) {
-					f.head(_('Wi-Fi Schedule'));
+					f.head(_('WiFi Schedule'));
 					f.text(_('Pause Schedule'), formatScheduleSummary(curSched));
 				}
 			}
 			else {
 				const curDays = curSched?.days?.length ? curSched.days.map(String) : ALL_DAYS;
-				f.head(_('Wi-Fi Schedule'));
+				f.head(_('WiFi Schedule'));
 				f.check('sched_enabled', _('Pause Schedule'), !!curSched?.enabled, _('Enable pause schedule'), {
 					toggle: true,
 					validate: (v, all) => {
@@ -846,7 +982,7 @@ return view.extend({
 						return null;
 					}
 				});
-				f.text('', set.info(_('Turns off this local router Wi-Fi during the chosen hours. Reloads the radio briefly at each change; remote access points are not affected. Schedule changes save immediately.')), {
+				f.text('', set.info(_('Turns off this local router WiFi during the chosen hours. Reloads the radio briefly at each change; remote access points are not affected. Schedule changes save immediately.')), {
 					show: (v) => v.sched_enabled
 				});
 				if (this.cronOk === false) {
@@ -960,7 +1096,7 @@ return view.extend({
 				if (this.schedAvailable && !this.readOnly && this.scheduleOf(g.ssid) && callDeleteSchedule) {
 					const res = await callDeleteSchedule(g.ssid);
 					if (!res?.ok)
-						throw new Error(res?.error || _('Could not remove Wi-Fi schedule.'));
+						throw new Error(res?.error || _('Could not remove WiFi schedule.'));
 					if (Array.isArray(res.schedules)) {
 						this.schedules = res.schedules;
 						this.cronOk = res.cron_ok !== false;
@@ -1035,13 +1171,13 @@ return view.extend({
 			if (!curSched?.enabled || daysChanged || timeChanged) {
 				res = await callSetSchedule(g.ssid, true, (v.sched_days || []).map(Number), v.sched_start, v.sched_end);
 				if (!res?.ok)
-					throw new Error(res?.error || _('Could not save Wi-Fi schedule.'));
+					throw new Error(res?.error || _('Could not save WiFi schedule.'));
 			}
 		}
 		else if (curSched?.enabled && callDeleteSchedule) {
 			res = await callDeleteSchedule(g.ssid);
 			if (!res?.ok)
-				throw new Error(res?.error || _('Could not remove Wi-Fi schedule.'));
+				throw new Error(res?.error || _('Could not remove WiFi schedule.'));
 		}
 
 		if (Array.isArray(res?.schedules)) {

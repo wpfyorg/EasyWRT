@@ -128,7 +128,7 @@ print(sprintf('%J\\n', { SERVICES: own.SERVICES, STATE_PATH: own.STATE_PATH,
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         self.assertEqual(res.returncode, 0, res.stderr)
         r = json.loads(res.stdout.strip().splitlines()[-1])
-        self.assertEqual(r['SERVICES'], ['adguard', 'usteer', 'sqm', 'parental'])
+        self.assertEqual(r['SERVICES'], ['adguard', 'usteer', 'sqm', 'parental', 'autorate'])
         self.assertEqual(r['STATE_PATH'], '/etc/easywrt/service-ownership.json')
         self.assertEqual(r['BACKUP_ROOT'], '/etc/easywrt/backups')
         self.assertEqual(r['TX_DIR'], '/etc/easywrt/transactions')

@@ -8,9 +8,9 @@
 // Modified by EasyWRT on 2026-12-20; based on luci-cortex by dtechterminal.
 
 /*
- * Settings > Policy Engine > Objects: named groups of devices (MAC
+ * Settings > Firewall > Objects: named groups of devices (MAC
  * addresses), IP addresses or networks, kept as fw4 ipset sections. A
- * firewall policy (Zones, Policy Table) can match one object as its source
+ * firewall policy (Zones, Rules) can match one object as its source
  * or destination.
  * Licensed to the public under the Apache License 2.0.
  */
@@ -56,7 +56,7 @@ return view.extend({
 		dom.content(this.root, [
 			this.writable ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
 			set.box(null, null, [
-				set.info(_('An object names a group of devices, addresses or networks once, so a firewall policy can match the group as its source or destination. Pick it under Zones or Policy Table › Create New Policy.')),
+				set.info(_('An object names a group of devices, addresses or networks once, so a firewall policy can match the group as its source or destination. Pick it under Zones or Rules › Create New Policy.')),
 				set.table([
 					[ _('Name'), (s) => E('strong', {}, [ s.name || s['.name'] ]) ],
 					[ _('Type'), (s) => KNAME[kindOf(s)] ],
@@ -69,9 +69,9 @@ return view.extend({
 					[ _('Used By'), (s) => { const u = this.users(s.name); return u.length ? u.map((r) => r.name || r['.name']).join(', ') : '-'; } ],
 					[ _('Status'), (s) => set.status(s.enabled != '0') ]
 				], sets, this.writable ? (s) => this.edit(s) : null, _('No objects yet.')),
-				set.links([ this.writable ? [ _('Create New Object'), () => this.edit(null) ] : null, [ _('Policy Table'), L.url('admin/settings/policy/table') ] ])
+				set.links([ this.writable ? [ _('Create New Object'), () => this.edit(null) ] : null, [ _('Rules'), L.url('admin/settings/policy/table') ] ])
 			]),
-			set.info(_('Create a policy in the Policy Table to use an object as a source or destination.'))
+			set.info(_('Create a policy in the Rules to use an object as a source or destination.'))
 		]);
 	},
 
