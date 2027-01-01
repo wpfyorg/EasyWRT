@@ -266,9 +266,6 @@ const ART_MARK = {
 const WIDE_MARK = /^(samsung|honor|oppo|vivo|sony|asus|acer|lenovo|lg|dell|epson|netgear|roku|sonos|garmin|nokia|tplink|bose|jbl|tcl|motorola)$/;
 
 /* nlbwmon readings per MAC, for rates while cortex-clientid is not running */
-const fallbackPrev = {};
-const nlbwDenied = (e) => /denied|permission|not authori[sz]ed|unauthori[sz]ed|forbidden|-32002/i.test(String(e?.message ?? e ?? ''));
-const nlbwAbsent = (e) => /no such file|does not exist|enoent|not found/i.test(String(e?.message ?? e ?? ''));
 
 const snapshotCache = new Map(), snapshotEpochs = new Map();
 let wirelessUp = null;
@@ -1009,11 +1006,10 @@ return baseclass.extend({
 	/*
 	 * nlbwmon per-MAC counters for the current accounting period and the
 	 * live rate per MAC: { conns, rx, tx, down, up } (bytes, bit/s). The
-	 * client collector samples nlbwmon every 30 s and computes the rates
-	 * (cortex.clientid list -> rates), so the browser does not run nlbw.
-	 * Only while the collector is off or down is nlbw run here; the rates
-	 * then come from this tab's own readings (null on the first one).
-	 * Resolves to null when nlbwmon is missing or the ACL does not allow it.
+	 * client collector samples nlbwmon and serves the rates in the identity
+	 * snapshot (cortex.clientid list -> rates). This page never runs nlbw.
+	 * Without rates it reports unavailable so the page paints and the next
+	 * poll fills the numbers in once the collector has them.
 	 */
 	loadNlbwState(ident, collectorOnly = false) {
 		const rates = ident?.rates;
@@ -1027,56 +1023,9 @@ return baseclass.extend({
 		}
 
 		if (collectorOnly) return Promise.resolve(null);
-		return hasModule('cortex.nlbw').then((ok) => ok ? Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
-			if (!res || res.code != 0) {
-				const error = String(res?.stderr || res?.error || '');
-				return { map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error };
-			}
-			let j = null;
-
-			try { j = JSON.parse(res.stdout); }
-			catch (e) { j = null; }
-
-			if (!j || !Array.isArray(j.columns))
-				return { map: null, state: 'unavailable', error: 'invalid' };
-
-			const col = {};
-			const out = {};
-
-			j.columns.forEach((c, i) => col[c] = i);
-
-			const now = Date.now();
-
-			(j.data || []).forEach((r) => {
-				const mac = upper(r[col.mac]);
-				const e = { conns: r[col.conns], rx: r[col.rx_bytes], tx: r[col.tx_bytes], down: null, up: null };
-				const p = fallbackPrev[mac];
-
-				/* the rule of history.rates() in the collector: rate from the
-				   last two different readings, idle after 65 s unchanged */
-				if (!p || p.rx != e.rx || p.tx != e.tx) {
-					if (p && now > p.t)
-						p.rate = [ Math.max(0, (e.rx - p.rx) * 8000 / (now - p.t)), Math.max(0, (e.tx - p.tx) * 8000 / (now - p.t)) ];
-
-					fallbackPrev[mac] = { t: now, rx: e.rx, tx: e.tx, rate: p?.rate };
-				}
-
-				const q = fallbackPrev[mac];
-
-				if (q.rate && now - q.t < 65000) { e.down = q.rate[0]; e.up = q.rate[1]; }
-				else if (p) { e.down = 0; e.up = 0; }
-
-				out[mac] = e;
-			});
-
-			Object.keys(fallbackPrev).forEach((m) => { if (!out[m]) delete fallbackPrev[m]; });
-
-			return { map: out, state: 'ok', error: '' };
-		}, (error) => ({
-			map: null,
-			state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable',
-			error: String(error?.message ?? error ?? '')
-		})) : { map: null, state: 'absent', error: '' });
+		return hasModule('cortex.nlbw').then((ok) => ok
+			? { map: null, state: 'unavailable', error: '' }
+			: { map: null, state: 'absent', error: '' });
 	},
 
 	loadNlbw(ident) {

@@ -67,6 +67,18 @@ test('clientid ACL and backend schema stay self-contained and aligned', () => {
   }
 });
 
+test('clientid samples traffic asynchronously with one bounded child process', () => {
+  const source = read('usr/sbin/cortex-clientid');
+  const start = source.indexOf('function sample_traffic');
+  const end = source.indexOf('\nfunction traffic_tick', start);
+  assert.ok(start > 0 && end > start, 'sample_traffic is present');
+  const body = source.slice(start, end);
+  assert.match(body, /traffic_busy/);
+  assert.match(body, /uloop\.process\('\/bin\/sh'/);
+  assert.match(body, /timeout -k 1 5 \$\{NLBW\}/);
+  assert.doesNotMatch(body, /fs\.popen/);
+});
+
 test('clientid backend never accesses network or cloud', () => {
   for (const rel of FILES) {
     const source = read(rel);

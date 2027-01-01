@@ -1177,45 +1177,53 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0;
+let traffic_period = null, traffic_last = 0, traffic_busy = false;
 
 function sample_traffic(period) {
-	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
+	if (traffic_busy)
+		return false;
 
-	if (!p)
-		return;
+	traffic_busy = true;
+	const tmp = RATES + '.sample';
+	const cmd = `timeout -k 1 5 ${NLBW} -c json -g mac > ${tmp} 2>/dev/null`;
 
-	const txt = p.read('all');
+	uloop.process('/bin/sh', [ '-c', cmd ], { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' }, (code) => {
+		traffic_busy = false;
+		const txt = code == 0 ? fs.readfile(tmp) : null;
 
-	p.close();
+		fs.unlink(tmp);
+		if (!txt) return;
 
-	let d = null;
+		let d = null;
 
-	try { d = json(txt); }
-	catch (e) { return; }
+		try { d = json(txt); }
+		catch (e) { return; }
 
-	const col = {};
+		const col = {};
 
-	for (let i, c in d?.columns ?? [])
-		col[c] = i;
+		for (let i, c in d?.columns ?? [])
+			col[c] = i;
 
-	if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
-		return;
+		if (col.mac == null || col.rx_bytes == null || col.tx_bytes == null)
+			return;
 
-	const now = time();
-	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
+		const now = time();
+		const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
 
-	hist.sample(traffic, now, rows);
+		hist.sample(traffic, now, rows);
 
-	// live rates for the UI (rpcd "list" serves them as "rates"), so the
-	// browser does not run nlbw itself
-	const r = hist.rates(rate_state, now, rows, null, period);
-	hist.remember(traffic, now, r);
+		// live rates for the UI (rpcd "list" serves them as "rates"), so the
+		// browser does not run nlbw itself
+		const r = hist.rates(rate_state, now, rows, null, period);
+		hist.remember(traffic, now, r);
 
-	const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
+		const o = { updated: now, period: period, rates: r, history: hist.live_history(traffic) };
 
-	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
-		fs.rename(RATES + '.new', RATES);
+		if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
+			fs.rename(RATES + '.new', RATES);
+	});
+
+	return true;
 }
 
 function traffic_tick() {
@@ -1231,8 +1239,8 @@ function traffic_tick() {
 	if (!hist.due(traffic_last, now, period))
 		return;
 
-	traffic_last = now;
-	sample_traffic(period);
+	if (sample_traffic(period))
+		traffic_last = now;
 }
 
 function publish() {

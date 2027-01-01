@@ -135,6 +135,11 @@ async function setupInsights(opts = {}) {
 	};
 	const fsMock = {
 		exec_direct: async (action, args) => {
+			if (action === '/usr/bin/timeout') {
+				const at = args.indexOf('/usr/libexec/nlbwmon-action');
+				action = args[at];
+				args = args.slice(at + 1);
+			}
 			calls.push({ method: 'exec', action, args });
 			if (opts.exec) return opts.exec(args);
 			if (args[0] === 'periods') return { periods: [] };
@@ -545,6 +550,11 @@ async function setupDashboard(opts = {}) {
 	};
 	const fsMock = {
 		exec_direct: async (action, args) => {
+			if (action === '/usr/bin/timeout') {
+				const at = args.indexOf('/usr/libexec/nlbwmon-action');
+				action = args[at];
+				args = args.slice(at + 1);
+			}
 			calls.push({ method: 'exec', action, args });
 			if (opts.exec) return opts.exec(args);
 			if (args[0] === 'periods') return { periods: [] };

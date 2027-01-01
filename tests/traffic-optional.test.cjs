@@ -22,7 +22,14 @@ function loadNlbw({ rpcHandlers = {}, exec = async () => null, read = async () =
 	};
 	const fsMock = {
 		exec_direct: async (action, args, mode) => {
-			calls.push({ method: 'exec', action, args, mode });
+			let timeout = null;
+			if (action === '/usr/bin/timeout') {
+				const at = args.indexOf('/usr/libexec/nlbwmon-action');
+				timeout = args.slice(0, at);
+				action = args[at];
+				args = args.slice(at + 1);
+			}
+			calls.push({ method: 'exec', action, args, mode, timeout });
 			return exec(action, args);
 		},
 		read: async (file) => {
@@ -137,6 +144,15 @@ test('stalled nlbw reads time out as unavailable instead of hanging', async () =
 	assert.equal(names.state, 'unavailable');
 	assert.equal(names.timeout, true);
 	assert.ok(Date.now() - started < 1000, 'bounded reads must not wait for the default timeout');
+});
+
+test('nlbw runs its helper under a one-second timeout and kills it', async () => {
+	const loaded = loadNlbw({ exec: async () => ({ columns: [], data: [] }) });
+	await loaded.mod.runState(['download'], 1000);
+	const call = loaded.calls.find(c => c.method === 'exec');
+	assert.ok(call, 'helper was started');
+	assert.deepEqual(call.timeout, [ '-k', '1', '1' ]);
+	assert.equal(call.action, '/usr/libexec/nlbwmon-action');
 });
 
 test('nlbw RPC declarations reject non-zero ubus statuses', () => {
