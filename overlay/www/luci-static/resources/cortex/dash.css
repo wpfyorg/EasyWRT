@@ -110,6 +110,7 @@
 
 /* Independent half-width cards follow the dashboard grid's mobile breakpoint. */
 .u-dtop .u-widget-h { flex-wrap: wrap; gap: 4px 12px; color: var(--u-t1); font-size: 13px; font-weight: 500; }
+.u-dtop.clients .u-widget-h .u-cap { flex: none; flex-wrap: wrap; overflow: visible; padding: 2px; }
 .u-dtop.apps .u-widget-h a { color: inherit; }
 .u-dtop.apps .u-widget-h a:hover { color: var(--u-blue); }
 .ew-guard { container-type: inline-size; }

@@ -91,6 +91,32 @@ function box(title, body, extra, cls) {
 	].concat(body));
 }
 
+function docOf(v) {
+	if (typeof document !== 'undefined') return document;
+	if (typeof window !== 'undefined' && window.document) return window.document;
+	return v?.document || null;
+}
+
+function clientIconKey(c) {
+	return [ c.ident?.brand, c.ident?.alias?.icon, c.ident?.alias?.class, c.dev?.id, c.dev?.vid, c.vendor, c.model, c.kind, c.wireless ? 1 : 0 ].join('|');
+}
+
+function focusedTarget(doc, root) {
+	const active = doc?.activeElement;
+	if (!active || !root || !root.contains(active) || !active.getAttribute) return null;
+	const mac = active.getAttribute('data-mac');
+	if (mac) return { type: 'mac', value: mac };
+	const mode = active.getAttribute('data-topdev-mode');
+	return mode ? { type: 'mode', value: mode } : null;
+}
+
+function restoreFocus(doc, root, target) {
+	if (!target || !doc || !root || typeof root.querySelectorAll !== 'function') return;
+	const attr = target.type === 'mac' ? 'data-mac' : 'data-topdev-mode';
+	const el = Array.from(root.querySelectorAll(`[${attr}]`)).find((x) => x.getAttribute(attr) === target.value);
+	if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+}
+
 return baseclass.extend({
 	box: box,
 
@@ -258,6 +284,7 @@ return baseclass.extend({
 		};
 
 		const keys = on.filter((k) => W[k] || TOP.includes(k) || WIFI.includes(k)), out = [];
+		const doc = docOf(v), keep = focusedTarget(doc, v.widgets);
 
 		for (let i = 0; i < keys.length;) {
 			if (TOP.includes(keys[i])) {
@@ -278,6 +305,8 @@ return baseclass.extend({
 		}
 
 		dom.content(v.widgets, out);
+		restoreFocus(doc, v.widgets, keep);
+		v.syncClientRates?.();
 	},
 
 	guardCard(activity, state = {}, redraw, writable = true, opts = {}) {
@@ -364,7 +393,6 @@ return baseclass.extend({
 	},
 
 	topCard(v, k, radios, N) {
-		const s = v.snap;
 		const tile = (href, tip, glyph, label, stat) => E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip, 'aria-label': tip },
 			[ E('span', { 'class': 'u-tile-g' }, [ glyph ]), stat ? E('span', { 'class': 'u-tile-stat' }, [ stat ]) : '', E('span', { 'class': 'u-tile-l' }, [ label ]) ]);
 		const count = n => n === 1 ? _('1 client') : _('%d clients').format(n);
@@ -392,17 +420,113 @@ return baseclass.extend({
 					tiles.push(tile(L.url('admin/topology'), `${ap.name} · ${ap.clients.length} ${_('clients')}`, cui.icon('d-ap'), ap.name, count(ap.clients.length)));
 				return tiles.length ? tiles : empty(_('No Access Points'));
 			},
-			clients: () => {
-				const list = s.clients.filter((c) => c.online).map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ]).sort((a, b) => b[1] - a[1]).slice(0, 6);
-
-				return list.length ? list.map(([ c, n ]) => tile(L.url('admin/clients') + `#client=${c.mac}`, `${c.display}${n ? ` · ${data.fmtBytes(n)}` : ''}`,
-					cui.client(c, 24, null, v.activity), c.display, n ? data.fmtBytes(n) : null)) : empty(_('No Active Clients'));
-			},
 			apps: activity
 		};
 
 		const title = k === 'apps' ? E('a', { href: link, 'data-tip': _('View all apps, websites and domains by DNS queries') }, [ N[k], ' ›' ]) : N[k];
+
+		if (k === 'clients') {
+			const mode = v.topDevMode === 'live' ? 'live' : 'data';
+			v.topDevMode = mode;
+			let cap = null;
+			if (typeof cui.cap === 'function') {
+				cap = cui.cap([ { id: 'data', label: _('Data') }, { id: 'live', label: _('Live Speed') } ], mode, (next) => {
+					v.topDevMode = next === 'live' ? 'live' : 'data';
+					if (cap && cap.children) Array.from(cap.children).forEach((btn, i) => {
+						const selected = (i === 0 ? 'data' : 'live') === v.topDevMode;
+						if (btn.classList) btn.classList.toggle('active', selected);
+						if (btn.setAttribute) btn.setAttribute('aria-pressed', String(selected));
+					});
+					this.updateClients(v);
+					if (typeof v.topDevModeChanged === 'function') v.topDevModeChanged(v.topDevMode);
+				}, 'u-cap-sm');
+				if (cap && typeof cap.setAttribute === 'function') cap.setAttribute('aria-label', _('Top Devices mode'));
+				if (cap && cap.children) Array.from(cap.children).forEach((btn, i) => {
+					if (btn.setAttribute) btn.setAttribute('data-topdev-mode', i === 0 ? 'data' : 'live');
+				});
+			}
+			const body = E('div', { 'class': 'u-tiles' });
+			v.clientsBody = body;
+			v.clientsKey = null;
+			const card = box(title, [ body ], cap, 'u-w-half u-dtop clients');
+			this.updateClients(v);
+			return card;
+		}
+
 		return box(title, [E('div', { class: 'u-tiles' }, col[k]())], null, 'u-w-half u-dtop ' + k);
+	},
+
+	clientsState(v) {
+		const online = (v.snap?.clients || []).filter((c) => c.online);
+		const mode = v.topDevMode === 'live' ? 'live' : 'data';
+		const keyOf = (c) => c.display || c.hostname || c.ip || c.mac || '';
+		const tie = (a, b) => {
+			const ka = keyOf(a), kb = keyOf(b), ma = String(a.mac || ''), mb = String(b.mac || '');
+			return ka < kb ? -1 : ka > kb ? 1 : ma < mb ? -1 : ma > mb ? 1 : 0;
+		};
+
+		if (!online.length)
+			return { mode, empty: _('No Active Clients'), rows: [] };
+
+		if (mode === 'live') {
+			const missing = Array.isArray(v.nlbwMissing) && v.nlbwMissing.length;
+			if (v.trafficAvailable === false || missing)
+				return { mode, empty: _('Traffic usage reporting is not installed'), rows: [] };
+
+			const measured = online.some((c) => c.down != null || c.up != null);
+			const rows = online.filter((c) => c.down != null || c.up != null)
+				.map((c) => [ c, (c.down || 0) + (c.up || 0) ])
+				.filter(([, n ]) => n > 0)
+				.sort((a, b) => b[1] - a[1] || tie(a[0], b[0]))
+				.slice(0, 6);
+
+			if (!rows.length)
+				return { mode, empty: v.liveRatesFailed ? _('Live speed unavailable') : measured ? _('No active device traffic') : _('Measuring live speed…'), rows: [] };
+
+			return { mode, rows };
+		}
+
+		const rows = online.map((c) => [ c, (c.rx_bytes || 0) + (c.tx_bytes || 0) ])
+			.sort((a, b) => b[1] - a[1] || tie(a[0], b[0]))
+			.slice(0, 6);
+		return { mode, rows };
+	},
+
+	/* Re-render only the Top Devices card body, preserving focus and skipping
+	   writes when the mode, state text, tiles or their icons did not change. */
+	updateClients(v) {
+		const body = v.clientsBody;
+		if (!body) return;
+		const state = this.clientsState(v);
+		const rows = state.rows || [];
+		const statOf = (c, n) => state.mode === 'live' ? (typeof data.fmtRate === 'function' ? data.fmtRate(n) : '') : (n ? data.fmtBytes(n) : null);
+		const key = state.empty ? `${state.mode}|empty|${state.empty}` :
+			`${state.mode}|` + rows.map(([ c, n ]) => [ c.mac || '', c.display || c.hostname || c.ip || '', statOf(c, n) || '', clientIconKey(c) ].join('\u0001')).join('\u0002');
+
+		if (key === v.clientsKey) return;
+		v.clientsKey = key;
+
+		const doc = docOf(v), keep = focusedTarget(doc, body);
+		let nodes;
+
+		if (state.empty) {
+			nodes = [ E('div', { 'class': 'u-wempty' }, [ state.empty ]) ];
+		} else {
+			const glyph = (c) => typeof cui.client === 'function' ? cui.client(c, 24, null, v.activity) :
+				(typeof cui.icon === 'function' ? cui.icon('d-generic') : '');
+			nodes = rows.map(([ c, n ]) => {
+				const name = c.display || c.hostname || c.ip || c.mac || '';
+				const stat = statOf(c, n);
+				const href = c.mac ? L.url('admin/clients') + '#client=' + c.mac : L.url('admin/clients');
+				const tip = `${name}${stat ? ` · ${stat}` : ''}`;
+
+				return E('a', { 'class': 'u-tile-i', 'href': href, 'data-tip': tip, 'aria-label': tip, 'data-mac': c.mac || null },
+					[ E('span', { 'class': 'u-tile-g' }, [ glyph(c) ]), stat ? E('span', { 'class': 'u-tile-stat' }, [ stat ]) : '', E('span', { 'class': 'u-tile-l' }, [ name ]) ]);
+			});
+		}
+
+		dom.content(body, nodes);
+		restoreFocus(doc, body, keep);
 	},
 
 	/*
@@ -524,7 +648,7 @@ return baseclass.extend({
 				else if (!ev.shiftKey && (i < 0 || i == f.length - 1)) { ev.preventDefault(); f[0].focus(); }
 			});
 		}
-		const save = (list) => { cui.store('cortex.dash.widgets', list); this.draw(v); panel.draw(); v.loadCalls?.(); };
+		const save = (list) => { cui.store('cortex.dash.widgets', list); this.draw(v); v.syncClientRates?.(); panel.draw(); v.loadCalls?.(); };
 
 		v.lpanel?.close();
 
