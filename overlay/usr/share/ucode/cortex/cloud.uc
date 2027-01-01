@@ -594,7 +594,7 @@ function kdf_keys(pass, salt_hex) {
 	let r = sh(OPENSSL + ' kdf -keylen 64 -kdfopt digest:SHA256 -kdfopt pass:' + shq(pass) +
 		' -kdfopt hexsalt:' + salt_hex + ' -kdfopt iter:200000 PBKDF2 2>/dev/null');
 	if (r.rc != 0) return null;
-	let hex = replace(r.out, /[^0-9a-fA-F]/g, '');
+	let hex = replace(trim(r.out), /[^0-9a-fA-F]/g, '');
 	if (length(hex) != 128) return null;
 	hex = lc(hex);
 	let out = { enc: substr(hex, 0, 64), mac: substr(hex, 64, 64) };
