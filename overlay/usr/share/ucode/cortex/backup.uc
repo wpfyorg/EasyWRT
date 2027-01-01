@@ -1072,6 +1072,23 @@ function current_pid() {
 	return match(p, /^[0-9]+$/) ? int(p) : null;
 };
 
+function proc_dir(opts) {
+	return type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
+};
+
+function proc_start_time(pid, proc) {
+	if (!(type(pid) == 'int' && pid > 0)) return null;
+	let raw = null;
+	try { raw = fs.readfile(proc + '/' + pid + '/stat', 1024); } catch (e) {}
+	if (type(raw) != 'string') return null;
+	let parts = split(raw, ')');
+	if (length(parts) < 2) return null;
+	let fields = split(trim(parts[length(parts) - 1]), ' ');
+	if (length(fields) < 20) return null;
+	let start = fields[19];
+	return match(start, /^[0-9]+$/) ? start : null;
+};
+
 function status_path(opts) {
 	return type(opts?.status_file) == 'string' && length(opts.status_file) ? opts.status_file : DEFAULT_STATUS_FILE;
 };
@@ -1122,19 +1139,26 @@ export function restore_status(opts) {
 	if (!s) return null;
 	if (!s.done) {
 		let pid = s.pid;
-		let proc = type(opts.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
+		let proc = proc_dir(opts);
+		let stopped = false;
 		if (type(pid) == 'int' && pid > 0) {
-			if (fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + pid)) {
-				s.done = true;
-				s.ok = false;
-				s.error = 'job_stopped';
-				s.changed = true;
+			if (fs.lstat(proc + '/self')) {
+				if (!fs.lstat(proc + '/' + pid)) {
+					stopped = true;
+				} else if (type(s.pid_start) == 'string' && length(s.pid_start)) {
+					let now_start = proc_start_time(pid, proc);
+					if (now_start == null || now_start != s.pid_start) stopped = true;
+				}
 			}
 		} else if (pid == null && time() - int(s.started ?? 0) > 15) {
+			stopped = true;
+		}
+		if (stopped) {
 			s.done = true;
 			s.ok = false;
 			s.error = 'job_stopped';
-			s.changed = true;
+			if (s.changed !== true && s.phase != 'starting' && s.phase != 'preparing')
+				s.changed = true;
 		}
 	}
 	return s;
@@ -1173,7 +1197,7 @@ function update_job_busy(opts) {
 	try { j = json(fs.readfile(path) ?? ''); } catch (e) { j = null; }
 	if (type(j) != 'object' || j.done === true) return false;
 	if (type(j.pid) == 'int' && j.pid > 0) {
-		let proc = type(opts?.proc_dir) == 'string' && length(opts.proc_dir) ? opts.proc_dir : '/proc';
+		let proc = proc_dir(opts);
 		if (fs.lstat(proc + '/self') && !fs.lstat(proc + '/' + j.pid)) return false;
 		return true;
 	}
@@ -1569,7 +1593,8 @@ export function run_restore_job(token, id, opts) {
 		if (!status_write(opts, cur)) return null;
 		return cur;
 	};
-	update({ pid: current_pid(), phase: 'preparing', changed: false });
+	let pid = current_pid();
+	update({ pid, pid_start: proc_start_time(pid, proc_dir(opts)), phase: 'preparing', changed: false });
 	if (opts.lock_busy) {
 		update({ done: true, ok: false, phase: 'failed', error: 'busy', changed: false });
 		return { ok: false, error: 'busy' };

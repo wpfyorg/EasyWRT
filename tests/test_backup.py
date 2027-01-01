@@ -1720,11 +1720,48 @@ return { locked, c, r };
                 self.assertTrue(st4['done'])
                 self.assertFalse(st4['ok'])
                 self.assertEqual(st4['error'], 'job_stopped')
-                self.assertTrue(st4['changed'])
+                self.assertFalse(st4['changed'])
 
                 inv = self.run_uc(exe, 'return backup.start_restore(DATA.args, DATA.opts);',
                                   {'args': {'id': '../bad'}, 'opts': opts})
                 self.assertEqual(inv, {'ok': False, 'error': 'invalid_id'})
+
+    def test_restore_status_detects_pid_reuse_and_reports_changed_by_phase(self):
+        for exe in BUILDS:
+            with self.subTest(ucode=exe.parent.name):
+                proc = self.base / f'restore-proc-{exe.parent.name}'
+                (proc / 'self').mkdir(parents=True, exist_ok=True)
+                pid_dir = proc / '1234'
+                pid_dir.mkdir()
+                (pid_dir / 'stat').write_text('1234 (worker) S ' + ' '.join(['1'] * 18) + ' 111 0\n')
+                status = self.base / f'status-pid-reuse-{exe.parent.name}.json'
+                opts = self.base_opts(proc_dir=str(proc), status_file=str(status))
+
+                def read_status(extra):
+                    record = {'token': 't', 'id': '20261228-174640', 'started': int(time.time()),
+                              'done': False, 'ok': None, 'phase': 'restoring', 'changed': True,
+                              'pid': 1234, 'pid_start': '111', 'backup_id': None,
+                              'rolled_back': None, 'restored': False, 'reboot': False, 'error': None}
+                    record.update(extra)
+                    status.write_text(json.dumps(record))
+                    status.chmod(0o600)
+                    return self.run_uc(exe, 'return backup.restore_status(DATA.opts);', {'opts': opts})
+
+                alive = read_status({})
+                self.assertFalse(alive['done'])
+                reused = read_status({'pid_start': '222', 'changed': False})
+                self.assertTrue(reused['done'])
+                self.assertEqual(reused['error'], 'job_stopped')
+                self.assertTrue(reused['changed'])
+                preparing = read_status({'pid': None, 'started': int(time.time()) - 60,
+                                         'phase': 'preparing', 'changed': False})
+                self.assertTrue(preparing['done'])
+                self.assertEqual(preparing['error'], 'job_stopped')
+                self.assertFalse(preparing['changed'])
+                started = read_status({'pid': None, 'started': int(time.time()) - 60,
+                                       'phase': 'starting', 'changed': False})
+                self.assertTrue(started['done'])
+                self.assertFalse(started['changed'])
 
     def test_restore_job_reports_changed_when_progress_write_fails(self):
         for exe in BUILDS:
