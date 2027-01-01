@@ -107,6 +107,13 @@ function atomicWrite(base, name, data, max, before) {
 	return false;
 }
 
+// The recorder and the panel can both finish the same clear. A file the
+// other one deleted first is deleted all the same. Any other error, such as
+// a drive that stopped answering, is a failure.
+function gone(path) {
+	return !!fs.unlink(path) || fs.error() == 'No such file or directory';
+}
+
 // Router copy of history the approved drive has not received yet.
 function unsavedPath(key) {
 	return FLASH_DIR + '/unsaved-' + key + '.json';
@@ -324,7 +331,7 @@ export function removeRetention() {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, 64)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 };
 
 function fileSize(path, max) {
@@ -366,7 +373,7 @@ function unlinkPrivate(path, max) {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, max)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 }
 
 function clearRead() {
@@ -513,7 +520,7 @@ function removeClearMarker() {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, CLEAR_MAX)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 }
 
 function driveClearRead() {
