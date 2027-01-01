@@ -312,8 +312,8 @@ function wait_service_stopped() {
 }
 
 function restart_sqm() {
-	if (!fs.access(SQM_INIT, 'x')) return;
-	sh(shq(SQM_INIT) + ' restart >/dev/null 2>&1');
+	if (!fs.access(SQM_INIT, 'x')) return true;
+	return sh(shq(SQM_INIT) + ' restart >/dev/null 2>&1').rc == 0;
 }
 
 function config_mode() {
@@ -889,10 +889,11 @@ function restore_previous(tx, expected_hash) {
 	if (!set_service_enabled(tx.prev_service_enabled)) return { ok: false, error: 'service' };
 	if (tx.prev_service_enabled) {
 		if (!init_call('restart').ok) return { ok: false, error: 'service' };
+		if (!restart_sqm()) return { ok: false, error: 'service' };
 	} else {
 		if (!init_call('stop').ok) return { ok: false, error: 'service' };
+		if (!restart_sqm()) return { ok: false, error: 'service' };
 	}
-	restart_sqm();
 	return { ok: true };
 }
 
@@ -979,8 +980,8 @@ function apply_locked(action, options) {
 	if (active) {
 		if (!set_service_enabled(true) || !init_call('restart').ok) return failed('service', after_hash);
 	} else {
-		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false)) return failed('service', after_hash);
-		restart_sqm();
+		if (!init_call('stop').ok || !wait_service_stopped() || !set_service_enabled(false) || !restart_sqm())
+			return failed('service', after_hash);
 	}
 	let verify = verify_after(action, rv.section, rv.instance, action != 'disable');
 	if (!verify.ok) return failed(verify.error, after_hash);

@@ -263,6 +263,18 @@ class SqmAutorateTest(unittest.TestCase):
         sr = self.fx.run('review', 'update', {'wan': 'wan', 'download': '80', 'upload': '16'})
         self.assertTrue(sr['can_apply'], sr)
 
+    def test_disable_reports_sqm_restart_failure(self):
+        self.enable()
+        text = self.fx.sqm_init.read_text()
+        self.assertIn('sys.exit(0)', text)
+        self.fx.sqm_init.write_text(
+            text.replace('sys.exit(0)', "sys.exit(1 if action == 'restart' else 0)"))
+        r = self.review('disable', {'wan': 'wan'})
+        self.assertTrue(r['can_apply'], r)
+        a = self.fx.run_autorate('disable', dict({'wan': 'wan'}, base=r['base'], confirm=True))
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
+
     def test_sqm_disable_turns_off_managed_autorate(self):
         self.enable()
         sr = self.fx.run('review', 'disable', {'wan': 'wan'})
