@@ -128,7 +128,7 @@ read_config() {
 }
 
 wan_ready() {
-	ip -o addr show dev "$1" scope global 2>/dev/null | grep -q ' inet'
+	ip -o addr show dev "$1" scope global 2>/dev/null | grep -Eq ' (inet|inet6) '
 }
 
 cake_ready() {

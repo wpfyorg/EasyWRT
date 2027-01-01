@@ -508,7 +508,8 @@ class SqmAutorateTest(unittest.TestCase):
         self.assertIn('SQM_INIT=/etc/init.d/sqm', sup)
         self.assertIn('"$SQM_INIT" restart', sup)
         self.assertIn("trap 'cleanup_all' TERM INT HUP", sup)
-        self.assertIn('ip link show dev', sup)
+        self.assertIn("ip -o addr show dev", sup)
+        self.assertIn("grep -Eq ' (inet|inet6) '", sup)
         self.assertIn('qdisc show dev', sup)
         # generated config removed -> supervisor stops instance and restores fixed
         self.assertIn('stop_instance', sup)
