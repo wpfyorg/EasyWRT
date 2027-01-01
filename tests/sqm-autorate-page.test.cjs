@@ -312,6 +312,8 @@ test('kept settings from a removed add-on prefill the previous limits when turni
   assert.equal(inputByLabel(auto, 'Lowest upload (Mbit/s)').value, '5');
   assert.equal(inputByLabel(auto, 'Normal upload (Mbit/s)').value, '18');
   assert.equal(inputByLabel(auto, 'Highest upload (Mbit/s)').value, '22');
+  assert.match(auto.textContent, /saved Automatic speed limits/);
+  assert.doesNotMatch(auto.textContent, /Filled in from your fixed speeds/);
 });
 
 test('missing packages show an install action and continue to the rate form after install', async () => {
