@@ -1926,17 +1926,7 @@ class ParentalRuntimeTest(unittest.TestCase):
                             fx.run('memberships', parsed_new, NETWORKS, t, {}, {}))))
                 finally:
                     module.write_text(current)
-                if name == 'duplicate_mixed_scope':
-                    for t, old, new in zip(times, old_blocks, new_blocks, strict=True):
-                        self.assertLessEqual(old, new, (name, t, old, new))
-                    # The old profile only covered kids on Monday; merged person covers all networks.
-                    mon_old, mon_new = old_blocks[0], new_blocks[0]
-                    self.assertTrue(any('br-lan.20' in x for x in mon_old))
-                    self.assertTrue(any('"br-lan" . ' in x for x in mon_new))
-                    self.assertTrue(any('"br-lan.20" . ' in x for x in mon_new))
-                    self.assertTrue(any('"br-lan.30" . ' in x for x in mon_new))
-                else:
-                    self.assertEqual(old_blocks, new_blocks, name)
+                self.assertEqual(old_blocks, new_blocks, name)
         w = lambda i, p, days, s, e, en=True: {
             'id': 'w%d_%s' % (i, p), 'profile': p, 'days': days, 'start': s, 'end': e, 'enabled': en}
         setup('duplicate_same_network',

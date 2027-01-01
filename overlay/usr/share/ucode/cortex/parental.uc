@@ -544,86 +544,88 @@ function legacy_to_model(legacy, opts) {
 		legacy_profiles: [], legacy_windows: []
 	};
 	let ruleIds = {};
-	/* A device belongs to at most one person: merge legacy profiles that share a device. */
-	let mergedPeople = [], profilePerson = {};
-	for (let p in (legacy?.profiles ?? [])) {
+	let profiles = legacy?.profiles ?? [];
+	let profileKind = {}, personIds = {}, seenMac = {};
+	for (let p in profiles) {
 		let id = clean_model_id(p.id);
 		let scope = p.scope ?? 'network';
-		if (scope != 'person' && scope != 'devices') continue;
 		let macs = clean_mac_list(p.macs ?? p.mac);
-		let target = null;
-		for (let m in macs) {
-			for (let existing in mergedPeople) {
-				if (index(existing.macs, m) >= 0) { target = existing; break; }
-			}
-			if (target) break;
-		}
-		if (!target) {
-			target = { id: id, name: type(p.name) == 'string' ? trim(p.name) : '', macs: macs,
-				scope: scope, network: p.network ?? '', profiles: [ id ] };
-			push(mergedPeople, target);
-		} else {
-			for (let m in macs) if (index(target.macs, m) < 0) push(target.macs, m);
-			push(target.profiles, id);
-			if (scope == 'person') { target.scope = 'person'; target.network = ''; }
-		}
-		profilePerson[id] = target;
+		if (scope != 'person' && scope != 'devices') { profileKind[id] = 'network'; continue; }
+		let shared = false;
+		for (let m in macs) if (seenMac[m]) shared = true;
+		for (let m in macs) seenMac[m] = true;
+		if (shared) { profileKind[id] = 'devices'; continue; }
+		let person_id = fit_id('p_', id, '');
+		personIds[id] = person_id;
+		profileKind[id] = 'person';
+		push(out.people, { id: person_id, name: type(p.name) == 'string' ? trim(p.name) : '', macs: macs,
+			legacy_profile: id, legacy_network: scope == 'devices' ? (p.network ?? '') : '' });
 	}
-	for (let p in (legacy?.profiles ?? [])) {
+	let ruleFields = function(kind, scope, p, macs) {
+		let who = kind == 'person' ? 'person' : (kind == 'devices' ? 'devices' : 'network');
+		return {
+			who: who,
+			person: kind == 'person' ? (personIds[clean_model_id(p.id)] ?? '') : '',
+			macs: kind == 'devices' ? macs : [],
+			network: kind == 'network' ? (p.network ?? '') : (kind == 'devices' && scope == 'devices' ? (p.network ?? '') : '')
+		};
+	};
+	for (let p in profiles) {
 		let id = clean_model_id(p.id);
 		let name = type(p.name) == 'string' ? trim(p.name) : '';
 		let scope = p.scope ?? 'network';
 		let macs = clean_mac_list(p.macs ?? p.mac);
 		push(out.legacy_profiles, { id: id, name: name, network: p.network ?? '', scope: scope, macs: macs,
 			dns: p.dns && p.dns != 'off' ? p.dns : '' });
-		let tp = profilePerson[id];
-		let person_id = tp ? fit_id('p_', tp.id, '') : fit_id('p_', id, '');
-		if (tp && index(tp.profiles, id) == 0) {
-			push(out.people, { id: person_id, name: tp.name, macs: tp.macs, legacy_profile: tp.id,
-				legacy_network: tp.scope == 'devices' ? tp.network : '' });
-		}
+		let kind = profileKind[id];
 		if (p.dns && p.dns != 'off') {
 			let lid = fit_id('b_legacy_', id, '_' + p.dns);
 			push(out.lists, { id: lid, name: 'DNS ' + p.dns, builtin: p.dns, preset: '',
 				apps: [], domains: [], legacy_profile: id });
 			let rid = unique_id(fit_id('r_', id, '_all'), ruleIds);
 			ruleIds[rid] = true;
-			push(out.rules, { id: rid, name: name, who: (scope == 'person' || scope == 'devices') ? 'person' : 'network',
-				person: (scope == 'person' || scope == 'devices') ? person_id : '', macs: [],
-				network: scope == 'network' ? p.network : '', what: 'lists', lists: [ lid ],
+			let rf = ruleFields(kind, scope, p, macs);
+			push(out.rules, { id: rid, name: name, who: rf.who, person: rf.person, macs: rf.macs,
+				network: rf.network, what: 'lists', lists: [ lid ],
 				always: true, days: [], start: '', end: '', enabled: true, legacy_profile: id });
 		}
 	}
 	for (let w in (legacy?.windows ?? [])) {
 		let pid = clean_model_id(w.profile);
-		let p = filter(legacy?.profiles ?? [], (x) => x.id == pid)[0];
-		let scope = p?.scope ?? 'network';
+		let p = filter(profiles, (x) => x.id == pid)[0] ?? { id: pid, network: '' };
+		let scope = p.scope ?? 'network';
+		let macs = clean_mac_list(p.macs ?? p.mac);
+		let kind = profileKind[pid] ?? 'network';
+		let rf = ruleFields(kind, scope, p, macs);
 		let rid = unique_id(fit_id('r_', clean_model_id(w.id), ''), ruleIds);
 		ruleIds[rid] = true;
-		push(out.rules, { id: rid, name: p?.name ?? '', who: (scope == 'person' || scope == 'devices') ? 'person' : 'network',
-			person: (scope == 'person' || scope == 'devices') ? (profilePerson[pid] ? fit_id('p_', profilePerson[pid].id, '') : fit_id('p_', pid, '')) : '', macs: [],
-			network: scope == 'network' ? (p?.network ?? '') : '', what: 'internet', lists: [],
+		push(out.rules, { id: rid, name: p.name ?? '', who: rf.who, person: rf.person, macs: rf.macs,
+			network: rf.network, what: 'internet', lists: [],
 			always: false, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
 			enabled: w.enabled !== false, legacy_profile: pid });
 		push(out.legacy_windows, { id: w.id, profile: pid, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
 			enabled: w.enabled !== false });
 	}
-	/* A paused whole-network profile needs a rule to carry the manual block. */
+	/* A profile that is not a person carries pauses and allows on a disabled rule of its own scope. */
 	let synth = {};
-	for (let p in (legacy?.profiles ?? [])) {
-		if ((p.scope ?? 'network') != 'network') continue;
-		let pid = clean_model_id(p.id);
-		let rid = unique_id(fit_id('r_', pid, '_pause'), ruleIds);
+	for (let p in profiles) {
+		let id = clean_model_id(p.id);
+		let kind = profileKind[id];
+		if (kind == 'person') continue;
+		let scope = p.scope ?? 'network';
+		let macs = clean_mac_list(p.macs ?? p.mac);
+		let rf = ruleFields(kind, scope, p, macs);
+		let rid = unique_id(fit_id('r_', id, '_pause'), ruleIds);
 		ruleIds[rid] = true;
-		synth[pid] = rid;
-		push(out.rules, { id: rid, name: p.name ?? '', who: 'network', person: '', macs: [],
-			network: p.network ?? '', what: 'internet', lists: [],
-			always: true, days: [], start: '', end: '', enabled: false, legacy_profile: pid });
+		synth[id] = rid;
+		push(out.rules, { id: rid, name: p.name ?? '', who: rf.who, person: '', macs: rf.macs,
+			network: rf.network, what: 'internet', lists: [],
+			always: true, days: [], start: '', end: '', enabled: false, legacy_profile: id });
 	}
 	let now = opts.now ?? 0;
 	let pauses = opts.pauses ?? {}, allows = opts.allows ?? {};
 	let byPid = {};
-	for (let p in (legacy?.profiles ?? [])) byPid[clean_model_id(p.id)] = p;
+	for (let p in profiles) byPid[clean_model_id(p.id)] = p;
 	let ruleKeys = function(pid) {
 		let keys = [];
 		for (let r in out.rules) if (r.legacy_profile == pid) push(keys, 'rule:' + r.id);
@@ -633,9 +635,8 @@ function legacy_to_model(legacy, opts) {
 		if (type(v) != 'int' || v <= now) continue;
 		let p = byPid[k];
 		if (!p) continue;
-		let scope = p.scope ?? 'network';
-		let tp = profilePerson[k];
-		let target = (scope == 'person' || scope == 'devices') ? 'person:' + fit_id('p_', tp ? tp.id : k, '') : 'rule:' + synth[k];
+		let kind = profileKind[k] ?? 'network';
+		let target = kind == 'person' ? 'person:' + personIds[k] : 'rule:' + synth[k];
 		if (out.pauses[target] == null || v > out.pauses[target]) out.pauses[target] = v;
 		out.pause_set[target] = now;
 		let up = clock(true)[0];
@@ -650,9 +651,8 @@ function legacy_to_model(legacy, opts) {
 		if (type(v) != 'int' || v <= now) continue;
 		let p = byPid[k];
 		if (!p) continue;
-		let scope = p.scope ?? 'network';
-		let tp = profilePerson[k];
-		let targets = (scope == 'person' || scope == 'devices') ? [ 'person:' + fit_id('p_', tp ? tp.id : k, '') ] : ruleKeys(k);
+		let kind = profileKind[k] ?? 'network';
+		let targets = kind == 'person' ? [ 'person:' + personIds[k] ] : ruleKeys(k);
 		for (let t in targets) out.allows[t] = v;
 	}
 	return out;
@@ -703,7 +703,9 @@ function model_to_legacy(model) {
 		if (!pid) pid = r.id;
 		let p = byId[pid];
 		if (!p) {
-			if (r.who == 'person') p = addProfile(pid, r.name, '', 'person', person?.macs ?? [], '');
+			let lp = filter(model?.legacy_profiles ?? [], (x) => x.id == pid)[0];
+			if (lp) p = addProfile(pid, lp.name, lp.network, lp.scope, lp.macs, lp.dns ?? '');
+			else if (r.who == 'person') p = addProfile(pid, r.name, '', 'person', person?.macs ?? [], '');
 			else if (r.who == 'devices') p = addProfile(pid, r.name, r.network ?? '', 'devices', r.macs ?? [], '');
 			else p = addProfile(pid, r.name, r.network ?? '', 'network', [], '');
 		}
@@ -722,7 +724,7 @@ function model_to_legacy(model) {
 	}
 	/* Preserve old IDs/order and no-op profiles when they are not represented by rules. */
 	for (let lp in (model?.legacy_profiles ?? [])) {
-		if (!byId[lp.id]) addProfile(lp.id, lp.name, lp.network, lp.scope, lp.macs, '');
+		if (!byId[lp.id]) addProfile(lp.id, lp.name, lp.network, lp.scope, lp.macs, lp.dns ?? '');
 	}
 	/* old UI order: legacy profiles first, then any extras in model order */
 	let ordered = [];
@@ -811,7 +813,7 @@ function render_v2_sections(model, v1Checksum, modelChecksum) {
 		push(out, '\toption who ' + uci_quote(r.who ?? 'network'));
 		if (r.who == 'person') push(out, '\toption person ' + uci_quote(r.person ?? ''));
 		for (let mac in r.macs ?? []) push(out, '\tlist mac ' + uci_quote(mac));
-		if (r.who == 'network') push(out, '\toption network ' + uci_quote(r.network ?? ''));
+		if (r.who == 'network' || r.who == 'devices') push(out, '\toption network ' + uci_quote(r.network ?? ''));
 		push(out, '\toption what ' + uci_quote(r.what ?? 'internet'));
 		for (let lid in r.lists ?? []) push(out, '\tlist lists ' + uci_quote(lid));
 		push(out, "\toption always '" + (r.always ? '1' : '0') + "'");
@@ -1219,6 +1221,11 @@ export function validate_model(input, networks, offload, enabledOverride, forRec
 				push(blockers, blocker('network_required', 'Choose a network for each whole-network rule.'));
 			else if (wantEnabled && !forReconcile && (!netMap[network] || !netMap[network].device || common.has_linebreak(netMap[network].device) || !match(netMap[network].device, DEV_RE)))
 				push(blockers, blocker(netMap[network] ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
+		} else if (who == 'devices' && network) {
+			if (common.has_linebreak(network) || !match(network, NET_RE))
+				push(blockers, blocker('network_required', 'Choose a valid network for the rule.'));
+			else if (wantEnabled && !forReconcile && (!netMap[network] || !netMap[network].device || common.has_linebreak(netMap[network].device) || !match(netMap[network].device, DEV_RE)))
+				push(blockers, blocker(netMap[network] ? 'network_device' : 'unknown_network', 'The selected network has no usable routed interface.'));
 		}
 		let lids = [];
 		if (what == 'lists') {
@@ -1489,7 +1496,7 @@ export function evaluate_model(config, now, pauses, allows) {
 		if (rule) {
 			let key = rule_target_key_for_legacy(rule, config);
 			let rp = rule.who == 'person' ? filter(config?.people ?? [], (p) => p.id == rule.person)[0] : null;
-			add(key, { name: rule.name, network: rule.who == 'network' ? rule.network : (rp?.legacy_network ?? ''),
+			add(key, { name: rule.name, network: (rule.who == 'network' || rule.who == 'devices') ? rule.network : (rp?.legacy_network ?? ''),
 				scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? (rp?.legacy_network ? 'devices' : 'person') : 'devices'),
 				macs: rule.who == 'devices' ? rule.macs : (rp?.macs ?? []) }, 'manual', exp, false);
 		} else if (person) {
@@ -1507,7 +1514,7 @@ export function evaluate_model(config, now, pauses, allows) {
 		}
 		if (allowed) continue;
 		let person = r.who == 'person' ? filter(config?.people ?? [], (p) => p.id == r.person)[0] : null;
-		let meta = { name: r.name, network: r.who == 'network' ? r.network : (person?.legacy_network ?? ''),
+		let meta = { name: r.name, network: (r.who == 'network' || r.who == 'devices') ? r.network : (person?.legacy_network ?? ''),
 			scope: r.who == 'network' ? 'network' : (r.who == 'person' ? (person?.legacy_network ? 'devices' : 'person') : 'devices'),
 			macs: r.who == 'devices' ? r.macs : (person?.macs ?? []) };
 		let differs = function(g) {
@@ -3165,7 +3172,7 @@ function override(args, mode) {
 		};
 		let rulePseudo = function(rule, k) {
 			let p = rule.who == 'person' ? filter(config.people ?? [], (x) => x.id == rule.person)[0] : null;
-			return { id: k, name: rule.name, network: rule.who == 'network' ? rule.network : (p?.legacy_network ?? ''),
+			return { id: k, name: rule.name, network: (rule.who == 'network' || rule.who == 'devices') ? rule.network : (p?.legacy_network ?? ''),
 				scope: rule.who == 'network' ? 'network' : (rule.who == 'person' ? (p?.legacy_network ? 'devices' : 'person') : 'devices'),
 				macs: rule.who == 'devices' ? (rule.macs ?? []) : (p?.macs ?? []) };
 		};
@@ -3188,7 +3195,7 @@ function override(args, mode) {
 				key = 'person:' + person.id; addKey(key); pseudo = personPseudo(person, key);
 			} else if (lp && length(rules)) {
 				for (let r in rules) addKey('rule:' + r.id);
-				let synth = filter(rules, (r) => r.who == 'network' && r.what == 'internet' && r.always && r.enabled === false)[0];
+				let synth = filter(rules, (r) => r.who != 'person' && r.what == 'internet' && r.always && r.enabled === false)[0];
 				key = 'rule:' + (synth ?? rules[0]).id;
 				pseudo = rulePseudo(synth ?? rules[0], key);
 			} else {
