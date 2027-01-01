@@ -41,7 +41,12 @@
  *   goes away while that series is hidden or has no data)
  *   (curve: 'linear' draws straight lines between samples instead of the
  *   monotone curve; min: the smallest top of the main scale, default 1)
- *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...] });
+ *   c.update({ times: [ms...], values: [[n|null...] per series], labels: [[i, text]...],
+ *              plot, scale, gaps });
+ *   (plot: values to draw when they differ from the measured values in the
+ *   tooltip, e.g. a moving average; scale: { min, unit, hold, key } rounds
+ *   the top in the displayed unit and holds it `hold` ms before falling;
+ *   gaps: true keeps every missing sample as a gap)
  *   c.node, c.legend
  *
  * card() wraps a chart in a widget (title, legend chips, 1h/1D/1W) with a
@@ -83,6 +88,32 @@ function nice(v) {
 /* the top of a scale with `steps` round steps that holds max (at least min) */
 function scaleTop(max, steps, min = 1) {
 	return nice(Math.max(min, max) / steps) * steps;
+}
+
+/* the same in the unit shown: steps are round KB/s, MB/s or GB/s.
+   `unit` is one shown step in the input's units (8000 for KB/s in bit/s) */
+function unitTop(max, steps, min = 1, unit = 1000) {
+	const span = Math.max(min, max, unit);
+	let u = unit;
+
+	while (span >= u * 1000)
+		u *= 1000;
+
+	return nice(span / steps / u) * u * steps;
+}
+
+/* a top that rises at once and falls only after `hold` ms below it */
+function holdTop(prev, raw, now, hold = 30000) {
+	if (prev?.top == null || raw >= prev.top)
+		return { top: raw, since: null };
+
+	if (prev.since == null)
+		return { top: prev.top, since: now };
+
+	if (now - prev.since >= hold)
+		return { top: raw, since: null };
+
+	return prev;
 }
 
 /* an axis label: "0", and no ".0" ("10 Mbps", not "10.0 Mbps") */
@@ -217,7 +248,8 @@ const Chart = baseclass.extend({
 	update(d) {
 		const t = this.idx != null ? this.d.times[this.idx] : null;
 
-		this.d = { times: d.times || [], values: d.values || [], labels: d.labels || [], detail: d.detail };
+		this.d = { times: d.times || [], values: d.values || [], plot: d.plot, labels: d.labels || [],
+			detail: d.detail, scale: d.scale, gaps: !!d.gaps };
 		this.n = Math.max(2, this.d.times.length, ...this.d.values.map((v) => v.length));
 
 		/* a new data set fades in (150 ms). The class must not stay on: every
@@ -292,6 +324,7 @@ const Chart = baseclass.extend({
 	/* x index -> viewBox x; series k may be shorter (right-aligned) */
 	off(k) { return this.n - (this.d.values[k]?.length || 0); },
 	val(k, i) { const j = i - this.off(k); return j >= 0 ? this.d.values[k][j] : null; },
+	drawn(k, i) { const a = this.d.plot?.[k] || this.d.values[k], j = i - this.off(k); return j >= 0 ? a[j] : null; },
 
 	draw() {
 		const H = this.H, pad = this.pad, n = this.n, S = this.o.series;
@@ -301,7 +334,24 @@ const Chart = baseclass.extend({
 		/* the strip under the plot, and the space between them */
 		const strip = two.length ? (this.o.strip || 64) : 0, gap = strip ? 16 : 0;
 		const base = H - pad - strip - gap;	/* the main plot's zero line */
-		const top = scaleTop(Math.max(0, ...vals(false)), 4, this.o.min);
+		const max = Math.max(0, ...vals(false));
+		let top;
+
+		if (this.d.scale) {
+			const sc = this.d.scale;
+
+			if (this.scaleKey !== sc.key) {
+				this.scaleKey = sc.key;
+				this.scale = null;
+			}
+			this.scale = holdTop(this.scale, unitTop(max, 4, sc.min, sc.unit), Date.now(), sc.hold ?? 30000);
+			top = this.scale.top;
+		}
+		else {
+			this.scaleKey = null;
+			this.scale = null;
+			top = scaleTop(max, 4, this.o.min);
+		}
 		const top2 = strip ? scaleTop(Math.max(0, ...two), 2) : 1;
 		const x = (i) => (i / (n - 1)) * W;
 		const y = (v) => base - (v / top) * (base - 4);
@@ -344,9 +394,11 @@ const Chart = baseclass.extend({
 				return;
 
 			const fy = lower ? y2 : y, zero = lower ? H - pad : base;
+			const drawn = this.d.plot?.[k] || this.d.values[k] || [];
+			const path = this.d.scale ? smooth : this.path;
 
-			runs(this.d.values[k] || [], s.bridge ?? 1, (j, v) => [ x(j + this.off(k)), fy(v) ]).forEach((pts) => {
-				const d = this.path(pts);
+			runs(drawn, s.bridge ?? (this.d.gaps ? 0 : 1), (j, v) => [ x(j + this.off(k)), fy(v) ]).forEach((pts) => {
+				const d = path(pts);
 
 				if (pts.length > 1)
 					frag.appendChild(svgEl('path', { 'class': `u-area ${s.cls}`, 'd': `${d}L${pts[pts.length - 1][0].toFixed(1)},${zero}L${pts[0][0].toFixed(1)},${zero}Z` }));
@@ -511,7 +563,7 @@ const Chart = baseclass.extend({
 
 		this.cross.style.transform = `translateX(${cx.toFixed(1)}px)`;
 		this.dots.forEach((d, k) => {
-			const v = this.hidden.has(k) ? null : this.val(k, i);
+			const v = this.hidden.has(k) ? null : this.drawn(k, i);
 
 			d.hidden = v == null;
 
@@ -555,6 +607,8 @@ return baseclass.extend({
 	/* for the host test (tests/data/chart.js) */
 	nice: nice,
 	scaleTop: scaleTop,
+	unitTop: unitTop,
+	holdTop: holdTop,
 	tick: tick,
 	runs: runs,
 	linear: linear,

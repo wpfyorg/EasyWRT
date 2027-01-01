@@ -71,6 +71,34 @@ function liveMock(overrides = {}) {
     chartDev() { return this.dev; }, rate2: r => r });
 }
 
+function liveFrame(d) {
+  let frame;
+  const chart = { RANGES: {}, labels: () => [], legend: { children: [], hidden: false }, node: {},
+    update(f) { frame = f; }, hide() {} };
+  Object.assign(d, { range: 'live', metricMenu: { value: 'average' }, chartBody: { firstChild: chart.node },
+    healthEl: {}, chart, unavailable: false });
+  d.drawRecent();
+  return frame;
+}
+
+test('live graph averages the last 8 seconds by time and keeps gaps and old points', () => {
+  const d = liveMock({ chart: { labels: () => [] } });
+  d.recordLive(d.dev, [1000, 10, 1], 2);
+  d.recordLive(d.dev, [3000, 20, 1], 2);
+  d.recordLive(d.dev, [7000, 30, 1], 4);
+  const before = liveFrame(d);
+  const round = (a) => a.map(v => v == null ? null : +v.toFixed(1));
+  assert.deepEqual(round(before.plot[0].slice(-4)), [10, 15, null, 22.5]);
+  d.recordLive(d.dev, [9000, 100, 1], 2);
+  const after = liveFrame(d);
+  assert.deepEqual(round(after.plot[0].slice(-5)), [10, 15, null, 22.5, 45]);
+  assert.equal(after.plot[0].at(-2), before.plot[0].at(-1));
+  assert.deepEqual(after.values[0].slice(-5), [10, 20, null, 30, 100]);
+  assert.equal(after.gaps, true);
+  assert.deepEqual(after.scale, { min: 250000 * 8, unit: 1000 * 8, hold: 30000, key: 'wan:false' });
+  assert.equal(Math.max(...after.plot[0].filter(v => v != null)) <= Math.max(...after.values[0].filter(v => v != null)), true);
+});
+
 test('Internet sources follow the active WAN, not a VPN, LAN or stale selection', () => {
   const d = liveMock({ cui: { store: () => 'br-vlan.1' } });
   const wan = { interface: 'wan', up: true, device: 'wan', 'ipv4-address': [{ address: '192.168.225.59' }] };
