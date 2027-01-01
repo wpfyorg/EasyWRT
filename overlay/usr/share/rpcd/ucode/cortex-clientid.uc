@@ -47,8 +47,8 @@ import { CLASSES, ICONS, valid_icon, valid_class, icon_for, icon_class } from 'c
 import { normmac, clean, is_private_mac } from 'cortex.clientid.wire';
 import * as fp from 'cortex.clientid.fingerprint';
 import { read_override, apply_override } from 'cortex.clientid.override';
-import { RUNDIR, CLIENTS as DATA, RATES, icons_on } from 'cortex.clientid.state';
-import { SAMPLE_S } from 'cortex.clientid.history';
+import { RUNDIR, CLIENTS as DATA, RATES, WANTED, icons_on } from 'cortex.clientid.state';
+import { LIVE_S, SAMPLE_S, due } from 'cortex.clientid.history';
 
 const CONFIG = '/etc/config/cortex';
 const CATALOG = RUNDIR + '/' + fp.PICKER_INDEX;
@@ -71,14 +71,39 @@ function catalog() {
 }
 
 /* the collector's live per-MAC rates; null when it has not sampled
-   nlbwmon in the last three periods (stopped, or nlbwmon missing) */
-function rates() {
+   nlbwmon in the last three live periods (stopped, or nlbwmon missing) */
+function fresh_rates() {
 	let r = null;
 
 	try { r = json(readfile(RATES) ?? 'null'); }
 	catch (e) { r = null; }
 
-	return (type(r?.rates) == 'object' && time() - (r.updated ?? 0) < 3 * SAMPLE_S) ? r.rates : null;
+	const period = r?.period == LIVE_S ? LIVE_S : SAMPLE_S;
+
+	return (r && time() - (r.updated ?? 0) < 3 * period) ? r : null;
+}
+
+function rates() {
+	const r = fresh_rates();
+
+	return type(r?.rates) == 'object' ? r.rates : null;
+}
+
+/* the collector's recent per-client rate samples for the sparklines */
+function rate_history() {
+	const r = fresh_rates();
+
+	return type(r?.history) == 'object' ? r.history : null;
+}
+
+/* a light rates poll asks the collector for the fast period, at most every 5 s */
+function mark_wanted(now) {
+	const st = stat(WANTED);
+
+	if (st && !due(st.mtime, now, 5))
+		return;
+
+	writefile(WANTED, sprintf('%d', now));
 }
 
 /* A small change token for pollers: the daemon and UCI both replace their
@@ -214,8 +239,13 @@ const methods = {
 	list: {
 		args: { lite: 0 },
 		call: function(req) {
-			if (req?.args?.lite)
-				return { rates: rates(), token: change_token(), now: time() };
+			if (req?.args?.lite) {
+				const now = time();
+
+				mark_wanted(now);
+
+				return { rates: rates(), token: change_token(), now: now };
+			}
 
 			let d = null;
 
@@ -247,7 +277,7 @@ const methods = {
 					clients[mac] = apply_override(clients[mac] ?? blank(mac), override);
 			});
 
-			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
+			return { clients: clients, updated: d?.updated, now: time(), running: !!d, rates: rates(), rate_history: rate_history(), token: change_token(), device_icons: device_icons(c), fp_ok: fp_ready() };
 		}
 	},
 

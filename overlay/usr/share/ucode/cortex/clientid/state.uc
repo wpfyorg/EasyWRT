@@ -7,6 +7,7 @@
 export const RUNDIR = '/tmp/cortex-clientid';
 export const CLIENTS = RUNDIR + '/clients.json';
 export const RATES = RUNDIR + '/rates.json';
+export const WANTED = RUNDIR + '/rates.wanted';
 
 // what survives a reboot
 export const PERSIST_DIR = '/etc/cortex-clientid';

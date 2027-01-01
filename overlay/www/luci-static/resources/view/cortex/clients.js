@@ -128,27 +128,25 @@ function signalCell(c) {
 	return E('span', { 'class': `u-cl-sig u-${level.tone}`, 'title': level.word }, [ data.signalBars(c.signal), `${c.signal} dBm` ]);
 }
 
-/* 3.7 Mbps, 445 Kbps: a rate in bit/s with its unit in the Live Rate cell */
-function short(bps) {
-	let v = +bps || 0, i = 0;
-
-	while (v >= 1000 && i < 3) { v /= 1000; i++; }
-
-	return (v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)) + ' ' + [ 'bps', 'Kbps', 'Mbps', 'Gbps' ][i];
-}
-
-/* recent [ up, down ] samples as mirrored bars, newest right: upload above
-   the midline, download below, scaled to the row's highest sample; idle
-   samples keep a short stub, so an idle client shows a dotted midline */
+/* recent [ up, down ] samples as mirrored lines across the full width,
+   oldest left and newest right: upload above the midline, download below,
+   scaled to the row's highest sample; no data draws a flat full-width line */
 function spark(samples) {
-	const top = Math.max(1, ...samples.flat());
+	let pts = (Array.isArray(samples) ? samples : []).filter((s) =>
+		Array.isArray(s) && s.length >= 2 && Number.isFinite(+s[0]) && Number.isFinite(+s[1]));
+
+	if (!pts.length) pts = [ [ 0, 0 ] ];
+	if (pts.length === 1) pts = [ pts[0], pts[0] ];
+
+	const top = Math.max(1, ...pts.map((s) => Math.max(0, +s[0], +s[1])));
+	const x = (i) => (i * 110 / (pts.length - 1)).toFixed(2);
+	const line = (k, dir) => pts.map((s, i) =>
+		`${i ? 'L' : 'M'}${x(i)} ${(13 + dir * Math.max(0, +s[k]) / top * 11).toFixed(2)}`).join('');
 	const svg = data.svgEl('svg', { 'class': 'u-cl-spark', 'viewBox': '0 0 110 26', 'preserveAspectRatio': 'none', 'aria-hidden': 'true' });
-	const bars = (k, dir) => samples.map((s, i) =>
-		`M${(110 - (samples.length - i - 0.5) * 2.75).toFixed(2)} 13v${(dir * Math.max(1, s[k] / top * 12)).toFixed(1)}`).join('');
 
 	svg.appendChild(data.svgEl('path', { 'class': 'u-cl-mid', 'd': 'M0 13H110' }));
-	svg.appendChild(data.svgEl('path', { 'class': 'u-up', 'd': bars(0, -1) }));
-	svg.appendChild(data.svgEl('path', { 'class': 'u-down', 'd': bars(1, 1) }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-up', 'd': line(0, -1) }));
+	svg.appendChild(data.svgEl('path', { 'class': 'u-down', 'd': line(1, 1) }));
 
 	return svg;
 }
@@ -506,7 +504,7 @@ return view.extend({
 				render: (c) => c.ipaddrs?.[0] ? two(c.ipaddrs[0], staticIp(c) ? _('Static IP') : '') : null },
 			{ key: 'uplink', w: 150, title: _('Uplink'), value: (c) => uplink(c, this.snap).join(' '), render: (c) => two(...uplink(c, this.snap)) },
 			{ key: 'signal', w: 96, title: _('Signal'), value: (c) => c.wireless ? c.signal : null, render: (c) => signalCell(c) },
-			{ key: 'live', w: 170, title: _('Live Rate'), phone: true, value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
+			{ key: 'live', w: 232, title: _('Live Rate'), phone: true, cls: 'u-c-live', value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
 			{ key: 'total', w: 110, title: _('Total Traffic'), tip: _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
 				value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null,
 				render: (c) => c.rx_bytes != null ? two(arrow(data.fmtBytes(c.tx_bytes || 0), 'u-up', '↑'), arrow(data.fmtBytes(c.rx_bytes || 0), 'u-down', '↓')) : this.usageCell(c) },
@@ -614,7 +612,49 @@ return view.extend({
 				this.open(this.table.selected, true);
 		}), 10);
 
+		/* The rates alone refresh every 2 s through the light call; cells are
+		   patched in place so focus, menus and scrolling stay, and the table
+		   reorders only on the 10 s snapshot draw above. */
+		data.poll(() => Promise.resolve().then(() => data.liveRates()).then((lite) => {
+			if (!lite || !lite.rates || typeof lite.rates != 'object') return;
+			this.applyLive(lite.rates);
+			this.updateLive();
+		}), 2);
+
 		return root;
+	},
+
+	/* apply one light rates reply, appending each client's newest sample */
+	applyLive(rates) {
+		const now = Date.now();
+
+		for (const c of this.snap.clients.concat(this.snap.llonly || [])) {
+			const e = rates[c.mac] ?? rates[String(c.mac || '').toUpperCase()];
+
+			if (!e) continue;
+			if (e.up != null) c.up = e.up;
+			if (e.down != null) c.down = e.down;
+			if (c.up != null && c.down != null) {
+				this.rates[c.mac] = (this.rates[c.mac] || []).concat([ [ c.up, c.down ] ]).slice(-40);
+				c.activity = c.up + c.down;
+			}
+		}
+
+		this.liveAt = now;
+	},
+
+	/* replace only the Live Rate cells already in the table */
+	updateLive() {
+		if (!this.table?.node?.querySelectorAll) return;
+
+		const byMac = {};
+		for (const c of this.all()) byMac[c.mac] = c;
+
+		this.table.node.querySelectorAll('tbody tr[data-key]').forEach((tr) => {
+			const td = tr.querySelector('td.u-c-live');
+			const c = byMac[tr.getAttribute('data-key')];
+			if (td && c) dom.content(td, this.liveCell(c) ?? '-');
+		});
 	},
 
 	all() {
@@ -648,7 +688,7 @@ return view.extend({
 			}
 
 			if (up != null && down != null)
-				rates[c.mac] = (this.rates[c.mac] || []).concat([ [ up, down ] ]).slice(-40);
+				rates[c.mac] = (this.rates[c.mac] || c.rate_history || []).concat([ [ up, down ] ]).slice(-40);
 		}
 
 		this.rates = rates;
@@ -665,7 +705,7 @@ return view.extend({
 
 		return E('span', { 'class': 'u-cl-live' }, [
 			spark(r),
-			E('span', { 'class': 'u-cl-two' }, [ arrow(short(up), 'u-up', '↑'), arrow(short(down), 'u-down', '↓') ])
+			E('span', { 'class': 'u-cl-two' }, [ arrow(data.fmtRate(up), 'u-up', '↑'), arrow(data.fmtRate(down), 'u-down', '↓') ])
 		]);
 	},
 
@@ -884,7 +924,7 @@ return view.extend({
 			[ _('Download'), rate(c.down, 'u-down', '↓') ],
 			[ _('Upload'), rate(c.up, 'u-up', '↑') ],
 			[ _('Signal'), w ? (level ? E('span', { 'class': `u-${level.tone}`, 'title': level.word }, [ `${c.signal} dBm` ]) : _('Not available')) : wired(c) ? _('Wired') : '—' ],
-			[ _('Link rate'), w ? (c.rxrate > 0 ? E('span', {}, [ rate(c.rxrate, '', '↓'), ' ', rate(c.txrate, '', '↑') ]) : null) : c.tech ]
+			[ _('Link rate'), w ? (c.rxrate > 0 ? `${data.fmtBitRate(c.rxrate)} / ${data.fmtBitRate(c.txrate)}` : null) : c.tech ]
 		].filter(([ , v ]) => v != null && v !== '');
 
 		const protectedWhy = c.gateway ? _('This is the upstream gateway.') : c.mac == '00:00:00:00:00:00' ? _('Not a real device.') : null;
@@ -972,7 +1012,7 @@ return view.extend({
 				[ _('Experience'), c.experience ? E('span', { 'class': expTone(c.experience), 'data-tip': EXP_TIP }, [ c.experience ]) : null ],
 				[ _('Signal'), w?.sta.signal != null ? `${w.sta.signal} dBm${w.sta.noise ? ` (${_('noise')} ${w.sta.noise} dBm)` : ''}` : null ],
 				[ _('Channel'), w ? [ w.iface.radio.band, w.iface.radio.channel ].filter(Boolean).join(' · ') : null ],
-				[ _('Rate ↓/↑'), w && !c.ap ? `${data.fmtRate(c.rxrate)} / ${data.fmtRate(c.txrate)}` : null ],
+				[ _('Rate ↓/↑'), w && !c.ap ? `${data.fmtBitRate(c.rxrate)} / ${data.fmtBitRate(c.txrate)}` : null ],
 				[ _('DHCP Lease'), c.lease ? (c.lease.expires > 0 ? `${_('expires in')} ${data.fmtDuration(c.lease.expires)}` : _('static / unlimited')) : null ]
 			]), { id: 'client.details', open: false })
 		];

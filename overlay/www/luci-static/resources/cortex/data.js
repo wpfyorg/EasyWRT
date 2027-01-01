@@ -69,6 +69,11 @@ function loadIdent(polling) {
 	});
 }
 
+/* one light rates-only call while a page is visible; no client list */
+function loadLiveRates() {
+	return quiet(shared('ident.live:' + identEpoch, () => callIdentLite(1)), null);
+}
+
 const boardInfo = rpc.declare({ object: 'system', method: 'board' });
 const callBoard = () => boardInfo().then((b) => ({
 	...b, model: b?.model || b?.board_name || b?.system || b?.release?.target || _('Router')
@@ -843,7 +848,7 @@ return baseclass.extend({
 	DATETIME, TIMEOFDAY, fmtDateTime, linkSpeed, speedName: linkSpeed,
 	FP_CDN: FP_BASE, ispLogo, RRD_DIR, rrdPath,
 	REPO_FALLBACK, repoUrl, PHONE_PAGE,
-	svgEl, store, chip, clientUplink,
+	svgEl, store, chip, clientUplink, liveRates: loadLiveRates,
 
 	fmtBytes(n) {
 		n = +n || 0;
@@ -855,11 +860,12 @@ return baseclass.extend({
 		return `${n >= 100 || i == 0 ? n.toFixed(0) : n.toFixed(1)} ${u[i]}`;
 	},
 
-	/* a rate given in Mbit/s or kbit/s, with fmtRate's units; '-' when unknown or 0 */
-	fmtMbit(m) { return +m > 0 ? this.fmtRate(+m * 1e6) : '-'; },
-	fmtKbit(k) { return +k > 0 ? this.fmtRate(+k * 1e3) : '-'; },
+	/* a link rate given in Mbit/s or kbit/s; '-' when unknown or 0 */
+	fmtMbit(m) { return +m > 0 ? this.fmtBitRate(+m * 1e6) : '-'; },
+	fmtKbit(k) { return +k > 0 ? this.fmtBitRate(+k * 1e3) : '-'; },
 
-	fmtRate(bps) {
+	/* link rates: bits per second */
+	fmtBitRate(bps) {
 		bps = +bps || 0;
 		const u = [ 'bps', 'Kbps', 'Mbps', 'Gbps' ];
 		let i = 0;
@@ -867,6 +873,17 @@ return baseclass.extend({
 		while (bps >= 1000 && i < u.length - 1) { bps /= 1000; i++; }
 
 		return `${bps >= 100 || i == 0 ? bps.toFixed(0) : bps.toFixed(1)} ${u[i]}`;
+	},
+
+	/* live traffic rates: bytes per second (1 KB = 1000 B), input in bit/s */
+	fmtRate(bps) {
+		let v = (+bps || 0) / 8;
+		const u = [ 'B/s', 'KB/s', 'MB/s', 'GB/s' ];
+		let i = 0;
+
+		while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+
+		return `${v >= 100 || i == 0 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
 	},
 
 	/* "3d 4h", "2h 5m", "7m", "40s"; o.long: every part, "3d 4h 5m 6s" */
@@ -1439,6 +1456,8 @@ return baseclass.extend({
 			if (/^android[-_][a-f0-9]{16,}$/i.test(c.name || '')) c.name = null;
 			c.hostname = c.name;
 			c.ident = id || null;
+			const rh = d.ident?.rate_history?.[mac];
+			if (Array.isArray(rh) && rh.length) c.rate_history = rh.slice(-40);
 			c.name = id?.alias?.name || id?.name || c.name;
 			const product = clientProduct(id, c.name);
 			c.kind = c.gateway ? 'router' : CLASS_GLYPH[id?.icon] || CLASS_GLYPH[id?.class] || (id?.class_conflict ? 'generic' : product?.kind || guessKind(c.name));
