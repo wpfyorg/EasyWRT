@@ -48,7 +48,7 @@ class TrafficPersistTest(unittest.TestCase):
     fi
     touch running;; esac''',
             'nlbw': '''case "$2" in
- commit) test -z "$commit_fail" || exit 1; echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
+ commit) test -z "$commit_fail" || exit 1; [ -n "${keep_commit:-}" ] || echo committed | gzip > tmp/lib/nlbwmon/20261201.db.gz;;
  list) if [ -n "${bad_start:-}" ] && grep -q easywrt db; then exit 1; fi
     if [ -n "${bad_ram_start:-}" ] && ! grep -q easywrt db; then exit 1; fi;; esac''',
             'flock': 'exit 0',
@@ -143,23 +143,67 @@ class TrafficPersistTest(unittest.TestCase):
         self.assertFalse(list((self.root / 'tmp/lib').glob('.nlbwmon.*')))
         self.assertEqual(self.disable().returncode, 1)
 
-    def test_can_be_turned_on_again_and_merges_the_kept_copy(self):
+    def test_can_be_turned_on_again_and_keeps_the_ram_continuation(self):
         self.assertEqual(self.enable().returncode, 0)
         self.assertEqual(self.disable().returncode, 0)
         (self.dest / '20261101.db.gz').write_bytes(gzip.compress(b'november'))
+        # The saved copy is larger, but RAM continued from it after disable.
         big = gzip.compress(bytes(range(256)))
+        continued = gzip.compress(b'continued')
         (self.dest / self.file).write_bytes(big)
-        result = self.enable()
+        (self.src / self.file).write_bytes(continued)
+        result = self.enable(keep_commit='1')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'db').read_text(), str(self.dest))
         self.assertEqual(gzip.decompress((self.dest / '20261101.db.gz').read_bytes()), b'november')
-        self.assertEqual((self.dest / self.file).read_bytes(), big)
+        self.assertEqual((self.dest / self.file).read_bytes(), continued)
+        self.assertEqual((self.dest.parent / 'nlbwmon.previous' / self.file).read_bytes(), big)
         self.assertTrue((self.dest.parent / 'nlbwmon.previous' / '20261101.db.gz').exists())
         self.assertFalse((self.dest / 'nlbwmon').exists())
         for _ in range(2):
             self.assertEqual(self.disable().returncode, 0)
-            self.assertEqual(self.enable().returncode, 0)
-        self.assertEqual((self.dest / self.file).read_bytes(), big)
+            self.assertEqual(self.enable(keep_commit='1').returncode, 0)
+        self.assertEqual((self.dest / self.file).read_bytes(), continued)
+
+    def test_same_month_after_restart_refuses_and_keeps_both_copies(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        saved = gzip.compress(b'saved before restart')
+        ram = gzip.compress(b'recorded after restart')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        (self.root / 'tmp/lib/.easywrt-nlbwmon-continued').unlink()
+        result = self.enable(keep_commit='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Both RAM and saved history contain', result.stderr)
+        self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((self.src / self.file).read_bytes(), ram)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list((self.dest.parent).glob('.nlbwmon.old.*')))
+
+    def test_failed_enable_restores_saved_copy_and_keeps_previous(self):
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        self.assertEqual(self.enable().returncode, 0)
+        self.assertEqual(self.disable().returncode, 0)
+        previous = self.dest.parent / 'nlbwmon.previous'
+        old_previous = (previous / self.file).read_bytes()
+        saved = gzip.compress(b'saved copy')
+        ram = gzip.compress(b'ram continuation')
+        (self.dest / self.file).write_bytes(saved)
+        (self.src / self.file).write_bytes(ram)
+        result = self.enable(bad_start='1', keep_commit='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.root / 'db').read_text(), '')
+        self.assertEqual((self.dest / self.file).read_bytes(), saved)
+        self.assertEqual((previous / self.file).read_bytes(), old_previous)
+        self.assertTrue((self.root / 'running').exists())
+        self.assertFalse(list((self.dest.parent).glob('.nlbwmon.old.*')))
+        result = self.enable(keep_commit='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.dest / self.file).read_bytes(), ram)
+        self.assertEqual((previous / self.file).read_bytes(), saved)
 
     def test_disable_refuses_when_not_enabled_and_keeps_destination(self):
         self.dest.mkdir()
