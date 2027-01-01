@@ -1,11 +1,22 @@
 """Native controller pairing with temporary keys and no network or real AP."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+
+PRIVATE_DIR = (
+    "function private_dir(path) {\n"
+    " let st = fs.lstat(path);\n"
+    " if (!st) { fs.mkdir(path, 0o700); st = fs.lstat(path); }\n"
+    f" if (!st || st.type != 'directory' || st.uid != {os.getuid()}) return false;\n"
+    " if ((st.mode & 0o077) != 0 && !fs.chmod(path, 0o700)) return false;\n"
+    " st = fs.lstat(path);\n"
+    f" return !!st && st.type == 'directory' && st.uid == {os.getuid()} && (st.mode & 0o077) == 0;\n"
+    "}")
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARE = ROOT / 'overlay/usr/share'
@@ -103,6 +114,7 @@ class AdoptionTest(unittest.TestCase):
                 cache = tmp / 'cache'
                 cache.mkdir()
                 source = (SHARE / 'rpcd/ucode/easywrt-aps.uc').read_text()
+                source = source.replace("import { private_dir } from 'cortex.common';", PRIVATE_DIR)
                 source = source.replace('/etc/easywrt-aps', str(base)).replace('/tmp/easywrt-aps', str(cache))
                 source = source.replace('/usr/share/easywrt', str(SHARE / 'easywrt'))
                 source = source.replace('/tmp/lookout/state.json', str(tmp / 'state.json'))  # noqa: S108 - replace router path with fixture

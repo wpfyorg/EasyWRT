@@ -528,6 +528,56 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertIn('sqm restart', self.read_log(log, 'init.log'))
         self.assertFalse(gen_dir.exists())
 
+    def test_sqm_remove_ignores_job_with_reused_pid(self):
+        import os
+        root, log, env, _ = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        for name in ('easywrt-cake-autorate', 'sqm'):
+            script = root / 'etc/init.d' / name
+            script.write_text(
+                '#!/bin/sh\n'
+                f'echo "{name} $*" >> "$PILOT_TEST_LOG/init.log"\n'
+                '[ "$1" = enabled ] && exit 1\n'
+                'exit 0\n')
+            script.chmod(0o755)
+        jobs = root / 'tmp/easywrt-sqm-jobs'
+        jobs.mkdir(parents=True)
+        try:
+            with open('/proc/self/stat') as f:
+                start = int(f.read().rsplit(') ', 1)[1].split()[19])
+            mismatch = start + 12345
+        except OSError:
+            mismatch = 999999999
+        (jobs / 'job.json').write_text(json.dumps({
+            'state': 'running', 'pid': os.getpid(), 'starttime': mismatch,
+            't0': 9999999999}))
+        result = self.run_hook('sqm', 'remove', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('still running', result.stderr)
+        self.assertIn('easywrt-cake-autorate stop', self.read_log(log, 'init.log'))
+
+    def test_sqm_upgrade_and_remove_refuse_while_a_job_is_active(self):
+        root, log, env, base = self.make_root(
+            'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
+        jobs = root / 'tmp/easywrt-sqm-jobs'
+        jobs.mkdir(parents=True)
+        job = jobs / 'job.json'
+        job.write_text('{"state":"running","pid":0,"t0":9999999999}')
+        bindir = base / 'bin'
+        bindir.mkdir()
+        for name in ('sleep', 'ucode'):
+            stub = bindir / name
+            stub.write_text('#!/bin/sh\nexit 0\n')
+            stub.chmod(0o755)
+        env['PATH'] = f'{bindir}:{env["PATH"]}'
+        for action in ('upgrade', 'remove', 'post-remove'):
+            result = self.run_hook('sqm', action, env)
+            self.assertNotEqual(result.returncode, 0, (action, result.stderr))
+            self.assertIn('still running', result.stderr)
+            self.assertTrue(job.exists(), action)
+            self.assertEqual(self.read_log(log, 'init.log'), '', action)
+            self.assertEqual(self.read_log(log, 'rpcd.log'), '', action)
+
     def test_vpn_leaves_wireguard_settings_alone(self):
         root, log, env, _ = self.make_root('vpn', extra_commands=('wg',))
         config = root / 'etc/config/network'

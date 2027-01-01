@@ -16,7 +16,10 @@ const trafficHelper = '/usr/libexec/easywrt-traffic-persist';
 const watchdogInit = '/etc/init.d/easywrt-nlbwmon-watchdog';
 const logreadBin = '/sbin/logread';
 const uciBin = 'uci';
+const ucodeBin = '/usr/bin/ucode';
+const analyticsScript = '/usr/share/rpcd/ucode/easywrt-analytics.uc';
 let seq = 0;
+let bus;
 
 function optional(name) {
 	try {
@@ -159,7 +162,7 @@ function commandOutput(command) {
 }
 
 function trafficLastRestart() {
-	let res = commandOutput("'" + logreadBin + "' 2>/dev/null");
+	let res = commandOutput("'" + logreadBin + "' -e easywrt-nlbwmon-watchdog 2>/dev/null | tail -n 50");
 	if (res.rc != 0) return null;
 	let last = null;
 	for (let line in split(res.out, '\n')) {
@@ -236,13 +239,26 @@ function trafficSwitch(req) {
 	let on = req?.args?.on;
 	if (type(on) != 'bool') return { error: 'invalid' };
 	if (!fs.access(trafficHelper, 'x')) return { error: 'unavailable' };
-	let res = commandOutput("'" + trafficHelper + "' " + (on ? 'enable' : 'disable') + " 2>&1");
-	if (res.rc != 0) {
-		let detail = trim(res.out);
-		if (length(detail) > 400) detail = substr(detail, 0, 400);
-		return { error: 'failed', detail: detail };
-	}
-	return { traffic: trafficInfo() };
+	bus ??= require('ubus').connect(null, 130);
+	const failure = { error: 'failed', detail: '' };
+	return bus?.defer('file', 'exec', {
+		command: trafficHelper, params: [ on ? 'enable' : 'disable' ]
+	}, (rc, res) => {
+		let result;
+		if (!rc && res?.code === 0) {
+			try {
+				result = { traffic: trafficInfo() };
+				if (match(res?.stdout ?? '', /RAM history not merged/))
+					result.notice = 'ram_not_merged';
+			} catch (e) {}
+		}
+		if (!result) {
+			let detail = trim((res?.stderr ?? '') + (res?.stdout ?? ''));
+			if (length(detail) > 400) detail = substr(detail, 0, 400);
+			result = { error: 'failed', detail: detail };
+		}
+		req.reply(result);
+	}) ?? failure;
 }
 
 function requested(args, base) {
@@ -309,7 +325,7 @@ function configure(req) {
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
 	if (!locked) { lock.close(); return { error: 'lock' }; }
 	let result;
 	try { result = configureLocked(args); } catch (e) { result = { error: 'write' }; }
@@ -318,32 +334,50 @@ function configure(req) {
 }
 
 function approveDriveLocked() {
-	let state = snapshot();
-	if (!state.usb) return { error: 'usb' };
-	let mod = optional('cortex.storage');
-	if (!mod || type(mod.storage) != 'function') return { error: 'unavailable' };
-	let result;
-	try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
-	if (!result || result.ok !== true) return result || { error: 'storage' };
-	if (active(state) || serviceRunning()) {
-		// Recording must come back whatever happens after the stop.
-		let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
-		if (sampler) sampler.close();
-		if (!runService(state) || !sampler) return { error: 'service' };
-	}
-	return status();
-}
-
-function approveDrive() {
 	if (!ensureDir()) return { error: 'write' };
 	let lock = fs.open(dir + '/.lock', 'a', 0o600);
 	if (!lock) return { error: 'lock' };
 	let locked = false;
-	try { locked = lock.lock('x'); } catch (e) { locked = false; }
-	if (!locked) { lock.close(); return { error: 'lock' }; }
+	try { locked = lock.lock('xn'); } catch (e) { locked = false; }
+	if (!locked) { lock.close(); return { error: 'busy' }; }
 	let result;
-	try { result = approveDriveLocked(); } catch (e) { result = { error: 'storage' }; }
+	try {
+		let state = snapshot();
+		if (!state.usb) { result = { error: 'usb' }; }
+		else {
+			let mod = optional('cortex.storage');
+			if (!mod || type(mod.storage) != 'function') result = { error: 'unavailable' };
+			else {
+				try { result = mod.storage('approveMounted'); } catch (e) { result = { error: 'storage' }; }
+				if (!result || result.ok !== true) result = result || { error: 'storage' };
+				else if (active(state) || serviceRunning()) {
+					// Recording must come back whatever happens after the stop.
+					let sampler = system([service, 'stop']) == 0 ? acquireSamplerLock() : null;
+					if (sampler) sampler.close();
+					if (!runService(state) || !sampler) result = { error: 'service' };
+					else result = status();
+				} else result = status();
+			}
+		}
+	} catch (e) { result = { error: 'storage' }; }
 	lock.close();
+	return result;
+}
+
+function approveDrive(req) {
+	if (!ensureDir()) return { error: 'write' };
+	bus ??= require('ubus').connect(null, 130);
+	const failure = { error: 'storage' };
+	let result = bus?.defer('file', 'exec', {
+		command: ucodeBin, params: [ analyticsScript, '__approve_drive' ]
+	}, (rc, res) => {
+		let out;
+		if (!rc && res?.code === 0) {
+			try { out = json(res.stdout); } catch (e) {}
+		}
+		req.reply(out && type(out) == 'object' ? out : failure);
+	});
+	if (!result) return failure;
 	return result;
 }
 
@@ -405,6 +439,13 @@ function geoipDownload() {
 	let code = 'import { download } from "cortex.geoip"; download();';
 	system(`(/usr/bin/ucode -e '${code}' </dev/null >/dev/null 2>&1 &) >/dev/null 2>&1`);
 	return { ok: true };
+}
+
+if (type(global.ARGV) == 'array' && length(global.ARGV) == 1 && global.ARGV[0] == '__approve_drive') {
+	let result;
+	try { result = approveDriveLocked(); } catch (e) { result = { error: 'storage' }; }
+	print(sprintf('%J', result));
+	exit(0);
 }
 
 return { 'easywrt.analytics': {

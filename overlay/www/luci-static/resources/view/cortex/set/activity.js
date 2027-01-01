@@ -70,10 +70,11 @@ return view.extend({
 			if (!s) return dom.content(root, [set.box(_('DNS Activity'), 'globe', activity.message(s), [[_('Refresh'), refresh]])]);
 			const rows = recognition.ranking(s, tab);
 			const ok = s.available && !s.stale && !s.unavailable;
-			const status = !s.enabled ? _('Off') : ok ? sources[s.source] : activity.message(s);
+			const sourceLabel = s.source === 'dnsmasq' ? E('span', { 'data-tip': _('The DNS service built into the router that answers and logs lookups.') }, [ sources[s.source] ]) : sources[s.source];
+			const status = !s.enabled ? _('Off') : ok ? sourceLabel : s.queryLogging === false && routes.dhcp
+				? E('a', { class: 'u-link', href: L.url('admin/network/dhcp') }, [ activity.message(s) ]) : activity.message(s);
 			const sourceInfo = [set.status(ok, status),
-				E('p', {}, [s.source === 'adguard' ? _('Counts update when AdGuard Home writes its log.') :
-					_('Enable dnsmasq query logging in DHCP and DNS. dnsmasq is the router\'s DNS forwarder; query logging records the addresses and domains requested here.')]),
+				s.source === 'adguard' ? E('p', {}, [_('Counts update when AdGuard Home writes its log.')]) : '',
 				E('p', {}, [_('Counts include background queries, not visits. They reset daily.')])];
 			if (s.source === 'adguard' && s.updated) sourceInfo.push(E('p', {}, [_('Last log write: '), date(s.updated)]));
 			if (s.dropped || s.partial) sourceInfo.push(E('p', {}, [_('Partial data: the log or 2,000-domain memory limit was reached.')]));
@@ -86,7 +87,7 @@ return view.extend({
 				canEdit && s.enabled && [_('Reset counts'), () => configure('clear')], canEdit && s.enabled && [_('Stop and clear'), () => configure('off')],
 				!ok && [_('Refresh'), refresh]];
 			const content = [set.box(_('DNS Activity'), null, sourceInfo, actions)];
-			if (s.enabled) {
+			if (s.enabled && ok) {
 				const cols = [[_('Name'), r => E('span', { class: 'ew-activity-name' }, [
 					E('span', { class: 'ew-activity-icon', 'aria-hidden': 'true' }, [recognition.app(r.app || r.name, 18)]),
 					E('span', {}, [r.name]) ])],

@@ -749,15 +749,16 @@ return view.extend({
 			svg.appendChild(data.svgEl('polyline', { points: points.map((v, i) => `${119 - (points.length - 1 - i) * 3},${35 - v * .34}`).join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': 2 }));
 			return E('div', {}, [label, E('strong', {}, [Number.isFinite(value) ? `${Math.round(value)}%` : '—']), svg]);
 		};
-		const bar = (label, used, total, caption) => total > 0 && Number.isFinite(used) ? E('div', {}, [
-			E('div', { 'class': 'u-kv' }, [E('span', {}, [label]), E('span', {}, [caption])]),
+		const bar = (label, used, total, caption, tip) => total > 0 && Number.isFinite(used) ? E('div', {}, [
+			E('div', { 'class': 'u-kv' }, [E('span', tip ? { 'data-tip': tip } : {}, [label]), E('span', {}, [caption])]),
 			E('progress', { 'aria-label': label, value: used, max: total })
 		]) : '';
 		const disk = (label, d) => d?.total ? bar(label, d.used ?? d.total - d.free, d.total,
 			_('%s free of %s').format(data.fmtBytes((d.avail ?? d.free) * 1024), data.fmtBytes(d.total * 1024))) : '';
 		dom.content(this.healthCard, [ _('Router health'), E('div', { 'class': 'u-rh-stats' }, [
 			trend(_('Processor'), cpu, 0), trend(_('Memory'), ram, 1)
-		]), bar(_('Tracked connection entries'), stat.connections, stat.limit, `${stat.connections} / ${stat.limit}`),
+		]), bar(_('Tracked connection entries'), stat.connections, stat.limit, `${stat.connections} / ${stat.limit}`,
+			_('Connections the router is currently keeping track of. A high number is normal on a busy network.')),
 		disk(_('Flash storage'), info?.root), disk(_('RAM disk'), info?.tmp) ]);
 	},
 
@@ -1413,7 +1414,7 @@ return view.extend({
 				...(five ? [ '20', '40', '80', '160' ] : [ '20', '40' ]).map((w) => E('span', {
 					'class': `u-wspeed-w${w == cur ? ' on' : ''}${r.disabled ? ' off' : ''}${w == '160' && w160Bad ? ' na' : ''}`,
 					'data-tip': w == '160' && w160Bad ? _('160 MHz is not available on this radio') : null }, [ w ])),
-				five ? E('span', { 'class': `u-wspeed-w dfs${dfsBad ? ' na' : ''}`, 'data-tip': dfs === true ? _('DFS channels in use') : dfsBad ? _('DFS channels are not available on this radio') : null }, [ 'DFS' ]) : '' ]);
+				five ? E('span', { 'class': `u-wspeed-w dfs${dfsBad ? ' na' : ''}`, 'data-tip': dfs === true ? _('Channels that share 5 GHz spectrum with radar. The router switches away automatically if radar is detected.') : dfsBad ? _('These channels share 5 GHz spectrum with radar and are not available on this radio.') : null }, [ 'DFS' ]) : '' ]);
 		};
 
 		dom.content(this.console, [
@@ -1438,7 +1439,7 @@ return view.extend({
 				E('div', {}, cui.kv([
 					/* the ISP (logo and name) in place of the globe and interface, once known */
 					[ E('a', { 'class': 'u-dwan', 'href': L.url('admin/settings/internet'), 'click': (ev) => { if (ui) { ev.preventDefault(); this.ispPanel(); } },
-						'data-tip': ui && isp ? `${upName(s.uplink)} · AS${+isp.asn}` : null },
+						'data-tip': ui && isp ? `${upName(s.uplink)} · AS${+isp.asn}` : _('WAN: the connection from this router to your internet provider.') },
 						ui && isp ? [ this.ispTag(isp) ] : [ cui.icon('globe'), ui ? upName(s.uplink) : _('Internet') ]),
 						/* Bridge mode (cortex/bridge.js): the router behind it is online, not this one */
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
@@ -1457,7 +1458,7 @@ return view.extend({
 			s.radios.length && this.wifiRoute ? E('section', { 'class': 'u-box u-console' }, [
 				E('a', { 'class': 'u-kv u-wspeed-h', 'href': L.url('admin/wifi') }, [ E('span', {}, [ _('Default WiFi Speeds') ]),
 					E('span', {}, [ _('Per Radio'), cui.icon('chevron-right') ]) ]),
-				E('div', { 'class': 'u-wspeed-l' }, [ _('Channel Widths (MHz)') ]),
+				E('div', { 'class': 'u-wspeed-l' }, [ E('span', { 'data-tip': _('How much radio spectrum each WiFi channel uses. Wider channels are faster but share space with more networks.') }, [ _('Channel Widths (MHz)') ]) ]),
 				...s.radios.map(widths)
 			]) : '',
 			this.qosCard(),

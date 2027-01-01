@@ -20,10 +20,11 @@
 // Licensed under the GNU General Public License v2.0 only.
 'use strict';
 
-import { readfile, writefile, access, popen } from 'fs';
+import { readfile, writefile, access, popen, unlink, open } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import * as st from 'cortex.speedtest';
+import { private_dir } from 'cortex.common';
 
 const ubus = connect();
 const CONF = 'cortex-speedtest';
@@ -42,6 +43,9 @@ function alive(pid) {
 
 function status() {
 	let s;
+
+	if (!private_dir(RUN))
+		return { state: 'idle' };
 
 	try { s = json(readfile(`${RUN}/status.json`) ?? ''); } catch (e) { s = null; }
 
@@ -103,7 +107,16 @@ const methods = {
 			if (s.state != 'running')
 				return { ok: false, error: 'no test is running' };
 
-			writefile(`${RUN}/cancel`, '');
+			if (!private_dir(RUN))
+				return { ok: false, error: 'could not write the cancel request' };
+			const path = `${RUN}/cancel`;
+			unlink(path);
+			const f = open(path, 'wx', 0o600);
+
+			if (!f)
+				return { ok: false, error: 'could not write the cancel request' };
+			f.write('');
+			f.close();
 
 			return { ok: true, job: s.job };
 		}

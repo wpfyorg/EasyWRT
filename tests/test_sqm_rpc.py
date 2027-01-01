@@ -55,18 +55,30 @@ class Fixture:
         self.our_conf_dir = self.etc / 'easywrt-cake-autorate'
         self.our_run_dir = self.root / 'var/run/easywrt-cake-autorate'
         self.autorate_config = self.config / 'easywrt-autorate'
+        self.job_dir = self.root / 'tmp/easywrt-sqm-jobs'
+        self.job_helper = self.root / 'usr/libexec/easywrt-autorate-rpc'
+        self.opkg_lock = self.root / 'var/lock/opkg.lock'
+        self.apk_lock = self.root / 'lib/apk/db/lock'
+        self.job_dir.mkdir(parents=True, exist_ok=True)
+        self.job_dir.chmod(0o700)
+        self.job_helper.parent.mkdir(parents=True, exist_ok=True)
+        self.opkg_lock.parent.mkdir(parents=True, exist_ok=True)
+        self.apk_lock.parent.mkdir(parents=True, exist_ok=True)
         self.tc_state = self.root / 'tc-state'
         self.tc_log = self.root / 'tc.log'
         self.init_log = self.root / 'init.log'
         self.fail_tc = self.root / 'fail-tc'
         self.tc = self.root / 'bin/tc'
+        self.ubus = self.root / 'bin/ubus'
         self.tc.parent.mkdir(parents=True, exist_ok=True)
         self.write_scripts()
+        self.write_job_scripts()
         self.write_network()
         self.write_modules()
         self.harness = self.root / 'harness.uc'
         self.harness.write_text("""'use strict';
 import * as sqm from 'cortex.sqm';
+import * as job from 'cortex.sqm_job';
 const op = ARGV[0];
 const args = [];
 for (let i = 1; i < length(ARGV); i++) push(args, json(ARGV[i]));
@@ -76,12 +88,15 @@ else if (op == 'review') r = sqm.review(args[0], args[1]);
 else if (op == 'apply') r = sqm.apply(args[0], args[1]);
 else if (op == 'disable') r = sqm.disable(args[0]);
 else if (op == 'recover') r = sqm.recover(args[0]);
+else if (op == 'launch') r = job.launch_job(args[0], args[1]);
+else if (op == 'job') r = job.job_status();
 else { print('{"error":"op"}\\n'); exit(1); }
 print(sprintf('%J\\n', r));
 """)
         self.autorate_harness = self.root / 'harness-autorate.uc'
         self.autorate_harness.write_text("""'use strict';
 import * as ar from 'cortex.sqm_autorate';
+import * as job from 'cortex.sqm_job';
 const op = ARGV[0];
 const args = [];
 for (let i = 1; i < length(ARGV); i++) push(args, json(ARGV[i]));
@@ -91,6 +106,8 @@ else if (op == 'review') r = ar.review(args[0], args[1]);
 else if (op == 'apply') r = ar.apply(args[0], args[1]);
 else if (op == 'disable') r = ar.disable(args[0]);
 else if (op == 'recover') r = ar.recover(args[0]);
+else if (op == 'launch') r = job.launch_job(args[0], args[1]);
+else if (op == 'job') r = job.job_status();
 else { print('{"error":"op"}\\n'); exit(1); }
 print(sprintf('%J\\n', r));
 """)
@@ -157,6 +174,52 @@ elif 'filter' in args:
 """)
         self.tc.chmod(0o755)
 
+    def write_job_scripts(self):
+        exe = str(BIN or 'ucode')
+        helper = str(OVERLAY / 'usr/libexec/easywrt-autorate-rpc')
+        helper_copy = self.root / 'usr/libexec/easywrt-autorate-rpc.uc'
+        helper_copy.write_text(Path(helper).read_text().replace(
+            "const BOOT_MARK = '/tmp/easywrt-sqm-boot-settled';",
+            f"const BOOT_MARK = {str(self.root / 'boot-settled')!r};"))
+        helper = str(helper_copy)
+        mod = str(self.mod / '*.uc')
+        so = str((BIN.parent / '*.so') if BIN else self.root / '*.so')
+        self.job_helper.write_text(f"""#!{sys.executable}
+import os, subprocess, sys
+sys.exit(subprocess.call([{exe!r}, '-L', {so!r}, '-L', {mod!r}, {helper!r}] + sys.argv[1:]))
+""")
+        self.job_helper.chmod(0o755)
+        self.job_lock_free = self.job_dir.parent / 'job-lock-free'
+        self.ubus.write_text(f"""#!{sys.executable}
+import fcntl, json, os, subprocess, sys
+args = sys.argv[1:]
+if len(args) >= 3 and args[0] == 'call' and args[1] == 'service':
+    payload = json.loads(args[3]) if len(args) > 3 else {{}}
+    if args[2] == 'delete':
+        sys.exit(0)
+    if args[2] == 'set':
+        free = '0'
+        if os.path.isdir({str(self.job_dir)!r}):
+            fd = os.open({str(self.job_dir)!r}, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free = '1'
+            except OSError:
+                pass
+            finally:
+                os.close(fd)
+        with open({str(self.job_lock_free)!r}, 'w') as f:
+            f.write(free)
+        for inst in (payload.get('instances') or {{}}).values():
+            cmd = inst.get('command') or []
+            if cmd:
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+        sys.exit(0)
+sys.exit(1)
+""")
+        self.ubus.chmod(0o755)
+
     def write_our_init(self):
         self.our_init.write_text(f"""#!{sys.executable}
 import sys
@@ -214,6 +277,7 @@ sys.exit(0)
     def write_modules(self):
         own = rewrite(OWNERSHIP.read_text(), self.ownership_paths())
         (self.mod / 'cortex/service_ownership.uc').write_text(own)
+        (self.mod / 'cortex/common.uc').write_text((OVERLAY / 'usr/share/ucode/cortex/common.uc').read_text())
         tx_dir = str(self.etc / 'easywrt/transactions')
         cursor_src = FAKE_CURSOR.replace(
             'function cursor(dir) {',
@@ -231,6 +295,7 @@ sys.exit(0)
             "const NETWORK_CONFIG = '/etc/config/network';": f"const NETWORK_CONFIG = {str(self.network_config)!r};",
             "const FIREWALL_CONFIG = '/etc/config/firewall';": f"const FIREWALL_CONFIG = {str(self.firewall_config)!r};",
             "const SQM_INIT = '/etc/init.d/sqm';": f"const SQM_INIT = {str(self.sqm_init)!r};",
+            "const INIT = '/etc/init.d/easywrt-cake-autorate';": f"const INIT = {str(self.our_init)!r};",
             "const RC_DIR = '/etc/rc.d';": f"const RC_DIR = {str(self.rcd)!r};",
             "const AUTORATE_INIT = '/etc/init.d/cake-autorate';": f"const AUTORATE_INIT = {str(self.autorate_init)!r};",
             "const AUTORATE_DIRS = [ '/root/cake-autorate', '/etc/cake-autorate', '/usr/lib/cake-autorate' ];": f"const AUTORATE_DIRS = [ {str(self.autorate_root_dir)!r}, {str(self.autorate_etc_dir)!r}, {str(self.autorate_lib_dir)!r} ];",
@@ -240,6 +305,9 @@ sys.exit(0)
             "const FPING_PATHS = [ '/usr/bin/fping', '/sbin/fping', '/bin/fping', '/usr/sbin/fping' ];": f"const FPING_PATHS = [ {str(self.root / 'usr/bin/fping')!r} ];",
             "const SQM_QOS_PATH = '/usr/lib/sqm/piece_of_cake.qos';": f"const SQM_QOS_PATH = {str(self.root / 'usr/lib/sqm/piece_of_cake.qos')!r};",
             "const MODULE_DIRS = '/lib/modules';": f"const MODULE_DIRS = {str(self.root / 'lib/modules')!r};",
+            "const JOB_DIR = '/tmp/easywrt-sqm-jobs';": f"const JOB_DIR = {str(self.job_dir)!r};",
+            "const JOB_HELPER = '/usr/libexec/easywrt-autorate-rpc';": f"const JOB_HELPER = {str(self.job_helper)!r};",
+            "const JOB_UID = 0;": f"const JOB_UID = {os.getuid()};",
         }
         src = rewrite(SQM.read_text(), mapping)
         (self.mod / 'cortex/sqm.uc').write_text(src)
@@ -260,9 +328,13 @@ sys.exit(0)
             "const INIT = '/etc/init.d/easywrt-cake-autorate';": f"const INIT = {str(self.our_init)!r};",
             "const CONF_DIR = '/etc/easywrt-cake-autorate';": f"const CONF_DIR = {str(self.our_conf_dir)!r};",
             "const RUN_DIR = '/var/run/easywrt-cake-autorate';": f"const RUN_DIR = {str(self.our_run_dir)!r};",
+            "const OPKG_LOCK = '/var/lock/opkg.lock';": f"const OPKG_LOCK = {str(self.opkg_lock)!r};",
+            "const APK_LOCK = '/lib/apk/db/lock';": f"const APK_LOCK = {str(self.apk_lock)!r};",
         })
         ar_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_autorate.uc').read_text(), ar_mapping)
         (self.mod / 'cortex/sqm_autorate.uc').write_text(ar_src)
+        job_src = rewrite((OVERLAY / 'usr/share/ucode/cortex/sqm_job.uc').read_text(), ar_mapping)
+        (self.mod / 'cortex/sqm_job.uc').write_text(job_src)
 
     def write_autorate_init(self, running=True, enabled=True):
         code = 0 if running else 1
@@ -296,32 +368,67 @@ sys.exit(0)
         p = self.etc / 'easywrt/service-ownership.json'
         return json.loads(p.read_text()) if p.exists() else None
 
+    def env(self):
+        env = os.environ.copy()
+        env['PATH'] = str(self.root / 'bin') + os.pathsep + env.get('PATH', '')
+        return env
+
     def start(self, op, *args):
         cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
                '-L', str(self.mod / '*.uc'), str(self.harness), op]
         cmd += [json.dumps(a) for a in args]
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=self.env())
         return proc
+
+    def settle(self, op, result):
+        if not (isinstance(result, dict) and result.get('pending')):
+            return result
+        import time
+        for _ in range(400):
+            st = self.run('status' if op != 'status' else op)
+            job = st.get('job') or {}
+            if job.get('state') in ('done', 'failed'):
+                res = job.get('result') or {}
+                if isinstance(res, dict) and 'status' not in res:
+                    res['status'] = st
+                return res
+            time.sleep(0.02)
+        raise AssertionError(f'{op} job did not finish: {st}')
 
     def run(self, op, *args):
         proc = self.start(op, *args)
         out, err = proc.communicate(timeout=20)
         if proc.returncode != 0:
             raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
-        return json.loads(out.strip().splitlines()[-1])
+        return self.settle(op, json.loads(out.strip().splitlines()[-1]))
 
     def start_autorate(self, op, *args):
         cmd = [str(self.exe), '-L', str(self.exe.parent / '*.so'),
                '-L', str(self.mod / '*.uc'), str(self.autorate_harness), op]
         cmd += [json.dumps(a) for a in args]
-        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=self.env())
 
     def run_autorate(self, op, *args):
         proc = self.start_autorate(op, *args)
         out, err = proc.communicate(timeout=20)
         if proc.returncode != 0:
             raise AssertionError(f'{op} failed rc={proc.returncode}: {err}\n{out}')
-        return json.loads(out.strip().splitlines()[-1])
+        result = json.loads(out.strip().splitlines()[-1])
+        if not (isinstance(result, dict) and result.get('pending')):
+            return result
+        import time
+        for _ in range(400):
+            st = self.run_autorate('status')
+            job = st.get('job') or {}
+            if job.get('state') in ('done', 'failed'):
+                res = job.get('result') or {}
+                if isinstance(res, dict) and 'status' not in res:
+                    res['status'] = st
+                return res
+            time.sleep(0.02)
+        raise AssertionError(f'{op} job did not finish: {st}')
 
     def install_packages(self, skip=()):
         files = {
@@ -994,6 +1101,373 @@ class SqmRpcTest(unittest.TestCase):
         self.assertEqual(len(st2['autorate']['instances']), 32)
         self.assertTrue(st2['autorate']['installed'])
         self.assertFalse(st2['autorate']['running'])
+
+    def test_sqm_reload_reports_autorate_restart_failure(self):
+        self.fx.write_our_init()
+        (self.fx.rcd / 'S97easywrt-cake-autorate').write_text('')
+        self.fx.our_init.write_text(
+            f"#!{sys.executable}\nimport sys\n"
+            f"open({str(self.fx.init_log)!r}, 'a').write('easywrt-cake-autorate ' + (sys.argv[1] if len(sys.argv) > 1 else '') + '\\n')\n"
+            "sys.exit(1 if len(sys.argv) > 1 and sys.argv[1] == 'restart' else 0)\n")
+        self.fx.our_init.chmod(0o755)
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15'})
+        a = self.fx.run('apply', 'enable', {'wan': 'wan', 'download': '80', 'upload': '15',
+                                            'base': r['base'], 'confirm': True})
+        self.assertFalse(a['ok'], a)
+        self.assertEqual(a['error'], 'service')
+
+    def test_linebreak_names_are_rejected(self):
+        opts = {'wan': 'wan', 'download': '90', 'upload': '18'}
+        valid = self.fx.run('review', 'enable', opts)
+        self.assertFalse(any('Choose an existing Internet connection' in b for b in valid['blockers']), valid)
+        for bad in ('wan\n', 'wan\r', 'wan\noption enabled 1'):
+            r = self.fx.run('review', 'enable', dict(opts, wan=bad))
+            self.assertFalse(r['can_apply'], (bad, r))
+            self.assertTrue(any('Choose an existing Internet connection' in b for b in r['blockers']), (bad, r))
+        self.fx.network_config.write_text(
+            "config interface 'wan'\n\toption proto 'dhcp'\n"
+            "\toption device 'eth0\rul_if=evil'\n")
+        r = self.fx.run('review', 'enable', opts)
+        self.assertFalse(r['can_apply'], r)
+        self.assertTrue(any('Choose an existing Internet connection' in b for b in r['blockers']), r)
+
+    def test_job_launch_returns_pending_and_runs_validation_in_job(self):
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '80', 'upload': '16'})
+        self.assertTrue(r['can_apply'], r)
+        proc = self.fx.start('launch', 'sqm-apply',
+                             {'action': 'enable', 'options': {'wan': 'wan', 'download': '80',
+                                                              'upload': '16'}})
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        raw = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(raw.get('ok'), raw)
+        self.assertTrue(raw.get('pending'), raw)
+        self.assertEqual(self.fx.job_lock_free.read_text(), '1')
+        job = raw['job']
+        self.assertRegex(job['id'], r'^j\d+-\d+-')
+        self.assertEqual(job['op'], 'sqm-apply')
+        self.assertEqual(job['service'], 'sqm')
+        self.assertEqual(job['action'], 'enable')
+        import time
+        st = {}
+        for _ in range(300):
+            st = self.fx.run('status')
+            if st.get('job') and st['job']['id'] == job['id'] and st['job']['done']:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f'job did not finish: {st}')
+        self.assertFalse(st['busy'])
+        done = st['job']
+        self.assertEqual(done['state'], 'failed')
+        self.assertTrue(done['done'])
+        self.assertIs(done['ok'], False)
+        self.assertEqual(done['error'], 'confirmation_required')
+        self.assertEqual(done['phase'], 'finished')
+        self.assertIsNotNone(done['t1'])
+        self.assertEqual(done['result']['error'], 'confirmation_required')
+        self.assertNotIn('status', done['result'])
+        self.assertNotIn('job', done['result'])
+        self.assertFalse(self.fx.sqm_config.exists())
+
+    def test_job_busy_reports_current_job_and_dead_runner_is_stopped(self):
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '80', 'upload': '16'})
+        self.assertTrue(r['can_apply'], r)
+        text = self.fx.sqm_init.read_text()
+        self.assertIn('sys.exit(0)', text)
+        self.fx.sqm_init.write_text(text.replace('sys.exit(0)', 'import time as _t; _t.sleep(1); sys.exit(0)'))
+        proc = self.fx.start('launch', 'sqm-apply',
+                             {'action': 'enable', 'options': {'wan': 'wan', 'download': '80',
+                                                              'upload': '16', 'base': r['base'],
+                                                              'confirm': True}})
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        first = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(first.get('pending'), first)
+        import time
+        for _ in range(200):
+            if self.fx.run('job').get('busy'):
+                break
+            time.sleep(0.02)
+        else:
+            self.fail('first job did not become busy')
+        second = self.fx.run('launch', 'sqm-disable', {'options': {}})
+        self.assertFalse(second.get('ok'), second)
+        self.assertEqual(second.get('error'), 'busy')
+        self.assertTrue(second.get('reason'))
+        self.assertTrue(second.get('blockers'))
+        self.assertEqual(second['job']['id'], first['job']['id'])
+        for _ in range(300):
+            st = self.fx.run('status')
+            if st.get('job') and st['job']['id'] == first['job']['id'] and st['job']['done']:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail('first job did not finish')
+        self.assertTrue(st['job']['ok'], st['job'])
+
+        job = {'id': 'j1-1-dead', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'running', 'phase': 'running', 'pid': 999999,
+               't0': int(time.time()), 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        st = self.fx.run('status')
+        self.assertFalse(st['busy'])
+        self.assertEqual(st['job']['id'], 'j1-1-dead')
+        self.assertEqual(st['job']['state'], 'failed')
+        self.assertTrue(st['job']['done'])
+        self.assertIs(st['job']['ok'], False)
+        self.assertEqual(st['job']['error'], 'stopped')
+        self.assertTrue(st['job']['reason'])
+
+    def test_reused_pid_with_other_start_time_is_not_a_running_job(self):
+        import os
+        import time
+        start = None
+        try:
+            with open('/proc/self/stat') as f:
+                start = int(f.read().rsplit(') ', 1)[1].split()[19])
+        except OSError:
+            pass
+        self.fx.job_dir.mkdir(exist_ok=True)
+        job = {'id': 'j1-1-reused', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'running', 'phase': 'running', 'pid': os.getpid(),
+               'starttime': (start or 0) + 12345,
+               't0': int(time.time()), 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        st = self.fx.run('status')
+        self.assertFalse(st['busy'], st)
+        self.assertEqual(st['job']['state'], 'failed')
+        self.assertEqual(st['job']['error'], 'stopped')
+        if start is not None:
+            job['starttime'] = start
+            path.write_text(json.dumps(job))
+            st = self.fx.run('status')
+            self.assertTrue(st['busy'], st)
+        del job['starttime']
+        path.write_text(json.dumps(job))
+        st = self.fx.run('status')
+        self.assertTrue(st['busy'], 'legacy job without start time must still use the pid')
+
+    def test_persistent_package_lock_file_does_not_block_jobs(self):
+        import fcntl
+        import time
+        self.fx.apk_lock.touch()
+        proc = self.fx.start('launch', 'sqm-disable', {'options': {}})
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        raw = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(raw.get('ok'), raw)
+        self.assertTrue(raw.get('pending'), raw)
+        job_id = raw['job']['id']
+        for _ in range(300):
+            st = self.fx.run('status')
+            if st.get('job') and st['job']['id'] == job_id and st['job']['done']:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail('job did not finish')
+
+        with open(self.fx.apk_lock, 'r+') as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            proc = self.fx.start('launch', 'sqm-disable', {'options': {}})
+            out, err = proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0, err)
+            busy = json.loads(out.strip().splitlines()[-1])
+            self.assertFalse(busy.get('ok'), busy)
+            self.assertEqual(busy.get('error'), 'busy')
+            self.assertIn('package operation', busy.get('reason', ''))
+
+    def test_job_status_does_not_reap_while_job_lock_is_held(self):
+        import fcntl
+        import os
+        import time
+        self.fx.job_dir.mkdir(mode=0o700, exist_ok=True)
+        job = {'id': 'j1-1-stale', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'starting', 'phase': 'starting', 'pid': 0,
+               't0': int(time.time()) - 20, 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        fd = os.open(self.fx.job_dir, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            st = self.fx.run('job')
+            self.assertFalse(st['busy'])
+            self.assertEqual(st['job']['state'], 'failed')
+            self.assertEqual(st['job']['error'], 'stopped')
+            self.assertEqual(json.loads(path.read_text())['state'], 'starting')
+        finally:
+            os.close(fd)
+        st = self.fx.run('job')
+        self.assertEqual(st['job']['state'], 'failed')
+        self.assertEqual(json.loads(path.read_text())['state'], 'failed')
+
+    def test_job_helper_claims_only_matching_job_and_noop_exits_clean(self):
+        import subprocess
+        import time
+        helper = str(self.fx.job_helper)
+        p = subprocess.run([helper, '__job'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse((self.fx.job_dir / 'job.json').exists())
+        job = {'id': 'job-x', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'starting', 'phase': 'starting', 'pid': 0,
+               't0': int(time.time()), 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        p = subprocess.run([helper, '__job', 'other'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(path.read_text())['state'], 'starting')
+        p = subprocess.run([helper, '__job', 'job-x'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        done = json.loads(path.read_text())
+        self.assertEqual(done['id'], 'job-x')
+        self.assertEqual(done['state'], 'failed')
+        self.assertEqual(done['result']['error'], 'confirmation_required')
+
+
+    def test_job_lock_is_not_inherited_by_spawned_children(self):
+        import contextlib
+        import fcntl
+        import os
+        import signal
+        import time
+        r = self.fx.run('review', 'enable', {'wan': 'wan', 'download': '90', 'upload': '18'})
+        self.assertTrue(r['can_apply'], r)
+
+        def lock_free():
+            fd = os.open(self.fx.config, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                return True
+            except OSError:
+                return False
+            finally:
+                os.close(fd)
+
+        self.assertTrue(lock_free(), 'config directory locked before the job')
+        marker = self.fx.root / 'restart-child.pid'
+        self.fx.sqm_init.write_text(
+            f"#!{sys.executable}\nimport subprocess, sys\n"
+            f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], close_fds=False)\n"
+            f"open({str(marker)!r}, 'w').write(str(p.pid))\n"
+            "sys.exit(0)\n")
+        self.fx.sqm_init.chmod(0o755)
+        proc = self.fx.start('launch', 'sqm-apply',
+                             {'action': 'enable', 'options': {'wan': 'wan', 'download': '90',
+                                                              'upload': '18', 'base': r['base'],
+                                                              'confirm': True}})
+        out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err)
+        first = json.loads(out.strip().splitlines()[-1])
+        self.assertTrue(first.get('pending'), first)
+        for _ in range(300):
+            if marker.exists():
+                break
+            time.sleep(0.02)
+        else:
+            self.fail('service restart child did not start')
+        child = int(marker.read_text())
+        try:
+            for _ in range(300):
+                st = self.fx.run('job')
+                if st.get('job') and st['job'].get('done'):
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail('job did not finish')
+            self.assertTrue(lock_free(), 'config directory stayed locked by the child')
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+
+    def test_job_claim_and_finish_retry_while_lock_is_held(self):
+        import fcntl
+        import os
+        import subprocess
+        import time
+        self.fx.job_dir.mkdir(mode=0o700, exist_ok=True)
+        job = {'id': 'j1-1-wait', 'op': 'sqm-apply', 'service': 'sqm', 'action': 'enable',
+               'options': {}, 'state': 'starting', 'phase': 'starting', 'pid': 0,
+               't0': int(time.time()), 't1': None, 'result': None}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o600)
+        fd = os.open(self.fx.job_dir, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            proc = subprocess.Popen([str(self.fx.job_helper), '__job', 'j1-1-wait'],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env=self.fx.env())
+            time.sleep(0.3)
+            self.assertIsNone(proc.poll(), 'helper exited while job lock was held')
+            os.close(fd)
+            fd = None
+            out, err = proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0, err + out)
+        finally:
+            if fd is not None:
+                os.close(fd)
+        done = json.loads(path.read_text())
+        self.assertEqual(done['id'], 'j1-1-wait')
+        self.assertIn(done['state'], ('done', 'failed'), done)
+        self.assertIsNotNone(done['t1'])
+        self.assertEqual(done['result']['error'], 'confirmation_required')
+
+    def test_job_dir_owner_and_file_mode_are_enforced(self):
+        import os
+        self.fx.job_dir.mkdir(mode=0o700, exist_ok=True)
+        self.fx.job_dir.chmod(0o755)
+        r = self.fx.run('launch', 'sqm-disable', {'options': {}})
+        self.assertFalse(r.get('ok'), r)
+        self.assertEqual(r.get('error'), 'jobdir')
+        self.fx.job_dir.chmod(0o700)
+        mod = self.fx.mod / 'cortex/sqm_job.uc'
+        src = mod.read_text()
+        mod.write_text(src.replace(f'const JOB_UID = {os.getuid()};',
+                                   f'const JOB_UID = {os.getuid() + 1};'))
+        r = self.fx.run('launch', 'sqm-disable', {'options': {}})
+        self.assertFalse(r.get('ok'), r)
+        self.assertEqual(r.get('error'), 'jobdir')
+        mod.write_text(src)
+        job = {'id': 'j1-1-mode', 'op': 'sqm-disable', 'service': 'sqm', 'action': None,
+               'options': {}, 'state': 'failed', 'phase': 'finished', 'pid': 0,
+               't0': int(os.stat(self.fx.job_dir).st_mtime), 't1': 0, 'result': {'ok': False, 'error': 'x'}}
+        path = self.fx.job_dir / 'job.json'
+        path.write_text(json.dumps(job))
+        path.chmod(0o644)
+        st = self.fx.run('job')
+        self.assertIsNone(st.get('job'), st)
+
+
+    def test_boot_recovery_marks_success_only_after_it_worked(self):
+        import subprocess
+        txdir = self.fx.etc / 'easywrt/transactions'
+        txdir.mkdir(parents=True, exist_ok=True)
+        txdir.chmod(0o700)
+        tx = txdir / 'sqm.json'
+        tx.write_text(json.dumps({'state': 'failed', 'action': 'disable'}))
+        tx.chmod(0o600)
+        marker = self.fx.root / 'boot-settled'
+        p = subprocess.run([str(self.fx.job_helper), '__boot'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(marker.exists(), 'marker written despite failed recovery')
+        tx.unlink()
+        p = subprocess.run([str(self.fx.job_helper), '__boot'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue(marker.exists(), 'marker not written after successful recovery')
+        marker.write_text('done')
+        tx.write_text(json.dumps({'state': 'failed', 'action': 'disable'}))
+        tx.chmod(0o600)
+        p = subprocess.run([str(self.fx.job_helper), '__boot'], capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(marker.read_text(), 'done')
+        self.assertTrue(tx.exists())
 
 
 if __name__ == '__main__':

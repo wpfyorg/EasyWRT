@@ -138,10 +138,12 @@ function trafficError(detail) {
 	if (/nlbwmon must be enabled and running/.test(d)) return _('Turn on traffic activity first.');
 	if (/Could not commit the current history/.test(d)) return _('Could not save the current traffic totals. Try again.');
 	if (/History too large or insufficient space/.test(d)) return _('Not enough free space to save the traffic history.');
+	if (/Multiple database files for one period/.test(d)) return _('There are two traffic history files for the same month. Nothing was changed, and traffic history is still being counted.');
 	if (/Unsafe database entry|Unexpected database file|Invalid compressed database/.test(d)) return _('The traffic history files look damaged or unsafe. Nothing was changed.');
 	if (/No history to migrate/.test(d)) return _('There is no traffic history to save yet.');
 	if (/Traffic history is not saved on the router/.test(d)) return _('Traffic history is not currently saved on the router.');
 	if (/Saved history folder is missing or unsafe/.test(d)) return _('The saved history folder is missing or unsafe. Nothing was changed.');
+	if (/Check nlbwmon; automatic recovery failed/.test(d)) return _('Traffic activity did not recover automatically. Check Traffic activity and saved traffic history before trying again.');
 	if (/Persistent database did not start|RAM database did not start|Check nlbwmon/.test(d)) return _('Traffic activity did not restart correctly. The previous setting was restored; check Traffic activity before trying again.');
 	if (/Missing or unsafe|Unsafe configuration|Missing nlbwmon section|Multiple nlbwmon sections|Expected RAM database/.test(d)) return _('The traffic settings are not in the expected state. Nothing was changed.');
 	return _('Could not change saved traffic history. Check Traffic activity and try again.');
@@ -255,7 +257,7 @@ function collectionSettings(status, refresh) {
 			...fields.map(([, label], i) => E('p', {}, [ E('label', {}, [ inputs[i], ' ', label ]) ])), save);
 	}).catch(() => {});
 
-	function drawTraffic(t) {
+	function drawTraffic(t, notice) {
 		trafficBox.replaceChildren();
 		if (!t || typeof t.enabled !== 'boolean') return;
 		const size = t.present && Number.isFinite(Number(t.size)) ? data.fmtBytes(Number(t.size)) : null;
@@ -292,14 +294,20 @@ function collectionSettings(status, refresh) {
 			setMsg(on ? _('Saving traffic history…') : _('Turning off saved traffic history…'), 'busy');
 			trafficSwitch(on).then((result) => {
 				if (result && typeof result.traffic?.enabled === 'boolean') {
-					setMsg('');
-					drawTraffic(result.traffic);
+					drawTraffic(result.traffic, result.notice === 'ram_not_merged'
+						? _('Traffic counted since the restart was not added to this month.')
+						: '');
 					if (typeof refresh === 'function') refresh(result);
 				} else {
+					if (toggle) toggle.checked = t.enabled;
 					setBusy(false);
 					setMsg(trafficError(result?.detail || result?.error), 'error');
 				}
-			}).catch(() => { setBusy(false); setMsg(trafficError(''), 'error'); });
+			}).catch(() => {
+				if (toggle) toggle.checked = t.enabled;
+				setBusy(false);
+				setMsg(trafficError(''), 'error');
+			});
 		};
 		confirm.append(
 			E('p', {}, [ _('Turning this off keeps new traffic history in memory, so it is lost when the router restarts. The saved copy on router storage stays on the router and is not deleted.') ]),
@@ -321,6 +329,7 @@ function collectionSettings(status, refresh) {
 			}
 		}).catch(() => {});
 		trafficBox.append(...[ state, tradeoff, wd, msg, confirm ].filter(Boolean));
+		if (notice) setMsg(notice);
 	}
 	trafficStatus().then((t) => { if (t && typeof t.enabled === 'boolean') drawTraffic(t); }).catch(() => {});
 	return box;

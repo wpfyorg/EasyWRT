@@ -1,8 +1,8 @@
 // Per-client traffic history in RAM: ring buffers of byte counts per
 // client, one hour at 1-minute and 24 hours at 5-minute resolution.
 //
-// sample() takes cumulative per-MAC counters (from nlbwmon, every 30 s)
-// and books the difference to the previous sample into the slot of now. A client gets a ring
+// sample() takes cumulative per-MAC counters (from nlbwmon) and books the
+// difference to the previous sample into the slot of now. A client gets a ring
 // buffer on its first traffic; at most max_clients (64) rings are kept and
 // the least recently active one makes way. Nothing is written to flash.
 //
@@ -16,10 +16,35 @@
 // seconds of the last slot have been sampled so far.
 'use strict';
 
-// how often the collector samples nlbwmon, in seconds (nlbwmon's own
-// refresh); the daemon's timer, the rate age here and in rpcd, and the
-// Clients page text (checked by the tests) follow it
+// the history bucket width (1 min / 5 min) is independent of the sample
+// cadence; SAMPLE_S is the bandwidth monitor's own refresh and the default
+// rate age here and in rpcd
 export const SAMPLE_S = 30;
+
+// live per-client rates are sampled this often while the collector runs
+export const LIVE_S = 2;
+
+// live rate samples kept in RAM per client for the table sparklines
+export const LIVE_HISTORY = 40;
+
+// a browser reading the rates keeps the fast period alive for this long
+export const LIVE_WANT_S = 20;
+
+// the sampling period for the age of the latest light-list request
+export function live_period(wanted, now) {
+	if (wanted == null)
+		return SAMPLE_S;
+
+	const age = now - wanted;
+
+	return age >= 0 && age <= LIVE_WANT_S ? LIVE_S : SAMPLE_S;
+};
+
+// whether period seconds passed since last; also true when the clock was set
+// back, so nothing waits until the old time comes around again
+export function due(last, now, period) {
+	return !last || now < last || now - last >= period;
+};
 
 export const RANGES = {
 	'1h': { step: 60, n: 60, key: 'f' },
@@ -43,6 +68,7 @@ export function create(opts) {
 		max_totals: opts?.max_totals ?? 1024,
 		totals: {},    // MAC -> [ rx, tx ] at the last sample
 		rings: {},     // MAC -> ring
+		live: {},      // MAC -> { active, samples: [ [ up, down ], ... ] }
 		first: null,   // time of the first sample
 		last: null     // time of the last sample
 	};
@@ -194,11 +220,12 @@ export function query(h, mac, range) {
  * Live rates from the same counters: st keeps the last different reading
  * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.
  * Returns MAC -> { conns, rx, tx, down, up } with down/up in bit/s from
- * the last two different readings (nlbwmon refreshes every SAMPLE_S, so
- * the rates are coarse); null until a MAC has two, 0 when nothing changed
- * for more than two periods (and 5 s). The only copy of this rule: the UI reads the result.
+ * the last two different readings; null until a MAC has two, 0 when nothing
+ * changed for more than two periods (default SAMPLE_S) and 5 s. The only
+ * copy of this rule: the UI reads the result.
  */
-export function rates(st, now, rows, max_macs) {
+export function rates(st, now, rows, max_macs, period) {
+	period = period ?? SAMPLE_S;
 	const out = {};
 
 	for (let row in rows) {
@@ -223,7 +250,7 @@ export function rates(st, now, rows, max_macs) {
 
 		const q = st[mac];
 
-		if (q.rate && now - q.t < 2 * SAMPLE_S + 5) {
+		if (q.rate && !due(q.t, now, 2 * period + 5)) {
 			e.down = q.rate[0];
 			e.up = q.rate[1];
 		}
@@ -238,6 +265,55 @@ export function rates(st, now, rows, max_macs) {
 	for (let mac in keys(st))
 		if (!out[mac])
 			delete st[mac];
+
+	return out;
+};
+
+/* Remember the latest live rate pair per client in RAM, oldest first at
+ * most max samples per client and h.max clients in total. */
+export function remember(h, now, rates, max) {
+	max = max ?? LIVE_HISTORY;
+
+	for (let mac, e in rates) {
+		if (e?.up == null || e?.down == null)
+			continue;
+
+		let r = h.live[mac];
+		const busy = e.up != 0 || e.down != 0;
+
+		if (!r) {
+			if (!busy)
+				continue;
+
+			if (length(h.live) >= h.max) {
+				let old = null;
+
+				for (let m, x in h.live)
+					if (old == null || x.active < h.live[old].active)
+						old = m;
+
+				if (old != null)
+					delete h.live[old];
+			}
+
+			r = h.live[mac] = { active: now, samples: [] };
+		}
+
+		push(r.samples, [ e.up, e.down ]);
+
+		if (length(r.samples) > max)
+			shift(r.samples);
+
+		if (busy)
+			r.active = now;
+	}
+};
+
+export function live_history(h) {
+	const out = {};
+
+	for (let mac, r in h.live)
+		out[mac] = r.samples;
 
 	return out;
 };

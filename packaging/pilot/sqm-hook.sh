@@ -15,7 +15,59 @@ ROOT=${EASYWRT_ROOT:-}
 action=${EASYWRT_PILOT_ACTION:-${1:-}}
 INIT="$ROOT/etc/init.d/easywrt-cake-autorate"
 CONF_DIR="$ROOT/etc/easywrt-cake-autorate"
+JOB_DIR="$ROOT/tmp/easywrt-sqm-jobs"
+RUN_DIR="$ROOT/var/run/easywrt-cake-autorate"
 say() { echo "EasyWRT: $*" >&2; }
+
+job_running() {
+    [ -f "$JOB_DIR/job.json" ] || return 1
+    command -v ucode >/dev/null 2>&1 || return 1
+    EASYWRT_JOB="$JOB_DIR/job.json" ucode -e '
+import * as fs from "fs";
+let p = getenv("EASYWRT_JOB");
+let raw = fs.readfile(p, 65537);
+if (!raw || length(raw) > 65536) exit(1);
+let j;
+try { j = json(raw); } catch (e) { exit(1); }
+if (type(j) != "object" || (j.state != "starting" && j.state != "running")) exit(1);
+let pid = int(j.pid ?? 0, 10);
+if (pid > 0) {
+    let st = fs.readfile("/proc/" + pid + "/stat", 4096);
+    if (st != null) {
+        let m = match(st, /\) ([A-Z]) (.*)/);
+        if (!m || m[1] == "Z" || m[1] == "X") exit(1);
+        let start = j.starttime ?? null;
+        if (start != null && start != 0) {
+            let f = split(m[2], " ");
+            if (int(f[18] ?? 0, 10) != int(start, 10)) exit(1);
+        }
+        exit(0);
+    }
+    exit(1);
+}
+exit((time() - (j.t0 ?? 0) < 10) ? 0 : 1);
+' >/dev/null 2>&1
+}
+
+wait_jobs() {
+    i=0
+    while job_running; do
+        if [ "$i" -ge 30 ]; then
+            say 'A Smart Queue change is still running. Wait for it to finish and try again.'
+            return 1
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    return 0
+}
+
+cleanup_runtime() {
+    command -v ubus >/dev/null 2>&1 && ubus call service delete '{"name":"easywrt-sqm-job"}' >/dev/null 2>&1 || :
+    rm -rf "$JOB_DIR"
+    rm -rf "$RUN_DIR"
+    rm -f "$ROOT/tmp/easywrt-sqm-boot-settled"
+}
 
 remove_generated() {
     for f in "$CONF_DIR"/config.ew_*.sh; do
@@ -46,6 +98,8 @@ if (!fs.rename(tmp, p)) fs.unlink(tmp);
 case "$action" in
     install) reload_luci ;;
     upgrade)
+        wait_jobs || exit 1
+        cleanup_runtime
         if [ -x "$INIT" ]; then
             "$INIT" enabled >/dev/null 2>&1 && "$INIT" restart >/dev/null 2>&1 || :
         fi
@@ -54,6 +108,7 @@ case "$action" in
         ;;
     pre-upgrade) : ;;
     remove|post-remove)
+        wait_jobs || exit 1
         was_enabled=0
         had_generated=0
         if [ -x "$INIT" ] && "$INIT" enabled >/dev/null 2>&1; then
@@ -66,10 +121,12 @@ case "$action" in
             "$INIT" stop >/dev/null 2>&1 || :
             "$INIT" disable >/dev/null 2>&1 || :
         fi
+        cleanup_runtime
         remove_generated
         rmdir "$CONF_DIR" 2>/dev/null || :
         rm -f "$ROOT/etc/config/easywrt-autorate"
         rm -f "$ROOT/etc/easywrt/transactions/autorate.json"
+        rm -f "$ROOT/etc/easywrt/transactions/sqm.json"
         rm -rf "$ROOT/etc/easywrt/backups/autorate" 2>/dev/null || :
         clean_ownership
         if [ "$had_generated" = 1 ] || [ "$was_enabled" = 1 ]; then

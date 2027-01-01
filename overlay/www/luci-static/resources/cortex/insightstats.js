@@ -29,7 +29,7 @@ function getLoader() {
 
 function fmtRate(v) {
 	if (data && typeof data.fmtRate === 'function') return data.fmtRate(v);
-	return String(Math.round(v || 0)) + ' bps';
+	return String(Math.round((v || 0) / 8)) + ' B/s';
 }
 
 function fmtBytes(v) {
