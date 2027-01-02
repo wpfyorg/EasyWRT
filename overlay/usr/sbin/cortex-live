@@ -226,7 +226,7 @@ function tick() {
 }
 obj = conn.publish('cortex.live', {
 	sample: { args: { ubus_rpc_session: '' }, call: function(req) { return sample(); } },
-	usage: { args: { ubus_rpc_session: '' }, call: function() { return { offload: hw.on === true, since: hw.cfg?.port ? usage.since : 0, hb: usage.hb, days: usage.days }; } },
+	usage: { args: { ubus_rpc_session: '' }, call: function() { return { offload: hw.on === true, since: hw.active ? usage.since : 0, hb: usage.hb, days: usage.days }; } },
 	history: {
 		args: { uplink: '', source: '', ubus_rpc_session: '' },
 		call: function(req) {
