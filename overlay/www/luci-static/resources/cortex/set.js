@@ -636,6 +636,8 @@ return baseclass.extend({
 
 			const values = o.form.values();
 			return stage(async () => {
+				if (applyNow && await this.pending())
+					throw new Error(_('There are unsaved changes from another page. Apply or revert them under Unsaved Changes, then try again.'));
 				const staged = await o.save(values);
 				const leave = o.saved || (creating ? o.back : null);
 				if (staged === false) {
