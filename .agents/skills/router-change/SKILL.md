@@ -1,17 +1,17 @@
 ---
 name: router-change
-description: How to diagnose, fix, cross-check, review, merge and deploy a change to EasyWRT. Use for every bug report, fix, feature, pull request review or takeover, release build and router install in this repository.
+description: How to diagnose, fix, test, cross-check and submit a change to EasyWRT, and how maintainers merge and release it. Use for every bug report, fix, feature, pull request review or takeover, release build and router install in this repository.
 ---
 
 # Router change
 
 EasyWRT runs on the box that gives a home its internet. Green tests have missed real bugs here many times, so every step below asks for proof from the thing itself.
 
-Follow the steps in order. Step 7 applies only when you build a release or install on a router. A docs-only change needs steps 3, 5 and 6. Skip another step only if it can't apply, and say so in the pull request.
+Follow the steps in order. Contributors finish at step 6. Steps 7 and 8 are for maintainers. A docs-only change needs steps 3, 5 and 6. Skip another step only if it can't apply, and say so in the pull request.
 
 ## Safety first
 
-- **Use a spare router.** Don't test on a router someone depends on. Read-only checks are fine there if its owner agrees.
+- **Pick the router by risk.** You can test on a router in daily use if its owner agrees, you have a backup and the test can't cut the internet or lock anyone out. Use a spare router for anything that can: WAN, LAN, VLAN, firewall, Wi-Fi, SSH, login, upgrade and recovery tests.
 - **Ask the owner before** you install, restart networking or the firewall, or change a setting on a router in use. A yes covers that one action, not the next one.
 - **Keep private data out** of commits, pull requests, screenshots and logs: addresses, MACs, device names, SSIDs, tokens, passwords. Read a password inside a command; never print it.
 - **Give risky tests an automatic undo.** Before a WAN, LAN, firewall or SSH test, start a script on the router that restores the old config after a few minutes and reloads the services that use it. Start it with `setsid`, or from cron or procd: a job started over SSH can die with the connection.
@@ -53,23 +53,31 @@ Follow the steps in order. Step 7 applies only when you build a release or insta
 
 ## 5. Cross-check
 
-- Someone or something other than the author reviews the diff. An automated reviewer is fine.
+- Someone other than the author reviews the diff. If a coding agent wrote it, use a model from a **different lab** for the review, not the one that runs the main or the working thread. Models from one lab tend to miss the same things. Give the reviewer the diff, the goal and the edge cases, not your conclusion.
 - Check every finding against the code. Fix what a home user can hit. Answer the rest with a reason.
 - Check reports of success too, including your own: read the diff, count the tests, look at the picture, repeat the key measurement. Don't pass on a claim you didn't check.
 - After fixes, read the new diff. Fixes bring new bugs, so go back to step 4 for what changed.
 
-## 6. Merge
+## 6. Open the pull request
 
-Merge only when all of this is true:
+Contributors can't merge or release. Your work ends with a pull request a maintainer can merge without guessing.
 
-- CI is green on the current head and there is no conflict with `main`.
-- Every review thread is answered and resolved.
-- The pull request says what was tested, where, and what wasn't.
-- Anything it depends on is merged.
+1. Open it **as a draft**: `gh pr create --draft`.
+2. Meet every condition in [CONTRIBUTING.md](../../../CONTRIBUTING.md): one problem, commit and title format, filled-in template, screenshots for visible changes, test results with skipped tests named.
+3. Get CI green on the current head, and merge `main` if there is a conflict.
+4. Answer and resolve every review thread. Automatic reviews may skip drafts, so ask for one or run one yourself.
+5. Say what you tested, where, and what you didn't test.
+6. Only then mark it ready: `gh pr ready`. If you push a larger change later or a check fails, set it back to draft with `gh pr ready --undo`.
 
-When you take over someone's pull request, keep their commits, merge `main` into the branch, and check that nothing from `main` got lost: `git diff origin/main` should show only this feature. Read the code before you approve CI for a fork.
+When you take over someone's pull request, keep their commits, merge `main` into the branch, and check that nothing from `main` got lost: `git diff origin/main` should show only this feature.
 
-## 7. Release and install
+## 7. Merge (maintainers)
+
+- Don't merge a draft.
+- Check the conditions of step 6 yourself on the current head. Anything the change depends on must be merged first.
+- Read the code before you approve CI for a fork.
+
+## 8. Release and install (maintainers)
 
 1. Build the packages from the merged `main`, not from a working folder.
 2. Upgrade a spare router from **the version people run now**, with real old settings on it. Try a feature switched on and one switched off.

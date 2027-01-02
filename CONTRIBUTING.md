@@ -37,6 +37,8 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `typ
 
 ### Pull requests
 
+Open every pull request as a draft. Mark it ready for review only when CI is green, every review comment is answered and all conditions on this page are met. Maintainers merge and release.
+
 Give the pull request a title in the same format and fill in the [template](.github/pull_request_template.md). Explain why the change is needed and how the logic works; don't just list files.
 
 If anything visible changed, add before and after screenshots:
