@@ -961,18 +961,23 @@ install_easywrt() {
     elif installed luci-theme-easywrt; then
         mode=full
         old=
-        for release in 1.1.0-r23 1.1.0-r24 1.1.0-r25 1.1.0-r26 1.1.0-r27; do
+        for release in 1.1.0-r23 1.1.0-r24 1.1.0-r25 1.1.0-r26 1.1.0-r27 1.1.0-r28; do
             if installed_at luci-theme-easywrt "$release"; then old=$release; fi
         done
         [ -n "$old" ] || fail 'Unsupported version. See the migration instructions.'
-        for pkg in easywrt-wifi easywrt-multiap easywrt-pilot-catalog \
-            easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic \
-            easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity \
-            easywrt-addon-history easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm; do
-            installed_at "$pkg" "$old" || fail "Restore the matching $pkg before upgrading."
-        done
-        if [ "$old" = 1.1.0-r25 ] || [ "$old" = 1.1.0-r26 ] || [ "$old" = 1.1.0-r27 ] || installed easywrt-addon-analytics; then
-            installed_at easywrt-addon-analytics "$old" || fail 'Restore the matching analytics module first.'
+        if [ "$old" = 1.1.0-r28 ]; then
+            # r28 fresh installs only have the core and catalog; add-ons are optional.
+            installed_at easywrt-pilot-catalog "$old" || fail 'Restore the matching easywrt-pilot-catalog before upgrading.'
+        else
+            for pkg in easywrt-wifi easywrt-multiap easywrt-pilot-catalog \
+                easywrt-addon-speedtest easywrt-addon-adguard easywrt-addon-usteer easywrt-addon-traffic \
+                easywrt-addon-latency easywrt-addon-clientid easywrt-addon-chanai easywrt-addon-dns-activity \
+                easywrt-addon-history easywrt-addon-cloud easywrt-addon-storage easywrt-addon-sqm; do
+                installed_at "$pkg" "$old" || fail "Restore the matching $pkg before upgrading."
+            done
+            if [ "$old" = 1.1.0-r25 ] || [ "$old" = 1.1.0-r26 ] || [ "$old" = 1.1.0-r27 ] || installed easywrt-addon-analytics; then
+                installed_at easywrt-addon-analytics "$old" || fail 'Restore the matching analytics module first.'
+            fi
         fi
     fi
     fetch_release

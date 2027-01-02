@@ -1230,6 +1230,57 @@ install_easywrt
             self.assertFalse(any(line.startswith('SH ') for line in lines))
             self.assertEqual(lines[-1], 'EXTRAS')
 
+    def test_upgrade_from_r28_accepts_core_and_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work'
+            work.mkdir()
+            log = Path(tmp) / 'log'
+            base = '''workdir='@WORK@'
+log='@LOG@'
+lock='@WORK@/install.lock'
+theme_current=0
+catalog_current=0
+preflight() { pm=apk; }
+check_internet() { echo CHECK_INTERNET >> "$log"; }
+ensure_bootstrap() { :; }
+ensure_core_deps() { :; }
+extras() { echo EXTRAS >> "$log"; }
+mktemp() { echo "$workdir"; }
+download() { echo "DOWNLOAD $1 $2 $3" >> "$log"; : > "$workdir/$1"; }
+tar() { :; }
+sha256sum() { echo "SHA256 $*" >> "$log"; return 0; }
+uci() { case "$*" in '-q get luci.main.mediaurlbase') echo /luci-static/easywrt ;; esac; }
+installed() { return 0; }
+installed_at() {
+    case "$1:$2" in
+        "luci-theme-easywrt:1.1.0-r28") return 0 ;;
+        "easywrt-pilot-catalog:1.1.0-r28") [ "$missing" != catalog ] ;;
+        "luci-theme-easywrt:$version") [ "$theme_current" = 1 ] ;;
+        "easywrt-pilot-catalog:$version") [ "$catalog_current" = 1 ] ;;
+        *) return 1 ;;
+    esac
+}
+apk() { echo "APK $*" >> "$log"; return 0; }
+sh() {
+    echo "SH $*" >> "$log"
+    case "$*" in *" apply "*) theme_current=1; catalog_current=1 ;; esac
+    return 0
+}
+missing=@MISSING@
+install_easywrt
+'''
+            script = base.replace('@WORK@', str(work)).replace('@LOG@', str(log)).replace('@MISSING@', 'catalog')
+            result = run_sh(SOURCE_HOST + script)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('Restore the matching easywrt-pilot-catalog before upgrading.', result.stderr)
+            self.assertFalse(log.exists() and any(line.startswith('DOWNLOAD ') for line in log.read_text().splitlines()))
+            script = base.replace('@WORK@', str(work)).replace('@LOG@', str(log)).replace('@MISSING@', 'none')
+            result = run_sh(SOURCE_HOST + script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = log.read_text().splitlines()
+            self.assertTrue(any(line.startswith('SH ') and '--mode full' in line for line in lines))
+            self.assertIn('EXTRAS', lines)
+
 
 if __name__ == '__main__':
     unittest.main()
