@@ -2,7 +2,7 @@
 # Run over SSH on persistent OpenWrt. No firmware or board changes.
 set -eu
 
-version=1.1.0-r28
+version=1.1.0-r40
 lock=/tmp/easywrt-install.pid
 if [ "${1:-}" = --version ]; then
     echo "$version"
@@ -902,12 +902,12 @@ preflight() {
 fetch_release() {
     if [ "$pm" = apk ]; then
         file=easywrt-$version-apk.tar.gz
-        digest=b1d2898e681f24aaaef05f11d1db7f65b28716ac0b7d1319ba2975339ac955a3
+        digest=16f2590dc93f5608fc2843119e4f41c273674bf950bd9a4eaab04681868e5fd4
         rollback=luci-theme-easywrt-1.1.0-r19.apk
         rollback_digest=51f5fd593049ec4c809e165504304ea38616fa220d449ab13aae772c32ac0f4f
     else
         file=easywrt-$version-ipk.tar.gz
-        digest=040ad650aabdcca447bc03725f418e79217ea0e17b7ba872d9c6bcceea7eb971
+        digest=d9af91419eae0ca5301f2c88f5956b760a2c1b2c8cccfe6fd6010386ccd7db49
         rollback=luci-theme-easywrt_1.1.0-r19_all.ipk
         rollback_digest=63f0a3d992ffffd144ff2de934b25cd4a3a31eca719328bcd6537f33c0e36a9d
     fi
