@@ -465,58 +465,61 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			]),
 			note(info.passphrase ? _('A backup passphrase is saved on this router. It is not included in backups.') : _('Set a passphrase to encrypt backups before they leave the router.'))
 		);
-		if (backupsOn && Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
-			const minute = String(Number.isInteger(info.backup_minute) ? info.backup_minute : 0).padStart(2, '0');
-			const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
-			const select = E('select', { change: () => {
-				select.disabled = true;
-				commit(() => setBackupHour(Number(select.value)), _('Saving the backup time…'), _('Could not save the backup time. The previous time is still in use.'));
-			} }, Array.from({ length: 24 }, (_v, hour) => E('option', { value: String(hour) }, [String(hour).padStart(2, '0') + ':' + minute])));
-			select.value = String(info.backup_hour);
-			backupBody.push(el('label', 'ew-field', [ _('Back up every day at'), select, note(_('Router time: %s').format(zone)) ]));
-		}
-		const actions = el('div', 'ew-row', []);
-		if (!entryOk) {
-			backupBody.push(warn(_('Open settings over HTTPS before entering your backup passphrase.')),
-				E('a', { href: insecureLink().href }, [_('Open settings over HTTPS')]));
-		} else {
-			const passInput = E('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: 128, placeholder: info.passphrase ? _('New passphrase') : _('At least 8 characters') });
-			const passError = E('span', { class: 'ew-error', role: 'alert' });
-			const savePass = button(_('Save passphrase'), async () => {
-				const value = passInput.value;
-				if (value.length < 8 || value.length > 128 || !value.trim()) {
-					passError.textContent = _('Enter a passphrase between 8 and 128 characters.');
-					passInput.setAttribute('aria-invalid', 'true');
-					passInput.focus();
-					return;
-				}
-				passError.textContent = '';
-				passInput.removeAttribute('aria-invalid');
-				if (info.passphrase && !await approve(_('Replace the backup passphrase?'), [
-					note(_('Existing backups stay encrypted with the old passphrase. You need the old passphrase to restore them.')),
-					note(_('New backups will use the new passphrase.')),
-					note(_('If cloud history is on, its cloud copy is replaced by the history on this router.'))
-				], _('Replace passphrase'))) return;
-				const secret = value;
-				passInput.value = '';
-				commit(() => setPassphrase(secret), _('Saving the backup passphrase…'), _('Could not save the backup passphrase. Check the router and try again.'));
-			});
-			backupBody.push(
-				el('label', 'ew-field', [
-					_('Backup passphrase'), passInput, passError,
-					note(_('Keep this passphrase somewhere safe. Without it, backups cannot be restored.'))
-				]),
-				actions
-			);
-			actions.append(savePass);
-		}
-		if (backupsOn && info.passphrase) {
-			if (!backupBody.includes(actions)) backupBody.push(actions);
-			actions.append(button(_('Back up now'), () => commit(() => backupNow(),
-				_('Creating and uploading an encrypted backup…'),
-				_('Could not upload the backup. Check the passphrase and connection.')), primary));
-		} else if (backupsOn) {
-			backupBody.push(note(_('Set a passphrase before uploading backups.')));
+		if (backupsOn || !info.passphrase) {
+			if (backupsOn && Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
+				const minute = String(Number.isInteger(info.backup_minute) ? info.backup_minute : 0).padStart(2, '0');
+				const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
+				const select = E('select', { change: () => {
+					select.disabled = true;
+					commit(() => setBackupHour(Number(select.value)), _('Saving the backup time…'), _('Could not save the backup time. The previous time is still in use.'));
+				} }, Array.from({ length: 24 }, (_v, hour) => E('option', { value: String(hour) }, [String(hour).padStart(2, '0') + ':' + minute])));
+				select.value = String(info.backup_hour);
+				backupBody.push(el('label', 'ew-field', [ _('Back up every day at'), select, note(_('Router time: %s').format(zone)) ]));
+			}
+			const actions = el('div', 'ew-row', []);
+			if (!entryOk) {
+				backupBody.push(warn(_('Open settings over HTTPS before entering your backup passphrase.')),
+					E('a', { href: insecureLink().href }, [_('Open settings over HTTPS')]));
+			} else {
+				const passInput = E('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: 128, placeholder: info.passphrase ? _('New passphrase') : _('At least 8 characters') });
+				const passError = E('span', { class: 'ew-error', role: 'alert' });
+				const savePass = button(_('Save passphrase'), async () => {
+					const value = passInput.value;
+					if (value.length < 8 || value.length > 128 || !value.trim()) {
+						passError.textContent = _('Enter a passphrase between 8 and 128 characters.');
+						passInput.setAttribute('aria-invalid', 'true');
+						passInput.focus();
+						return;
+					}
+					passError.textContent = '';
+					passInput.removeAttribute('aria-invalid');
+					if (info.passphrase && !await approve(_('Replace the backup passphrase?'), [
+						note(_('Existing backups stay encrypted with the old passphrase. You need the old passphrase to restore them.')),
+						note(_('New backups will use the new passphrase.')),
+						note(_('If cloud history is on, its cloud copy is replaced by the history on this router.'))
+					], _('Replace passphrase'))) return;
+					const secret = value;
+					passInput.value = '';
+					commit(() => setPassphrase(secret), _('Saving the backup passphrase…'), _('Could not save the backup passphrase. Check the router and try again.'));
+				});
+				backupBody.push(
+					el('label', 'ew-field', [
+						_('Backup passphrase'), passInput, passError,
+						note(_('Keep this passphrase somewhere safe. Without it, backups cannot be restored.'))
+					]),
+					actions
+				);
+				actions.append(savePass);
+			}
+			if (backupsOn && info.passphrase) {
+				if (!backupBody.includes(actions)) backupBody.push(actions);
+				actions.append(button(_('Back up now'), () => commit(() => backupNow(),
+					_('Creating and uploading an encrypted backup…'),
+					_('Could not upload the backup. Check the passphrase and connection.')), primary));
+			} else if (backupsOn) {
+				backupBody.push(note(_('Set a passphrase before uploading backups.')));
+			}
+			if (!backupsOn) backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		} else {
 			backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		}
