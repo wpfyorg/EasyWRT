@@ -230,3 +230,8 @@ const parental = {
     year: parentalClockDate.getFullYear() },
   drift: false, boot: true, recovery: false, checked: true
 };
+
+const cloudHistory = {
+  enabled: true, days: 30, state: 'not_paired', passphrase: false, backup_available: false,
+  paired: false, last_attempt: 0, last_ok: 0, last_error: null, keep_days: 90, size: 0, pieces: 0
+};

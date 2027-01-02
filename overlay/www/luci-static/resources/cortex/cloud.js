@@ -465,8 +465,8 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			]),
 			note(info.passphrase ? _('A backup passphrase is saved on this router. It is not included in backups.') : _('Set a passphrase to encrypt backups before they leave the router.'))
 		);
-		if (backupsOn) {
-			if (Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
+		if (backupsOn || !info.passphrase) {
+			if (backupsOn && Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
 				const minute = String(Number.isInteger(info.backup_minute) ? info.backup_minute : 0).padStart(2, '0');
 				const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
 				const select = E('select', { change: () => {
@@ -511,14 +511,15 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 				);
 				actions.append(savePass);
 			}
-			if (info.passphrase) {
+			if (backupsOn && info.passphrase) {
 				if (!backupBody.includes(actions)) backupBody.push(actions);
 				actions.append(button(_('Back up now'), () => commit(() => backupNow(),
 					_('Creating and uploading an encrypted backup…'),
 					_('Could not upload the backup. Check the passphrase and connection.')), primary));
-			} else {
+			} else if (backupsOn) {
 				backupBody.push(note(_('Set a passphrase before uploading backups.')));
 			}
+			if (!backupsOn) backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		} else {
 			backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		}
@@ -595,6 +596,7 @@ function cloud(state, info, commit, retry, h) {
 	const root = el('div', 'ew-stack', []);
 	const connected = state.mode === 'cloud';
 	const currentProvider = info.provider === 'turso' ? 'turso' : info.provider === 'easywrt' ? 'easywrt' : 'cloudflare';
+	const requestedProvider = (() => { try { return new URLSearchParams(window.location.search).get('provider'); } catch { return null; } })();
 	const currentName = providerName(currentProvider);
 	const currentInterval = validInterval(info.interval) ? Number(info.interval) : 30;
 	const previous = connected && info.scope !== 'totals' ? 'domains' : 'totals';
@@ -686,7 +688,7 @@ function cloud(state, info, commit, retry, h) {
 		return root;
 	}
 
-	let providerValue = currentProvider;
+	let providerValue = !connected && !info.configured && [ 'cloudflare', 'turso', 'easywrt' ].includes(requestedProvider) ? requestedProvider : currentProvider;
 	const providerGroup = E('div', { class: 'ew-scope', role: 'radiogroup', 'aria-label': _('Provider') }, [E('h4', {}, [_('Provider')])]);
 	for (const [value, title, hint] of [
 		['cloudflare', _('Cloudflare'), _('Worker with D1 and R2')],

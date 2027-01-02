@@ -464,14 +464,24 @@ test('cloud history page shows every state and links to the fix', async () => {
   await tick();
   assert.match(noPass.text(), /No backup passphrase yet/);
   assert.match(noPass.text(), /On hold\. Nothing is uploaded/);
-  assert.match(noPass.find('a').getAttribute('href'), /\?cloud=1$/);
+  assert.match(noPass.find('a').getAttribute('href'), /\?cloud=1&provider=easywrt$/);
   const noEnc = historySetup({ ...base, enabled: true, state: 'needs_encryption', backup_available: false });
   await tick();
   assert.match(noEnc.text(), /Encryption is missing/);
   assert.match(noEnc.find('a').getAttribute('href'), /admin\/system\/software/);
-  const unpaired = historySetup({ ...base, enabled: true, state: 'not_paired', paired: false });
+  const unpaired = historySetup({ ...base, enabled: true, state: 'not_paired', paired: false, backup_available: false, passphrase: false });
   await tick();
   assert.match(unpaired.text(), /Not connected to EasyWRT Cloud/);
+  assert.match(unpaired.find('a').getAttribute('href'), /\?cloud=1&provider=easywrt$/);
+  assert.doesNotMatch(unpaired.text(), /No backup passphrase yet|Encryption is missing/);
+  const staleOrder = historySetup({ ...base, enabled: true, state: 'needs_passphrase', paired: false, backup_available: false, passphrase: false });
+  await tick();
+  assert.match(staleOrder.text(), /Not connected to EasyWRT Cloud/);
+  assert.doesNotMatch(staleOrder.text(), /No backup passphrase yet/);
+  const missingEnc = historySetup({ ...base, enabled: true, state: 'needs_encryption', paired: true, backup_available: false, passphrase: false });
+  await tick();
+  assert.match(missingEnc.text(), /Encryption is missing/);
+  assert.doesNotMatch(missingEnc.text(), /No backup passphrase yet/);
   const old = historySetup({ ...base, enabled: true, state: 'unavailable' });
   await tick();
   assert.match(old.text(), /Cloud history is not available on this server/);
@@ -597,4 +607,18 @@ test('timeline and docs describe when history is sent to cloud', () => {
   assert.match(docs, /Keep history in EasyWRT Cloud/);
   const regions = fs.readFileSync('overlay/www/luci-static/resources/cortex/regions.js', 'utf8');
   assert.match(regions, /EasyWRT Cloud copy/);
+});
+
+test('cloud history connect and passphrase links open EasyWRT Cloud settings where each step can be done', async () => {
+  const c = await setupCloud({ cloudStatus: { curl: true } }, 'https://router.test/?cloud=1&provider=easywrt');
+  assert.match(c.text(), /Connect EasyWRT Cloud/);
+  assert.ok(c.find('[value=easywrt]').checked);
+  const pass = setup({ cloudStatus: {
+    configured: true, provider: 'easywrt', origin: 'https://easywrt.bricksgenius.com', curl: true,
+    options: { checkin: true, dns: true, devices: true, backups: false },
+    backup_available: true, backup_reason: null, passphrase: false
+  }, status: { mode: 'cloud' } });
+  pass.show({ mode: 'cloud' }); await tick(); await pass.select('cloud');
+  assert.ok(pass.find('[type=password]'));
+  assert.ok([ ...pass.document.querySelectorAll('button') ].some((b) => /Save passphrase/.test(b.textContent)));
 });

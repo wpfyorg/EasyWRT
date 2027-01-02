@@ -30,7 +30,7 @@ def bundle(name):
 
 
 # Optional modules replaced by the demo stubs; views load them through L.require.
-for name in ('cortex.activity', 'cortex.accesspoints', 'cortex.nlbw', 'cortex.history', 'cortex.hardware', 'cortex.regions', 'cortex.speedtest', 'cortex.latency'):
+for name in ('cortex.activity', 'cortex.accesspoints', 'cortex.nlbw', 'cortex.history', 'cortex.hardware', 'cortex.regions', 'cortex.speedtest', 'cortex.latency', 'cortex.storage', 'cortex.cloud'):
     bundle(name)
 
 menu = {}

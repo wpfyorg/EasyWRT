@@ -668,9 +668,9 @@ function historyPanel(opts = {}) {
 					const fresh = await historyStatus();
 					if (fresh && !fresh.error) info = fresh;
 				} catch {}
-				if (!info.passphrase) { blocked = 'needs_passphrase'; input.checked = false; busy = false; render(); return; }
-				if (!info.backup_available) { blocked = 'needs_encryption'; input.checked = false; busy = false; render(); return; }
 				if (!info.paired) { blocked = 'not_paired'; input.checked = false; busy = false; render(); return; }
+				if (!info.backup_available) { blocked = 'needs_encryption'; input.checked = false; busy = false; render(); return; }
+				if (!info.passphrase) { blocked = 'needs_passphrase'; input.checked = false; busy = false; render(); return; }
 			}
 			const res = await historySave(want, info.days || 30);
 			if (res?.error) {
@@ -762,7 +762,9 @@ function historyPanel(opts = {}) {
 			body.replaceChildren(warn(_('Could not read cloud history settings. Check your connection and permissions.'), true), retry());
 			return;
 		}
-		const state = blocked || info.state || 'off';
+		const missing = !info.paired ? 'not_paired' : !info.backup_available ? 'needs_encryption' : !info.passphrase ? 'needs_passphrase' : null;
+		const rawState = blocked || info.state || 'off';
+		const state = [ 'not_paired', 'needs_encryption', 'needs_passphrase' ].includes(rawState) ? (missing || rawState) : rawState;
 		const enabled = !!info.enabled;
 		const toggle = E('input', {
 			type: 'checkbox', class: 'u-toggle', role: 'switch',
@@ -781,17 +783,17 @@ function historyPanel(opts = {}) {
 		const parts = [note(held ? _('On hold. Nothing is uploaded until this is fixed.') : enabled ? _('On. EasyWRT Cloud keeps an encrypted copy for this router.') : _('Off. Nothing from this router is uploaded. History stays on the router and USB drive.'))];
 
 		if (notice) parts.push(warn(notice, noticeError));
-		if (state === 'needs_passphrase') {
-			parts.push(hint('key-round', _('No backup passphrase yet'), _('Set a backup passphrase in Backup. It stays on this router, and EasyWRT Cloud cannot read your history without it.'), 'warn', [
-				link(L.url('admin/settings/storage') + '?cloud=1', _('Set passphrase'))
+		if (state === 'not_paired') {
+			parts.push(hint('triangle-alert', _('Not connected to EasyWRT Cloud'), _('Connect this router first. Nothing was uploaded.'), 'warn', [
+				link(L.url('admin/settings/storage') + '?cloud=1&provider=easywrt', _('Connect EasyWRT Cloud'))
 			]));
 		} else if (state === 'needs_encryption') {
 			parts.push(hint('triangle-alert', _('Encryption is missing'), _('Install openssl-util in Software, then come back.'), 'warn', [
 				link(L.url('admin/system/software'), _('Open Software'))
 			]));
-		} else if (state === 'not_paired') {
-			parts.push(hint('triangle-alert', _('Not connected to EasyWRT Cloud'), _('Connect this router first. Nothing was uploaded.'), 'warn', [
-				link(L.url('admin/settings/storage') + '?cloud=1', _('Open Cloud'))
+		} else if (state === 'needs_passphrase') {
+			parts.push(hint('key-round', _('No backup passphrase yet'), _('Set a backup passphrase in EasyWRT Cloud settings. It stays on this router, and EasyWRT Cloud cannot read your history without it.'), 'warn', [
+				link(L.url('admin/settings/storage') + '?cloud=1&provider=easywrt', _('Set passphrase'))
 			]));
 		} else if (state === 'unavailable') {
 			parts.push(hint('triangle-alert', _('Cloud history is not available on this server'), _('Local history is unchanged. Update the server or router to use it.'), 'error'));
