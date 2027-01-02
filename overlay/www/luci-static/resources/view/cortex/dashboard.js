@@ -315,6 +315,7 @@ return view.extend({
 		this.speed?.load();
 		this.chartBody = E('div', { 'class': 'u-chart-box' });
 		this.historyNote = E('div', { 'class': 'u-muted', role: 'status', hidden: '' });
+		this.offloadNote = E('div', { 'class': 'u-muted', role: 'status', hidden: '' });
 		this.healthEl = E('div', { 'class': 'u-dhealth-box', 'hidden': '' });
 		this.sourceMenu = E('select', { 'class': 'cbi-input-select', 'aria-label': _('Traffic source'), 'change': () => {
 			cui.store(`cortex.dash.source.${this.chartView}`, this.sourceMenu.value);
@@ -380,6 +381,7 @@ return view.extend({
 					/* the legend toggles series and shows current rates in the live range */
 					this.chart.legend,
 					this.historyNote,
+					this.offloadNote,
 					this.chartBody,
 					this.healthEl
 				], null, 'u-chart-card'),
@@ -628,6 +630,11 @@ return view.extend({
 		const cd = this.chartDev(), now = Date.now();
 
 		if (!counter(msg?.t) || !msg.d) return false;
+		const warn = msg.warn === 'no-ethtool';
+		if (warn !== this.offloadWarn) {
+			this.offloadWarn = warn;
+			this.showOffloadNote();
+		}
 		if (counter(msg.period) && +msg.period > 0)
 			this.streamPeriod = +msg.period;
 
@@ -669,6 +676,13 @@ return view.extend({
 			const backup = pairs.every(validPair) ? null : await sampleLive().catch(() => null);
 			const sampledAt = Date.now();
 			if (generation !== this.last) return;
+			if (backup) {
+				const warn = backup.warn === 'no-ethtool';
+				if (warn !== this.offloadWarn) {
+					this.offloadWarn = warn;
+					this.showOffloadNote();
+				}
+			}
 			names.forEach((n, i) => {
 				const native = validPair(pairs[i]);
 				const pair = native ? pairs[i] : backup?.d?.[n];
@@ -799,6 +813,13 @@ return view.extend({
 			b.avg[k] += (rate - b.avg[k]) * dt / b.seconds;
 			b.peak[k] = Math.max(b.peak[k], rate);
 		});
+	},
+
+	showOffloadNote() {
+		if (!this.offloadNote) return;
+		const show = this.offloadWarn === true && this.range === 'live';
+		this.offloadNote.hidden = !show;
+		if (show) this.offloadNote.textContent = _('Hardware offloading is on. Install ethtool to show real speeds.');
 	},
 
 	drawRecent() {
@@ -1414,6 +1435,7 @@ return view.extend({
 		}
 		const metric = this.metricMenu.value;
 		const request = ++this.historyRequest;
+		this.showOffloadNote();
 		if (!source || this.histKey !== `${range}/${source.name}/${metric}` || range === 'live') {
 			this.chart.legend.hidden = true;
 			if (range === 'live') this.histKey = null;

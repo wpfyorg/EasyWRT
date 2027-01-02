@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARE = ROOT / 'overlay/usr/share'
 
 FEATURE_PACKAGES = {
-    'live': ['ucode-mod-uloop'],
+    'live': ['ucode-mod-uloop', 'ethtool'],
     'clients': ['ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest'],
     'activity': ['nlbwmon', 'luci-app-nlbwmon'],
     'history': ['luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool'],

@@ -25,7 +25,7 @@ installed() {
     fi
 }
 
-core_packages='ucode-mod-uloop ucode-mod-socket ucode-mod-rtnl ucode-mod-digest ucode-mod-nl80211 curl ca-bundle'
+core_packages='ucode-mod-uloop ucode-mod-socket ucode-mod-rtnl ucode-mod-digest ucode-mod-nl80211 curl ca-bundle ethtool'
 feeds_refreshed=0
 
 # Order matters: Cloud History needs Log Storage first.
@@ -81,7 +81,7 @@ missing_packages() {
 
 feature_packages() {
     case "$1" in
-        live) echo 'ucode-mod-uloop' ;;
+        live) echo 'ucode-mod-uloop ethtool' ;;
         clients) echo 'ucode-mod-socket ucode-mod-uloop ucode-mod-rtnl ucode-mod-digest' ;;
         activity) echo 'nlbwmon luci-app-nlbwmon' ;;
         history) echo 'luci-app-statistics rrdtool1 collectd-mod-interface collectd-mod-rrdtool' ;;
