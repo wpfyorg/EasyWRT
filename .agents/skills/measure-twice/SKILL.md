@@ -1,13 +1,13 @@
 ---
 name: measure-twice
-description: How to diagnose, fix, test, cross-check and submit a change to EasyWRT, and how maintainers merge and release it. Use for every bug report, fix, feature, pull request review or takeover, release build and router install in this repository.
+description: How to diagnose, fix, test, cross-check and submit a change to EasyWRT. Use for every bug report, fix, feature and pull request review or takeover in this repository.
 ---
 
 # Measure twice, cut once
 
 EasyWRT runs on the box that gives a home its internet. Green tests have missed real bugs here many times, so every step below asks for proof from the thing itself.
 
-Follow the steps in order. Contributors finish at step 6. Steps 7 and 8 are for maintainers. A docs-only change needs steps 3, 5 and 6. Skip another step only if it can't apply, and say so in the pull request.
+Follow the steps in order. A docs-only change needs steps 3, 5 and 6. Skip another step only if it can't apply, and say so in the pull request.
 
 ## Safety first
 
@@ -64,18 +64,33 @@ Pragmatic doesn't mean careless. Never cut input checks, permissions, backups, e
 
 - Run the [tests](../../../docs/testing.md) for what you touched. Run independent parts side by side.
 - **A skipped test is not a pass.** Without `ucode` many Python tests skip themselves. Read the count. A checker that looked at 0 files has proved nothing either.
-- CI must be green on the exact commit you merge. It also runs more than one ucode version.
+- CI must be green on the exact commit you submit. It also runs more than one ucode version.
 - Test on a real router if the change touches the network, firewall, DNS, counters, packages, services, boot, or timing. Do the real action: save the rule, then try to open the blocked site from a device. "The config was written" proves nothing.
 - Do the person's whole sequence, not each step alone. Clear worked and restore worked, but restoring after a clear could never work.
 - Restart the router for real and check again.
+- If you changed stored settings or packaging, upgrade from the version people run now, with real old settings on it. Then go back and forward again.
 - Write down what you didn't test.
 
 ## 5. Cross-check
 
-- Someone other than the author reviews the diff. If a coding agent wrote it, use a model from a **different lab** for the review, not the one that runs the main or the working thread. Models from one lab tend to miss the same things. Give the reviewer the diff, the goal and the edge cases, not your conclusion.
+- Someone other than the author reviews the diff. If a coding agent wrote it, use a model from a **different lab** for the review, not the one that runs the main or the working thread. Models from one lab tend to miss the same things. Give the reviewer the diff, the goal, the edge cases and the [reviewer instructions](#instructions-for-the-reviewer), not your conclusion.
 - Check every finding against the code. Fix what a home user can hit. Answer the rest with a reason.
 - Check reports of success too, including your own: read the diff, count the tests, look at the picture, repeat the key measurement. Don't pass on a claim you didn't check.
 - After fixes, read the new diff. Fixes bring new bugs, so go back to step 4 for what changed.
+
+### Instructions for the reviewer
+
+Paste this into the task of a reviewing agent. It applies to people too.
+
+> Be pragmatic. Look for problems a home user can really hit: wrong results, lost data, lockouts, security holes, broken upgrades, slow or stuck pages.
+>
+> - For each finding give the file and line, the steps that trigger it, what the user sees, and the smallest fix. If you can't name the steps, leave it out or mark it as a question.
+> - Don't ask for new layers, options, caches, locks, retries or helpers unless a problem you can show needs them. Don't ask for handling of cases that can't happen.
+> - Report over-engineering as a finding: code that can be deleted, a feature nobody asked for, something the panel or OpenWrt already does, a change too big for its problem.
+> - Don't trade safety for size. Input checks, permissions, backups, error messages and regression tests stay.
+> - Skip style, naming and refactoring wishes, and anything outside this change.
+> - Check that the tests fail without the fix, and that none were removed or weakened.
+> - Put the worst problem first. "No problems found" is a good answer. Don't fill the list.
 
 ## 6. Open the pull request
 
@@ -89,24 +104,6 @@ Contributors can't merge or release. Your work ends with a pull request a mainta
 6. Only then mark it ready: `gh pr ready`. If you push a larger change later or a check fails, set it back to draft with `gh pr ready --undo`.
 
 When you take over someone's pull request, keep their commits, merge `main` into the branch, and check that nothing from `main` got lost: `git diff origin/main` should show only this feature.
-
-## 7. Merge (maintainers)
-
-- Don't merge a draft.
-- Check the conditions of step 6 yourself on the current head. Anything the change depends on must be merged first.
-- Read the code before you approve CI for a fork.
-
-## 8. Release and install (maintainers)
-
-1. Build the packages from the merged `main`, not from a working folder.
-2. Upgrade a spare router from **the version people run now**, with real old settings on it. Try a feature switched on and one switched off.
-3. Compare before and after: settings, services, permissions, firewall rules, packages. Explain every difference.
-4. Restart. Then go back to the old version and forward again. Old settings must still work each time.
-5. Open every page once and look for errors.
-6. Tell the owner about known limits that affect their router, then ask. Make a full backup and copy it off the router, together with the old packages.
-7. Check the checksum after the upload. Run the install detached from SSH, so a lost connection can't stop it halfway.
-8. Compare before and after again, check the internet, and read the log.
-9. Tell the owner what changed, where the backup is, and what is still open.
 
 ## Edge cases
 

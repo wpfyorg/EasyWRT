@@ -1,6 +1,6 @@
 # How to work
 
-For every bug report, fix, feature, review, release and install, follow [the measure-twice skill](.agents/skills/measure-twice/SKILL.md). It covers diagnosis, testing, cross-checking, merging, deployment and the edge cases we have missed before.
+For every bug report, fix, feature and review, follow [the measure-twice skill](.agents/skills/measure-twice/SKILL.md). It covers diagnosis, testing, cross-checking, pull requests and the edge cases we have missed before.
 
 # UI rulebook
 
