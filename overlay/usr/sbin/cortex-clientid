@@ -1177,18 +1177,9 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0;
+let traffic_period = null, traffic_last = 0, traffic_proc = null;
 
-function sample_traffic(period) {
-	const p = fs.popen(NLBW + ' -c json -g mac 2>/dev/null', 'r');
-
-	if (!p)
-		return;
-
-	const txt = p.read('all');
-
-	p.close();
-
+function store_traffic(period, txt) {
 	let d = null;
 
 	try { d = json(txt); }
@@ -1216,6 +1207,34 @@ function sample_traffic(period) {
 
 	if (fs.writefile(RATES + '.new', sprintf('%J', o)) != null)
 		fs.rename(RATES + '.new', RATES);
+}
+
+function kill_traffic() {
+	if (traffic_proc)
+		fs.popen(`kill -9 ${traffic_proc.pid()} 2>/dev/null`)?.close();
+}
+
+// nlbw waits for ever when nlbwmon hangs, so it runs beside the main loop and
+// gets five seconds
+function sample_traffic(period) {
+	if (traffic_proc)
+		return;
+
+	const out = RATES + '.sample';
+	const limit = uloop.timer(5000, kill_traffic);
+
+	traffic_proc = uloop.process('/bin/sh', [ '-c', `exec ${NLBW} -c json -g mac >${out} 2>/dev/null` ], {}, (code) => {
+		limit.cancel();
+		traffic_proc = null;
+
+		if (code == 0)
+			store_traffic(period, fs.readfile(out));
+
+		fs.unlink(out);
+	});
+
+	if (!traffic_proc)
+		limit.cancel();
 }
 
 function traffic_tick() {
@@ -1466,6 +1485,8 @@ uloop.interval(30000, fp_step);
 uloop.timer(3000, () => { mdns_round(true); tick(); });
 
 const stop = () => {
+	kill_traffic();
+	fs.unlink(RATES + '.sample');
 	write_out();
 	persist(true);
 	uloop.end();

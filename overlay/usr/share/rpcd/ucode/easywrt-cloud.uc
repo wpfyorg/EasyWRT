@@ -159,5 +159,9 @@ return { 'easywrt.cloud': {
 	backups: { call: () => cloud('backups') },
 	backup_install: { call: () => cloud('backup_install') },
 	backup_install_status: { call: () => cloud('backup_install_status') },
-	restore: { args: { id: 0 }, call: req => cloud('restore', req.args) }
+	restore: { args: { id: 0 }, call: req => cloud('restore', req.args) },
+	history_status: { call: () => cloud('history_status') },
+	history_settings: { args: { enabled: false, days: 0 }, call: req => cloud('history_settings', req.args) },
+	history_delete: { call: () => cloud('history_delete') },
+	history_restore: { call: () => cloud('history_restore') }
 } };

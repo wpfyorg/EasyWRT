@@ -118,7 +118,6 @@ return view.extend({
 			apMod ? Promise.resolve().then(() => apMod.snapshot()).catch(() => null) : null
 		];
 		if (nlbwMod) {
-			jobs[2] = nlbwMod.periods();
 			jobs[3] = nlbwMod.names();
 			jobs[4] = typeof nlbwMod.dependencies == 'function' ? nlbwMod.dependencies() : Promise.resolve({ ok: true, missing: {} });
 			jobs[5] = routeWritable([ 'admin', 'settings', 'management' ]);
@@ -166,6 +165,14 @@ return view.extend({
 		this.protocolNamesState = protos?.state || 'ok';
 
 		this.periods = (periods && Array.isArray(periods.periods)) ? periods.periods.slice().sort().reverse() : [];
+		if (this.traffic && this.nlbw?.periods) {
+			Promise.resolve().then(() => this.nlbw.periods()).then((p) => {
+				const list = (p && Array.isArray(p.periods)) ? p.periods.slice().sort().reverse() : [];
+				if (list.join('\0') === this.periods.join('\0')) return;
+				this.periods = list;
+				this.drawSide();
+			}).catch(() => {});
+		}
 		this.groupsBox = E('div');
 		this.sideBox = E('div', { 'class': 'u-ins-side' });
 		this.search = cui.search(_('Search'), (q) => { this.query = q; this.draw(); });

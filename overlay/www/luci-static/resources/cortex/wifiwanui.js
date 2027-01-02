@@ -17,9 +17,9 @@
  * become a repeater (cortex/repeater.js) once it is connected. The same
  * form edits a repeater's WiFi (ctx.repeater). And the notice for a WAN whose
  * addresses are the same as a local network's, with the action that moves
- * the local network (applied without rollback, as the setup wizard does
- * for a new LAN address). Licensed to the public under the Apache License
- * 2.0.
+ * the local network. The page follows the new address and confirms the
+ * change there; without confirmation the old settings come back by
+ * themselves. Licensed to the public under the Apache License 2.0.
  */
 
 const warn = (nodes) => E('div', { 'class': 'u-sinfo warn' }, [ data.icon('triangle-alert'), E('span', {}, [].concat(nodes)) ]);
@@ -228,7 +228,7 @@ return baseclass.extend({
 			try {
 				wifiwan.stageMove(lan, t);
 				await uci.save();
-				await set.applyUnchecked();
+				await set.applyRollback(t.address, [ 'network', 'dhcp', 'firewall' ]);
 			}
 			catch (e) {
 				console.warn('cortex.wifiwan move', e);
@@ -237,18 +237,11 @@ return baseclass.extend({
 				msg.className = 'u-bad';
 				return;
 			}
-
-			ui.showModal(_('Moving the network'), [
-				E('p', {}, [ _('This router is moving to %s. This page follows it as soon as it answers there; sign in again with your administrator password.').format(t.address) ]),
-				E('p', { 'class': 'spinning' }, [ _('Waiting for http://%s/ …').format(t.address) ]),
-				E('p', { 'class': 'u-muted' }, [ _('If nothing happens within two minutes, unplug and replug this computer\'s cable (or rejoin WiFi), then open http://%s/ yourself.').format(t.address) ])
-			]);
-			ui.awaitReconnect(t.address);
 		});
 
 		ui.showModal(_('Move %s').format(data.netLabel(lan)), [
 			E('p', {}, [ _('This router\'s address changes from %s to %s, and its network to %s. Devices get new addresses when they reconnect (replug the cable, or rejoin WiFi). Fixed addresses and port forwards in the old range move along.').format(was || '-', t.address, t.cidr) ]),
-			E('p', {}, [ _('This change is applied at once, without the automatic rollback, because the browser cannot confirm it from the old address.') ]),
+			E('p', {}, [ _('After the change, this page tries to reach http://%s/ and confirm it. If it is not confirmed within %d seconds, or this page is closed, the old settings come back by themselves.').format(t.address, L.env.apply_rollback || 90) ]),
 			msg,
 			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn', 'click': ui.hideModal }, [ _('Cancel') ]), ' ', go ])
 		]);

@@ -108,6 +108,7 @@ const callList = rpc.declare({ object: 'file', method: 'list', params: [ 'path' 
 const callUci = rpc.declare({ object: 'uci', method: 'get', params: [ 'config' ], expect: { 'values': {} } });
 const callRead = rpc.declare({ object: 'file', method: 'read', params: [ 'path', 'base64' ], expect: { 'data': '' } });
 const callExec = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ] });
+const callNlbw = rpc.declare({ object: 'file', method: 'exec', params: [ 'command', 'params' ], nobatch: true });
 /* the ISP behind the WAN address (cortex.isp, package luci-app-cortex) */
 const callIsp = rpc.declare({ object: 'cortex.isp', method: 'status', expect: { '': {} } });
 
@@ -1027,7 +1028,9 @@ return baseclass.extend({
 		}
 
 		if (collectorOnly) return Promise.resolve(null);
-		return hasModule('cortex.nlbw').then((ok) => ok ? Promise.resolve().then(() => callExec('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
+		if (ident && ident.running === true)
+			return Promise.resolve({ map: null, state: 'unavailable', error: '' });
+		return hasModule('cortex.nlbw').then((ok) => ok ? Promise.resolve().then(() => callNlbw('/usr/sbin/nlbw', [ '-c', 'json', '-g', 'mac' ])).then((res) => {
 			if (!res || res.code != 0) {
 				const error = String(res?.stderr || res?.error || '');
 				return { map: null, state: nlbwDenied(error) ? 'denied' : nlbwAbsent(error) ? 'absent' : 'unavailable', error };

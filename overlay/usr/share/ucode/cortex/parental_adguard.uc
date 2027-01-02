@@ -21,7 +21,6 @@ import * as fs from 'fs';
 export const CLIENT_PREFIX = 'easywrt-parental:';
 export const CONFIG_PATH = '/etc/adguardhome/adguardhome.yaml';
 export const ACCESS_DIR = '/etc/easywrt-protection';
-export const ACCESS_FILE = ACCESS_DIR + '/access.json';
 export const ADGUARD_BIN = '/usr/bin/AdGuardHome';
 export const ADGUARD_INIT = '/etc/init.d/adguardhome';
 export const DHCP_CONFIG = '/etc/config/dhcp';
@@ -343,16 +342,14 @@ export function is_managed_name(name) {
  * catalog when available. Handles both { blocked_services: [...] } and legacy
  * bare-array responses; falls back to STRICT_SERVICES if catalog is null/unavailable.
  */
-export function resolve_strict_services(catalog) {
+function catalog_known(catalog) {
 	let list = null;
 	if (type(catalog) == 'array')
 		list = catalog;
 	else if (type(catalog) == 'object' && type(catalog.blocked_services) == 'array')
 		list = catalog.blocked_services;
-
 	if (!list || !length(list))
-		return slice(STRICT_SERVICES);
-
+		return null;
 	const known = {};
 	for (let item in list) {
 		if (type(item) == 'string' && length(item))
@@ -360,11 +357,30 @@ export function resolve_strict_services(catalog) {
 		else if (type(item) == 'object' && type(item.id) == 'string' && length(item.id))
 			known[item.id] = true;
 	}
+	return length(keys(known)) ? known : null;
+};
 
-	if (!length(keys(known)))
+export function resolve_strict_services(catalog) {
+	const known = catalog_known(catalog);
+	if (!known)
 		return slice(STRICT_SERVICES);
-
 	return filter(STRICT_SERVICES, (id) => !!known[id]);
+};
+
+export function filter_services(services, catalog) {
+	const out = [];
+	const seen = {};
+	const known = catalog_known(catalog);
+	for (let raw in (type(services) == 'array' ? services : [])) {
+		if (type(raw) != 'string' || !length(raw))
+			continue;
+		const id = lc(trim(raw));
+		if (!id || seen[id] || (known && !known[id]))
+			continue;
+		seen[id] = true;
+		push(out, id);
+	}
+	return out;
 };
 
 function shq(s) {
@@ -840,6 +856,17 @@ export function build_client_payload(member, strict_services, extra_ids) {
 		blocked_services_schedule: { time_zone: 'UTC' }
 	};
 
+	let services = filter_services(member.services, null);
+	if (preset == 'strict') {
+		const combined = slice(type(strict_services) == 'array' ? strict_services : STRICT_SERVICES);
+		for (let sv in services) push(combined, sv);
+		services = filter_services(combined, null);
+	}
+	if (preset == 'strict' || length(services)) {
+		base.use_global_blocked_services = false;
+		base.blocked_services = services;
+	}
+
 	if (preset == 'standard')
 		return base;
 
@@ -854,11 +881,6 @@ export function build_client_payload(member, strict_services, extra_ids) {
 		yandex: true,
 		youtube: true
 	};
-
-	if (preset == 'strict') {
-		base.use_global_blocked_services = false;
-		base.blocked_services = type(strict_services) == 'array' ? slice(strict_services) : slice(STRICT_SERVICES);
-	}
 
 	return base;
 };
@@ -917,17 +939,6 @@ function extract_clients_list(resp) {
 	return null;
 }
 
-function drops_any_id(existing, desired) {
-	const next_ids = {};
-	for (let id in desired.ids)
-		next_ids[lc(id)] = true;
-	for (let id in (type(existing.ids) == 'array' ? existing.ids : [])) {
-		if (type(id) == 'string' && !next_ids[lc(id)])
-			return true;
-	}
-	return false;
-}
-
 /*
  * Probe AdGuard Home installation, pairing and reachability.
  * Never throws; makes zero network calls when not installed or not paired.
@@ -955,6 +966,45 @@ export function probe(opts) {
 	} catch (e) {
 		return { installed: true, paired: true, available: false, error: normalize_error(e) };
 	}
+};
+
+function is_managed_rule(rule) {
+	return type(rule) == 'string' && match(rule, /^\|\|[^$]+\^\$client='easywrt-parental:[A-Za-z0-9:_-]*'$/) != null;
+};
+
+function desired_domain_rules(members) {
+	const out = [];
+	for (let m in (type(members) == 'array' ? members : [])) {
+		if (type(m) != 'object' || !valid_id(m.id))
+			continue;
+		const preset = m.dns == null || m.dns === '' ? 'off' : m.dns;
+		if (preset == 'off' || !exact_match(preset, /^(standard|kids|strict)$/))
+			continue;
+		const cname = client_name(m.id);
+		for (let raw in (type(m.domains) == 'array' ? m.domains : [])) {
+			if (type(raw) != 'string')
+				continue;
+			const d = lc(trim(raw));
+			if (!length(d) || length(d) > 253 || has_ctrl(d) || match(d, /[ \t\r\n'"]/) || index(d, '^') >= 0 || index(d, '$') >= 0)
+				continue;
+			push(out, '||' + d + '^$client=' + shq(cname));
+		}
+	}
+	const unique = [];
+	const seen = {};
+	for (let r in out) {
+		if (!seen[r]) { seen[r] = true; push(unique, r); }
+	}
+	return sort(unique);
+};
+
+function same_list(a, b) {
+	if (length(a) != length(b))
+		return false;
+	for (let i = 0; i < length(a); i++)
+		if (a[i] !== b[i])
+			return false;
+	return true;
 };
 
 /*
@@ -1029,25 +1079,33 @@ export function sync_members(members, opts) {
 
 		const m_list = type(members) == 'array' ? members : [];
 		let needs_strict = false;
+		let needs_catalog = false;
 		for (let m in m_list) {
-			if (m?.dns == 'strict' && type(m.macs) == 'array' && length(m.macs) > 0) {
+			if (m?.dns == 'strict' && type(m.macs) == 'array' && length(m.macs) > 0)
 				needs_strict = true;
-				break;
-			}
+			if (type(m?.services) == 'array' && length(m.services) > 0)
+				needs_catalog = true;
 		}
 
+		let catalog = null;
+		if (needs_strict || needs_catalog)
+			catalog = api('blocked_services/all');
 		let strict_services = slice(STRICT_SERVICES);
-		if (needs_strict) {
-			const catalog = api('blocked_services/all');
+		if (needs_strict)
 			strict_services = resolve_strict_services(catalog);
-		}
 
 		const plan = plan_ids(m_list, opts);
 		const desired = {};
 		const conflicts = [];
 		for (let m in m_list) {
 			const name = valid_id(m?.id) ? client_name(m.id) : null;
-			const payload = build_client_payload(m, strict_services, name ? plan.ids[name] : null);
+			let mm = m;
+			if (type(m?.services) == 'array' && length(m.services) > 0) {
+				mm = {};
+				for (let k in keys(m)) mm[k] = m[k];
+				mm.services = filter_services(m.services, catalog);
+			}
+			const payload = build_client_payload(mm, strict_services, name ? plan.ids[name] : null);
 			if (!payload)
 				continue;
 			/* one foreign id drops the whole profile: half a filter would contradict the reported conflict */
@@ -1187,6 +1245,25 @@ export function sync_members(members, opts) {
 			}
 		}
 
+		let desired_rules = desired_domain_rules(m_list);
+		try {
+			const fstatus = api('filtering/status');
+			if (type(fstatus) == 'object' && type(fstatus.user_rules) == 'array') {
+				const existing_rules = fstatus.user_rules;
+				const foreign = filter(existing_rules, (r) => !is_managed_rule(r));
+				const new_rules = slice(foreign);
+				for (let r in desired_rules) push(new_rules, r);
+				if (!same_list(existing_rules, new_rules)) {
+					if (!api('filtering/set_rules', { rules: new_rules }))
+						push(failures, { name: 'filtering', error: 'rejected' });
+				}
+			} else if (length(desired_rules)) {
+				push(failures, { name: 'filtering', error: 'unsupported' });
+			}
+		} catch (e) {
+			push(failures, { name: 'filtering', error: normalize_error(e) });
+		}
+
 		let waiting = false;
 		let has_addr = false;
 		for (let name in keys(desired)) {
@@ -1291,13 +1368,27 @@ export function cleanup_all(opts) {
 			deleted++;
 		}
 
+		let rules_deleted = 0;
+		let rules_preserved = 0;
+		const fstatus = api('filtering/status');
+		if (type(fstatus) != 'object' || type(fstatus.user_rules) != 'array')
+			die('unsupported');
+		const existing_rules = fstatus.user_rules;
+		const foreign = filter(existing_rules, (r) => !is_managed_rule(r));
+		rules_preserved = length(foreign);
+		rules_deleted = length(existing_rules) - length(foreign);
+		if (rules_deleted > 0 && !api('filtering/set_rules', { rules: foreign }))
+			die('rejected');
+
 		return {
 			installed: true,
 			paired: true,
 			available: true,
 			cleaned: true,
 			deleted: deleted,
-			preserved: preserved
+			preserved: preserved,
+			rules_deleted: rules_deleted,
+			rules_preserved: rules_preserved
 		};
 	} catch (e) {
 		return {

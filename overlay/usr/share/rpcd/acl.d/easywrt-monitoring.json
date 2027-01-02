@@ -96,7 +96,8 @@
 				"easywrt.cloud": [
 					"usage",
 					"summary",
-					"throughput"
+					"throughput",
+					"history_status"
 				],
 				"easywrt.sqm": [
 					"status"

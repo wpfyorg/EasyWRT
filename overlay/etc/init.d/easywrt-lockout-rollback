@@ -1,0 +1,142 @@
+#!/bin/sh /etc/rc.common
+# Puts the saved config back when the router restarts before a lockout
+# change was confirmed. Runs before network and wireless start.
+
+START=13
+
+. /usr/share/easywrt/cortex-restore-config.sh
+
+boot() {
+	dir=/etc/cortex-rollback
+	backup="$dir/config.tar.gz"
+	pending="$dir/pending"
+	confirmed="$dir/confirmed"
+	attempts="$dir/attempts"
+	seen="$dir/boot-seen"
+	BOOT_ID=/proc/sys/kernel/random/boot_id
+
+	# A snapshot restore owns the config now. Keep the lockout copy until
+	# that restore succeeds; backup.uc removes it then.
+	if [ -e /etc/easywrt-backups/.restore-pending ]; then
+		return 0
+	fi
+
+	cleanup_all() {
+		rm -f "$backup" "$pending" "$backup.tmp" "$pending.tmp" "$dir/restore.tmp" \
+			"$confirmed" "$dir/conflict" "$dir/applied.sha" "$attempts" "$seen" \
+			"$confirmed.tmp" "$attempts.tmp" "$seen.tmp"
+		rm -rf "$dir/restore.tmp"
+		sync
+	}
+
+	write_seen() {
+		printf '%s\n' "$current_boot" > "$seen.tmp" || return 1
+		sync
+		mv "$seen.tmp" "$seen" || return 1
+		sync
+	}
+
+	write_attempts() {
+		printf '%s\n%s\n' "$P_TOKEN" "$1" > "$attempts.tmp" || return 1
+		sync
+		mv "$attempts.tmp" "$attempts" || return 1
+		sync
+	}
+
+	P_TOKEN=""; P_BOOT=""; P_END=""; P_SID=""; P_CONFIGS=""; P_RPCPID=""
+	if [ -f "$pending" ]; then
+		{ IFS= read -r P_TOKEN; IFS= read -r P_BOOT; IFS= read -r P_END; \
+		  IFS= read -r _from; IFS= read -r P_SID; IFS= read -r _old; \
+		  IFS= read -r P_CONFIGS; IFS= read -r P_RPCPID; } < "$pending" 2>/dev/null
+	fi
+
+	if [ ! -f "$pending" ]; then
+		if [ -f "$confirmed" ]; then cleanup_all; return 0; fi
+		rm -f "$backup" "$backup.tmp" "$pending.tmp" "$dir/applied.sha" "$dir/conflict" "$attempts" "$seen" "$seen.tmp" "$attempts.tmp"
+		rm -rf "$dir/restore.tmp"
+		return 0
+	fi
+	case "$P_TOKEN" in
+		''|*[!0-9a-f-]*)
+			cleanup_all
+			return 0 ;;
+	esac
+	case "$P_BOOT" in
+		''|*[!0-9a-f-]*)
+			cleanup_all
+			return 0 ;;
+	esac
+
+	current_boot=$(cat "$BOOT_ID" 2>/dev/null)
+	prev=$(cat "$seen" 2>/dev/null | tr -d '\n')
+	if [ -n "$current_boot" ] && [ "$P_BOOT" = "$current_boot" ]; then
+		return 0
+	fi
+	if [ -n "$prev" ] && [ "$prev" = "$current_boot" ]; then
+		return 0
+	fi
+
+	if [ -f "$confirmed" ] && [ "$(sed -n '1p' "$confirmed" 2>/dev/null)" = "$P_TOKEN" ]; then
+		cleanup_all
+		return 0
+	fi
+
+	configs=""
+	for c in $(printf '%s' "${P_CONFIGS:-network}" | tr ',' ' '); do
+		case "$c" in
+			network|dhcp|firewall|wireless) configs="$configs $c" ;;
+		esac
+	done
+	[ -n "$configs" ] || configs=" network"
+
+	att_token=""; att_count=0
+	if [ -f "$attempts" ]; then
+		{ IFS= read -r att_token; IFS= read -r att_count; } < "$attempts" 2>/dev/null
+		case "$att_count" in ''|*[!0-9]*) att_count=0 ;; esac
+		[ "$att_token" = "$P_TOKEN" ] || { att_token=""; att_count=0; }
+	fi
+
+	if [ ! -f "$backup" ]; then
+		cleanup_all
+		return 0
+	fi
+
+	# A copy from before the boot just ended is the restart we must guard
+	# against. One left over from an even older boot is stale.
+	if [ -n "$prev" ] && [ "$prev" != "$P_BOOT" ] && [ "$prev" != "$current_boot" ] &&
+	   [ "$att_token" != "$P_TOKEN" ]; then
+		cleanup_all
+		logger -t easywrt-lockout "discarded old saved settings"
+		return 0
+	fi
+
+	if [ "$att_token" = "$P_TOKEN" ] && [ "$att_count" -ge 2 ]; then
+		write_seen
+		logger -t easywrt-lockout "stopped retrying the saved settings; kept the saved copy"
+		return 0
+	fi
+
+	# A change saved to one of the same files while the lockout change was
+	# waiting is about to be replaced; leave a note for the page.
+	if [ -s "$dir/applied.sha" ]; then
+		record_conflicts "$configs" "$dir/applied.sha" "$dir/conflict"
+	fi
+
+	restore_config_archive "$backup" /etc/config "$dir/restore.tmp" $configs
+	rc=$?
+	if [ "$rc" = 0 ]; then
+		write_conflict_notice "$dir/conflict" "$dir/notice"
+		cleanup_all
+		logger -t easywrt-lockout "restored the old settings after a restart before the change was confirmed"
+	elif [ "$rc" = 2 ]; then
+		cleanup_all
+		logger -t easywrt-lockout "saved settings could not be read; left the current settings alone"
+	else
+		if [ "$att_token" = "$P_TOKEN" ]; then att_count=$((att_count + 1)); else att_count=1; fi
+		write_attempts "$att_count"
+		write_seen
+		rm -rf "$dir/restore.tmp"
+		logger -t easywrt-lockout "could not put the old settings back; kept the saved copy"
+	fi
+	return 0
+}

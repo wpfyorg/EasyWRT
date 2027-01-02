@@ -29,6 +29,14 @@ const RRDTOOL = '/usr/bin/rrdtool';
 const TP_STATE = '/tmp/easywrt-cloud-throughput.json';
 const TP_CACHE = '/tmp/easywrt-cloud-throughput-cache.json';
 const BACKUP_LIMIT = 2 * 1024 * 1024;
+const HISTORY_LOCK = '/tmp/easywrt-cloud-history.lock';
+const ANALYTICS_LOCK = '/etc/easywrt-analytics/.lock';
+const ANALYTICS_SAMPLER_LOCK = '/etc/easywrt-analytics/.sampler.lock';
+const ANALYTICS_INIT = '/etc/init.d/easywrt-analytics';
+const HISTORY_JOB = '/tmp/easywrt-cloud-history-job.json';
+const HISTORY_PLAIN = 4 * 1024 * 1024;
+const HISTORY_LIST = 2 * 1024 * 1024;
+const HISTORY_DAYS = [7, 30, 90];
 const APK = '/usr/bin/apk';
 const OPKG = '/bin/opkg';
 const OPKG_ALT = '/usr/bin/opkg';
@@ -378,7 +386,8 @@ function turso_history(reply, days) {
 }
 
 // Only fixed options, a random RAM path and a validated URL reach the shell.
-function request(tmp, c, method, path, body, mime, maxsize, allow404, timeout, bodyfile) {
+function request(tmp, c, method, path, body, mime, maxsize, allow404, timeout, bodyfile, headers) {
+	for (let n in [ 'auth', 'body', 'reply' ]) fs.unlink(tmp + '/' + n);
 	let auth = c?.token != null;
 	if (auth) {
 		let cfg = 'header = "Authorization: Bearer ' + c.token + '"\n';
@@ -387,15 +396,19 @@ function request(tmp, c, method, path, body, mime, maxsize, allow404, timeout, b
 	if (body != null && !write_private(tmp + '/body', body)) return { error: 'storage' };
 	let has_body = body != null || bodyfile != null;
 	let origin = c.provider == 'turso' ? c.url : c.provider == 'easywrt' ? EASY_ORIGIN : c.origin;
+	// History calls pass their own headers and read the plain status themselves.
+	let raw = type(headers) == 'string';
 	let cmd = CURL + " -q --silent --proto '=https' --max-redirs 0 --connect-timeout 4 --max-time " +
 		(timeout ?? (has_body ? 20 : 4)) +
 		" --noproxy '*' --max-filesize " + (maxsize || 600000) + (auth ? ' --config ' + tmp + '/auth' : '') +
-		(has_body ? " -X " + method + " -H 'Content-Type: " + (mime || 'application/json') + "' --data-binary @" + (bodyfile || tmp + '/body') : '') +
+		(raw ? headers : '') + (has_body || raw ? ' -X ' + method : '') +
+		(has_body ? " -H 'Content-Type: " + (mime || 'application/json') + "' --data-binary @" + (bodyfile || tmp + '/body') : '') +
 		" -o " + tmp + "/reply -w '%{http_code}' '" + origin + path + "' 2>/dev/null";
 	let p = fs.popen(cmd, 'r');
 	if (!p) return { error: 'transport' };
 	let status = p.read(4);
 	if (p.close() != 0) return { error: 'transport' };
+	if (raw) return { ok: !!match(status, /^2[0-9]{2}$/), status: int(status), path: tmp + '/reply' };
 	if (status == '401' || status == '403') return { error: 'unauthorized' };
 	if (status == '404' && allow404) return { error: 'http', status: 404 };
 	if (status == '500' && allow404) return { error: 'http', status: 500 };
@@ -622,19 +635,28 @@ function backup_available() {
 	return backup_reason() === null;
 }
 
+let DIGEST = null;
+try { DIGEST = require('digest'); } catch (e) {}
+const KDF_CACHE = {};
+
 function kdf_keys(pass, salt_hex) {
+	if (!match(salt_hex, /^[0-9a-f]{32}$/)) return null;
+	let ck = pass + ':' + salt_hex;
+	if (KDF_CACHE[ck]) return KDF_CACHE[ck];
 	let r = sh(OPENSSL + ' kdf -keylen 64 -kdfopt digest:SHA256 -kdfopt pass:' + shq(pass) +
 		' -kdfopt hexsalt:' + salt_hex + ' -kdfopt iter:200000 PBKDF2 2>/dev/null');
 	if (r.rc != 0) return null;
-	let hex = replace(r.out, /[^0-9a-fA-F]/g, '');
+	let hex = replace(trim(r.out), /[^0-9a-fA-F]/g, '');
 	if (length(hex) != 128) return null;
 	hex = lc(hex);
-	return { enc: substr(hex, 0, 64), mac: substr(hex, 64, 64) };
+	let out = { enc: substr(hex, 0, 64), mac: substr(hex, 64, 64) };
+	KDF_CACHE[ck] = out;
+	return out;
 }
 
-function encrypt_archive(plain, out, pass, tmp) {
-	let salt = rand_bytes(16), iv = rand_bytes(16);
-	if (!salt || !iv) return { error: 'storage' };
+function encrypt_archive(plain, out, pass, tmp, salt_hex) {
+	let salt = salt_hex ? hexdec(salt_hex) : rand_bytes(16), iv = rand_bytes(16);
+	if (!salt || length(salt) != 16 || !iv) return { error: 'storage' };
 	let keys = kdf_keys(pass, hexenc(salt));
 	if (!keys) return { error: 'crypto' };
 	let ctfile = tmp + '/ct';
@@ -1124,7 +1146,7 @@ function execute_action(act, args, c, st, now) {
 }
 
 function add_result(st, id, ok, detail) {
-	if (st.results.length >= 20) st.results = slice(st.results, length(st.results) - 19);
+	if (length(st.results) >= 20) st.results = slice(st.results, length(st.results) - 19);
 	push(st.results, { id: id, ok: ok === true, detail: clean_detail(detail) });
 }
 
@@ -1368,8 +1390,817 @@ export function backup_install_run(args) {
 	return true;
 };
 
+// True when nobody holds the lock right now.
+function lock_free(path) {
+	let f = fs.open(path, 'a', 0o600);
+	if (!f) return !fs.lstat(path);
+	let free = !!f.lock('xn');
+	f.close();
+	return free;
+};
+
+function history_job_write(job) {
+	return save_private(HISTORY_JOB, sprintf('%J', job));
+};
+
+function history_job_read() {
+	let j = read_private(HISTORY_JOB, 4096);
+	if (type(j) != 'object' || type(j.op) != 'string' || type(j.running) != 'bool') return null;
+	if (j.running && type(j.started) == 'int' && time() - j.started > 600) j.running = false;
+	return j;
+};
+
+function history_spawn(op) {
+	if (index([ 'sync', 'delete', 'restore' ], op) < 0) return { error: 'invalid' };
+	// Starting a job ends the former one, which may be a restore that has stopped the recorder.
+	if (!lock_free(HISTORY_LOCK)) return { error: 'busy' };
+	let doc = {
+		name: 'easywrt-cloud-history-job',
+		instances: {
+			run: { command: [ '/bin/sh', '-c', `/usr/bin/ucode /usr/libexec/easywrt-cloud.uc history ${op} </dev/null >/dev/null 2>&1` ] }
+		}
+	};
+	let started = null;
+	if (op == 'restore' || op == 'delete') {
+		started = time();
+		history_job_write({ op: op, running: true, started: started, ok: false, error: null });
+	}
+	let text = sprintf('%J', doc);
+	system(`${UBUS} -t 5 call service delete ${shq(sprintf('%J', { name: 'easywrt-cloud-history-job' }))} >/dev/null 2>&1 </dev/null`);
+	system(`(${UBUS} -t 5 call service set ${shq(text)} >/dev/null 2>&1 </dev/null &) >/dev/null 2>&1`);
+	return started ? { ok: true, started: started } : { ok: true };
+};
+
+function history_mod(name) {
+	try {
+		let load = loadstring("import * as mod from 'cortex." + name + "'; return mod;");
+		if (type(load) != 'function') return null;
+		let mod = load();
+		return type(mod) == 'object' ? mod : null;
+	} catch (e) { return null; }
+};
+
+function history_sha256(text) {
+	if (type(text) != 'string') return null;
+	if (DIGEST && type(DIGEST.sha256) == 'function') {
+		let h = DIGEST.sha256(text);
+		return type(h) == 'string' && match(h, /^[0-9a-f]{64}$/) ? lc(h) : null;
+	}
+	let t = make_tmp();
+	if (!t) return null;
+	let ok = write_private(t.tmp + '/in', text);
+	let r = ok ? sh(OPENSSL + ' dgst -sha256 -r ' + shq(t.tmp + '/in') + ' 2>/dev/null') : null;
+	drop_tmp(t);
+	if (!r || r.rc != 0) return null;
+	let m = match(r.out, /^([0-9a-fA-F]{64})/);
+	return m ? lc(m[1]) : null;
+};
+
+function history_sha256_file(path) {
+	let raw = null;
+	try { raw = fs.readfile(path, BACKUP_LIMIT + 1); } catch (e) {}
+	if (type(raw) != 'string' || length(raw) > BACKUP_LIMIT) return null;
+	return history_sha256(raw);
+};
+
+function history_clear_tmp(tmp) {
+	for (let n in [ 'auth', 'body', 'reply', 'plain', 'gz', 'enc', 'ct', 'prefix', 'mac', 'maccheck', 'dec', 'out' ])
+		gentle_unlink(tmp + '/' + n);
+};
+
+function history_call(tmp, c, method, path, body, bodyfile, maxsize, timeout, headers) {
+	let r = request(tmp, c, method, path, body, bodyfile ? 'application/octet-stream' : 'application/json',
+		maxsize || BACKUP_LIMIT, false, timeout, bodyfile, headers || '');
+	if (r.error == 'transport' || r.error == 'storage') return r;
+	return { ok: r.ok === true, status: r.status, path: r.path };
+};
+
+function history_http_error(r) {
+	if (r.error) return r;
+	if (r.status == 404 || r.status == 405 || r.status == 501) return { error: 'not_available' };
+	if (r.status == 401 || r.status == 403) return { error: 'unauthorized' };
+	return null;
+};
+
+function history_list(c, tmp) {
+	let r = history_call(tmp, c, 'GET', '/v1/history-store', null, null, HISTORY_LIST, 10);
+	let he = history_http_error(r);
+	if (he) return he;
+	if (!r.ok) return { error: 'server' };
+	let m = decode(r.path, HISTORY_LIST);
+	if (!m || type(m.enabled) != 'bool' || type(m.epoch) != 'int' || m.epoch < 0 ||
+	    index(HISTORY_DAYS, m.days) < 0 || type(m.keepDays) != 'int' || m.keepDays < 1 || m.keepDays > 90 ||
+	    type(m.used) != 'int' || m.used < 0 || type(m.pieces) != 'array' || length(m.pieces) > 20000)
+		return { error: 'invalid_response' };
+	let pieces = [];
+	for (let p in m.pieces) {
+		if (type(p) != 'object' || !match(p.kind || '', /^(events|states|regions)$/) ||
+		    !match(p.day || '', /^[0-9]{8}$/) || type(p.size) != 'int' || p.size < 1 || p.size > BACKUP_LIMIT ||
+		    !match(p.sha256 || '', /^[0-9a-f]{64}$/)) return { error: 'invalid_response' };
+		push(pieces, { kind: p.kind, day: p.day, size: p.size, sha256: lc(p.sha256) });
+	}
+	return { ok: true, meta: { enabled: m.enabled, epoch: m.epoch, days: m.days, keepDays: m.keepDays,
+		used: m.used, pieces: pieces } };
+};
+
+function history_settings(c, tmp, enabled, days) {
+	let r = history_call(tmp, c, 'POST', '/v1/history-store/settings',
+		sprintf('%J', { enabled: enabled, days: days }), null, 4096, 15);
+	let he = history_http_error(r);
+	if (he) return he;
+	if (!r.ok) return { error: 'server' };
+	let j = decode(r.path, 4096);
+	if (!j || j.ok !== true || type(j.enabled) != 'bool' || type(j.days) != 'int' ||
+	    type(j.epoch) != 'int' || j.epoch < 0) return { error: 'invalid_response' };
+	return { ok: true, enabled: j.enabled, days: j.days, epoch: j.epoch };
+};
+
+function history_clear_call(c, tmp, epoch) {
+	let r = history_call(tmp, c, 'POST', '/v1/history-store/clear',
+		sprintf('%J', { epoch: epoch }), null, 4096, 15);
+	let he = history_http_error(r);
+	if (he) return he;
+	let j = decode(r.path, 4096);
+	if (r.status == 409) {
+		if (j && type(j.epoch) == 'int' && j.epoch >= 0) return { error: 'stale_epoch', epoch: j.epoch };
+		return { error: 'server' };
+	}
+	if (!r.ok) return { error: 'server' };
+	if (!j || j.ok !== true || type(j.epoch) != 'int' || j.epoch < 0) return { error: 'invalid_response' };
+	return { ok: true, epoch: j.epoch };
+};
+
+function history_delete_call(c, tmp) {
+	let r = history_call(tmp, c, 'DELETE', '/v1/history-store', null, null, 4096, 15);
+	let he = history_http_error(r);
+	if (he) return he;
+	if (!r.ok) return { error: 'server' };
+	let j = decode(r.path, 4096);
+	if (!j || j.ok !== true) return { error: 'invalid_response' };
+	return { ok: true };
+};
+
+function history_put(c, tmp, st, enc, kind, day) {
+	let headers = " -H 'X-History-Epoch: " + st.epoch + "' -H 'X-History-Days: " + st.days + "'";
+	let r = history_call(tmp, c, 'PUT', '/v1/history-store/' + kind + '/' + day, null, enc, 4096, 45, headers);
+	if (r.error) return r;
+	let he = history_http_error(r);
+	if (he) return he;
+	let j = decode(r.path, 4096);
+	if (r.status == 409) {
+		if (j && j.code == 'history_day_expired') return { error: 'expired', keepDays: j.keepDays };
+		if (j && type(j.epoch) == 'int' && j.epoch >= 0) return { error: 'stale_epoch', epoch: j.epoch };
+		if (j && j.ok === false && !j.code) return { error: 'disabled' };
+		return { error: 'server' };
+	}
+	if (r.status == 413) return { error: 'quota' };
+	if (r.status == 400) return { error: 'rejected' };
+	if (!r.ok) return { error: 'server' };
+	if (!j || j.ok !== true || type(j.size) != 'int' || j.size < 1 || j.size > BACKUP_LIMIT ||
+	    !match(j.sha256 || '', /^[0-9a-f]{64}$/)) return { error: 'invalid_response' };
+	return { ok: true, size: j.size, sha256: lc(j.sha256) };
+};
+
+function history_get(c, tmp, p) {
+	let r = history_call(tmp, c, 'GET', '/v1/history-store/' + p.kind + '/' + p.day, null, null,
+		BACKUP_LIMIT + 1, 45);
+	if (r.error) return r;
+	if (r.status == 404) return { error: 'missing' };
+	let he = history_http_error(r);
+	if (he) return he;
+	if (!r.ok) return { error: 'server' };
+	let st = fs.lstat(r.path);
+	if (st?.type != 'file' || st.size < 1 || st.size > BACKUP_LIMIT) return { error: 'damaged' };
+	let sha = history_sha256_file(r.path);
+	if (!sha || sha != p.sha256) return { error: 'damaged' };
+	return { ok: true, path: r.path, size: st.size };
+};
+
+function history_clock_ok() {
+	let store = history_mod('analyticsstore');
+	if (store && type(store.clockOk) == 'function') {
+		try { return store.clockOk() === true; } catch (e) { return false; }
+	}
+	return time() >= 1735689600;
+};
+
+function history_boot_id() {
+	let id = null;
+	try { id = trim(fs.readfile('/proc/sys/kernel/random/boot_id', 65) || ''); } catch (e) {}
+	return type(id) == 'string' && match(id, /^[0-9a-f-]{36}$/) ? id : null;
+};
+
+function history_piece_count(kind, data) {
+	if (kind == 'events') return length(data.events || []);
+	if (kind == 'states') return length(data.d || []);
+	if (kind == 'regions') return length(keys(data.hourly || {})) + length(keys(data.daily || {}));
+	return 0;
+};
+
+function history_state_meta(st) {
+	if (type(st.keep_days) == 'int' && st.keep_days >= 1 && st.keep_days <= 90) return st.keep_days;
+	return index(HISTORY_DAYS, st.days) >= 0 ? st.days : 90;
+};
+
+function history_fail(hs, st, error, now) {
+	let n = (type(st.fail_count) == 'int' ? st.fail_count : 0) + 1;
+	let wait = min(86400, 60 * (1 << min(n - 1, 10)));
+	st.last_attempt = now;
+	st.last_error = error;
+	st.fail_count = n;
+	st.next_attempt = now + wait;
+	if (!hs.save(st)) return { error: 'storage' };
+	return { error: error, retry: wait };
+};
+
+function history_adopt(hs, st, epoch) {
+	if (type(epoch) == 'int' && epoch > st.epoch) st.epoch = epoch;
+};
+
+function history_send_clear(c, tmp, hs, st) {
+	for (let tries = 0; tries < 3; tries++) {
+		let cl = history_clear_call(c, tmp, st.epoch);
+		if (cl.error == 'stale_epoch') {
+			history_adopt(hs, st, cl.epoch);
+			continue;
+		}
+		if (!cl.ok) return cl;
+		st.epoch = max(st.epoch, cl.epoch);
+		st.pending_clear = false;
+		st.pieces = {};
+		st.server_used = 0;
+		st.last_size = 0;
+		return { ok: true };
+	}
+	return { error: 'stale_epoch' };
+};
+
+
+
+function history_delete_locked(c, hs) {
+	let t = make_tmp();
+	if (!t) return { error: 'storage' };
+	let r = history_delete_call(c, t.tmp);
+	drop_tmp(t);
+	if (!r.ok) return r;
+	let st = hs.load();
+	st.enabled = false;
+	st.pending_clear = false;
+	st.pending_settings = false;
+	st.pieces = {};
+	st.keep_days = null;
+	st.server_days = null;
+	st.server_enabled = false;
+	st.server_used = 0;
+	st.last_size = 0;
+	st.last_error = null;
+	st.fail_count = 0;
+	st.next_attempt = 0;
+	st.last_ok = time();
+	if (!hs.save(st)) return { error: 'storage' };
+	return { ok: true };
+};
+
+function history_sampler_lock() {
+	let f = fs.open(ANALYTICS_SAMPLER_LOCK, 'a', 0o600);
+	if (!f) return null;
+	if (f.lock('xn')) return f;
+	f.close();
+	return null;
+};
+
+function history_bucket_total(b) {
+	let total = 0;
+	for (let code, r in (type(b) == 'object' && b ? b : {})) {
+		if (type(r) != 'object' || !r) continue;
+		for (let field in [ 'direct', 'vpn', 'unknown' ])
+			if (type(r[field]) == 'int') total += r[field];
+	}
+	return total;
+};
+
+function history_regions_merge(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	let since = type(a.since) == 'int' && type(b.since) == 'int' ? min(a.since, b.since) :
+		type(a.since) == 'int' ? a.since : b.since;
+	let out = { v: 1, since: since, hourly: {}, daily: {}, trimmed: a.trimmed === true || b.trimmed === true };
+	for (let name in [ 'hourly', 'daily' ]) {
+		let am = type(a[name]) == 'object' && a[name] ? a[name] : {};
+		let bm = type(b[name]) == 'object' && b[name] ? b[name] : {};
+		let om = {};
+		for (let k, v in am) om[k] = v;
+		for (let k, v in bm)
+			if (!exists(om, k) || history_bucket_total(v) > history_bucket_total(om[k])) om[k] = v;
+		out[name] = om;
+	}
+	return out;
+};
+
+function history_validate_data(kind, day, data) {
+	if (type(data) != 'object' || data.v !== 1 || data.kind != kind || data.day != day) return false;
+	if (kind == 'events') return type(data.events) == 'array';
+	if (kind == 'states') return type(data.d) == 'array' && type(data.key) == 'object';
+	if (kind == 'regions') return type(data.hourly) == 'object' && type(data.daily) == 'object';
+	return false;
+};
+
+function history_unpack(path, pass, tmp, kind, day) {
+	let st = fs.lstat(path);
+	if (st?.type != 'file' || st.size < 84 || st.size > BACKUP_LIMIT) return { error: 'damaged' };
+	for (let n in [ 'gz', 'plain', 'ct', 'prefix', 'maccheck' ]) gentle_unlink(tmp + '/' + n);
+	let dr = decrypt_archive(path, tmp + '/gz', pass, tmp);
+	if (!dr.ok) return { error: dr.error == 'invalid_mac' || dr.error == 'crypto' ? 'wrong_passphrase' : 'damaged' };
+	let gz = fs.lstat(tmp + '/gz');
+	if (gz?.type != 'file' || gz.size < 10 || gz.size > BACKUP_LIMIT) return { error: 'damaged' };
+	let gzraw = null;
+	try { gzraw = fs.readfile(tmp + '/gz', BACKUP_LIMIT + 1); } catch (e) {}
+	if (type(gzraw) != 'string' || length(gzraw) != gz.size) return { error: 'damaged' };
+	let isize = ord(gzraw, length(gzraw) - 4) + (ord(gzraw, length(gzraw) - 3) << 8) +
+		(ord(gzraw, length(gzraw) - 2) << 16) + (ord(gzraw, length(gzraw) - 1) << 24);
+	if (isize <= 0 || isize > HISTORY_PLAIN) return { error: 'damaged' };
+	let gr = sh('gzip -dc ' + shq(tmp + '/gz') + ' > ' + shq(tmp + '/plain') + ' 2>/dev/null');
+	if (gr.rc != 0) return { error: 'damaged' };
+	let plain = fs.lstat(tmp + '/plain');
+	if (plain?.type != 'file' || plain.size <= 0 || plain.size > HISTORY_PLAIN || plain.size != isize) return { error: 'damaged' };
+	let data = decode(tmp + '/plain', HISTORY_PLAIN);
+	if (!history_validate_data(kind, day, data)) return { error: 'damaged' };
+	return { ok: true, data: data };
+};
+
+export function history_status() {
+	let hs = history_mod('historystore');
+	if (!hs) return { error: 'unavailable' };
+	let st = hs.load();
+	let pass = !!passphrase_load();
+	let avail = backup_available();
+	let reason = backup_reason();
+	let c = load_config();
+	let job = history_job_read();
+	let state = 'off';
+	if (st.enabled) {
+		if (job && job.running && job.op == 'restore') state = 'restoring';
+		else if (!pass) state = 'needs_passphrase';
+		else if (!avail) state = 'needs_encryption';
+		else if (st.last_error == 'not_available') state = 'unavailable';
+		else if (st.last_error) state = 'failing';
+		else state = 'on';
+	}
+	return {
+		enabled: st.enabled,
+		days: st.days,
+		state: state,
+		passphrase: pass,
+		backup_available: avail,
+		backup_reason: reason,
+		paired: !!(c && c.provider == 'easywrt' && type(c.token) == 'string' && length(c.token)),
+		last_attempt: st.last_attempt || 0,
+		last_ok: st.last_ok || 0,
+		last_error: st.last_error || null,
+		fail_count: st.fail_count || 0,
+		next_attempt: st.next_attempt || 0,
+		keep_days: st.keep_days,
+		server_days: st.server_days,
+		server_enabled: st.server_enabled,
+		used: st.server_used || 0,
+		size: st.last_size || st.server_used || 0,
+		pieces: length(st.pieces || {}),
+		epoch: st.epoch || 0,
+		pending_clear: !!st.pending_clear,
+		pending_settings: !!st.pending_settings,
+		last_restore: st.last_restore || 0,
+		job: job,
+	};
+};
+
+function history_restore_run(c, hs, st, tmp, pass, skipDamaged) {
+	let store = history_mod('analyticsstore');
+	let ev = history_mod('eventhistory');
+	let ds = history_mod('devicestate');
+	let reg = history_mod('regional');
+	if (!store || !ev || !ds || !reg || type(store.mergeCloud) != 'function') return { error: 'unavailable' };
+	let localStates = null;
+	try { localStates = store.read('states'); } catch (e) {}
+	let localFirst = type(localStates) == 'object' && localStates && type(localStates.first) == 'int' && localStates.first > 0 ? localStates.first : null;
+	if (st.pending_clear) {
+		let cl = history_send_clear(c, tmp, hs, st);
+		if (!cl.ok) return { error: cl.error };
+	}
+	let lr = history_list(c, tmp);
+	if (!lr.ok) return { error: lr.error };
+	let meta = lr.meta;
+	let startEpoch = st.epoch;
+	history_adopt(hs, st, meta.epoch);
+	st.server_enabled = meta.enabled;
+	st.server_days = meta.days;
+	st.keep_days = meta.keepDays;
+	st.server_used = meta.used;
+	if (!length(meta.pieces)) return { error: 'empty' };
+	let sorted = [];
+	for (let p in meta.pieces) push(sorted, p);
+	sort(sorted, (a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0);
+	let aEvents = [], aStates = null, aRegions = null, hasEvents = false, hasStates = false, hasRegions = false;
+	let damaged = false;
+	for (let p in sorted) {
+		let gr = history_get(c, tmp, p);
+		if (!gr.ok) {
+			let err = gr.error == 'missing' ? 'damaged' : gr.error;
+			if (skipDamaged && err == 'damaged') { damaged = true; continue; }
+			return { error: err };
+		}
+		let ur = history_unpack(gr.path, pass, tmp, p.kind, p.day);
+		if (!ur.ok) {
+			if (skipDamaged && ur.error == 'damaged') { damaged = true; continue; }
+			return { error: ur.error };
+		}
+		let data = ur.data;
+		if (p.kind == 'events') {
+			let merged = ev.merge(aEvents, data.events);
+			if (type(merged) != 'array') return { error: 'damaged' };
+			aEvents = merged; hasEvents = true;
+		} else if (p.kind == 'states') {
+			if (localFirst != null && data.first >= localFirst) continue;
+			let d = data.d;
+			if (localFirst != null) {
+				let kept = [];
+				for (let delta in d)
+					if (type(delta) == 'object' && type(delta.t) == 'int' && delta.t < localFirst) push(kept, delta);
+				d = kept;
+			}
+			let last = length(d) ? d[length(d) - 1].t : data.first;
+			let local = { v: 1, first: data.first, last: last, key: data.key, d: d };
+			if (aStates === null) aStates = local;
+			else {
+				let merged = ds.merge(aStates, local);
+				if (type(merged) != 'object') return { error: 'damaged' };
+				aStates = merged;
+			}
+			hasStates = true;
+		} else {
+			let local = { v: 1, since: data.since, hourly: data.hourly, daily: data.daily, trimmed: data.trimmed === true };
+			aRegions = aRegions === null ? local : history_regions_merge(aRegions, local);
+			if (type(aRegions) != 'object') return { error: 'damaged' };
+			hasRegions = true;
+		}
+	}
+	let saved = {};
+	if (hasEvents) saved.events = aEvents;
+	if (hasStates) saved.states = aStates;
+	if (hasRegions) saved.regions = aRegions;
+	let lock = fs.open(ANALYTICS_LOCK, 'a', 0o600);
+	if (!lock) return { error: 'storage' };
+	if (!lock.lock('x')) { lock.close(); return { error: 'busy' }; }
+	let disk = hs.load();
+	if (disk.epoch != startEpoch || disk.pending_clear) { lock.close(); return { error: 'cleared' }; }
+	let wasRunning = sh(ANALYTICS_INIT + ' running >/dev/null 2>&1').rc == 0;
+	let sampler = null;
+	if (wasRunning) {
+		if (sh(ANALYTICS_INIT + ' stop >/dev/null 2>&1').rc != 0) { lock.close(); return { error: 'service' }; }
+		sampler = history_sampler_lock();
+		if (!sampler) {
+			lock.close();
+			sh(ANALYTICS_INIT + ' start >/dev/null 2>&1');
+			return { error: 'service' };
+		}
+	}
+	let mr = null;
+	try { mr = store.mergeCloud(saved, { events: ev.merge, states: ds.merge, regions: history_regions_merge }); }
+	catch (e) { mr = null; }
+	if (sampler) { sampler.close(); sampler = null; }
+	let restarted = !wasRunning || sh(ANALYTICS_INIT + ' start >/dev/null 2>&1').rc == 0;
+	lock.close();
+	if (!restarted) return { error: 'service' };
+	if (!mr || mr.ok !== true) return { error: mr?.error || 'storage' };
+	st.last_restore = time();
+	st.last_error = damaged ? 'damaged' : null;
+	st.last_attempt = time();
+	if (!hs.save(st)) return { error: 'storage' };
+	return damaged ? { ok: true, damaged: true, pieces: length(sorted) } : { ok: true, pieces: length(sorted) };
+};
+
+function history_restore_locked(c, hs) {
+	let st = hs.load();
+	if (!st.enabled) return { error: 'off' };
+	let pass = passphrase_load();
+	if (!pass) return { error: 'no_passphrase' };
+	if (!backup_available()) return { error: 'unavailable' };
+	let t = make_tmp();
+	if (!t) return { error: 'storage' };
+	let out = null;
+	try { out = history_restore_run(c, hs, st, t.tmp, pass); }
+	catch (e) { out = { error: 'storage' }; }
+	drop_tmp(t);
+	return out;
+};
+
+function history_sync_run(c, hs, st, tmp, now) {
+	let startEpoch = st.epoch;
+	let lr = history_list(c, tmp);
+	if (!lr.ok) {
+		if (lr.error == 'not_available') {
+			st.last_attempt = now;
+			st.last_error = 'not_available';
+			st.next_attempt = now + 3600;
+			st.fail_count = 0;
+			if (!hs.save(st)) return { error: 'storage' };
+			return { error: 'not_available' };
+		}
+		return history_fail(hs, st, lr.error, now);
+	}
+	let meta = lr.meta;
+	history_adopt(hs, st, meta.epoch);
+	st.server_enabled = meta.enabled;
+	st.server_days = meta.days;
+	st.keep_days = meta.keepDays;
+	st.server_used = meta.used;
+	let server = {};
+	for (let p in meta.pieces) server[p.kind + '/' + p.day] = p;
+
+	let cleared = false;
+	if (st.pending_clear) {
+		let cl = history_send_clear(c, tmp, hs, st);
+		if (!cl.ok) return history_fail(hs, st, cl.error, now);
+		cleared = true;
+		server = {};
+		st.server_enabled = true;
+		st.server_days = st.days;
+	}
+	if (!st.enabled) {
+		if (st.pending_settings) {
+			let sr = history_settings(c, tmp, false, st.days);
+			if (!sr.ok) return history_fail(hs, st, sr.error, now);
+			st.epoch = max(st.epoch, sr.epoch);
+			st.pending_settings = false;
+			st.server_enabled = sr.enabled;
+			st.server_days = sr.days;
+		}
+		st.last_attempt = now;
+		st.last_error = null;
+		st.fail_count = 0;
+		st.next_attempt = now + 3600;
+		if (!hs.save(st)) return { error: 'storage' };
+		return { ok: true, skipped: 'off' };
+	}
+	if (cleared) {
+		st.last_attempt = now;
+		st.last_ok = now;
+		st.last_error = null;
+		st.fail_count = 0;
+		st.next_attempt = now + 3600;
+		st.last_size = 0;
+		if (!hs.save(st)) return { error: 'storage' };
+		return { ok: true, skipped: 'cleared' };
+	}
+	if (st.pending_settings || meta.enabled !== true || meta.days != st.days) {
+		let sr = history_settings(c, tmp, true, st.days);
+		if (!sr.ok) return history_fail(hs, st, sr.error, now);
+		st.epoch = max(st.epoch, sr.epoch);
+		st.pending_settings = false;
+		st.server_enabled = sr.enabled;
+		st.server_days = sr.days;
+		let again = history_list(c, tmp);
+		if (!again.ok) return history_fail(hs, st, again.error, now);
+		meta = again.meta;
+		history_adopt(hs, st, meta.epoch);
+		st.server_enabled = meta.enabled;
+		st.server_days = meta.days;
+		st.keep_days = meta.keepDays;
+		st.server_used = meta.used;
+		server = {};
+		for (let p in meta.pieces) server[p.kind + '/' + p.day] = p;
+	}
+
+	let pass = passphrase_load();
+	let skip = !pass ? 'no_passphrase' : !backup_available() ? 'unavailable' : !history_clock_ok() ? 'clock' : null;
+	if (skip) {
+		st.last_attempt = now;
+		st.last_ok = now;
+		st.last_error = skip;
+		st.fail_count = 0;
+		st.next_attempt = now + 3600;
+		if (!hs.save(st)) return { error: 'storage' };
+		return { ok: true, skipped: skip };
+	}
+	if (!st.pass_salt) st.pass_salt = hexenc(rand_bytes(16));
+	let passCheck = history_sha256(st.pass_salt + ':' + pass);
+	if (!passCheck) return history_fail(hs, st, 'crypto', now);
+	if (st.pass_check != passCheck) {
+		if (st.pass_check) {
+			let cl = history_send_clear(c, tmp, hs, st);
+			if (!cl.ok) return history_fail(hs, st, cl.error, now);
+			server = {};
+		}
+		st.pass_check = passCheck;
+		st.pieces = {};
+	}
+
+	let boot = history_boot_id();
+	let damaged = false;
+	if (boot && st.boot_id != boot) {
+		let rr = history_restore_run(c, hs, st, tmp, pass, true);
+		if (rr.error == 'empty') {
+			// No cloud copy yet.
+		} else if (rr.error == 'damaged' || rr.damaged === true) {
+			damaged = true;
+		} else if (rr.error) {
+			return history_fail(hs, st, rr.error, now);
+		}
+		st.boot_id = boot;
+	}
+
+	let keep = history_state_meta(st);
+	let store = history_mod('analyticsstore');
+	let ev = history_mod('eventhistory');
+	let ds = history_mod('devicestate');
+	let reg = history_mod('regional');
+	if (!store || !ev || !ds || !reg) return history_fail(hs, st, 'unavailable', now);
+	let salt = hexenc(rand_bytes(16));
+	let piecesMap = st.pieces;
+	let changed = false;
+	for (let kind in [ 'events', 'states', 'regions' ]) {
+		let mod = kind == 'events' ? ev : kind == 'states' ? ds : reg;
+		let raw = null;
+		try { raw = store.read(kind); } catch (e) { return history_fail(hs, st, 'unreadable', now); }
+		let pieces = hs.pieces(kind, raw, keep, now);
+		for (let piece in pieces) {
+			let key = kind + '/' + piece.day;
+			let plain = sprintf('%J', piece.data);
+			if (length(plain) > HISTORY_PLAIN) return history_fail(hs, st, 'too_large', now);
+			let plainHash = history_sha256(plain);
+			if (!plainHash) return history_fail(hs, st, 'crypto', now);
+			let count = history_piece_count(kind, piece.data);
+			let prev = piecesMap[key];
+			let srv = server[key];
+			if (prev && srv && prev.kind == kind && prev.day == piece.day && prev.plain == plainHash &&
+			    prev.sha256 == srv.sha256 && prev.size == srv.size) continue;
+			if (prev && srv && prev.kind == kind && prev.day == piece.day && type(prev.count) == 'int' &&
+			    count < prev.count && prev.sha256 == srv.sha256 && prev.size == srv.size) continue;
+			history_clear_tmp(tmp);
+			if (!write_private(tmp + '/plain', plain)) return history_fail(hs, st, 'storage', now);
+			let gr = sh('gzip -n -c ' + shq(tmp + '/plain') + ' > ' + shq(tmp + '/gz') + ' 2>/dev/null');
+			if (gr.rc != 0) return history_fail(hs, st, 'crypto', now);
+			let er = encrypt_archive(tmp + '/gz', tmp + '/enc', pass, tmp, salt);
+			if (er.error) return history_fail(hs, st, er.error == 'too_large' ? 'too_large' : er.error, now);
+			let cur = hs.load();
+			if (cur.epoch != startEpoch || cur.pending_clear) return { ok: true, skipped: 'cleared' };
+			let res = null;
+			for (let tries = 0; tries < 3; tries++) {
+				res = history_put(c, tmp, st, tmp + '/enc', kind, piece.day);
+				if (res.error == 'stale_epoch') {
+					history_adopt(hs, st, res.epoch);
+					continue;
+				}
+				break;
+			}
+			if (res.error == 'expired') {
+				delete piecesMap[key];
+				continue;
+			}
+			if (!res.ok) return history_fail(hs, st, res.error, now);
+			let old = piecesMap[key];
+			st.server_used = max(0, (st.server_used || 0) - (old && old.size ? old.size : 0)) + res.size;
+			piecesMap[key] = { sha256: res.sha256, plain: plainHash, size: res.size, kind: kind, day: piece.day, count: count };
+			server[key] = { kind: kind, day: piece.day, size: res.size, sha256: res.sha256 };
+			changed = true;
+		}
+	}
+	let minDay = hs.dayKey(now - (keep - 1) * 86400);
+	let maxDay = hs.dayKey(now + 2 * 86400);
+	for (let key, p in piecesMap) {
+		if (type(p) != 'object' || !p.day || p.day < minDay || p.day > maxDay) delete piecesMap[key];
+	}
+	st.last_attempt = now;
+	st.last_ok = now;
+	st.last_error = damaged ? 'damaged' : null;
+	st.fail_count = 0;
+	st.next_attempt = now + 3600;
+	st.last_size = st.server_used || 0;
+	let disk = hs.load();
+	if (disk.epoch != startEpoch || disk.pending_clear) return { ok: true, skipped: 'cleared' };
+	if (!hs.save(st)) return { error: 'storage' };
+	return { ok: true, changed: changed, size: st.last_size };
+};
+
+function history_sync_locked(c, hs, st) {
+	// A clear that is still running has raised the epoch but not yet removed the local history.
+	if (st.pending_clear && !lock_free(ANALYTICS_LOCK)) return { error: 'busy' };
+	if (!st.enabled && !st.pending_clear && !st.pending_settings) return { ok: true, skipped: 'off' };
+	let now = time();
+	let urgent = (st.pending_clear || st.pending_settings) && !st.fail_count;
+	if (st.next_attempt && st.next_attempt > now && !urgent) return { ok: true, skipped: 'wait' };
+	if (!history_clock_ok() && !st.pending_clear && !st.pending_settings) {
+		st.last_attempt = now;
+		st.last_error = 'clock';
+		if (!hs.save(st)) return { error: 'storage' };
+		return { ok: true, skipped: 'clock' };
+	}
+	let t = make_tmp();
+	if (!t) return { error: 'storage' };
+	let out = null;
+	try { out = history_sync_run(c, hs, st, t.tmp, now); }
+	catch (e) { out = { error: 'storage' }; }
+	drop_tmp(t);
+	return out;
+};
+
+export function history_run(op) {
+	let c = load_config();
+	if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) return { error: 'not_configured' };
+	let hs = history_mod('historystore');
+	if (!hs) return { error: 'unavailable' };
+	let lock = fs.open(HISTORY_LOCK, 'a', 0o600);
+	if (!lock) return { error: 'storage' };
+	if (!lock.lock('xn')) { lock.close(); return { error: 'busy' }; }
+	let result = null, job = null;
+	try {
+		if (op == 'restore' || op == 'delete') {
+			let prior = history_job_read();
+			let started = prior && prior.running && prior.op == op && type(prior.started) == 'int' ? prior.started : time();
+			job = { op: op, running: true, started: started, ok: false, error: null };
+			history_job_write(job);
+		}
+		if (op == 'sync') result = history_sync_locked(c, hs, hs.load());
+		else if (op == 'delete') result = history_delete_locked(c, hs);
+		else if (op == 'restore') result = history_restore_locked(c, hs);
+		else result = { error: 'invalid' };
+	} catch (e) { result = { error: 'storage' }; }
+	if (job) {
+		job.running = false;
+		job.ok = result?.ok === true;
+		job.error = result?.error || null;
+		job.at = time();
+		history_job_write(job);
+	}
+	lock.close();
+	return result;
+};
+
+function history_set(args) {
+	let hs = history_mod('historystore');
+	if (!hs) return { error: 'unavailable' };
+	let lock = fs.open(HISTORY_LOCK, 'a', 0o600);
+	if (!lock) return { error: 'storage' };
+	if (!lock.lock('xn')) { lock.close(); return { error: 'busy' }; }
+	let result = null;
+	try {
+		let st = hs.load();
+		let enabled = args?.enabled;
+		if (type(enabled) != 'bool') result = { error: 'invalid' };
+		else {
+			let days = args?.days;
+			if (days != null && (type(days) != 'int' || index(HISTORY_DAYS, days) < 0)) result = { error: 'invalid' };
+			else {
+				let nextDays = days == null ? st.days : days;
+				if (enabled) {
+					if (!passphrase_load()) result = { error: 'needs_passphrase' };
+					else if (!backup_available()) result = { error: 'needs_encryption' };
+					else {
+						let c = load_config();
+						if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) result = { error: 'not_paired' };
+					}
+				}
+				if (!result) {
+					if (nextDays != st.days) {
+						st.days = nextDays;
+						st.pending_settings = true;
+					}
+					st.enabled = enabled;
+					if (!hs.save(st)) result = { error: 'storage' };
+				}
+				if (!result) result = history_status();
+			}
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	lock.close();
+	if (result && !result.error && args?.enabled === true) history_spawn('sync');
+	return result;
+};
+
+function history_delete_start() {
+	let hs = history_mod('historystore');
+	if (!hs) return { error: 'unavailable' };
+	let c = load_config();
+	if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) return { error: 'not_paired' };
+	return history_spawn('delete');
+};
+
+function history_restore_start() {
+	let hs = history_mod('historystore');
+	if (!hs) return { error: 'unavailable' };
+	if (!passphrase_load()) return { error: 'needs_passphrase' };
+	if (!backup_available()) return { error: 'needs_encryption' };
+	let c = load_config();
+	if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) return { error: 'not_paired' };
+	return history_spawn('restore');
+};
+
 export function cloud(action, args) {
 	let c = load_config(), curl = !!fs.access(CURL, 'x');
+	if (action == 'history_status') return history_status();
+	if (action == 'history_settings') return history_set(args);
+	if (action == 'history_delete') return history_delete_start();
+	if (action == 'history_restore') return history_restore_start();
+	if (action == 'history_sync') return history_spawn('sync');
 	if (action == 'status') {
 		let tp = throughput_state();
 		let st = {
@@ -1788,6 +2619,7 @@ function day(ts) {
 }
 
 /* the start of the nlbwmon accounting period, as its database_interval sets it */
+
 function usage_period(interval, now) {
 	let t = localtime(now), m;
 	if ((m = match(interval ?? '1', /^(-?[0-9]+)$/))) {

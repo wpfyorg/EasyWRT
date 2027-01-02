@@ -20,6 +20,7 @@ const callEventRange = rpc.declare({ object: 'easywrt.timeline', method: 'events
 const callState = rpc.declare({ object: 'easywrt.timeline', method: 'state', params: [ 'time' ], expect: { '': {} } });
 const callChanges = rpc.declare({ object: 'easywrt.timeline', method: 'changes', params: [ 'from', 'to', 'version' ], expect: { '': {} } });
 const callAnalytics = rpc.declare({ object: 'easywrt.analytics', method: 'status', expect: { '': {} } });
+const callHistory = rpc.declare({ object: 'easywrt.cloud', method: 'history_status', expect: { '': {} } });
 
 /* Recorded device changes: label, tone, chip icon, category. */
 const CHANGE = {
@@ -952,18 +953,22 @@ return view.extend({
 	async refreshAnalytics() {
 		if (this.analyticsBusy) return;
 		this.analyticsBusy = true;
-		let reply = null;
-		try { reply = await callAnalytics(); } catch { /* the add-on is optional */ }
+		let reply = null, hist = null;
+		try { [ reply, hist ] = await Promise.all([ callAnalytics().catch(() => null), callHistory().catch(() => null) ]); } catch { /* the add-on is optional */ }
 		this.analyticsBusy = false;
-		this.applyAnalytics(reply);
+		this.applyAnalytics(reply, hist);
 	},
 
-	applyAnalytics(reply) {
+	applyAnalytics(reply, hist) {
 		if (!this.usbNote) return;
 		const show = !!reply && reply.events === true && reply.running === true &&
 			reply.usb === true && reply.usbReady === false && typeof reply.pending === 'boolean';
 		if (show) {
-			const local = ' ' + _('Timeline history is never sent to EasyWRT Cloud.');
+			const local = ' ' + (hist && hist.enabled === true
+				? _('Timeline history is sent to EasyWRT Cloud because cloud history is turned on.')
+				: hist && hist.enabled === false
+					? _('Timeline history is never sent to EasyWRT Cloud.')
+					: _('Timeline history is only sent to EasyWRT Cloud when cloud history is turned on.'));
 			const settings = E('a', { href: L.url('admin/insights') }, [ _('Insights › Collection settings') ]);
 			if (reply.usbState === 'unapproved')
 				dom.content(this.usbNote, [ _('Your history drive needs your approval again. Until then, new history stays in memory and is lost if the router restarts. Choose Use this drive again in '), settings, '.', local ]);
