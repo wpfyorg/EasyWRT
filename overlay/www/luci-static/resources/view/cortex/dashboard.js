@@ -1118,7 +1118,7 @@ return view.extend({
 
 	portTotals() {
 		const u = this.snap?.usage;
-		if (!this.snap?.offload || !u) return null;
+		if (!this.snap?.offload || !u || !u.since) return null;
 		const start = this.currentPeriod();
 		const key = (ms) => { const d = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 		const from = start ? key(start) : null;
@@ -1399,7 +1399,7 @@ return view.extend({
 	},
 
 	portHistory(range) {
-		const u = this.snap.usage, now = Date.now();
+		const u = this.snap.usage, now = Date.now(), nowS = Math.floor(now / 1000), since = +u.since || 0;
 		const key = (ms) => { const d = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 		let rows, step;
 		if (range == '1d') {
@@ -1411,7 +1411,11 @@ return view.extend({
 			rows = Object.entries(u.days || {}).filter(([ d ]) => d >= from).sort().map(([ d, v ]) => [ Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000), v[0], v[1] ]);
 			step = 86400;
 		}
-		return { times: rows.map((r) => r[0] * 1000), cols: [ rows.map((r) => r[1] / step), rows.map((r) => r[2] / step) ] };
+		const rate = (r, i) => {
+			const start = since > r[0] ? since : r[0], end = nowS < r[0] + step ? nowS : r[0] + step;
+			return r[i] / (end > start ? end - start : 1);
+		};
+		return { times: rows.map((r) => r[0] * 1000), cols: [ rows.map((r) => rate(r, 1)), rows.map((r) => rate(r, 2)) ] };
 	},
 
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
@@ -1460,8 +1464,15 @@ return view.extend({
 		if (!this.historyMod) return Promise.resolve();
 		const file = data.rrdPath(host, source.name);
 		const portSeries = this.chartView == 'internet' && this.snap.offload && this.snap.usage && range != '1h' ? this.portHistory(range) : null;
-		const sourceP = portSeries ? Promise.resolve([ portSeries, portSeries, lr ? this.latHist(lr) : null ]) :
-			Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]);
+		const rrdP = Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]);
+		const sourceP = portSeries ? Promise.all([ rrdP, portSeries ]).then(([[ old, , lat ], port]) => {
+			const cut = (+this.snap.usage.since || 0) * 1000, rows = [];
+			if (old) old.times.forEach((t, i) => { if (t < cut) rows.push([ t, old.cols[0][i], old.cols[1][i] ]); });
+			port.times.forEach((t, i) => rows.push([ t, port.cols[0][i], port.cols[1][i] ]));
+			rows.sort((a, b) => a[0] - b[0]);
+			const merged = { times: rows.map((r) => r[0]), cols: [ rows.map((r) => r[1]), rows.map((r) => r[2]) ] };
+			return [ merged, merged, lat ];
+		}) : rrdP;
 		return sourceP.then(([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)
 				return;
