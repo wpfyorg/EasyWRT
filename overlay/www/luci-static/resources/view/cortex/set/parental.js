@@ -360,21 +360,55 @@ return view.extend({
 			return m['person:' + p.id] != null ? m['person:' + p.id] : m[p.id];
 		}
 
-		function networkUsable(name) {
-			if (!name) return false;
-			const nets = state.status.networks;
-			if (!Array.isArray(nets) || !nets.length) return true;
-			const n = nets.find((x) => x.name === name);
-			return !!(n && n.device);
+		function personNetworks(p) {
+			const out = {};
+			const pmacs = (p.macs || []).map((m) => String(m).toLowerCase());
+			const nets = state.status.networks || [];
+			const byDev = {};
+			nets.forEach((n) => { if (n.device) byDev[n.device] = n.name; });
+			const netOf = (dev) => byDev[dev] || (nets.some((n) => n.name === dev) ? dev : '');
+			const add = (mac, net) => {
+				const m = String(mac || '').toLowerCase();
+				if (!net || pmacs.indexOf(m) < 0) return;
+				if (!out[m]) out[m] = {};
+				out[m][net] = true;
+			};
+			for (const e of state.status.active_networks || []) {
+				const net = netOf(e.device);
+				if (!net) continue;
+				if (Array.isArray(e.macs)) e.macs.forEach((mac) => add(mac, net));
+				for (const prof of e.profiles || []) {
+					if (prof === 'person:' + p.id) pmacs.forEach((mac) => add(mac, net));
+					else if (String(prof).startsWith('rule:')) {
+						const r = rules().find((x) => x.id === String(prof).slice(5));
+						if (r && r.who === 'devices') (r.macs || []).forEach((mac) => add(mac, net));
+					}
+				}
+			}
+			const dn = state.status.device_networks;
+			if (dn && typeof dn === 'object') {
+				pmacs.forEach((mac) => {
+					const v = dn[mac] ?? dn[mac.toUpperCase()];
+					if (typeof v === 'string') add(mac, v);
+					else if (Array.isArray(v)) v.forEach((net) => add(mac, net));
+				});
+			}
+			return out;
+		}
+
+		function personOnNetwork(p, network) {
+			if (!network) return false;
+			const map = personNetworks(p);
+			return Object.keys(map).some((mac) => map[mac][network] === true);
 		}
 
 		function ruleAppliesToPerson(r, p) {
 			if (r.who === 'person') return r.person === p.id;
-			if (r.who === 'network') return networkUsable(r.network);
+			if (r.who === 'network') return personOnNetwork(p, r.network);
 			if (r.who === 'devices') {
 				const macs = (p.macs || []).map((m) => String(m).toLowerCase());
 				if (!(r.macs || []).some((m) => macs.indexOf(String(m).toLowerCase()) >= 0)) return false;
-				return !r.network || networkUsable(r.network);
+				return !r.network || personOnNetwork(p, r.network);
 			}
 			return false;
 		}

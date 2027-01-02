@@ -690,26 +690,44 @@ test('a whole-network rule always blocks all internet and never app lists', asyn
   assert.equal(rule.network, 'lan');
 });
 
-test('person status and top line count applicable device and network rules', async () => {
-  const rules = [
-    { id: 'r_dev', name: 'Tablet block', who: 'devices', person: '', macs: [ '02:00:00:00:00:07' ],
-      network: '', what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true },
-    { id: 'r_net', name: 'Network block', who: 'network', person: '', macs: [], network: 'lan',
-      what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true }
-  ];
-  for (const rule of rules) {
-    const model = sampleModel({
-      people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
-      rules: [ rule ]
-    });
-    const h = setup({ status: baseStatus({ model }) });
-    await h.mount();
-    const row = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
+test('person status counts network and device rules only on the network holding their device', async () => {
+  const twoNets = [ { name: 'lan', device: 'br-lan' }, { name: 'kids', device: 'br-lan.20' } ];
+  const person = { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] };
+  const devRule = { id: 'r_dev', name: 'Tablet block', who: 'devices', person: '', macs: [ '02:00:00:00:00:07' ],
+    network: 'kids', what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true };
+  const netRule = { id: 'r_net', name: 'Network block', who: 'network', person: '', macs: [], network: 'kids',
+    what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true };
+  for (const rule of [ devRule, netRule ]) {
+    const blockedModel = sampleModel({ people: [ person ], rules: [ rule ] });
+    const blocked = setup({ status: baseStatus({
+      model: blockedModel, networks: twoNets,
+      active_networks: [ { device: 'br-lan.20', profiles: [ 'person:sita' ], macs: [ '02:00:00:00:00:07' ] } ]
+    }) });
+    await blocked.mount();
+    const row = [ ...blocked.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
     assert.ok(row);
     assert.match(row.textContent, /Blocked now/);
     assert.doesNotMatch(row.textContent, /\bFree\b/);
-    assert.match(h.text(), new RegExp(`Sita is blocked by ${rule.name}\\.`));
-    assert.doesNotMatch(h.text(), /Everything is allowed right now/);
+    assert.match(blocked.text(), new RegExp(`Sita is blocked by ${rule.name}\\.`));
+    assert.doesNotMatch(blocked.text(), /Everything is allowed right now/);
+
+    const elsewhere = setup({ status: baseStatus({
+      model: blockedModel, networks: twoNets,
+      active_networks: [ { device: 'br-lan', profiles: [ 'person:sita' ], macs: [ '02:00:00:00:00:07' ] } ]
+    }) });
+    await elsewhere.mount();
+    const freeRow = [ ...elsewhere.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
+    assert.ok(freeRow);
+    assert.doesNotMatch(freeRow.textContent, /Blocked now/);
+    assert.ok([ ...freeRow.querySelectorAll('.u-chip') ].find((c) => c.textContent.trim() === 'Free'));
+
+    const unknown = setup({ status: baseStatus({
+      model: blockedModel, networks: twoNets, active_networks: []
+    }) });
+    await unknown.mount();
+    const unknownRow = [ ...unknown.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
+    assert.ok(unknownRow);
+    assert.doesNotMatch(unknownRow.textContent, /Blocked now/);
   }
 });
 
