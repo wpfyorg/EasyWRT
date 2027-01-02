@@ -121,9 +121,9 @@ class OverlayTest(unittest.TestCase):
         for method in ('cloudStatus', 'cloudScope', 'connect', 'cloudDisconnect', 'history'):
             self.assertNotIn(method, storage_methods)
         self.assertIn('status', storage_acl['read']['ubus']['easywrt.storage'])
-        self.assertEqual(cloud['read']['ubus']['easywrt.cloud'], ['status', 'summary', 'history_status'])
+        self.assertEqual(cloud['read']['ubus']['easywrt.cloud'], ['status', 'summary', 'throughput', 'history_status'])
         self.assertEqual(cloud['write']['ubus']['easywrt.cloud'],
-                         ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'pair_start',
+                         ['connect', 'disconnect', 'scope', 'interval', 'history', 'usage', 'throughput_opt', 'pair_start',
                           'pair_poll', 'options', 'backup_hour', 'set_passphrase', 'backup_now', 'backups', 'restore',
                           'backup_install', 'backup_install_status', 'history_settings', 'history_delete',
                           'history_restore'])

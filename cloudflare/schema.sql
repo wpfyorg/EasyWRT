@@ -19,3 +19,12 @@ CREATE TABLE IF NOT EXISTS usage (
   tx INTEGER NOT NULL CHECK (tx >= 0),
   PRIMARY KEY (period, segment)
 ) STRICT;
+-- Throughput backup: 5-minute interface rates (bytes/s) for gap fill after a reboot.
+CREATE TABLE IF NOT EXISTS throughput (
+  dev TEXT NOT NULL,
+  ts INTEGER NOT NULL CHECK (ts >= 0),
+  rx REAL NOT NULL CHECK (rx >= 0),
+  tx REAL NOT NULL CHECK (tx >= 0),
+  PRIMARY KEY (dev, ts)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_throughput_ts ON throughput(ts);

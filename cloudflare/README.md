@@ -47,6 +47,29 @@ Send `Authorization: Bearer <token>` on every request. Responses are JSON, uncac
 
 The router also uploads its bandwidth monitor totals with `PUT /v1/usage` and reads earlier segments of the period with `GET /v1/usage?period=YYYY-MM-DD&exclude=<uuid>`. Existing Worker users must redeploy `worker.mjs` and apply `schema.sql` for this.
 
+## Optional 1D throughput backup
+
+Off by default. After connecting, enable **Back up 1D throughput history** under **Settings → Storage & Cloud → Cloud**. The router then sends interface names and 5-minute average receive and transmit rates (bytes per second) so the dashboard can restore the 1D chart after a restart. Rows are pruned after 31 days by the scheduled job; databases without the `throughput` table keep archiving normally.
+
+- `PUT /v1/throughput` accepts up to 500 rows and 600000 UTF-8 JSON bytes. Example shape (current Unix seconds):
+
+  ```json
+  {"dev":"wan","rows":[[1760000000,1250.5,420.25]]}
+  ```
+
+  `dev` must be 1 to 32 characters matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$`. Each row is `[ts, rx, tx]`, with `ts` within the last 31 days and at most five minutes ahead, and nonnegative finite rates. Existing rows for the same device and timestamp are replaced. Success: `{"ok":true,"count":1}`.
+- `GET /v1/throughput?dev=wan&since=1760000000&until=1760086400` returns `{"dev":"wan","rows":[[ts,rx,tx],...]}` ordered by timestamp ascending, up to 1000 rows. `since` defaults to 24 hours ago and `until` to now.
+
+### Upgrading an existing deployment
+
+Apply the schema and redeploy the Worker before turning on throughput backup. For example:
+
+```sh
+npx wrangler d1 execute <DB> --remote --file=schema.sql && npx wrangler deploy
+```
+
+The router settings page shows a notice when the Worker is missing the new table (404, 500 or 503). It retries after an hour, and reconnecting is not needed.
+
 ## Archives and retention
 
 Changing scope with a newer timestamp replaces the entire D1 window, including any previous names. It does not erase earlier R2 versions or other windows. Totals-only archives retain the totals payload above; domain archives use the original shape without `scope`. No D1 migration is needed.
