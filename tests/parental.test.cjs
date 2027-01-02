@@ -724,3 +724,31 @@ test('poll refreshes pause and allow labels when only runtime state changes', as
   assert.match(h.text(), /Stop allowing/);
   assert.doesNotMatch(h.text(), /Paused until/);
 });
+
+test('a failed legacy import shows the reason and lets the user start with new rules', async () => {
+  const h = setup({ status: baseStatus({
+    model: null, present: true, enabled: true,
+    migration: { needed: true, ok: false, error: 'unknown_network', notes: [],
+      blockers: [ { code: 'unknown_network', message: 'The selected network has no usable routed interface.' } ] },
+    runtime: { last_ok: null, last_error: 'offload', active: [], generation: null, updated: 0 }
+  }) });
+  await h.mount();
+  assert.match(h.text(), /The selected network has no usable routed interface\./);
+  assert.match(h.text(), /Turn off flow offloading in Firewall settings first\./);
+  await h.click('Start with new rules');
+  assert.match(h.text(), /No one is set up yet/);
+  assert.doesNotMatch(h.text(), /Saved controls need an upgrade/);
+  await h.click('Add a person');
+  const name = h.input('Name');
+  name.value = 'New kid';
+  h.fire(name);
+  const dev = [ ...h.drawer.querySelectorAll('.ew-parental-device input') ].find((cb) => !cb.disabled);
+  dev.checked = true;
+  h.fire(dev, 'change');
+  await h.click('Save person', h.drawer);
+  const applied = LAST_APPLY(h.calls);
+  assert.ok(applied);
+  assert.equal(applied[2], true);
+  assert.deepEqual(applied[1].people.map((p) => p.name), [ 'New kid' ]);
+});
+

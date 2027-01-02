@@ -81,6 +81,26 @@ const ERROR_TEXT = {
 	timeout: _('The router took too long to answer. Refresh to see what happened.')
 };
 
+const MIGRATION_ERROR_TEXT = {
+	network_required: _('An old profile has no valid network.'),
+	unknown_network: _('An old profile uses a network that no longer exists.'),
+	network_device: _('An old profile uses a network that has no usable interface.'),
+	invalid_config: _('The old settings could not be read.'),
+	no_profiles: _('The old settings have no profiles to import.'),
+	duplicate_network: _('Two old profiles overlap on the same network.'),
+	device: _('An old profile has an invalid device address.'),
+	invalid: _('The old settings are not valid.'),
+	unsupported_option: _('An old setting is not supported.'),
+	config_size: _('The old settings are too large to import.')
+};
+
+function migrationReason(code) {
+	const c = String(code || '');
+	if (ERROR_TEXT[c]) return ERROR_TEXT[c];
+	if (MIGRATION_ERROR_TEXT[c]) return MIGRATION_ERROR_TEXT[c];
+	return _('The old settings could not be imported.');
+}
+
 function callerIp() {
 	const m = document.querySelector('meta[name="cx-route"]');
 	return m ? m.getAttribute('content') || '' : '';
@@ -224,7 +244,8 @@ return view.extend({
 			writable: writable !== false,
 			tab: 'people',
 			error: '',
-			info: ''
+			info: '',
+			startFresh: false
 		};
 		const root = E('div', { 'class': 'u-set ew-parental' });
 
@@ -1384,7 +1405,7 @@ return view.extend({
 
 		function build() {
 			const s = state.status;
-			const legacyPending = !!(s && s.migration && s.migration.needed);
+			const legacyPending = !!(s && s.migration && s.migration.needed) && !state.startFresh;
 			const writable = state.writable && !legacyPending;
 			const hasAny = people().length || rules().length || lists().filter((l) => !l.builtin).length;
 			const head = E('div', { 'class': 'ew-parental-head' }, [
@@ -1414,12 +1435,15 @@ return view.extend({
 			notes.forEach((n) => { if (unique.indexOf(n) < 0) unique.push(n); });
 			unique.forEach((n) => out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'status' }, [ n ])));
 			const mig = s.migration;
-			if (mig && (mig.needed || mig.error)) {
+			if (legacyPending && mig) {
 				const mlines = []
 					.concat(mig.notes || [], mig.blockers || [])
 					.map(textOf).filter(Boolean);
-				if (mig.error) mlines.push(textOf(mig.error));
-				if (mlines.length) out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'status' }, [ mlines.join(' ') ]));
+				if (mig.error) mlines.push(migrationReason(mig.error));
+				if (s.runtime && s.runtime.last_error) mlines.push(migrationReason(s.runtime.last_error));
+				const uniqueMig = [];
+				mlines.forEach((n) => { if (uniqueMig.indexOf(n) < 0) uniqueMig.push(n); });
+				if (uniqueMig.length) out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'status' }, [ uniqueMig.join(' ') ]));
 			}
 			if (s.offload && s.offload.active && s.enabled)
 				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Flow offloading is on. Turn it off in Firewall settings so blocking works for every device.') ]));
@@ -1428,7 +1452,13 @@ return view.extend({
 					out.push(set.box(null, null, E('div', { 'class': 'ew-parental-empty' }, [
 						E('span', { 'class': 'ew-parental-empty-ic' }, [ data.icon('shield') ]),
 						E('h3', {}, [ _('Saved controls need an upgrade') ]),
-						E('p', {}, [ _('The old settings are still on the router. They are not shown here until the router finishes upgrading them.') ])
+						E('p', {}, [ _('The old settings are still on the router. They are not shown here until the router finishes upgrading them.') ]),
+						state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => {
+							state.startFresh = true;
+							state.error = '';
+							state.info = '';
+							paint();
+						} }, [ _('Start with new rules') ]) : ''
 					])));
 					return out;
 				}

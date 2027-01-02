@@ -2563,7 +2563,7 @@ function import_legacy(ctx, opts) {
 		write_runtime(rt);
 		return { ok: false, error: code, blockers: mp.blockers };
 	}
-	let val = validate_model(mp.model, read_networks(NETWORK_CONFIG), offload_status(), mp.model.enabled === true, false);
+	let val = validate_model(mp.model, read_networks(NETWORK_CONFIG), offload_status(), mp.model.enabled === true, true);
 	if (!val.ok) {
 		let code = val.blockers[0]?.code ?? 'invalid';
 		let rt = read_runtime();

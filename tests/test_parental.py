@@ -1002,6 +1002,51 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertEqual(rule['network'], 'kids')
         self.assertEqual(rule['macs'], ['aa:bb:cc:dd:ee:01'])
 
+    def test_missing_legacy_network_does_not_stop_the_import(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'bad'\n"
+            "\toption name 'Bad'\n"
+            "\toption network 'gone'\n"
+            "\toption scope 'network'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w_bad'\n"
+            "\toption profile 'bad'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+            "config window 'w_kid'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertEqual(len(st['model']['rules']), 2)
+        self.assertIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
+
     def test_manual_pause_and_resume(self):
         self.fx.apply_draft(self.fx.draft(rules=[]))
         bad = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 60, 'confirm': False})
