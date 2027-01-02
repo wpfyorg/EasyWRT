@@ -394,12 +394,12 @@ return view.extend({
 
 		function ruleChip(r) {
 			const s = state.status;
-			if (!r.enabled) return statusChip(_('Off'), 'off');
-			if (ruleNeedsAdguard(r) && !dnsReady())
-				return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
 			const t = now();
 			const pause = (s.pauses || {})['rule:' + r.id];
 			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
+			if (!r.enabled) return statusChip(_('Off'), 'off');
+			if (ruleNeedsAdguard(r) && !dnsReady())
+				return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
 			let allow = (s.allows || {})['rule:' + r.id];
 			if (!allow && r.who === 'person' && !r.always) allow = (s.allows || {})['person:' + r.person];
 			if (!r.always && allow && allow > t) return statusChip(_('Allowed until %s').format(untilLabel(allow, s)), 'ok', 'play');
@@ -563,9 +563,9 @@ return view.extend({
 			});
 		}
 
-		async function resumePerson(p) {
+		async function resumeTarget(target) {
 			try {
-				const res = await callResume('person:' + p.id, true);
+				const res = await callResume(target, true);
 				if (!res || res.ok !== true) throw new Error(errorText(res));
 				state.status = res;
 				state.error = '';
@@ -574,6 +574,14 @@ return view.extend({
 			} catch (e) {
 				showError(e.message || errorText(null));
 			}
+		}
+
+		function resumePerson(p) {
+			return resumeTarget('person:' + p.id);
+		}
+
+		function resumeRule(r) {
+			return resumeTarget('rule:' + r.id);
 		}
 
 		function devicePicker(initial, opts) {
@@ -1340,6 +1348,9 @@ return view.extend({
 				]), 'ew-parental-col-rule' ],
 				[ _('Status'), (r) => ruleChip(r), 'ew-parental-col-status' ],
 				[ _('Actions'), (r) => E('div', { 'class': 'ew-parental-actions' }, [
+					state.writable && ((state.status.pauses || {})['rule:' + r.id] || 0) > now()
+						? E('button', { 'type': 'button', 'class': 'btn sm primary', 'click': () => resumeRule(r) }, [ data.icon('play'), _('Resume') ])
+						: '',
 					switchEl(r.enabled !== false, _('Turn rule on or off'), !state.writable, (v) => toggleRule(r, v)),
 					state.writable ? E('button', { 'type': 'button', 'class': 'ew-parental-iconbtn', 'aria-label': _('Edit rule'), 'title': _('Edit rule'), 'click': () => openRuleDrawer(r, 1) }, [ data.icon('pencil') ]) : '',
 					state.writable ? E('button', { 'type': 'button', 'class': 'ew-parental-iconbtn ew-parental-danger', 'aria-label': _('Delete rule'), 'title': _('Delete rule'), 'click': async () => {

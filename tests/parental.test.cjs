@@ -530,6 +530,24 @@ test('Allow skips schedules but keeps always-on list rules blocking', async () =
   assert.doesNotMatch(row.textContent, /Allowed until/);
 });
 
+test('a paused disabled rule shows Paused and has a Resume button', async () => {
+  const model = sampleModel({
+    people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ { id: 'r_old', name: 'Old', who: 'person', person: 'sita', macs: [], network: '',
+      what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: false } ],
+    pauses: { 'rule:r_old': 1767655800 }
+  });
+  const h = setup({ status: baseStatus({ model, pauses: { 'rule:r_old': 1767655800 } }) });
+  await h.mount();
+  await h.click('Rules');
+  const row = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes("Sita can't use the internet."));
+  assert.ok(row);
+  assert.ok([ ...row.querySelectorAll('.u-chip') ].find((c) => c.textContent.trim() === 'Paused'));
+  assert.doesNotMatch(row.textContent, /\bOff\b/);
+  await h.click('Resume', row);
+  const call = h.calls.filter((c) => c[0] === 'resume').pop();
+  assert.deepEqual(call, [ 'resume', 'rule:r_old', true ]);
+});
 test('imported DNS levels say what filter is used', async () => {
   const cases = [
     [ 'kids', 'Ram uses the family-safe filter (kids level).' ],
