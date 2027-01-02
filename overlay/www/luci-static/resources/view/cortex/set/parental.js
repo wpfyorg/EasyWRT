@@ -948,6 +948,8 @@ return view.extend({
 
 		function openRuleDrawer(rule, startStep) {
 			const editing = rule || null;
+			const savedWho = editing ? editing.who : '';
+			const savedNetwork = editing ? (editing.network || '') : '';
 			const draft = editing ? JSON.parse(JSON.stringify(editing)) : {
 				id: newId('r'), name: '', who: people().length ? 'person' : (Object.keys(knownDevices()).length ? 'devices' : 'network'),
 				person: (people()[0] || {}).id || '', macs: [], network: ((state.status.networks || [])[0] || {}).name || '',
@@ -1107,6 +1109,43 @@ return view.extend({
 				]);
 			}
 
+			function copyStep(stepNo, vals, checkTimes) {
+				if (stepNo === 1) {
+					draft.who = vals.who;
+					if (draft.who === 'person') {
+						draft.person = vals.person || (people()[0] || {}).id || '';
+						draft.macs = []; draft.network = '';
+					}
+					else if (draft.who === 'devices') {
+						draft.macs = (vals.macs || []).slice();
+						draft.person = ''; draft.network = savedWho === 'devices' ? savedNetwork : '';
+					}
+					else {
+						draft.network = vals.network || ((state.status.networks || [])[0] || {}).name || '';
+						draft.person = ''; draft.macs = [];
+						draft.what = 'internet'; draft.lists = [];
+					}
+				}
+				else if (stepNo === 2) {
+					draft.what = draft.who === 'network' ? 'internet' : vals.what;
+					draft.lists = draft.what === 'lists' ? (vals.lists || []).slice() : [];
+				}
+				else if (stepNo === 3) {
+					draft.always = vals.always === 'always';
+					if (!draft.always) {
+						draft.days = (vals.days || []).slice();
+						draft.start = vals.start || '';
+						draft.end = vals.end || '';
+						if (checkTimes && toMin(draft.start) === toMin(draft.end)) return false;
+						draft.name = String(vals.name || '').trim();
+					}
+					else {
+						draft.days = []; draft.start = ''; draft.end = ''; draft.name = '';
+					}
+				}
+				return true;
+			}
+
 			function renderStep() {
 				let f = null;
 				if (step === 1) f = stepWho();
@@ -1123,7 +1162,11 @@ return view.extend({
 				]);
 				const back = E('button', { 'type': 'button', 'class': 'btn', 'click': () => {
 					if (busy) return;
-					if (step > 1) { step--; renderStep(); }
+					if (step > 1) {
+						if (f) copyStep(step, f.values(), false);
+						step--;
+						renderStep();
+					}
 					else if (closeDrawer) closeDrawer();
 				} }, [ step > 1 ? _('Back') : _('Cancel') ]);
 				const next = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
@@ -1132,41 +1175,9 @@ return view.extend({
 					if (step < 4) {
 						if (f && !f.validate()) return;
 						const vals = f ? f.values() : {};
-						if (step === 1) {
-							draft.who = vals.who;
-							if (draft.who === 'person') {
-								draft.person = vals.person || (people()[0] || {}).id || '';
-								draft.macs = []; draft.network = '';
-							}
-							else if (draft.who === 'devices') {
-								draft.macs = (vals.macs || []).slice();
-								draft.person = ''; draft.network = '';
-							}
-							else {
-								draft.network = vals.network || ((state.status.networks || [])[0] || {}).name || '';
-								draft.person = ''; draft.macs = [];
-								draft.what = 'internet'; draft.lists = [];
-							}
-						}
-						else if (step === 2) {
-							draft.what = draft.who === 'network' ? 'internet' : vals.what;
-							draft.lists = draft.what === 'lists' ? (vals.lists || []).slice() : [];
-						}
-						else if (step === 3) {
-							draft.always = vals.always === 'always';
-							if (!draft.always) {
-								draft.days = (vals.days || []).slice();
-								draft.start = vals.start || '';
-								draft.end = vals.end || '';
-								if (toMin(draft.start) === toMin(draft.end)) {
-									err.textContent = _('The start and end times must be different.');
-									return;
-								}
-								draft.name = String(vals.name || '').trim();
-							}
-							else {
-								draft.days = []; draft.start = ''; draft.end = ''; draft.name = '';
-							}
+						if (!copyStep(step, vals, true)) {
+							err.textContent = _('The start and end times must be different.');
+							return;
 						}
 						step++;
 						renderStep();

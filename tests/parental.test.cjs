@@ -626,6 +626,29 @@ test('app names use the panel app table', async () => {
   assert.doesNotMatch(h.drawer.textContent, /epic-games/);
 });
 
+test('editing a migrated device rule keeps its network', async () => {
+  const model = sampleModel({
+    people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ { id: 'r_dev', name: 'Device', who: 'devices', person: '', macs: [ '02:00:00:00:00:07' ],
+      network: 'kids', what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true } ]
+  });
+  const h = setup({ status: baseStatus({ model, networks: [ { name: 'kids', device: 'br-lan.20' } ] }) });
+  await h.mount();
+  await h.click('Rules');
+  const row = h.find('tbody tr');
+  row.querySelector('.ew-parental-name').click();
+  await tick(25);
+  await h.click('Next', h.drawer);
+  await h.click('Next', h.drawer);
+  await h.click('Next', h.drawer);
+  await h.click('Save rule', h.drawer);
+  const cfg = LAST_APPLY(h.calls)[1];
+  const rule = cfg.rules.find((r) => r.id === 'r_dev');
+  assert.ok(rule);
+  assert.equal(rule.network, 'kids');
+  assert.deepEqual(rule.macs, [ '02:00:00:00:00:07' ]);
+});
+
 test('a whole-network rule always blocks all internet and never app lists', async () => {
   const h = setup();
   await h.mount();
