@@ -879,3 +879,26 @@ test('failed enforcement shows Not working instead of Blocked now or Blocking', 
     assert.match(h.find('tbody').textContent, /Not working:/);
   }
 });
+test('failed saves show the backend blocker reason and the Firewall link for offloading', async () => {
+  const blocker = { code: 'offload', message: 'Turn off software flow offloading in Firewall settings before using parental controls.' };
+  const h = setup({
+    status: baseStatus({ model: sampleModel({ enabled: false }), enabled: false }),
+    review: async (config) => ({ ok: false, blockers: [ blocker ], notices: [], draft: config })
+  });
+  await h.mount();
+  const master = h.find('.ew-parental-switch input');
+  master.checked = true;
+  h.fire(master, 'change');
+  await tick(25);
+  assert.match(h.text(), /Turn off software flow offloading in Firewall settings before using parental controls\./);
+  assert.doesNotMatch(h.text(), /The router could not finish the change\. Nothing was saved\./);
+  const link = [ ...h.find('.ew-parental-alert').querySelectorAll('a') ].find((a) => /Firewall settings/.test(a.textContent));
+  assert.ok(link);
+  assert.equal(link.getAttribute('href'), '/admin/network/firewall/zones');
+
+  await h.click('Edit Ram');
+  await h.click('Save person', h.drawer);
+  const err = [ ...h.drawer.querySelectorAll('.ew-parental-formerr') ].pop();
+  assert.match(err.textContent, /Turn off software flow offloading in Firewall settings before using parental controls\./);
+  assert.ok([ ...err.querySelectorAll('a') ].some((a) => a.getAttribute('href') === '/admin/network/firewall/zones'));
+});
