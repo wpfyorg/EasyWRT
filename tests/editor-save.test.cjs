@@ -153,7 +153,7 @@ test('applying an editor refuses when another page has unsaved changes; Save for
   assert.equal(e.saves, 0, 'nothing is saved or applied while another page has waiting changes');
   assert.equal(h.calls.apply, 0);
   assert.equal(h.server.system.main.hostname, 'second');
-  assert.match(h.msg(e.ed).textContent, /unsaved changes from another page/i);
+  assert.match(h.msg(e.ed).textContent, /Other changes are still waiting/);
 });
 test('an editor refuses to overwrite a section changed or removed in another tab; its own saves do not conflict', async () => {
   const initial = { system: { main: { '.type': 'system', '.name': 'main', hostname: 'old' } } };

@@ -644,7 +644,7 @@ return baseclass.extend({
 			const values = o.form.values();
 			return stage(async () => {
 				if (applyNow && await this.pending())
-					throw new Error(_('There are unsaved changes from another page. Apply or revert them under Unsaved Changes, then try again.'));
+					throw new Error(_('Other changes are still waiting. Apply or revert them under Unsaved Changes, then try again.'));
 				if (sections.length) {
 					for (const conf of new Set(sections.map(([ c ]) => c))) {
 						if (typeof uci.unload == 'function') uci.unload(conf);
