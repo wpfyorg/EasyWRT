@@ -412,8 +412,12 @@ button.u-psec-t:hover { --b-bg: none; background: none; }
 	.u-list .u-tbl-viewport { overflow-x: visible; }
 	.u-list .u-tbl-viewport > .u-tbl,
 	.u-list .u-tbl tbody { display: block; width: 100%; min-width: 0; }
-	.u-list .u-tbl thead { display: none; }
-	.u-list .u-tbl tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--u-div); }
+	.u-list .u-tbl thead { display: block; }
+	.u-list .u-tbl thead tr { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 0 0 8px; border-bottom: 1px solid var(--u-div); }
+	.u-list .u-tbl thead th { display: block; height: auto; padding: 0; background: none; position: static; }
+	.u-list .u-tbl thead th:empty { display: none; }
+	.u-list .u-tbl thead .u-tbl-sort { min-height: 32px; padding: 0 8px; border-radius: 4px; background: var(--u-n02); color: var(--u-t2); font-size: 11px; }
+	.u-list .u-tbl tbody tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--u-div); }
 	.u-list .u-tbl td {
 		display: block; flex: 1 1 100%; width: auto !important; min-width: 0 !important; max-width: 100% !important;
 		height: auto; padding: 0; border: 0; white-space: normal; overflow: visible; text-overflow: clip;
