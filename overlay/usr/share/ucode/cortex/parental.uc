@@ -458,14 +458,6 @@ const MAX_LISTS = 64;
 const MAX_RULES = 192;
 const MAX_ENTRIES = 2000;
 const LIST_PRESETS = [ 'social', 'video', 'gaming', 'shopping', 'news', 'adult', 'manual' ];
-const PRESET_SERVICES = {
-	social: [ 'facebook', 'instagram', 'tiktok', 'twitter', 'snapchat', 'reddit', 'discord' ],
-	video: [ 'youtube', 'netflix', 'twitch', 'primevideo', 'hulu', 'disneyplus' ],
-	gaming: [ 'roblox', 'steam', 'minecraft', 'epic_games', 'riot_games' ],
-	shopping: [ 'amazon', 'ebay', 'aliexpress' ],
-	news: [ 'news' ],
-	adult: [ 'adult', 'dating' ]
-};
 
 function clone_doc(v) {
 	return json(sprintf('%J', v));
@@ -1884,9 +1876,6 @@ export function dns_profiles(config) {
 			let lv = list_level(l);
 			if (!lv) lv = 'standard';
 			if (index(DNS_LEVELS, lv) > index(DNS_LEVELS, level)) level = lv;
-			let apps = [];
-			if (l.preset && PRESET_SERVICES[l.preset]) apps = PRESET_SERVICES[l.preset];
-			for (let a in (apps ?? [])) services[a] = true;
 			for (let a in (l.apps ?? [])) services[a] = true;
 			for (let d in (l.domains ?? [])) domains[d] = true;
 		}

@@ -23,10 +23,9 @@ const DAY_SHORT = { sun: _('Sun'), mon: _('Mon'), tue: _('Tue'), wed: _('Wed'), 
 const PRESETS = [
 	{ id: 'social', title: _('Social media'), desc: _('Instagram, TikTok, Snapchat, Reddit, Discord and Facebook'), icon: 'users', apps: [ 'instagram', 'tiktok', 'snapchat', 'reddit', 'discord', 'facebook' ] },
 	{ id: 'video', title: _('Video'), desc: _('YouTube, Twitch, Netflix and TikTok'), icon: 'video', apps: [ 'youtube', 'twitch', 'netflix', 'tiktok' ] },
-	{ id: 'gaming', title: _('Games'), desc: _('Roblox, Steam, Epic Games and Minecraft'), icon: 'gamepad-2', apps: [ 'roblox', 'steam', 'epic-games', 'minecraft' ] },
-	{ id: 'shopping', title: _('Shopping'), desc: _('Amazon, eBay and Flipkart'), icon: 'tag', apps: [ 'amazon', 'ebay', 'flipkart' ] },
-	{ id: 'news', title: _('News'), desc: _('News websites'), icon: 'file', apps: [ 'news-sites' ] },
-	{ id: 'adult', title: _('Adult content'), desc: _('Adult websites and dating apps'), icon: 'ban', apps: [ 'adult-sites', 'dating' ] }
+	{ id: 'gaming', title: _('Games'), desc: _('Roblox, Steam, Epic Games and Minecraft'), icon: 'gamepad-2', apps: [ 'roblox', 'steam', 'epic_games', 'minecraft' ] },
+	{ id: 'shopping', title: _('Shopping'), desc: _('Amazon and eBay'), icon: 'tag', apps: [ 'amazon', 'ebay' ] },
+	{ id: 'adult', title: _('Dating apps'), desc: _('Tinder, Grindr, Plenty of Fish and Wizz'), icon: 'ban', apps: [ 'tinder', 'grindr', 'plenty_of_fish', 'wizz' ] }
 ];
 
 const APP_NAMES = {};

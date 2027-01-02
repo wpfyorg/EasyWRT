@@ -1639,7 +1639,7 @@ class ParentalDnsTest(unittest.TestCase):
         draft = {
             'schema': 2, 'enabled': True, 'people': [],
             'lists': [
-                {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok', 'instagram', 'discord', 'roblox']},
                 {'id': 'l_apps', 'name': 'Apps', 'preset': 'manual', 'apps': ['roblox', 'not_in_catalog']},
                 {'id': 'l_dom', 'name': 'Domains', 'preset': 'manual', 'domains': ['example.com', 'games.example.org']}
             ],
@@ -1664,6 +1664,28 @@ class ParentalDnsTest(unittest.TestCase):
             "||example.com^$client='easywrt-parental:r1'",
             "||games.example.org^$client='easywrt-parental:r1'"
         ])
+
+    def test_preset_list_only_blocks_its_saved_apps(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        draft = {
+            'schema': 2, 'enabled': True, 'people': [],
+            'lists': [{'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok']}],
+            'rules': [{'id': 'r1', 'name': 'Kid', 'who': 'devices',
+                       'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                       'lists': ['l_social'], 'always': True, 'enabled': True}]
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:r1']['blocked_services'], ['tiktok'])
+        draft['lists'][0]['apps'] = []
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:r1']['blocked_services'], [])
 
     def test_block_lists_cleanup_on_allow_and_remove(self):
         srv = self.fake_adguard()
@@ -1981,7 +2003,7 @@ class ParentalDnsTest(unittest.TestCase):
             'people': [{'id': 'p_kid', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
             'lists': [
                 {'id': 'l_kids', 'name': 'Kids', 'builtin': 'kids'},
-                {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok']},
             ],
             'rules': [
                 {'id': 'r_person', 'name': 'Person', 'who': 'person', 'person': 'p_kid',

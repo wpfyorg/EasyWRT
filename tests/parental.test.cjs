@@ -274,6 +274,27 @@ test('static contract: ACL and menu path match the easywrt.parental RPC', () => 
   assert.doesNotMatch(fs.readFileSync(viewPath, 'utf8'), /object: 'cortex\.parental'/);
 });
 
+test('every preset app id exists in the AdGuard Home service catalog', () => {
+  const catalog = new Set(JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/adguard-service-ids.json'), 'utf8')));
+  const source = fs.readFileSync(viewPath, 'utf8');
+  const ids = new Set();
+  for (const m of source.matchAll(/apps:\s*\[([^\]]*)\]/g)) {
+    for (const id of m[1].matchAll(/'([^']+)'/g)) ids.add(id[1]);
+  }
+  assert.ok(ids.size > 0);
+  const unknown = [ ...ids ].filter((id) => !catalog.has(id));
+  assert.deepEqual(unknown, []);
+  const uc = fs.readFileSync(path.join(root, 'overlay/usr/share/ucode/cortex/parental.uc'), 'utf8');
+  const preset = /const PRESET_SERVICES\s*=\s*\{([\s\S]*?)\n\};/.exec(uc);
+  if (preset) {
+    const ucIds = new Set();
+    for (const m of preset[1].matchAll(/\[([^\]]*)\]/g)) {
+      for (const id of m[1].matchAll(/'([^']+)'/g)) ucIds.add(id[1]);
+    }
+    assert.deepEqual([ ...ucIds ].filter((id) => !catalog.has(id)), []);
+  }
+});
+
 test('first visit shows a short empty state and adding a person saves it', async () => {
   const h = setup({ status: baseStatus({ enabled: false, model: emptyModel() }) });
   await h.mount();
@@ -558,7 +579,7 @@ test('rule sentences leave out the name and show the schedule below', async () =
 test('app names use the panel app table', async () => {
   const model = sampleModel({
     lists: [
-      { id: 'apps', name: 'Apps', preset: '', apps: [ 'instagram', 'tiktok', 'youtube', 'epic-games' ], domains: [] },
+      { id: 'apps', name: 'Apps', preset: '', apps: [ 'instagram', 'tiktok', 'youtube', 'epic_games' ], domains: [] },
       { id: 'chat', name: 'Chat', preset: '', apps: [ 'whatsapp' ], domains: [] }
     ],
     rules: []
