@@ -21,6 +21,7 @@ const NETWORK_CONFIG = '/etc/config/network';
 const FIREWALL_CONFIG = '/etc/config/firewall';
 const STATE_DIR = '/etc/easywrt-parental';
 const STATE_PATH = STATE_DIR + '/state.json';
+const MODEL_STATE_PATH = STATE_DIR + '/model-state.json';
 const RUNTIME_DIR = '/tmp/easywrt-parental';
 const RUNTIME_PATH = RUNTIME_DIR + '/state.json';
 const REMOVAL_LOCK = RUNTIME_DIR + '/removal.lock';
@@ -1782,8 +1783,13 @@ function clear_runtime() {
 	return { ok: length(errs) == 0, failures: errs };
 };
 
+function state_path() {
+	return fs.lstat(PEOPLE_PATH) ? MODEL_STATE_PATH : STATE_PATH;
+};
+
 function read_state() {
-	let raw = read_private(STATE_PATH, 4096);
+	let raw = read_private(state_path(), 4096);
+	if (raw == null && state_path() == MODEL_STATE_PATH) raw = read_private(STATE_PATH, 4096);
 	if (raw == null) return null;
 	try { return json(raw); } catch (e) { return null; }
 };
@@ -1793,7 +1799,7 @@ function write_state(generation, enabled) {
 		if (!fs.mkdir(STATE_DIR, 0o700) || !fs.chmod(STATE_DIR, 0o700)) return false;
 	}
 	if (!private_dir(STATE_DIR)) return false;
-	return atomic_write(STATE_PATH, sprintf('%J', {
+	return atomic_write(state_path(), sprintf('%J', {
 		schema: SCHEMA, generation: generation, enabled: !!enabled, updated: time()
 	}), 0o600);
 };
@@ -1816,7 +1822,7 @@ function current_generation() {
 
 function config_owned() {
 	let pst = fs.lstat(PEOPLE_PATH), cst = fs.lstat(CONFIG_PATH), state = read_state();
-	if (!pst && !cst) return !fs.lstat(STATE_PATH);
+	if (!pst && !cst) return !fs.lstat(STATE_PATH) && !fs.lstat(MODEL_STATE_PATH);
 	if (!pst) {
 		if (!cst || private_file_stat(CONFIG_PATH, MAX_CONFIG) == null) return false;
 		let h = sha256_file(CONFIG_PATH);
@@ -2578,8 +2584,10 @@ function import_legacy(ctx, opts) {
 	let mapTarget = function(oldId, exp, dest) {
 		let clean = clean_model_id(oldId);
 		let pid = fit_id('p_', clean, '');
-		if (filter(val.config.people ?? [], (x) => x.id == pid)[0])
+		if (filter(val.config.people ?? [], (x) => x.id == pid)[0]) {
 			addExp(dest, 'person:' + pid, exp);
+			return;
+		}
 		for (let rid in (mp.targets?.[clean] ?? [])) {
 			if (filter(val.config.rules ?? [], (x) => x.id == rid)[0])
 				addExp(dest, 'rule:' + rid, exp);
@@ -2658,6 +2666,12 @@ function save_policy(config, gen) {
 	let ctx = load_context();
 	let oldParsed = ctx.parsed;
 	let turningOff = config?.enabled === false;
+	if (ctx.mode == 'legacy' && oldParsed?.schema != 2) {
+		if (!turningOff) return { ok: false, error: 'v2_config' };
+		let legacy = clone_doc(ctx);
+		legacy.parsed.enabled = false;
+		return import_legacy(legacy, { sync: 'never' });
+	}
 	config = prepare_save_config(config, oldParsed);
 	if (!config) return { ok: false, error: 'v2_config' };
 	if (!turningOff) {
@@ -2886,7 +2900,7 @@ export function start() { return reconcile(); };
 
 export function stop() {
 	return locked(function() {
-		if (!fs.lstat(STATE_PATH) && !fs.lstat(CONFIG_PATH) && !fs.lstat(PEOPLE_PATH) && !fs.lstat(RUNTIME_PATH) && !cron_present())
+		if (!fs.lstat(STATE_PATH) && !fs.lstat(MODEL_STATE_PATH) && !fs.lstat(CONFIG_PATH) && !fs.lstat(PEOPLE_PATH) && !fs.lstat(RUNTIME_PATH) && !cron_present())
 			return { ok: true, stopped: true };
 		let d = delete_table();
 		if (!d.ok) return { ok: false, error: 'stop_failed', failures: [ d.error ?? 'table' ] };
@@ -2899,6 +2913,6 @@ export function stop() {
 };
 
 export const _test = {
-	CONFIG_PATH, PEOPLE_PATH, STATE_DIR, STATE_PATH, RUNTIME_DIR, RUNTIME_PATH, BATCH_PATH,
+	CONFIG_PATH, PEOPLE_PATH, STATE_DIR, STATE_PATH, MODEL_STATE_PATH, RUNTIME_DIR, RUNTIME_PATH, BATCH_PATH,
 	HELPER_PATH, CRON_TAG, CRONTAB_PATH, CRONTAB_LOCK, TABLE
 };

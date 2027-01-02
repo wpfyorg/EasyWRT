@@ -710,7 +710,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['cron']['present'])
         self.assertEqual(stat.S_IMODE(self.fx.people_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.fx.state_dir.stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE((self.fx.state_dir / 'state.json').stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.fx.state_dir / 'model-state.json').stat().st_mode), 0o600)
         self.assertIn('start', (self.fx.root / 'fake-init.log').read_text().splitlines())
         self.assertFalse((self.fx.root / 'fake-init.start-locked').exists())
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
@@ -964,6 +964,121 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIsNone(self.fx.table_text())
         self.assertNotIn('# easywrt-parental', self.fx.cron_text())
         self.assertEqual(self.fx.config_path.read_text(), legacy)
+
+    def test_legacy_person_pause_maps_only_to_the_person_target(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption scope 'person'\n"
+            "\toption dns 'kids'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertEqual(list(st['model']['pauses']), ['person:p_kid'])
+        self.assertNotIn('rule:r_kid_all', st['model']['pauses'])
+        r = self.fx.run('resume', {'target': 'person:p_kid', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.run('status')['model']['pauses'], {})
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text() or '')
+
+    def test_upgrade_leaves_legacy_state_for_downgrade_and_keeps_model_state(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        old_state = json.dumps({'schema': 1, 'generation': gen, 'enabled': True, 'updated': 1})
+        (self.fx.state_dir / 'state.json').write_text(old_state)
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual((self.fx.state_dir / 'state.json').read_text(), old_state)
+        model_state = self.fx.state_dir / 'model-state.json'
+        self.assertTrue(model_state.exists())
+        self.assertEqual(stat.S_IMODE(model_state.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(model_state.read_text())['generation'],
+                         hashlib.sha256(self.fx.people_path.read_bytes()).hexdigest())
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        # Simulate an old version editing its legacy config after downgrade.
+        legacy2 = legacy.replace("option name 'Kid'", "option name 'Kid old'")
+        self.fx.config_path.write_text(legacy2)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(legacy2.encode()).hexdigest(),
+            'enabled': True, 'updated': 2}))
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'])
+        self.assertEqual(st['model']['rules'][0]['name'], 'Kid')
+        self.assertTrue(self.fx.run('reconcile')['ok'])
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'])
+        self.assertEqual(st['model']['rules'][0]['name'], 'Kid')
+
+    def test_disable_imports_a_legacy_policy_as_disabled(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        r = self.fx.run('disable', {'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(r['enabled'])
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertFalse(st['enabled'])
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        self.assertIsNone(self.fx.table_text())
+        self.assertFalse((self.fx.root / 'fake-init.on').exists())
 
     def test_legacy_devices_profile_keeps_its_network(self):
         legacy = (
@@ -1482,7 +1597,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         text = self.fx.people_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
         self.fx.people_path.write_text(text)
-        state_path = self.fx.state_dir / 'state.json'
+        state_path = self.fx.state_dir / 'model-state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
         state_path.write_text(json.dumps(state))
@@ -1509,7 +1624,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.fx.apply_draft(draft)
         text = self.fx.people_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
         self.fx.people_path.write_text(text)
-        state_path = self.fx.state_dir / 'state.json'
+        state_path = self.fx.state_dir / 'model-state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
         state_path.write_text(json.dumps(state))
