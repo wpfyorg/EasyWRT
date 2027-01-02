@@ -2855,6 +2855,13 @@ export function reconcile() {
 		if (ctx.mode == 'absent') return { ok: true, present: false };
 		if (ctx.mode == 'mixed') return { ok: false, error: 'drift' };
 		if (system([ INIT, 'enabled' ]) != 0) {
+			if (ctx.mode == 'legacy') {
+				let legacy = clone_doc(ctx);
+				legacy.parsed.enabled = false;
+				let imported = import_legacy(legacy, { sync: 'never' });
+				if (!imported.ok) return imported;
+				return imported;
+			}
 			if (dns_clients_pending()) {
 				if (dns_sync_needed()) spawn_dns_sync();
 			} else if (cron_present() && !cron_update(false).ok)

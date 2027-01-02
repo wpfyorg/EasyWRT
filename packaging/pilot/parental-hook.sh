@@ -19,6 +19,8 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
         rm -f "$ROOT/etc/easywrt-parental/dns-removed"
         if [ -x "$init" ] && "$init" enabled; then
             "$init" reload || rc=$?
+        elif [ -x "$ROOT/usr/libexec/easywrt-parental" ]; then
+            "$ROOT/usr/libexec/easywrt-parental" reconcile || rc=$?
         fi
         reload_luci
         exit "$rc"

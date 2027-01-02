@@ -929,6 +929,42 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertNotIn('person:p_teen', saved['pause_set'])
         self.assertEqual(list(saved['allows']), ['rule:r_kids'])
 
+    def test_switched_off_legacy_config_imports_and_stays_off(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(r['enabled'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertFalse(st['enabled'])
+        self.assertFalse(st['model']['enabled'])
+        self.assertEqual(len(st['model']['rules']), 1)
+        self.assertFalse((self.fx.root / 'fake-init.on').exists())
+        self.assertIsNone(self.fx.table_text())
+        self.assertNotIn('# easywrt-parental', self.fx.cron_text())
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+
     def test_legacy_devices_profile_keeps_its_network(self):
         legacy = (
             "config policy 'main'\n"
