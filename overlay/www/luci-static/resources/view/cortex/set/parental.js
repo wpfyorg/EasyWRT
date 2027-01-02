@@ -234,6 +234,11 @@ return view.extend({
 		const lists = () => model().lists || [];
 		const rules = () => model().rules || [];
 		const dns = () => (state.status && state.status.dns) || {};
+		const dnsReady = () => {
+			const d = dns();
+			return d.applied === true && (!d.state || d.state === 'ok' || d.state === 'off');
+		};
+		const dnsProblem = (fallback) => dns().message || fallback;
 		const now = () => (state.status && state.status.time) || Math.floor(Date.now() / 1000);
 
 		const personName = (id) => (people().find((p) => p.id === id) || {}).name || _('Someone');
@@ -352,14 +357,14 @@ return view.extend({
 			const av = allowOf(p);
 			const allowed = av && av > t;
 			const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
-			const r = active.find((x) => !ruleNeedsAdguard(x) || dns().available === true);
+			const r = active.find((x) => !ruleNeedsAdguard(x) || dnsReady());
 			if (r) {
 				const rem = ruleRemaining(r);
 				if (rem == null) return statusChip(_('Blocked now'), 'bad', 'lock');
 				const endAt = routerMinute(s) + rem;
 				return statusChip(_('Blocked until %s').format(clockLabel(endAt)), 'bad', 'lock');
 			}
-			if (active.length) return statusChip(_('Not working: needs AdGuard Home'), 'warn', 'triangle-alert');
+			if (active.length) return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
 			if (allowed) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
 			const next = rules().find((x) => x.enabled !== false && x.who === 'person' && x.person === p.id && !x.always);
 			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
@@ -369,8 +374,8 @@ return view.extend({
 		function ruleChip(r) {
 			const s = state.status;
 			if (!r.enabled) return statusChip(_('Off'), 'off');
-			if (ruleNeedsAdguard(r) && dns().available !== true)
-				return statusChip(_('Not working: needs AdGuard Home'), 'warn', 'triangle-alert');
+			if (ruleNeedsAdguard(r) && !dnsReady())
+				return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
 			const t = now();
 			const pause = (s.pauses || {})['rule:' + r.id];
 			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
@@ -400,11 +405,15 @@ return view.extend({
 			for (let i = 0; i < people().length; i++) {
 				const p = people()[i], av = allowOf(p), allowed = av && av > t;
 				const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
-				const working = active.find((r) => !ruleNeedsAdguard(r) || dns().available === true);
+				const working = active.find((r) => !ruleNeedsAdguard(r) || dnsReady());
 				if (working) return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
 				if (active.length && !failing) failing = p.name;
 			}
-			if (failing) return _('%s is not blocked: a rule needs AdGuard Home.').format(failing);
+			if (failing) {
+				let why = dnsProblem(_('a rule needs AdGuard Home.'));
+				if (!/[.!?]$/.test(why)) why += '.';
+				return _('%s is not blocked: %s').format(failing, why);
+			}
 			return _('Everything is allowed right now.');
 		}
 
@@ -1375,7 +1384,8 @@ return view.extend({
 
 		function build() {
 			const s = state.status;
-			const writable = state.writable;
+			const legacyPending = !!(s && s.migration && s.migration.needed);
+			const writable = state.writable && !legacyPending;
 			const hasAny = people().length || rules().length || lists().filter((l) => !l.builtin).length;
 			const head = E('div', { 'class': 'ew-parental-head' }, [
 				E('div', { 'class': 'ew-parental-title' }, [
@@ -1388,7 +1398,7 @@ return view.extend({
 				])
 			]);
 			const out = [ head ];
-			if (!writable) out.push(set.readOnlyNote());
+			if (!state.writable) out.push(set.readOnlyNote());
 			if (!s) {
 				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Could not load the parental controls settings.') ]));
 				out.push(E('div', { 'class': 'ew-parental-foot' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => loadAll() }, [ _('Refresh') ]) ]));
@@ -1414,6 +1424,14 @@ return view.extend({
 			if (s.offload && s.offload.active && s.enabled)
 				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Flow offloading is on. Turn it off in Firewall settings so blocking works for every device.') ]));
 			if (!hasAny) {
+				if (legacyPending) {
+					out.push(set.box(null, null, E('div', { 'class': 'ew-parental-empty' }, [
+						E('span', { 'class': 'ew-parental-empty-ic' }, [ data.icon('shield') ]),
+						E('h3', {}, [ _('Saved controls need an upgrade') ]),
+						E('p', {}, [ _('The old settings are still on the router. They are not shown here until the router finishes upgrading them.') ])
+					])));
+					return out;
+				}
 				out.push(emptyFirst());
 				return out;
 			}
@@ -1446,10 +1464,13 @@ return view.extend({
 			if (root.querySelector('.ew-parental-drawer')) return;
 			return callStatus().then((s) => {
 				if (!s) return;
-				const a = JSON.stringify(state.status && state.status.model);
-				const b = JSON.stringify(s.model);
-				if (a !== b || (state.status && state.status.enabled) !== s.enabled)
-					{ state.status = s; paint(); }
+				const view = (x) => JSON.stringify(x && {
+					model: x.model, enabled: x.enabled, pauses: x.pauses, allows: x.allows,
+					active: x.active, paused: x.paused, clock: x.clock, dns: x.dns,
+					runtime: x.runtime, migration: x.migration, recovery: x.recovery,
+					blockers: x.blockers, warnings: x.warnings, notices: x.notices
+				});
+				if (view(state.status) !== view(s)) { state.status = s; paint(); }
 			}).catch(() => {});
 		}, 5);
 

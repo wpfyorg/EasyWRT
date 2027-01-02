@@ -89,7 +89,7 @@ function baseStatus(over = {}) {
     migration: null, drift: false, boot: false, recovery: false, checked: true,
     active: [], paused: [], pauses: {}, allows: {}, active_networks: [],
     runtime: { last_ok: 1, last_error: null, active: [], generation: 'abc', updated: 1 },
-    dns: { available: true, installed: true, paired: true },
+    dns: { available: true, installed: true, paired: true, applied: true, state: 'ok' },
     networks: [ { name: 'lan', device: 'br-lan' } ],
     offload: { software: false, hardware: false, live: false, active: false },
     blockers: [], warnings: [], notices: [],
@@ -674,4 +674,53 @@ test('read-only accounts see everything and can change nothing', async () => {
   await h.click('Block lists');
   assert.equal(h.buttons().some((b) => b.textContent.includes('Make a block list')), false);
   assert.equal(h.calls.filter((c) => c[0] === 'apply' || c[0] === 'pause' || c[0] === 'resume' || c[0] === 'allow').length, 0);
+});
+
+test('a legacy config waiting to be migrated never looks like an empty policy', async () => {
+  const h = setup({ status: baseStatus({
+    model: null, present: true, enabled: true,
+    migration: { needed: true, ok: true, blockers: [], notes: [ { code: 'shared_device', message: 'Old settings are waiting to be upgraded.' } ] }
+  }) });
+  await h.mount();
+  assert.match(h.text(), /Old settings are waiting to be upgraded\./);
+  assert.doesNotMatch(h.text(), /No one is set up yet/);
+  assert.doesNotMatch(h.text(), /Add a person/);
+  assert.equal(h.buttons().filter((b) => b.getAttribute('role') === 'tab').length, 0);
+  assert.ok(h.find('.ew-parental-switch input').disabled);
+});
+
+test('DNS list rules only count as blocking when the sync reports them applied', async () => {
+  const model = sampleModel({
+    people: [ { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ sampleModel().rules[1] ]
+  });
+  const failed = baseStatus({ model, dns: {
+    available: true, installed: true, paired: true, applied: false, state: 'failed',
+    error: 'rejected', message: 'DNS filtering could not be applied (rejected).'
+  } });
+  const h = setup({ status: failed });
+  await h.mount();
+  assert.match(h.text(), /Sita is not blocked: DNS filtering could not be applied \(rejected\)\./);
+  assert.doesNotMatch(h.text(), /Sita is blocked/);
+  assert.doesNotMatch(h.text(), /Blocked now/);
+  let chip = [ ...h.find('tbody').querySelectorAll('.u-chip') ].find((c) => c.textContent.includes('Not working: DNS filtering could not be applied (rejected).'));
+  assert.ok(chip);
+  await h.click('Rules');
+  const row = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes("Sita can't use Games after school"));
+  assert.ok(row);
+  assert.match(row.textContent, /Not working: DNS filtering could not be applied \(rejected\)\./);
+});
+
+test('poll refreshes pause and allow labels when only runtime state changes', async () => {
+  const model = sampleModel();
+  const h = setup({ status: baseStatus({ model, pauses: { 'person:ram': 1767655800 } }) });
+  Object.defineProperty(h.document, 'hidden', { value: false, configurable: true });
+  await h.mount();
+  assert.match(h.text(), /Paused until/);
+  const poll = h.window.__intervals.find((i) => i.ms === 5).fn;
+  h.setStatus(baseStatus({ model, pauses: {}, allows: { 'person:ram': 1767655800 } }));
+  await poll();
+  assert.match(h.text(), /Allowed until/);
+  assert.match(h.text(), /Stop allowing/);
+  assert.doesNotMatch(h.text(), /Paused until/);
 });

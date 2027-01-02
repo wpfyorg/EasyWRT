@@ -750,7 +750,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertEqual(self.fx.people_path.read_text(), '# Changed outside EasyWRT\n')
 
     def test_temporary_access_ends_on_pause(self):
-        self.fx.apply_draft(self.fx.draft())
+        self.fx.apply_draft(self.fx.draft(rules=[]))
         allowed = self.fx.run('allow', {'target': 'person:p_kids', 'minutes': 15, 'confirm': True})
         self.assertTrue(allowed['ok'], allowed)
         self.assertIn('person:p_kids', allowed['allows'])

@@ -974,8 +974,8 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.ew-parental .u-stbl td { height: auto; padding: 3px 0; border: 0; white-space: normal !important; }
 	.ew-parental .u-stbl td.ew-parental-col-name { padding-top: 0; font-size: 15px; }
 	.ew-parental .u-stbl td.ew-parental-col-actions { padding-top: 8px; }
-	.ew-parental-actions .btn, .ew-parental-iconbtn { min-height: 40px; }
-	.ew-parental-iconbtn { width: 40px; height: 40px; }
+	.ew-parental-actions .btn, .ew-parental-iconbtn { min-height: 44px; }
+	.ew-parental-iconbtn { width: 44px; height: 44px; }
 	.ew-parental-foot { align-items: stretch; }
 	.ew-parental-foot .btn { width: 100%; min-height: 42px; }
 	.ew-parental-drawer-foot { align-items: stretch; }

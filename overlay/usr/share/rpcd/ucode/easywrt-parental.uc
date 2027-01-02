@@ -1,7 +1,7 @@
 // RPC contract: object "easywrt.parental"
 //
-// Every call returns { ok: true, ... } or { ok: false, error: "<code>",
-// blockers?: [ { code, message, ... } ], detail?, ... }.
+// Calls return { ok: true, ... } or { ok: false, error: "<code>",
+// blockers?: [ { code, message, ... } ], detail?, ... }; status() has no ok.
 // Common error codes: confirm, drift, lock, exception, config_size, offload,
 // invalid, recovery, rollback, snapshot, tx, write, state, startup, cron,
 // runtime, nft_validate, nft_apply, nft_delete, nft_missing, nft_read,
