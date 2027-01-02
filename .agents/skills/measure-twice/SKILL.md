@@ -110,7 +110,7 @@ When you take over someone's pull request, keep their commits, merge `main` into
 
 ## Edge cases
 
-Go through this list for every change. Each line is a bug we had or nearly shipped.
+Go through this list for every change, and test the lines your change touches. [docs/edge-cases.md](../../../docs/edge-cases.md) explains each case, how to check it, and the gaps we know of.
 
 **Traffic and counters**
 - Test with offloading **off**, **software** and **hardware**. Hardware-offloaded traffic bypasses `/sys/class/net/*/statistics`, and connection tracking reports it late or wrongly.
@@ -148,9 +148,10 @@ Go through this list for every change. Each line is a bug we had or nearly shipp
 - Read-only accounts must not get secrets through a side door: raw config files, Wi-Fi status, logs, exports. Hide them by value, because a password can appear in any format.
 - If permissions or settings can't be read, lock the action. Don't treat it as allowed.
 - Nobody may lock out themselves, the last admin or their own device.
+- Apply can also switch on unfinished changes from another page.
 - Two tabs open, a double click, a slow answer that arrives after a newer one.
 
-If you find a new kind of bug, add a line here in the same pull request.
+If you find a new kind of bug, add it to docs/edge-cases.md in the same pull request, and a line here if everyone should think of it.
 
 ## Report
 
