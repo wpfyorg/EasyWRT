@@ -1418,7 +1418,7 @@ return view.extend({
 			const start = since > r[0] ? since : r[0], end = nowS < r[0] + step ? nowS : r[0] + step;
 			return r[i] / (end > start ? end - start : 1);
 		};
-		return { times: rows.map((r) => r[0] * 1000), cols: [ rows.map((r) => rate(r, 1)), rows.map((r) => rate(r, 2)) ] };
+		return { times: rows.map((r) => Math.max(r[0], since) * 1000), cols: [ rows.map((r) => rate(r, 1)), rows.map((r) => rate(r, 2)) ] };
 	},
 
 	/* Fill null local buckets from the Cloudflare 5-minute backup on the same time grid. */

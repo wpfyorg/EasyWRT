@@ -1272,6 +1272,7 @@ test('dashboard port totals, label and history use hardware offload usage', () =
   const nowS = Math.floor(Date.now() / 1000), elapsed = Math.max(1, nowS - h);
   assert.deepEqual(series.cols[0], [1, 7200 / elapsed]);
   const monthly = d.portHistory('1w');
+  assert.equal(monthly.times[0], today.getTime() - 3600000, 'the first point starts with the counter');
   assert.deepEqual(monthly.cols[0], [100 / 3600, 300 / Math.max(1, nowS - Math.floor(today.getTime() / 1000))]);
 });
 
@@ -1331,6 +1332,7 @@ export function signal() {}
     let src = fs.readFileSync(path.join(root, 'overlay/usr/sbin/cortex-live'), 'utf8');
     src = src.replace("const USAGE_FILE = '/etc/easywrt/nlbwmon-port-usage.json', PORT_STATE = '/tmp/cortex-live-port';",
       `const USAGE_FILE = ${JSON.stringify(path.join(tmp, 'usage.json'))}, PORT_STATE = ${JSON.stringify(path.join(tmp, 'port.json'))};`);
+    fs.writeFileSync(path.join(tmp, 'usage.json'), JSON.stringify({ since: 1700000000, hb: [], days: {} }));
     const script = path.join(tmp, 'live.uc');
     fs.writeFileSync(script, src);
     const res = require('node:child_process').spawnSync(
@@ -1354,6 +1356,7 @@ export function signal() {}
     assert.equal(pub.name, 'cortex.live');
     for (const m of expected) assert.ok(pub.methods.includes(m), `published cortex.live.${m}`);
     assert.deepEqual(Object.keys(pub.usage).sort(), [ 'days', 'hb', 'offload', 'since' ]);
+    assert.equal(pub.usage.since, 0, 'no readable port: the page keeps its normal total');
     assert.equal('raw' in pub.usage || 'port' in pub.usage, false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
