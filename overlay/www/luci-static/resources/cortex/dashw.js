@@ -472,16 +472,17 @@ return baseclass.extend({
 			const missing = Array.isArray(v.nlbwMissing) && v.nlbwMissing.length;
 			if (v.trafficAvailable === false || missing)
 				return { mode, empty: _('Traffic usage reporting is not installed'), rows: [] };
+			if (v.liveRatesFailed)
+				return { mode, empty: _('Live speed unavailable'), rows: [] };
 
 			const measured = online.some((c) => c.down != null || c.up != null);
+			if (!measured)
+				return { mode, empty: _('Measuring live speed…'), rows: [] };
+
 			const rows = online.filter((c) => c.down != null || c.up != null)
 				.map((c) => [ c, (c.down || 0) + (c.up || 0) ])
-				.filter(([, n ]) => n > 0)
 				.sort((a, b) => b[1] - a[1] || tie(a[0], b[0]))
 				.slice(0, 6);
-
-			if (!rows.length)
-				return { mode, empty: v.liveRatesFailed ? _('Live speed unavailable') : measured ? _('No active device traffic') : _('Measuring live speed…'), rows: [] };
 
 			return { mode, rows };
 		}

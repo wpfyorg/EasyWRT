@@ -598,10 +598,13 @@ test('Top Devices Live Speed clears stale client rates dropped from lite rates',
   assert.equal(d.snap.clients[0].activity, 0);
 });
 
-test('Top Devices Live Speed marks unavailable when lite rates resolve null', async () => {
-  let response = null, updates = 0;
+test('Top Devices Live Speed forgives one missed read, fails twice and recovers', async () => {
+  let response = null, updates = 0, fail = false;
   const d = liveMock({
-    data: { netLabel: s => s, fmtDuration: String, liveRates: async () => response, poll: () => ({ stop() {} }) },
+    data: { netLabel: s => s, fmtDuration: String, liveRates: async () => {
+      if (fail) throw new Error('offline');
+      return response;
+    }, poll: () => ({ stop() {} }) },
     dashw: { layout: () => ['clients'], updateClients: () => updates++ }
   });
   d.snap = { clients: [{ mac: 'AA:BB:CC:DD:EE:FF', display: 'Laptop', online: true, down: null, up: null }] };
@@ -609,12 +612,59 @@ test('Top Devices Live Speed marks unavailable when lite rates resolve null', as
   d.trafficAvailable = true;
   d.root = { isConnected: true };
   d.shown = true;
+
+  /* one missed read keeps the card as is */
+  await d.fetchClientRates();
+  assert.equal(d.liveRatesFailed, false);
+  assert.equal(updates, 0);
   await d.fetchClientRates();
   assert.equal(d.liveRatesFailed, true);
   assert.equal(updates, 1);
 
-  response = { rates: { 'aa:bb:cc:dd:ee:ff': { down: 10, up: 5 } }, token: 't', now: 1 };
+  /* recovery shows rates again */
+  response = { rates: { 'aa:bb:cc:dd:ee:ff': { down: 800, up: 200 } }, token: 't', now: 1 };
   await d.fetchClientRates();
   assert.equal(d.liveRatesFailed, false);
+  assert.equal(d.snap.clients[0].down, 800);
+  assert.equal(d.snap.clients[0].up, 200);
   assert.equal(updates, 2);
+
+  /* a rejected read is a failure too */
+  fail = true;
+  await d.fetchClientRates();
+  assert.equal(d.liveRatesFailed, false);
+  await d.fetchClientRates();
+  assert.equal(d.liveRatesFailed, true);
+  assert.equal(updates, 3);
+
+  fail = false;
+  response = { rates: { 'aa:bb:cc:dd:ee:ff': { down: 10, up: 5 } }, token: 't', now: 2 };
+  await d.fetchClientRates();
+  assert.equal(d.liveRatesFailed, false);
+  assert.equal(d.snap.clients[0].down, 10);
+  assert.equal(updates, 4);
+});
+
+test('Top Devices Live Speed does not start a second read while one is slow', async () => {
+  let resolve, liveCalls = 0;
+  const d = liveMock({
+    data: { netLabel: s => s, fmtDuration: String, liveRates: () => {
+      liveCalls++;
+      return new Promise((r) => { resolve = r; });
+    }, poll: () => ({ stop() {} }) },
+    dashw: { layout: () => ['clients'], updateClients: () => {} }
+  });
+  d.snap = { clients: [] };
+  d.topDevMode = 'live';
+  d.trafficAvailable = true;
+  d.root = { isConnected: true };
+  d.shown = true;
+  const first = d.fetchClientRates();
+  const second = d.fetchClientRates();
+  await Promise.resolve();
+  assert.equal(first, second);
+  assert.equal(liveCalls, 1);
+  resolve({ rates: {}, token: 't', now: 1 });
+  await first;
+  assert.equal(d.clientRateFetch, null);
 });

@@ -478,11 +478,13 @@ return view.extend({
 			window.clearTimeout(this.liveTimer);
 			/* A hidden tab creates a gap, not a failed counter read. */
 			this.missing();
-			if (document.hidden)
+			if (document.hidden) {
 				this.stopStream();
-			else {
+				this.stopClientRates();
+			} else {
 				this.openStream();
 				this.glide();
+				this.syncClientRates();
 			}
 		});
 		this.openStream();
@@ -1152,12 +1154,14 @@ return view.extend({
 	/* Live Speed in Top Devices polls client rates every 2 s; Data mode does not. */
 	topDevModeChanged(mode) {
 		this.liveRatesFailed = false;
+		this.liveRatesFailures = 0;
 		if (mode === 'live') this.syncClientRates();
 		else this.stopClientRates();
 	},
 
 	clientRatesEnabled() {
 		return this.topDevMode === 'live' &&
+			!(typeof document !== 'undefined' && document.hidden) &&
 			!(this.shown && this.root && this.root.isConnected === false) &&
 			this.trafficAvailable !== false &&
 			!(this.nlbwMissing?.length) &&
@@ -1180,41 +1184,61 @@ return view.extend({
 		this.clientRatePoll = null;
 	},
 
+	clientRatesFailed() {
+		if (!this.clientRatesEnabled()) {
+			this.stopClientRates();
+			return;
+		}
+		this.liveRatesFailures = (this.liveRatesFailures || 0) + 1;
+		if (this.liveRatesFailures < 2) {
+			this.liveRatesFailed = false;
+			return;
+		}
+		this.liveRatesFailed = true;
+		if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
+	},
+
 	fetchClientRates() {
+		if (this.clientRateFetch) return this.clientRateFetch;
 		if (!this.clientRatesEnabled()) {
 			this.stopClientRates();
 			return Promise.resolve();
 		}
-		return Promise.resolve().then(() => typeof data.liveRates === 'function' ? data.liveRates() : null).then((lite) => {
-			if (!this.clientRatesEnabled()) {
-				this.stopClientRates();
-				return;
-			}
-			if (!lite || !lite.rates) {
-				this.liveRatesFailed = true;
-				if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
-				return;
-			}
-			this.liveRatesFailed = false;
-			const rates = {};
-			Object.keys(lite.rates).forEach((mac) => { rates[String(mac).toUpperCase()] = lite.rates[mac]; });
-			(this.snap?.clients || []).forEach((c) => {
-				if (!c.mac) return;
-				const r = rates[String(c.mac).toUpperCase()];
-				if (!r) {
-					if (c.online && (c.down != null || c.up != null)) {
-						c.down = 0;
-						c.up = 0;
-						c.activity = 0;
-					}
+		const run = Promise.resolve()
+			.then(() => typeof data.liveRates === 'function' ? data.liveRates() : null)
+			.then((lite) => {
+				if (!this.clientRatesEnabled()) {
+					this.stopClientRates();
 					return;
 				}
-				c.down = r.down ?? null;
-				c.up = r.up ?? null;
-				c.activity = r.activity ?? (c.down != null || c.up != null ? (c.down || 0) + (c.up || 0) : null);
-			});
-			if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
-		}).catch(() => {});
+				if (!lite || !lite.rates) {
+					this.clientRatesFailed();
+					return;
+				}
+				this.liveRatesFailures = 0;
+				this.liveRatesFailed = false;
+				const rates = {};
+				Object.keys(lite.rates).forEach((mac) => { rates[String(mac).toUpperCase()] = lite.rates[mac]; });
+				(this.snap?.clients || []).forEach((c) => {
+					if (!c.mac) return;
+					const r = rates[String(c.mac).toUpperCase()];
+					if (!r) {
+						if (c.online) {
+							c.down = 0;
+							c.up = 0;
+							c.activity = 0;
+						}
+						return;
+					}
+					c.down = r.down ?? null;
+					c.up = r.up ?? null;
+					c.activity = r.activity ?? (c.down != null || c.up != null ? (c.down || 0) + (c.up || 0) : null);
+				});
+				if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
+			})
+			.catch(() => this.clientRatesFailed());
+		this.clientRateFetch = run.finally(() => { this.clientRateFetch = null; });
+		return this.clientRateFetch;
 	},
 
 	async reviewFeatureInstall() {

@@ -273,7 +273,9 @@ test('Top Devices shows empty, unavailable, measuring and idle states', () => {
     assert.match(render({ topDevMode: 'live', nlbwMissing: [ 'nlbwmon' ] }, online).textContent, /Traffic usage reporting is not installed/);
     assert.match(render({ topDevMode: 'live', trafficAvailable: true }, online).textContent, /Measuring live speed…/);
     const idle = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: 0, up: 0 }];
-    assert.match(render({ topDevMode: 'live', trafficAvailable: true }, idle).textContent, /No active device traffic/);
+    const idleCard = render({ topDevMode: 'live', trafficAvailable: true }, idle);
+    assert.equal(idleCard.querySelectorAll('.u-tile-i').length, 1);
+    assert.equal(idleCard.querySelector('.u-tile-stat').textContent, '0 bps');
     const noMac = [{ display: 'Mystery', online: true, rx_bytes: 10, tx_bytes: 5 }];
     const card = render({ topDevMode: 'data' }, noMac);
     const tile = card.querySelector('.u-tile-i');
@@ -335,12 +337,14 @@ test('Top Devices keeps toggle button focus across redraws', () => {
   });
 });
 
-test('Top Devices shows live speed unavailable when rates failed', () => {
+test('Top Devices shows live speed unavailable instead of stale rates', () => {
   withClientEnv(() => {
-    const online = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: null, up: null }];
+    const online = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: 800, up: 200 }];
     const v = { topDevMode: 'live', trafficAvailable: true, liveRatesFailed: true, snap: { radios: [], clients: online }, widgets: tag('div') };
     widgets.draw(v);
-    assert.match(v.widgets.querySelector('.u-dtop.clients').textContent, /Live speed unavailable/);
+    const card = v.widgets.querySelector('.u-dtop.clients');
+    assert.match(card.textContent, /Live speed unavailable/);
+    assert.equal(card.querySelectorAll('.u-tile-i').length, 0);
   });
 });
 
