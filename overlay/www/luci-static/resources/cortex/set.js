@@ -571,6 +571,13 @@ return baseclass.extend({
 	editor(o) {
 		const msg = E('span', { 'class': 'u-ebar-msg', 'role': 'status' });
 		const fail = (e) => { dom.content(msg, e?.message || String(e)); msg.className = 'u-ebar-msg u-bad'; };
+		const sections = (!o.section || !o.section.length ? [] : (Array.isArray(o.section[0]) ? o.section : [ o.section ]))
+			.filter(([ conf, sid ]) => sid != null && uci.get(conf, sid));
+		const read = () => sections.map(([ conf, sid ]) => {
+			const sec = uci.get(conf, sid);
+			return sec ? JSON.stringify(Object.keys(sec).filter((k) => k[0] != '.').sort().map((k) => [ k, sec[k] ])) : null;
+		});
+		let baseline = read();
 		let saving = false;
 		let creating = !!o.creating;
 		const isPending = () => creating || o.form.dirty();
@@ -636,6 +643,16 @@ return baseclass.extend({
 
 			const values = o.form.values();
 			return stage(async () => {
+				if (applyNow && await this.pending())
+					throw new Error(_('Other changes are still waiting. Apply or revert them under Unsaved Changes, then try again.'));
+				if (sections.length) {
+					for (const conf of new Set(sections.map(([ c ]) => c))) {
+						if (typeof uci.unload == 'function') uci.unload(conf);
+						if (typeof uci.load == 'function') await uci.load(conf);
+					}
+					if (JSON.stringify(read()) != JSON.stringify(baseline))
+						throw new Error(_('These settings were changed somewhere else. Reopen the form to see the latest values.'));
+				}
 				const staged = await o.save(values);
 				const leave = o.saved || (creating ? o.back : null);
 				if (staged === false) {
@@ -645,6 +662,7 @@ return baseclass.extend({
 					return;
 				}
 				await uci.save();
+				baseline = read();
 				creating = false;
 				o.form.markClean(values);
 				const ready = await refreshChanges(!!leave);

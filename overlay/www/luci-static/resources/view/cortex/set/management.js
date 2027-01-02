@@ -363,8 +363,10 @@ return view.extend({
 		if (ssh.length)
 			f.check('ssh', _('SSH'), sshOn, _('Allow SSH access'), { toggle: true, help: _('Turning this off also blocks SSH key logins.') });
 
+		const generalSections = [ [ 'system', sys['.name'] ], [ 'system', 'ntp' ], [ 'luci', 'main' ],
+			...radios.map((d) => [ 'wireless', d['.name'] ]), ...ssh.map((d) => [ 'dropbear', d['.name'] ]) ].filter((s) => s[1] != null);
 		const general = set.editor({
-			flat: true, title: _('Router settings'), savingLabel: _('Saving…'),
+			flat: true, title: _('Router settings'), savingLabel: _('Saving…'), section: generalSections,
 			form: f,
 			back: () => { [ 'system', 'dropbear', 'luci', 'wireless' ].forEach((c) => uci.unload(c)); Promise.all([ uci.load('system'), set.quiet(uci.load('dropbear'), null),
 				set.quiet(uci.load('luci'), null), set.quiet(uci.load('wireless'), null) ]).then(() => general.replaceWith(this.general())); },
