@@ -101,7 +101,7 @@ Contributors can't merge or release. Your work ends with a pull request a mainta
 3. Get CI green on the current head, and merge `main` if there is a conflict.
 4. Answer and resolve every review thread. Automatic reviews may skip drafts, so ask for one or run one yourself.
 5. Say what you tested, where, and what you didn't test.
-6. Only then mark it ready: `gh pr ready`. If you push a larger change later or a check fails, set it back to draft with `gh pr ready --undo`.
+6. Once all of this is done, mark it ready yourself: `gh pr ready`. Don't wait for a maintainer to do it. If you push a larger change later or a check fails, set it back to draft with `gh pr ready --undo`.
 
 When you take over someone's pull request, keep their commits, merge `main` into the branch, and check that nothing from `main` got lost: `git diff origin/main` should show only this feature.
 
