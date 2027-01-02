@@ -61,7 +61,7 @@ test('five-minute chart bounds samples, distinguishes peaks and resets per inter
 function liveMock(overrides = {}) {
   const env = {
     view: { extend: obj => obj }, rpc: { declare: () => async () => null },
-    dom: { content() {} }, _: s => s, E: () => ({}), cui: { store() {}, icon() {} },
+    dom: { content(n, kids) { if (n && kids) n.textContent = [].concat(kids).filter((k) => typeof k == 'string').join(''); } }, _: s => s, E: () => ({}), cui: { store() {}, icon() {} },
     data: { netLabel: s => s, fmtDuration: String }, ...overrides
   };
   const mod = Function(...Object.keys(env), code.replace('return view.extend({',
@@ -246,7 +246,7 @@ test('live five-minute chart renders without collectd and leaves gaps empty', as
 test('missing or sparse archives show live traffic until three samples are available', async () => {
   let archive = null, frame;
   const d = liveMock({ chart: { RANGES: { '1h': {} }, labels: () => [], rrd: async () => archive },
-    data: { rrdPath: () => 'wan' }, L: { resolveDefault: p => p } });
+    data: { rrdPath: () => 'wan', netLabel: (s) => s }, L: { resolveDefault: p => p } });
   Object.assign(d, { range: '1h', historyMod: {}, snap: { board: { hostname: 'router' } },
     metricMenu: { value: 'average' }, chartBody: {}, healthEl: {}, historyRequest: 0,
     chart: { legend: { children: [] }, update(f) { frame = f; } }, selectedKey: 'wan:false',
@@ -492,7 +492,7 @@ function historyMock({ range = '1d', facing = false, archive, cloud, cloudUse } 
       return async () => null;
     } },
     chart: { RANGES: { '1h': {}, '1d': {} }, labels: () => [], rrd: async () => archive },
-    data: { rrdPath: () => 'wan' },
+    data: { rrdPath: () => 'wan', netLabel: (s) => s },
     L: { resolveDefault: p => p }
   });
   d.dev = { name: 'wan', facing };
@@ -607,6 +607,20 @@ test('1D history remembers not_configured and disabled and skips later cloud RPC
     assert.equal(d.cloudNoThroughput, true);
     await d.history();
     assert.equal(called, 1);
+  }
+});
+
+test('port history follows the old graph, and only for the default uplink', async () => {
+  const hour = Math.floor(Date.now() / 3600000) * 3600000;
+  const times = [5, 4, 3, 2].map((h) => hour - h * 3600000);
+  const archive = { times, cols: [[1, 2, 3, 4], [5, 6, 7, 8]] };
+  for (const up of ['wan', 'wan2']) {
+    const { d, frame } = historyMock({ archive, cloud: async () => ({ dev: 'wan', rows: [] }) });
+    Object.assign(d, { chartView: 'internet', cloudNoThroughput: true });
+    Object.assign(d.snap, { offload: true, wans: [{ name: up, device: up, l3_device: up, up: true }], ports: [],
+      usage: { offload: true, since: hour / 1000 - 9000, days: {}, hb: [[hour / 1000 - 7200, 180000, 360000], [hour / 1000 - 3600, 360000, 720000]] } });
+    await d.history();
+    assert.deepEqual(frame().values[0].map(Math.round), up == 'wan' ? [8, 16, 24, 400, 800] : [8, 16, 24, 32], up);
   }
 });
 
@@ -812,7 +826,7 @@ test('Top Devices Live Speed does not start a second read while one is slow', as
 });
 
 test('offload warning shows only on the live graph', () => {
-  const d = liveMock();
+  const d = liveMock({ L: { url: (p) => p } });
   d.offloadNote = { hidden: true, textContent: '' };
   d.range = 'live';
   d.offloadWarn = true;

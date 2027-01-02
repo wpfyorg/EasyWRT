@@ -139,7 +139,8 @@ function save_usage(now) {
 	if (fs.writefile(tmp, sprintf('%J', usage)) != null) fs.rename(tmp, USAGE_FILE);
 }
 function add_usage(raw, now, port) {
-	fs.writefile(PORT_STATE, sprintf('%J', { t: now, rx: raw[0], tx: raw[1], port: port }));
+	if (fs.writefile(PORT_STATE + '.tmp', sprintf('%J', { t: now, rx: raw[0], tx: raw[1], port: port })) != null)
+		fs.rename(PORT_STATE + '.tmp', PORT_STATE);
 	let drx = 0, dtx = 0;
 	const same = hw.active && usage.raw && usage.port == port;
 	if (same && raw[0] >= usage.raw[0] && raw[1] >= usage.raw[1]) { drx = raw[0] - usage.raw[0]; dtx = raw[1] - usage.raw[1]; }

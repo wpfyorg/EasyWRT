@@ -820,7 +820,8 @@ return view.extend({
 		if (!this.offloadNote) return;
 		const show = this.offloadWarn === true && this.range === 'live';
 		this.offloadNote.hidden = !show;
-		if (show) this.offloadNote.textContent = _('Hardware offloading is on. Install ethtool to show real speeds.');
+		if (show) dom.content(this.offloadNote, [ _('Hardware offloading is on, so most traffic is missing here. Showing real speeds needs the ethtool package.'), ' ',
+			E('a', { 'class': 'u-link', 'href': L.url('admin/settings/management') }, [ _('Install it') ]) ]);
 	},
 
 	drawRecent() {
@@ -1499,15 +1500,16 @@ return view.extend({
 
 		if (!this.historyMod) return Promise.resolve();
 		const file = data.rrdPath(host, source.name);
-		const portSeries = this.chartView == 'internet' && this.snap.offload && this.snap.usage?.since && range != '1h' ? this.portHistory(range) : null;
+		const cut = this.snap.offload && source.name == uplinkDev(this.snap)?.name ? (+this.snap.usage?.since || 0) * 1000 : 0;
+		const portSeries = this.chartView == 'internet' && cut && range != '1h' ? this.portHistory(range) : null;
 		const rrdP = Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]);
-		const sourceP = portSeries ? Promise.all([ rrdP, portSeries ]).then(([[ old, , lat ], port]) => {
-			const cut = (+this.snap.usage.since || 0) * 1000, rows = [];
-			if (old) old.times.forEach((t, i) => { if (t < cut) rows.push([ t, old.cols[0][i], old.cols[1][i] ]); });
-			port.times.forEach((t, i) => rows.push([ t, port.cols[0][i], port.cols[1][i] ]));
-			rows.sort((a, b) => a[0] - b[0]);
-			const merged = { times: rows.map((r) => r[0]), cols: [ rows.map((r) => r[1]), rows.map((r) => r[2]) ] };
-			return [ merged, merged, lat ];
+		const sourceP = portSeries ? rrdP.then(([ avg, max, lat ]) => {
+			const join = (old) => {
+				const rows = (old?.times || []).map((t, i) => [ t, old.cols[0][i], old.cols[1][i] ]).filter((r) => r[0] < cut)
+					.concat(portSeries.times.map((t, i) => [ t, portSeries.cols[0][i], portSeries.cols[1][i] ])).sort((a, b) => a[0] - b[0]);
+				return { times: rows.map((r) => r[0]), cols: [ rows.map((r) => r[1]), rows.map((r) => r[2]) ] };
+			};
+			return [ join(avg), join(max), lat ];
 		}) : rrdP;
 		return sourceP.then(async ([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)

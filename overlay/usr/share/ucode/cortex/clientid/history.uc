@@ -219,10 +219,10 @@ export function query(h, mac, range) {
 // Cap a client's growth to the port's traffic since its last real change.
 // state[mac] keeps raw counters, capped totals and the port mark.
 export function cap(state, mac, rx, tx, port) {
-	let s = state[mac], mark = port ? [ port.rx, port.tx ] : null;
+	let s = state[mac], mark = port ? [ port.rx, port.tx, port.port ] : null;
 	if (!s) { state[mac] = s = { raw: [ rx, tx ], out: [ rx, tx ], mark: mark }; return [ rx, tx ]; }
-	if (rx < s.raw[0] || tx < s.raw[1]) { s.raw = [ rx, tx ]; s.out = [ rx, tx ]; s.mark = mark; return [ rx, tx ]; }
-	let usable = port && s.mark && port.rx >= s.mark[0] && port.tx >= s.mark[1];
+	if (rx < s.raw[0] || tx < s.raw[1]) { s.raw = [ rx, tx ]; s.out = [ min(rx, s.out[0]), min(tx, s.out[1]) ]; s.mark = mark; return [ s.out[0], s.out[1] ]; }
+	let usable = port && s.mark && port.port == s.mark[2] && port.rx >= s.mark[0] && port.tx >= s.mark[1];
 	let g = [ rx - s.raw[0], tx - s.raw[1] ];
 	for (let i = 0; i < 2; i++) {
 		let room = usable ? (i ? port.tx - s.mark[1] : port.rx - s.mark[0]) : 0;

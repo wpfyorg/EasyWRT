@@ -428,7 +428,14 @@ test('clientid growth cap follows port traffic marks for lumps, trickles and off
       h.cap(st3, M, 0, 0, p0);
       const tx = h.cap(st3, M, 0, 110000000, { rx: 0, tx: 57000000 });
       const reset = h.cap(st, M, 1000000 + 100000, 0, { rx: 0, tx: 0 });
-      print(sprintf('%J', { a, b, c, d, e, f, off1, off2, tx, reset }));
+      const st4 = {};
+      h.cap(st4, M, 0, 0, p0);
+      h.cap(st4, M, 110000000, 0, { rx: 57000000, tx: 0 });
+      const drop = h.cap(st4, M, 100000000, 0, { rx: 57000000, tx: 0 });
+      const st5 = {};
+      h.cap(st5, M, 0, 0, { rx: 1, tx: 0, port: 'wan' });
+      const moved = h.cap(st5, M, 500000, 0, { rx: 900000000, tx: 0, port: 'lan4' });
+      print(sprintf('%J', { a, b, c, d, e, f, off1, off2, tx, reset, drop, moved }));
     `);
     const res = spawnSync(builds[0].exe, [
       '-L', path.join(builds[0].dir, '*.so'),
@@ -443,6 +450,8 @@ test('clientid growth cap follows port traffic marks for lumps, trickles and off
     assert.deepEqual(out.d, [ 57001000, 0 ], 'trickle under 64 KB is added as is');
     assert.deepEqual(out.e, [ 77001000, 0 ], 'next lump capped by port traffic since mark');
     assert.deepEqual(out.f, [ 1000000, 0 ], 'smaller raw value starts a new period');
+    assert.deepEqual(out.drop, [ 57000000, 0 ], 'a slightly lower counter must not raise the capped total');
+    assert.deepEqual(out.moved, [ 500000, 0 ], 'another port starts a new mark');
     assert.deepEqual(out.off1, [ 1000, 2000 ]);
     assert.deepEqual(out.off2, [ 1100, 2500 ], 'offloading off output equals input');
     assert.deepEqual(out.tx, [ 0, 57000000 ], 'tx is capped separately');
