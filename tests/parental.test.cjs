@@ -295,6 +295,19 @@ test('every preset app id exists in the AdGuard Home service catalog', () => {
   }
 });
 
+test('caller address comes from the real shell cx-remote meta and protects the device', async () => {
+  const header = fs.readFileSync(path.join(root, 'overlay/usr/share/ucode/luci/template/themes/easywrt/header.ut'), 'utf8');
+  const m = /<meta\s+name="([^"]+)"\s+content="\{\{\s*replace\(http\.getenv\('REMOTE_ADDR'\)/.exec(header);
+  assert.ok(m);
+  assert.equal(m[1], 'cx-remote');
+  assert.match(fs.readFileSync(viewPath, 'utf8'), new RegExp(`meta\\[name="${m[1]}"\\]`));
+  const h = setup();
+  await h.mount();
+  await h.click('Pause', h.find('.ew-parental-actions'));
+  await h.click('Pause now', h.modal());
+  assert.ok(h.calls.callerIps.includes('192.168.1.50'));
+});
+
 test('first visit shows a short empty state and adding a person saves it', async () => {
   const h = setup({ status: baseStatus({ enabled: false, model: emptyModel() }) });
   await h.mount();

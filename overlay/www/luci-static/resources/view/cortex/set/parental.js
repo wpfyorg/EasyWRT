@@ -102,12 +102,17 @@ function migrationReason(code) {
 }
 
 function callerIp() {
-	const m = document.querySelector('meta[name="cx-route"]');
+	const m = document.querySelector('meta[name="cx-remote"]');
 	return m ? m.getAttribute('content') || '' : '';
 }
 
-function routeWritable() {
-	return Promise.resolve(ui.menu.load()).then((tree) => {
+async function routeWritable() {
+	if (typeof L != 'undefined' && typeof L.hasViewPermission == 'function' && L.hasViewPermission() === false)
+		return false;
+	if (typeof set?.canWrite == 'function') return set.canWrite('admin/settings/parental');
+	if (typeof ui == 'undefined' || !ui.menu || typeof ui.menu.load != 'function') return true;
+	try {
+		const tree = await ui.menu.load();
 		let node = null;
 		const walk = (n, key) => {
 			if (!n || typeof n !== 'object' || node) return;
@@ -117,8 +122,10 @@ function routeWritable() {
 			kids.forEach((k, i) => walk(k, Array.isArray(n.children) ? null : Object.keys(n.children || {})[i]));
 		};
 		walk(tree, null);
-		return node ? node.readonly !== true : true;
-	}).catch(() => true);
+		return !!node && node.satisfied !== false && node.readonly !== true;
+	} catch {
+		return false;
+	}
 }
 function errorText(r) {
 	const code = r && (r.error || r.code);
@@ -232,7 +239,7 @@ return view.extend({
 			set.useStyles().catch(() => null),
 			callStatus().catch(() => null),
 			set.leases().catch(() => ({ dhcp_leases: [] })),
-			routeWritable().catch(() => true)
+			routeWritable().catch(() => false)
 		]).then(([ , status, leases, writable ]) => ({ status, leases: (leases && leases.dhcp_leases) || [], writable }));
 	},
 
