@@ -1479,6 +1479,10 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
                 return self._reply(404, {})
             return self._reply(200, self.server.catalog)
         if self.path == '/control/filtering/status':
+            if self.server.filtering_status == 'null':
+                return self._reply(200, None)
+            if isinstance(self.server.filtering_status, dict):
+                return self._reply(200, copy.deepcopy(self.server.filtering_status))
             return self._reply(200, {'user_rules': copy.deepcopy(self.server.user_rules)})
         return self._reply(404, {})
 
@@ -1537,6 +1541,7 @@ class FakeAdGuardServer(HTTPServer):
         self.catalog = {'blocked_services': [
             {'id': 'tiktok'}, {'id': 'instagram'}, {'id': 'discord'}, {'id': 'roblox'}]}
         self.user_rules = []
+        self.filtering_status = 'normal'
         self.delay = 0
         self.requests = []
         self.fail_names = set()
@@ -2321,6 +2326,25 @@ class ParentalDnsTest(unittest.TestCase):
         r = self.fx.run('dns_sync', {})
         self.assertTrue(r['ok'], r)
         self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
+
+
+    def test_cleanup_fails_when_filtering_status_is_incomplete(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        self.apply(self.one_kid())
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        marker = self.fx.root / 'etc/easywrt-parental/dns-clients'
+        self.assertTrue(marker.exists())
+        for bad in ('null', {}, {'user_rules': None}):
+            with self.subTest(bad=bad):
+                srv.filtering_status = bad
+                r = self.fx.run('dns_cleanup', {})
+                self.assertFalse(r['ok'], r)
+                self.assertTrue(marker.exists())
+        srv.filtering_status = 'normal'
+        r = self.fx.run('dns_cleanup', {})
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(marker.exists())
 
 
 if __name__ == '__main__':
