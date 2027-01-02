@@ -510,6 +510,16 @@ return baseclass.extend({
 		const doc = docOf(v), keep = focusedTarget(doc, body);
 		let nodes;
 
+		/* Keep the card's height while it shows an empty or unavailable state. */
+		if (body.style) {
+			if (state.empty) {
+				const height = body.getBoundingClientRect ? Math.round(body.getBoundingClientRect().height) : 0;
+				if (height > 0) body.style.minHeight = `${height}px`;
+			} else {
+				body.style.minHeight = '';
+			}
+		}
+
 		if (state.empty) {
 			nodes = [ E('div', { 'class': 'u-wempty' }, [ state.empty ]) ];
 		} else {
