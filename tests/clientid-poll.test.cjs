@@ -402,3 +402,50 @@ test('alias edit in another browser changes the token and refetches the full lis
   assert.equal(polled.clients[0].name, 'OtherBrowser');
   assert.equal(polled.clients[0].down, 100);
 });
+
+
+test('clientid growth cap follows port traffic marks for lumps, trickles and offload off', (t) => {
+  const builds = ucodeBuilds();
+  if (!builds.length) return t.skip('ucode build unavailable');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'easywrt-cap-'));
+  try {
+    const runner = path.join(tmp, 'run.uc');
+    fs.writeFileSync(runner, `
+      import * as h from 'cortex.clientid.history';
+      const st = {};
+      const M = 'AA:BB:CC:DD:EE:FF';
+      const p0 = { rx: 0, tx: 0 };
+      const a = h.cap(st, M, 0, 0, p0);
+      const b = h.cap(st, M, 110000000, 0, { rx: 57000000, tx: 0 });
+      const c = h.cap(st, M, 220000000, 0, { rx: 57000000, tx: 0 });
+      const d = h.cap(st, M, 220000000 + 1000, 0, { rx: 57000000, tx: 0 });
+      const e = h.cap(st, M, 220000000 + 110000000, 0, { rx: 57000000 + 20000000, tx: 0 });
+      const f = h.cap(st, M, 1000000, 0, { rx: 57000000 + 20000000, tx: 0 });
+      const st2 = {};
+      const off1 = h.cap(st2, M, 1000, 2000, null);
+      const off2 = h.cap(st2, M, 1100, 2500, null);
+      const st3 = {};
+      h.cap(st3, M, 0, 0, p0);
+      const tx = h.cap(st3, M, 0, 110000000, { rx: 0, tx: 57000000 });
+      const reset = h.cap(st, M, 1000000 + 100000, 0, { rx: 0, tx: 0 });
+      print(sprintf('%J', { a, b, c, d, e, f, off1, off2, tx, reset }));
+    `);
+    const res = spawnSync(builds[0].exe, [
+      '-L', path.join(builds[0].dir, '*.so'),
+      '-L', path.join(root, 'overlay/usr/share/ucode/*.uc'),
+      runner
+    ], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout.trim().split('\n').pop());
+    assert.deepEqual(out.a, [ 0, 0 ]);
+    assert.deepEqual(out.b, [ 57000000, 0 ], '110 MB lump capped to 57 MB port traffic');
+    assert.deepEqual(out.c, [ 57000000, 0 ], 'second lump with no port traffic adds nothing');
+    assert.deepEqual(out.d, [ 57001000, 0 ], 'trickle under 64 KB is added as is');
+    assert.deepEqual(out.e, [ 77001000, 0 ], 'next lump capped by port traffic since mark');
+    assert.deepEqual(out.f, [ 1000000, 0 ], 'smaller raw value starts a new period');
+    assert.deepEqual(out.off1, [ 1000, 2000 ]);
+    assert.deepEqual(out.off2, [ 1100, 2500 ], 'offloading off output equals input');
+    assert.deepEqual(out.tx, [ 0, 57000000 ], 'tx is capped separately');
+    assert.deepEqual(out.reset, [ 1100000, 0 ], 'port reset adds growth unchanged');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

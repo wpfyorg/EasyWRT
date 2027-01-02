@@ -216,6 +216,25 @@ export function query(h, mac, range) {
 	return out;
 };
 
+// Cap a client's growth to the port's traffic since its last real change.
+// state[mac] keeps raw counters, capped totals and the port mark.
+export function cap(state, mac, rx, tx, port) {
+	let s = state[mac], mark = port ? [ port.rx, port.tx ] : null;
+	if (!s) { state[mac] = s = { raw: [ rx, tx ], out: [ rx, tx ], mark: mark }; return [ rx, tx ]; }
+	if (rx < s.raw[0] || tx < s.raw[1]) { s.raw = [ rx, tx ]; s.out = [ rx, tx ]; s.mark = mark; return [ rx, tx ]; }
+	let usable = port && s.mark && port.rx >= s.mark[0] && port.tx >= s.mark[1];
+	let g = [ rx - s.raw[0], tx - s.raw[1] ];
+	for (let i = 0; i < 2; i++) {
+		let room = usable ? (i ? port.tx - s.mark[1] : port.rx - s.mark[0]) : 0;
+		if (g[i] < 65536 || !usable) s.out[i] += g[i];
+		else s.out[i] += g[i] < room ? g[i] : room;
+	}
+	if (usable) { if (g[0] >= 65536) s.mark[0] = port.rx; if (g[1] >= 65536) s.mark[1] = port.tx; }
+	else s.mark = mark;
+	s.raw = [ rx, tx ];
+	return [ s.out[0], s.out[1] ];
+};
+
 /*
  * Live rates from the same counters: st keeps the last different reading
  * per MAC. rows are [ mac, rx_bytes, tx_bytes, conns ], now in seconds.

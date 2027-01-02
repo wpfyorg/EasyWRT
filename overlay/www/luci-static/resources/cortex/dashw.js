@@ -456,7 +456,7 @@ return baseclass.extend({
 			v.clientsBody = body;
 			v.clientsKey = null;
 			const approx = v.snap?.offload === true ? E('span', { 'class': 'u-muted', 'data-tip': _('Hardware offloading reports traffic late and sometimes twice.') }, [ ' · ', _('Approximate') ]) : '';
-			const card = box([ title, approx ], [ body ], cap, 'u-w-half u-dtop clients');
+			const card = box(approx ? [ title, approx ] : title, [ body ], cap, 'u-w-half u-dtop clients');
 			this.updateClients(v);
 			return card;
 		}

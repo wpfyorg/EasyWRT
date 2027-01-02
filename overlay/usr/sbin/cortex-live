@@ -106,6 +106,17 @@ const hw = { at: -1e15, on: false, active: false, cfg: null, prev: null, stall: 
 const prev = {};
 const boot = trim(fs.readfile('/proc/sys/kernel/random/boot_id') ?? '');
 const usage = { since: 0, hb: [], days: {}, raw: null, flush: 0, boot: boot };
+function norm_hb() {
+	const h = int(time() / 3600) * 3600, by = {}, out = [];
+	for (let x in usage.hb) {
+		if (type(x) != 'array' || x[0] > h) continue;
+		if (by[x[0]]) { by[x[0]][1] += +x[1] || 0; by[x[0]][2] += +x[2] || 0; }
+		else by[x[0]] = [ x[0], +x[1] || 0, +x[2] || 0 ];
+	}
+	for (let k in keys(by)) push(out, by[k]);
+	sort(out, (a, b) => a[0] - b[0]);
+	usage.hb = out;
+}
 try {
 	const u = json(fs.readfile(USAGE_FILE) ?? 'null');
 	if (type(u) == 'object' && u) {
@@ -115,10 +126,12 @@ try {
 		usage.boot = type(u.boot) == 'string' ? u.boot : '';
 	}
 } catch (e) {}
+norm_hb();
 hw.active = !!(usage.raw && usage.boot == boot);
 function day_key(sec) { const t = localtime(sec); return sprintf('%04d-%02d-%02d', t.year, t.mon, t.mday); }
 function save_usage(now) {
 	usage.flush = now; usage.boot = boot;
+	norm_hb();
 	while (length(usage.hb) > 24) shift(usage.hb);
 	const dk = keys(usage.days); sort(dk);
 	while (length(dk) > 40) { delete usage.days[dk[0]]; shift(dk); }
@@ -134,12 +147,11 @@ function add_usage(raw, now) {
 	usage.raw = [ raw[0], raw[1] ];
 	if (!drx && !dtx) return;
 	if (!usage.since) usage.since = now;
-	const h = int(now / 3600) * 3600, last = usage.hb[length(usage.hb) - 1];
-	if (last && last[0] == h) { last[1] += drx; last[2] += dtx; }
-	else push(usage.hb, [ h, drx, dtx ]);
+	push(usage.hb, [ int(now / 3600) * 3600, drx, dtx ]);
+	norm_hb();
 	const k = day_key(now), d = usage.days[k] || [ 0, 0 ];
 	usage.days[k] = [ d[0] + drx, d[1] + dtx ];
-	if (!usage.flush || now - usage.flush >= 3600) save_usage(now);
+	if (!usage.flush || now - usage.flush >= 3600 || now < usage.flush) save_usage(now);
 }
 
 function sample() {
@@ -172,7 +184,7 @@ function sample() {
 		}
 	}
 	if (raw && cfg && cfg.port) add_usage(raw, time());
-	else hw.active = false;
+	else { if (hw.active) fs.unlink(PORT_STATE); hw.active = false; }
 	const d = {};
 	for (let n in sw) {
 		const src = raw && has(cfg.map, n) ? 'hw:' + cfg.port : 'sw';
@@ -225,4 +237,7 @@ obj = conn.publish('cortex.live', {
 if (!obj) die(`cortex-live: publish failed: ${ubus.error()}`);
 next = now_ms();
 timer = uloop.timer(0, tick);
+function stop() { if (usage.since) save_usage(time()); uloop.end(); }
+uloop.signal('TERM', stop);
+uloop.signal('INT', stop);
 uloop.run();

@@ -1117,3 +1117,30 @@ test('dashboard port totals, label and history use hardware offload usage', () =
   const monthly = d.portHistory('1w');
   assert.deepEqual(monthly.cols[0], [100 / 86400, 300 / 86400]);
 });
+
+
+test('cortex-live saves on clock rollback and keeps hourly buckets sorted and unique', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+sample();
+set_clock(3000); set_sw('wan', 1100, 250); set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+sample();
+usage.flush = time() + 7200;
+const h = int(time() / 3600) * 3600;
+usage.hb = [[h + 7200, 9, 9], [h, 1, 1], [h, 2, 2]];
+set_clock(5000); set_sw('wan', 1200, 300); set_hw('     RxBytes: 54000\\n     TxBytes: 66000\\n');
+sample();
+let u = json(fs.readfile(${JSON.stringify(e.tmp + '/usage.json')}) ?? 'null');
+RESULT = { flush: u.flush, hb: u.hb, now: time() };
+`);
+    assert.ok(r.flush <= r.now, 'future flush timestamp was repaired');
+    const times = r.hb.map((x) => x[0]);
+    assert.deepEqual(times, [ ...new Set(times) ].sort((a, b) => a - b));
+    assert.ok(r.hb.every((x) => x[0] <= r.now));
+    assert.equal(r.hb.find((x) => x[0] === Math.floor(r.now / 3600) * 3600)[1] >= 2000, true);
+  } finally { e.cleanup(); }
+});
