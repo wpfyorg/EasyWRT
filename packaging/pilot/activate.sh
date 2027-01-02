@@ -39,6 +39,12 @@ if [ -x "$ROOT/etc/init.d/ucitrack" ]; then
     "$ROOT/etc/init.d/ucitrack" reload 2>/dev/null || :
 fi
 
+# Older versions had no stop link. An upgrade keeps the old links, so renew them.
+live="$ROOT/etc/init.d/cortex-live"
+if [ -x "$live" ] && "$live" enabled; then
+    "$live" enable || say 'live traffic service links could not be renewed'
+fi
+
 config="$ROOT/etc/config/easywrt"
 
 has_onboarding() {
