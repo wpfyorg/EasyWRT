@@ -562,6 +562,9 @@ function clearLocked() {
 	if (sampler) { sampler.close(); sampler = null; }
 	let restartOk = !stop || runService(state);
 	if (result && result.ok === true) {
+		for (let path in [ '/tmp/easywrt-cloud-throughput.json', '/tmp/easywrt-cloud-throughput-cache.json' ]) {
+			try { if (fs.lstat(path)) fs.unlink(path); } catch (e) {}
+		}
 		if (!restartOk) return { error: 'restart' };
 		return status();
 	}

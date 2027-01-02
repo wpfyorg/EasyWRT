@@ -34,7 +34,7 @@ Backups encrypt the router configuration on the router with your passphrase befo
 
 Follow the [Worker, D1 and R2 setup guide](../cloudflare/README.md). Update the Worker before using totals-only uploads. The 90-day and 1-year history views and the 365-day retention need the updated Worker (redeploy `worker.mjs`); an old Worker answers only 1, 7 and 30 days. Disconnecting or changing storage removes credentials but does not delete D1 or R2 data.
 
-**Optional 1D throughput backup** is off by default and can be turned on after connecting under **Settings → Storage & Cloud → Cloud**. When enabled, the router uploads interface names and 5-minute average receive and transmit rates (bytes per second) to Cloudflare so the dashboard can fill the 1D chart after a restart. Rows are kept for 31 days. Existing Cloudflare deployments must apply `cloudflare/schema.sql` to the D1 database and redeploy the Worker before enabling it; an older Worker returns 404 or 500 and the settings page shows an update notice. The router retries that check after an hour.
+**Optional 1D throughput backup** is off by default and can be turned on after connecting under **Settings → Storage & Cloud → Cloud**. When enabled, the router uploads interface names and 5-minute average receive and transmit rates (bytes per second) to Cloudflare so the dashboard can fill the 1D chart after a restart. Rows are kept for 31 days. Existing Cloudflare deployments must apply `cloudflare/schema.sql` to the D1 database and redeploy the Worker before enabling it; an older Worker returns 404, 500 or 503 and the settings page shows an update notice. The router retries that check after an hour.
 
 ### Turso
 

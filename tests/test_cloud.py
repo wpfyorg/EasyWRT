@@ -2362,6 +2362,7 @@ if sys.argv[1:4] == ['call', 'network.interface', 'dump']:
             .replace('/usr/bin/rrdtool', str(base / 'rrdtool'))
             .replace('/bin/ubus', str(base / 'ubus'))
             .replace('/tmp/rrd', str(base / 'rrd'))
+            .replace('/etc/easywrt-cloud', str(base / 'conf'))
             .replace('/tmp/easywrt-cloud-', str(base / 'ram-'))
             .replace('/proc/sys/kernel/random/uuid', str(base / 'id'))
             .replace('st.uid == 0', f'st.uid == {os.getuid()}')
@@ -2526,3 +2527,59 @@ if sys.argv[1:4] == ['call', 'network.interface', 'dump']:
         cache = json.loads((self.base / 'ram-throughput-cache.json').read_text())
         self.assertEqual(cache['updated'], now2)
         self.assertEqual(cache['devs'], {})
+
+    def test_503_old_table_backs_off_and_clock_unset_skips_work(self):
+        now = 1800000000
+        self.add_rrd('wan')
+        self.set_rrd({'wan': dict(oldest_offset=-86400, rows=[[-1800, 1, 2]])})
+        self.set_ubus([self.wan_iface('wan', 'wan')])
+        (self.base / 'put_code').write_text('503')
+        self.assertEqual(self.sync(now), {'ok': True, 'uploaded': 0, 'upgrade_needed': True})
+        state = json.loads((self.base / 'ram-throughput.json').read_text())
+        self.assertTrue(state['upgrade_needed'])
+        self.assertEqual(state['next_try'], now + 3600)
+        self.assertEqual([c.split()[0] for c in self.calls()], ['PUT'])
+
+        (self.base / 'calls').unlink()
+        (self.base / 'ubus.log').unlink(missing_ok=True)
+        self.assertEqual(self.sync(1000), {'ok': True, 'skipped': 'clock'})
+        self.assertFalse((self.base / 'calls').exists())
+        self.assertFalse((self.base / 'ubus.log').exists())
+
+    def test_off_and_busy_lock_do_no_network_work(self):
+        import fcntl
+        now = 1800000000
+        self.add_rrd('wan')
+        self.set_rrd({'wan': dict(oldest_offset=-86400, rows=[[-1800, 1, 2]])})
+        self.set_ubus([self.wan_iface('wan', 'wan')])
+        cfg = self.base / 'conf/config.json'
+        cfg.write_text(json.dumps(dict(provider='cloudflare', origin='https://w.a.workers.dev',
+            token=self.token, interval=60, throughput=False)))
+        cfg.chmod(0o600)
+        self.assertEqual(self.sync(now), {'idle': True})
+        self.assertFalse((self.base / 'calls').exists())
+        cfg.write_text(json.dumps(dict(provider='turso', url='https://my-db.turso.io',
+            token='aaa.bbb.ccc', interval=60, throughput=True)))
+        cfg.chmod(0o600)
+        self.assertEqual(self.sync(now), {'idle': True})
+        self.assertFalse((self.base / 'calls').exists())
+        cfg.write_text(json.dumps(dict(provider='cloudflare', origin='https://w.a.workers.dev',
+            token=self.token, interval=60, throughput=True)))
+        cfg.chmod(0o600)
+        with open(self.base / 'ram-history.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(self.sync(now), {'error': 'busy'})
+        self.assertFalse((self.base / 'calls').exists())
+
+    def test_disconnect_removes_local_state_and_cache(self):
+        state = self.base / 'ram-throughput.json'
+        cache = self.base / 'ram-throughput-cache.json'
+        state.write_text('{}')
+        cache.write_text('{}')
+        out = subprocess.check_output([BUILDS[0], '-L', str(BUILDS[0].parent / '*.so'),
+            '-L', str(self.base / '*.uc'), '-e',
+            'import { cloud } from "cloud"; print(cloud("disconnect"));'],
+            cwd=self.base, env=self.env, text=True, timeout=10)
+        self.assertEqual(json.loads(out), {'ok': True})
+        self.assertFalse(state.exists())
+        self.assertFalse(cache.exists())

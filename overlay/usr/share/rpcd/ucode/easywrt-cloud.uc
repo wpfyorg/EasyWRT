@@ -1,5 +1,5 @@
 'use strict';
-import { access, readfile } from 'fs';
+import { access, lstat, readfile } from 'fs';
 import { cloud } from 'cortex.cloud';
 import { storage } from 'cortex.storage';
 import { usage_extra } from 'cortex.cloud';
@@ -51,13 +51,17 @@ function throughput(req) {
 	let info = cloud('status');
 	if (!info || info.throughput !== true) return { error: 'disabled' };
 	let cache = null;
-	try { cache = json(readfile(TP_CACHE, 524288)); } catch (e) { cache = null; }
+	try {
+		let st = lstat(TP_CACHE);
+		if (st?.type != 'file' || (st.mode & 0o022) || st.size > 524288) return { error: 'not_ready' };
+		cache = json(readfile(TP_CACHE, 524288));
+	} catch (e) { cache = null; }
 	if (type(cache) != 'object' || type(cache.devs) != 'object') return { error: 'not_ready' };
 	let entry = cache.devs[dev];
 	if (type(entry) != 'object' || type(entry.rows) != 'array') return { error: 'not_ready' };
 	let rows = [];
 	for (let row in entry.rows) {
-		if (type(row) != 'array' || length(row) < 3) continue;
+		if (type(row) != 'array' || length(row) != 3) continue;
 		let ts = row[0], rx = row[1], tx = row[2];
 		if (type(ts) != 'int' || ts < since || ts > until) continue;
 		if ((type(rx) != 'int' && type(rx) != 'double') || rx != rx || rx < 0 ||

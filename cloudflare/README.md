@@ -68,7 +68,7 @@ Apply the schema and redeploy the Worker before turning on throughput backup. Fo
 npx wrangler d1 execute <DB> --remote --file=cloudflare/schema.sql && npx wrangler deploy
 ```
 
-The router settings page shows a notice when the Worker is missing the new table (404 or 500). It retries after an hour, and reconnecting is not needed.
+The router settings page shows a notice when the Worker is missing the new table (404, 500 or 503). It retries after an hour, and reconnecting is not needed.
 
 ## Archives and retention
 
