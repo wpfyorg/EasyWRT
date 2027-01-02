@@ -103,7 +103,6 @@ class DependenciesTest(unittest.TestCase):
         self.add('/usr/sbin/nft', True)
         self.add('/usr/share/rpcd/ucode/easywrt-parental.uc')
         self.add('/usr/bin/curl', True)
-        self.add('/usr/sbin/ethtool', True)
         self.add('/usr/sbin/nlbwmon', True)
         self.add('/usr/libexec/nlbwmon-action', True)
         self.add('/etc/config/luci_statistics')
@@ -374,6 +373,18 @@ class DependenciesTest(unittest.TestCase):
                 self.assertEqual(self.run_deps(exe, lib)['missing']['wifi_qr'], ['luci-lib-uqr'])
                 self.add('/www/luci-static/resources/uqr.js')
                 self.assertEqual(self.run_deps(exe, lib)['missing']['wifi_qr'], [])
+
+    def test_ethtool_is_asked_for_only_with_hardware_offloading(self):
+        def offload(hw):
+            values = "{ flow_offloading: '1', flow_offloading_hw: '%s' }" % hw
+            return lambda s: s.replace("require('uci')", "({ cursor: () => ({ get_all: () => (%s) }) })" % values)
+        for exe in BINS:
+            with self.subTest(exe=exe):
+                self.assertNotIn('offload', self.run_deps(exe, exe.parent, offload('0'))['missing'])
+                self.assertEqual(self.run_deps(exe, exe.parent, offload('1'))['missing']['offload'], ['ethtool'])
+                self.add('/usr/sbin/ethtool', True)
+                self.assertEqual(self.run_deps(exe, exe.parent, offload('1'))['missing']['offload'], [])
+                self.remove('/usr/sbin/ethtool')
 
     def test_optional_modules_report_presence_and_no_phantom_missing(self):
         for exe in BINS:

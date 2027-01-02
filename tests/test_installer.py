@@ -11,7 +11,7 @@ SOURCE = (ROOT / 'install.sh').read_text().removesuffix('install_easywrt\n')
 
 CORE_PACKAGES = (
     'ucode-mod-uloop ucode-mod-socket ucode-mod-rtnl ucode-mod-digest '
-    'ucode-mod-nl80211 curl ca-bundle ethtool'
+    'ucode-mod-nl80211 curl ca-bundle'
 )
 ADGUARD_PACKAGES = 'adguardhome python3-light python3-bcrypt coreutils-stat'
 ALL_PLUGINS = (
@@ -815,7 +815,7 @@ ubus() {
         for pm, verb in (('apk', 'add'), ('opkg', 'install')):
             with self.subTest(pm=pm):
                 result = self.run_script('ensure_core_deps', pm=pm,
-                                         present='ucode-mod-uloop curl ca-bundle ethtool')
+                                         present='ucode-mod-uloop curl ca-bundle')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count(f'{pm} update'), 1)
                 for pkg in ('ucode-mod-socket', 'ucode-mod-rtnl', 'ucode-mod-digest', 'ucode-mod-nl80211'):
@@ -832,7 +832,7 @@ ubus() {
         for pm in ('apk', 'opkg'):
             with self.subTest(pm=pm):
                 result = self.run_script('ensure_core_deps', pm=pm,
-                                         present='ucode-mod-uloop curl ca-bundle ethtool', rpcd_fail='1')
+                                         present='ucode-mod-uloop curl ca-bundle', rpcd_fail='1')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('cache-clear\nrpcd-reload', result.stdout)
                 self.assertIn('Run /etc/init.d/rpcd reload or restart the router, then refresh', result.stdout)
@@ -842,7 +842,7 @@ ubus() {
 
     def test_curl_only_install_does_not_reload_rpcd(self):
         result = self.run_script('ensure_core_deps', pm='apk',
-                                 present='ucode-mod-uloop ucode-mod-socket ucode-mod-rtnl ucode-mod-digest ucode-mod-nl80211 ca-bundle ethtool')
+                                 present='ucode-mod-uloop ucode-mod-socket ucode-mod-rtnl ucode-mod-digest ucode-mod-nl80211 ca-bundle')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('apk add curl', result.stdout)
         self.assertNotIn('cache-clear', result.stdout)
@@ -856,7 +856,7 @@ ubus() {
         self.assertNotIn('apk install', result.stdout)
         self.assertIn('Could not refresh', result.stderr)
         self.assertIn('ucode-mod-uloop', result.stderr)
-        self.assertIn('Unavailable Live traffic stream: missing ucode-mod-uloop ethtool', result.stdout)
+        self.assertIn('Unavailable Live traffic stream: missing ucode-mod-uloop', result.stdout)
         self.assertIn('Unavailable Activity and Data Usage: missing nlbwmon luci-app-nlbwmon', result.stdout)
         self.assertIn('Unavailable Historical throughput: missing luci-app-statistics rrdtool1 collectd-mod-interface collectd-mod-rrdtool', result.stdout)
         self.assertIn('Set up AdGuard Home in Settings > AdGuard Home.', result.stdout)
@@ -918,7 +918,7 @@ ubus() {
 
     def test_full_after_core_provisioning_reuses_single_feed_refresh(self):
         result = self.run_script('EASYWRT_FULL=1\nensure_core_deps\nextras', pm='apk',
-                                 present='ucode-mod-uloop curl ca-bundle ethtool')
+                                 present='ucode-mod-uloop curl ca-bundle')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count('apk update'), 1)
         self.assertIn('apk add ucode-mod-socket', result.stdout)

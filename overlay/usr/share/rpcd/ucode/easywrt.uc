@@ -3,7 +3,7 @@
 import { stat, readfile, access, popen } from 'fs';
 
 const features = {
-    live: ['ucode-mod-uloop', 'ethtool'],
+    live: ['ucode-mod-uloop'],
     clients: ['ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest'],
     activity: ['nlbwmon', 'luci-app-nlbwmon'],
     history: ['luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool'],
@@ -155,6 +155,12 @@ function load_wol() {
     } catch (e) {}
     return wol_mod;
 }
+function hw_offload() {
+    try {
+        const d = require('uci').cursor().get_all('firewall', '@defaults[0]');
+        return d?.flow_offloading == '1' && d?.flow_offloading_hw == '1';
+    } catch (e) { return false; }
+}
 return { 'easywrt': {
     health: { call: function() {
         const line = split(readfile('/proc/stat') ?? '', '\n')[0];
@@ -207,6 +213,8 @@ return { 'easywrt': {
         if (module_status.vpn.installed) missing.vpn = module_status.vpn.missing;
         // Only the QR code needs this: Wi-Fi itself works without it.
         if (present(WIFI_VIEW)) missing.wifi_qr = filter(['luci-lib-uqr'], (name) => !package_checked(name, cache));
+        // Only hardware offloading hides traffic from the normal counters.
+        if (hw_offload()) missing.offload = filter(['ethtool'], (name) => !package_checked(name, cache));
         return { missing, modules: module_status };
     } }
 } };
