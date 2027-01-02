@@ -25,11 +25,13 @@ Follow the steps in order. Contributors finish at step 6. Steps 7 and 8 are for 
 4. Compare the page with an independent source. For a wrong number, create a known amount of traffic and read every counter on the way.
 
    Example: a 50 MB download moved the kernel's WAN counter by 0.6 MB and the switch port's counter by 57 MB. That showed the cause in one test.
-5. State the cause only when a measurement shows it. Until then call it a guess.
+5. For a slow or stuck page, find the limit that is full before you blame the last merge. Three hung helper calls once held all the web server's script slots, so every page waited, and the newest change had nothing to do with it.
+6. State the cause only when a measurement shows it. Until then call it a guess.
 
 ## 2. Decide on the smallest fix
 
 - Read the code from the page to the backend to the system file. Fix the layer that is wrong.
+- Leave shared code alone if a local fix does it. Before you change a shared function, find everything that calls it.
 - Look for the same fault elsewhere. A wrong counter in the live graph can also be wrong in history, monthly usage and per-device rates.
 - See how similar projects solve it. Copy code only under its license, with credit.
 - Don't ask people to switch off a router feature so that our numbers fit. If a value can't be right, say so on the page instead of showing it as a fact.
@@ -54,14 +56,17 @@ Pragmatic doesn't mean careless. Never cut input checks, permissions, backups, e
 - One problem per pull request, one logical change per commit.
 - Write a test that fails without the fix. Run it once against the old code to be sure.
 - Never delete or weaken a test to get a green run. If a test is wrong, explain why in the commit.
+- A test that fails now and then can be a real bug. Trace how it fails before you call it flaky or "test only".
+- After you cut or simplify code, test the feature again. A cleanup here once stopped events from being recorded.
 - For visible changes, follow the UI rules in AGENTS.md and look at the page yourself at 1280 and 390 px: normal, empty, loading, error and read-only.
 
 ## 4. Test it
 
 - Run the [tests](../../../docs/testing.md) for what you touched. Run independent parts side by side.
-- **A skipped test is not a pass.** Without `ucode` many Python tests skip themselves. Read the count.
+- **A skipped test is not a pass.** Without `ucode` many Python tests skip themselves. Read the count. A checker that looked at 0 files has proved nothing either.
 - CI must be green on the exact commit you merge. It also runs more than one ucode version.
 - Test on a real router if the change touches the network, firewall, DNS, counters, packages, services, boot, or timing. Do the real action: save the rule, then try to open the blocked site from a device. "The config was written" proves nothing.
+- Do the person's whole sequence, not each step alone. Clear worked and restore worked, but restoring after a clear could never work.
 - Restart the router for real and check again.
 - Write down what you didn't test.
 
@@ -98,7 +103,7 @@ When you take over someone's pull request, keep their commits, merge `main` into
 3. Compare before and after: settings, services, permissions, firewall rules, packages. Explain every difference.
 4. Restart. Then go back to the old version and forward again. Old settings must still work each time.
 5. Open every page once and look for errors.
-6. Ask the owner. Make a full backup and copy it off the router, together with the old packages.
+6. Tell the owner about known limits that affect their router, then ask. Make a full backup and copy it off the router, together with the old packages.
 7. Check the checksum after the upload. Run the install detached from SSH, so a lost connection can't stop it halfway.
 8. Compare before and after again, check the internet, and read the log.
 9. Tell the owner what changed, where the backup is, and what is still open.
@@ -128,6 +133,7 @@ Go through this list for every change. Each line is a bug we had or nearly shipp
 **Time and power**
 - The clock is wrong right after boot and can jump. Schedules can pass midnight.
 - Power can fail during any write: write to a temporary file, then rename. The rename prevents half a file, but the new data can still be lost until it is synced to flash.
+- Two changes within one second leave the same file time. Don't rely on the time alone to notice a change.
 - Flash wears out and RAM is small. Don't write every few seconds.
 
 **Running on OpenWrt**
@@ -139,6 +145,8 @@ Go through this list for every change. Each line is a bug we had or nearly shipp
 
 **People and access**
 - Read-only accounts see no active buttons, and the backend refuses them too.
+- Read-only accounts must not get secrets through a side door: raw config files, Wi-Fi status, logs, exports. Hide them by value, because a password can appear in any format.
+- If permissions or settings can't be read, lock the action. Don't treat it as allowed.
 - Nobody may lock out themselves, the last admin or their own device.
 - Two tabs open, a double click, a slow answer that arrives after a newer one.
 
