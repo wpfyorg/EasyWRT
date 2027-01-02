@@ -837,9 +837,21 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 .u-set .u-frow.u-ro :is(.u-flabel, .u-fhelp) { color: var(--u-t3); }
 .u-set .u-fhelp, .u-set .u-muted { overflow-wrap: anywhere; }
 @media (max-width: 768px) {
-	.u-stbl-wrap { padding-bottom: 2px; }
-	.u-stbl { min-width: max-content; }
-	.u-stbl :is(th, td) { padding-inline: 10px; }
+	.u-set .u-stbl-wrap { padding-bottom: 2px; overflow-x: visible; }
+	:where(.u-set) .u-stbl-wrap > .u-stbl,
+	:where(.u-set) .u-stbl tbody { display: block; width: 100%; min-width: 0; }
+	:where(.u-set) .u-stbl thead { display: none; }
+	:where(.u-set) .u-stbl tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 0; border-bottom: 1px solid var(--u-div); }
+	:where(.u-set) .u-stbl td {
+		display: block; flex: 1 1 100%; width: auto !important; min-width: 0 !important; max-width: 100% !important;
+		height: auto; padding: 0; border: 0; white-space: normal; overflow: visible; text-overflow: clip;
+		text-align: left; overflow-wrap: anywhere;
+	}
+	:where(.u-set) .u-stbl td::before { content: attr(data-label) ': '; color: var(--u-t3); font-size: 11px; }
+	:where(.u-set) .u-stbl td[data-label=""]::before { content: none; }
+	:where(.u-set) .u-stbl td[data-label=""] { flex: 0 0 auto; }
+	:where(.u-set) .u-stbl td[data-label=""] + td { flex: 1 1 auto; }
+	.u-stbl th { padding-inline: 10px; }
 	.u-slinks:not(.u-wlinks) { gap: 8px 16px; }
 	.u-slinks:not(.u-wlinks) > * + * { margin-left: 0; padding-left: 0; border-left: 0; }
 	.u-set a:not(.btn):not(.u-link):not(.u-slinks a) { display: inline-flex; align-items: center; min-height: 32px; }
