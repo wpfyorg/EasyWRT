@@ -360,55 +360,11 @@ return view.extend({
 			return m['person:' + p.id] != null ? m['person:' + p.id] : m[p.id];
 		}
 
-		function personNetworks(p) {
-			const out = {};
-			const pmacs = (p.macs || []).map((m) => String(m).toLowerCase());
-			const nets = state.status.networks || [];
-			const byDev = {};
-			nets.forEach((n) => { if (n.device) byDev[n.device] = n.name; });
-			const netOf = (dev) => byDev[dev] || (nets.some((n) => n.name === dev) ? dev : '');
-			const add = (mac, net) => {
-				const m = String(mac || '').toLowerCase();
-				if (!net || pmacs.indexOf(m) < 0) return;
-				if (!out[m]) out[m] = {};
-				out[m][net] = true;
-			};
-			for (const e of state.status.active_networks || []) {
-				const net = netOf(e.device);
-				if (!net) continue;
-				if (Array.isArray(e.macs)) e.macs.forEach((mac) => add(mac, net));
-				for (const prof of e.profiles || []) {
-					if (prof === 'person:' + p.id) pmacs.forEach((mac) => add(mac, net));
-					else if (String(prof).startsWith('rule:')) {
-						const r = rules().find((x) => x.id === String(prof).slice(5));
-						if (r && r.who === 'devices') (r.macs || []).forEach((mac) => add(mac, net));
-					}
-				}
-			}
-			const dn = state.status.device_networks;
-			if (dn && typeof dn === 'object') {
-				pmacs.forEach((mac) => {
-					const v = dn[mac] ?? dn[mac.toUpperCase()];
-					if (typeof v === 'string') add(mac, v);
-					else if (Array.isArray(v)) v.forEach((net) => add(mac, net));
-				});
-			}
-			return out;
-		}
-
-		function personOnNetwork(p, network) {
-			if (!network) return false;
-			const map = personNetworks(p);
-			return Object.keys(map).some((mac) => map[mac][network] === true);
-		}
-
 		function ruleAppliesToPerson(r, p) {
 			if (r.who === 'person') return r.person === p.id;
-			if (r.who === 'network') return personOnNetwork(p, r.network);
 			if (r.who === 'devices') {
 				const macs = (p.macs || []).map((m) => String(m).toLowerCase());
-				if (!(r.macs || []).some((m) => macs.indexOf(String(m).toLowerCase()) >= 0)) return false;
-				return !r.network || personOnNetwork(p, r.network);
+				return (r.macs || []).some((m) => macs.indexOf(String(m).toLowerCase()) >= 0);
 			}
 			return false;
 		}
@@ -437,6 +393,21 @@ return view.extend({
 			return map;
 		}
 
+		function enforcementProblem() {
+			const s = state.status;
+			if (!s) return _('the settings could not be loaded.');
+			if (s.drift) return _('the settings were changed elsewhere.');
+			if (s.runtime && s.runtime.last_error) {
+				const code = s.runtime.last_error;
+				return ERROR_TEXT[code] || MIGRATION_ERROR_TEXT[code] || _('the last update failed.');
+			}
+			if (!s.boot) return _('the service is off.');
+			if (s.table && (!s.table.exists || !s.table.owned)) return _('the firewall rules are not active.');
+			if (s.offload && s.offload.active) return ERROR_TEXT.offload;
+			if (!s.checked) return _('the firewall rules have not been confirmed.');
+			return '';
+		}
+
 		function personChip(p) {
 			const s = state.status;
 			const t = now();
@@ -448,12 +419,20 @@ return view.extend({
 			const active = rules().filter((r) => ruleAppliesToPerson(r, p) && ruleActive(r) && !ruleAllowedNow(r, p));
 			const r = active.find((x) => !ruleNeedsAdguard(x) || dnsReady());
 			if (r) {
+				const bad = enforcementProblem();
+				if (bad) return statusChip(_('Not working: %s').format(bad), 'warn', 'triangle-alert');
 				const rem = ruleRemaining(r);
 				if (rem == null) return statusChip(_('Blocked now'), 'bad', 'lock');
 				const endAt = routerMinute(s) + rem;
 				return statusChip(_('Blocked until %s').format(clockLabel(endAt)), 'bad', 'lock');
 			}
 			if (active.length) return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
+			const netRule = rules().find((x) => x.who === 'network' && ruleActive(x) && !ruleAllowedNow(x, p));
+			if (netRule) {
+				const bad = enforcementProblem();
+				if (bad) return statusChip(_('Not working: %s').format(bad), 'warn', 'triangle-alert');
+				return statusChip(_('Network rule active'), 'off');
+			}
 			if (allowed) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
 			const next = rules().find((x) => x.enabled !== false && ruleAppliesToPerson(x, p) && !x.always);
 			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
@@ -473,6 +452,8 @@ return view.extend({
 			if (!allow && r.who === 'person' && !r.always) allow = (s.allows || {})['person:' + r.person];
 			if (!r.always && allow && allow > t) return statusChip(_('Allowed until %s').format(untilLabel(allow, s)), 'ok', 'play');
 			if (ruleActive(r)) {
+				const bad = enforcementProblem();
+				if (bad) return statusChip(_('Not working: %s').format(bad), 'warn', 'triangle-alert');
 				const rem = ruleRemaining(r);
 				if (rem == null) return statusChip(_('Blocking now'), 'bad', 'lock');
 				return statusChip(_('Blocking until %s').format(clockLabel(routerMinute(s) + rem)), 'bad', 'lock');
@@ -496,13 +477,23 @@ return view.extend({
 				const p = people()[i];
 				const active = rules().filter((r) => ruleAppliesToPerson(r, p) && ruleActive(r) && !ruleAllowedNow(r, p));
 				const working = active.find((r) => !ruleNeedsAdguard(r) || dnsReady());
-				if (working) return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
+				if (working) {
+					const bad = enforcementProblem();
+					if (bad) return _('%s is not blocked: %s').format(p.name, bad);
+					return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
+				}
 				if (active.length && !failing) failing = p.name;
 			}
 			if (failing) {
 				let why = dnsProblem(_('a rule needs AdGuard Home.'));
 				if (!/[.!?]$/.test(why)) why += '.';
 				return _('%s is not blocked: %s').format(failing, why);
+			}
+			const netRule = rules().find((r) => r.who === 'network' && ruleActive(r) && !ruleAllowedNow(r, null));
+			if (netRule) {
+				const bad = enforcementProblem();
+				if (bad) return _('Network rule is not working: %s').format(bad);
+				return _('Network rule active: %s.').format(netRule.name || _('a rule'));
 			}
 			return _('Everything is allowed right now.');
 		}
@@ -1319,6 +1310,7 @@ return view.extend({
 		}
 
 		async function toggleMaster(on) {
+			if (!state.status) return;
 			const config = cloneModel(state.status);
 			config.enabled = on;
 			try {
@@ -1505,16 +1497,16 @@ return view.extend({
 					E('h2', {}, [ _('Parental Controls') ]),
 					E('p', { 'class': 'ew-parental-sub' }, [ topStatus() ])
 				]),
-				E('label', { 'class': 'ew-parental-switch' }, [
-					E('span', { 'class': 'ew-parental-switch-txt' }, [ s && s.enabled ? _('On') : _('Off') ]),
-					switchEl(!!(s && s.enabled), _('Parental controls on or off'), !writable, toggleMaster)
-				])
+				s ? E('label', { 'class': 'ew-parental-switch' }, [
+					E('span', { 'class': 'ew-parental-switch-txt' }, [ s.enabled ? _('On') : _('Off') ]),
+					switchEl(!!s.enabled, _('Parental controls on or off'), !writable, toggleMaster)
+				]) : ''
 			]);
 			const out = [ head ];
 			if (!state.writable) out.push(set.readOnlyNote());
 			if (!s) {
 				out.push(E('div', { 'class': 'u-sinfo warn', 'role': 'alert' }, [ _('Could not load the parental controls settings.') ]));
-				out.push(E('div', { 'class': 'ew-parental-foot' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => loadAll() }, [ _('Refresh') ]) ]));
+				out.push(E('div', { 'class': 'ew-parental-foot' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => loadAll() }, [ _('Try again') ]) ]));
 				return out;
 			}
 			if (state.error) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ state.error ]));

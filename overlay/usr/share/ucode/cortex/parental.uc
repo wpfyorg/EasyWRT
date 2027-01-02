@@ -2314,7 +2314,7 @@ export function status() {
 		active: map(states, (x) => ({ profile: x.profile, reasons: x.reasons,
 			manual_expires: x.manual_expires, schedule: x.schedule })),
 		paused: map(states, (x) => x.profile),
-		active_networks: map(members, (x) => ({ device: x.device, profiles: x.profiles, macs: x.macs, timeout: x.timeout })),
+		active_networks: map(members, (x) => ({ device: x.device, profiles: x.profiles, timeout: x.timeout })),
 		pauses: pauses,
 		runtime: {
 			last_ok: rt.last_ok, last_error: rt.last_error, active: rt.active,

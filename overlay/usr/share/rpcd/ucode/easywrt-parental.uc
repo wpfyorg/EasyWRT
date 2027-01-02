@@ -17,7 +17,7 @@
 //     drift, boot, recovery, checked,
 //     active: [{ profile, reasons, manual_expires, schedule }],
 //     paused: [profile], pauses: { target: unix }, allows: { target: unix },
-//     active_networks: [{ device, profiles, macs, timeout }],
+//     active_networks: [{ device, profiles, timeout }],
 //     runtime: { last_ok, last_error, active, generation, updated },
 //     dns: { wanted, applied, state, error, message, installed, paired,
 //            available, conflicts, last_attempt, last_ok, updated },

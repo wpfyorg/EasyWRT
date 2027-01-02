@@ -86,7 +86,7 @@ function baseStatus(over = {}) {
   return {
     ok: true, present: true, enabled: model ? !!model.enabled : false, generation: 'abc',
     model,
-    migration: null, drift: false, boot: false, recovery: false, checked: true,
+    migration: null, drift: false, boot: true, recovery: false, checked: true,
     active: [], paused: [], pauses: {}, allows: {}, active_networks: [],
     runtime: { last_ok: 1, last_error: null, active: [], generation: 'abc', updated: 1 },
     dns: { available: true, installed: true, paired: true, applied: true, state: 'ok' },
@@ -690,45 +690,32 @@ test('a whole-network rule always blocks all internet and never app lists', asyn
   assert.equal(rule.network, 'lan');
 });
 
-test('person status counts network and device rules only on the network holding their device', async () => {
+test('person status counts device rules but treats whole-network rules as neutral', async () => {
   const twoNets = [ { name: 'lan', device: 'br-lan' }, { name: 'kids', device: 'br-lan.20' } ];
   const person = { id: 'sita', name: 'Sita', macs: [ '02:00:00:00:00:07' ] };
   const devRule = { id: 'r_dev', name: 'Tablet block', who: 'devices', person: '', macs: [ '02:00:00:00:00:07' ],
     network: 'kids', what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true };
   const netRule = { id: 'r_net', name: 'Network block', who: 'network', person: '', macs: [], network: 'kids',
     what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true };
-  for (const rule of [ devRule, netRule ]) {
-    const blockedModel = sampleModel({ people: [ person ], rules: [ rule ] });
-    const blocked = setup({ status: baseStatus({
-      model: blockedModel, networks: twoNets,
-      active_networks: [ { device: 'br-lan.20', profiles: [ 'person:sita' ], macs: [ '02:00:00:00:00:07' ] } ]
-    }) });
-    await blocked.mount();
-    const row = [ ...blocked.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
-    assert.ok(row);
-    assert.match(row.textContent, /Blocked now/);
-    assert.doesNotMatch(row.textContent, /\bFree\b/);
-    assert.match(blocked.text(), new RegExp(`Sita is blocked by ${rule.name}\\.`));
-    assert.doesNotMatch(blocked.text(), /Everything is allowed right now/);
 
-    const elsewhere = setup({ status: baseStatus({
-      model: blockedModel, networks: twoNets,
-      active_networks: [ { device: 'br-lan', profiles: [ 'person:sita' ], macs: [ '02:00:00:00:00:07' ] } ]
-    }) });
-    await elsewhere.mount();
-    const freeRow = [ ...elsewhere.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
-    assert.ok(freeRow);
-    assert.doesNotMatch(freeRow.textContent, /Blocked now/);
-    assert.ok([ ...freeRow.querySelectorAll('.u-chip') ].find((c) => c.textContent.trim() === 'Free'));
+  const devModel = sampleModel({ people: [ person ], rules: [ devRule ] });
+  const devH = setup({ status: baseStatus({ model: devModel, networks: twoNets }) });
+  await devH.mount();
+  const devRow = [ ...devH.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
+  assert.ok(devRow);
+  assert.match(devRow.textContent, /Blocked now/);
+  assert.match(devH.text(), /Sita is blocked by Tablet block\./);
 
-    const unknown = setup({ status: baseStatus({
-      model: blockedModel, networks: twoNets, active_networks: []
-    }) });
-    await unknown.mount();
-    const unknownRow = [ ...unknown.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
-    assert.ok(unknownRow);
-    assert.doesNotMatch(unknownRow.textContent, /Blocked now/);
-  }
+  const netModel = sampleModel({ people: [ person ], rules: [ netRule ] });
+  const netH = setup({ status: baseStatus({ model: netModel, networks: twoNets }) });
+  await netH.mount();
+  const netRow = [ ...netH.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
+  assert.ok(netRow);
+  assert.ok([ ...netRow.querySelectorAll('.u-chip') ].find((c) => c.textContent.trim() === 'Network rule active'));
+  assert.doesNotMatch(netRow.textContent, /Blocked now/);
+  assert.doesNotMatch(netRow.textContent, /Free/);
+  assert.match(netH.text(), /Network rule active: Network block\./);
+  assert.doesNotMatch(netH.text(), /Everything is allowed right now/);
 });
 
 test('review warnings are shown only when present and cancel stops apply', async () => {
@@ -860,3 +847,35 @@ test('a failed legacy import shows the reason and lets the user start with new r
   assert.deepEqual(applied[1].people.map((p) => p.name), [ 'New kid' ]);
 });
 
+
+test('a failed status load shows no switch or save controls and offers Try again', async () => {
+  const h = setup({ status: null });
+  await h.mount();
+  assert.match(h.text(), /Could not load the parental controls settings\./);
+  assert.equal(h.find('.ew-parental-switch'), null);
+  assert.equal(h.buttons().some((b) => /Save|Add a person|Make a rule/.test(b.textContent)), false);
+  h.setStatus(baseStatus());
+  await h.click('Try again');
+  assert.ok(h.find('.ew-parental-switch'));
+  assert.match(h.text(), /Ram/);
+});
+
+test('failed enforcement shows Not working instead of Blocked now or Blocking', async () => {
+  const cases = [
+    { checked: false, runtime: { last_ok: 1, last_error: null, active: [], generation: 'abc', updated: 1 } },
+    { table: { exists: false, owned: false, error: null } },
+    { drift: true }
+  ];
+  for (const over of cases) {
+    const h = setup({ status: baseStatus(over) });
+    await h.mount();
+    const personRow = [ ...h.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Ram'));
+    assert.ok(personRow);
+    assert.match(personRow.textContent, /Not working:/);
+    assert.doesNotMatch(personRow.textContent, /Blocked now/);
+    assert.doesNotMatch(h.text(), /Ram is blocked by/);
+    await h.click('Rules');
+    assert.doesNotMatch(h.find('tbody').textContent, /Blocking/);
+    assert.match(h.find('tbody').textContent, /Not working:/);
+  }
+});
