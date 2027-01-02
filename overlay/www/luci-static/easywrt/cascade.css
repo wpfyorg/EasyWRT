@@ -2623,8 +2623,10 @@ body.cx-blank {
 	}
 
 	.u-setbar .cx-icon { width: 16px; height: 16px; }
-	body.u-k-set #view :is(.ew-head, .ew-opt-head, .ew-adm-head, .cbi-map > h2),
-	body.u-k-set #view > h2 { padding-left: 36px; }
+	body.u-k-set #view :is(.ew-head, .ew-opt-head, .ew-adm-head) { padding-left: 36px; }
+	body.u-k-set #maincontent > #tabmenu { padding-left: 36px; }
+	body.u-k-set #maincontent:not(:has(> #tabmenu:not([style*="display:none"]):not([style*="display: none"]))) #view > h2,
+	body.u-k-set #maincontent:not(:has(> #tabmenu:not([style*="display:none"]):not([style*="display: none"]))) #view .cbi-map > h2 { padding-left: 36px; }
 	body.u-k-set #maincontent { padding-left: 16px; }
 
 	.cbi-page-actions { margin: 16px -12px -24px; padding: 8px 12px; }
