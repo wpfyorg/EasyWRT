@@ -1,9 +1,9 @@
 ---
-name: router-change
+name: measure-twice
 description: How to diagnose, fix, test, cross-check and submit a change to EasyWRT, and how maintainers merge and release it. Use for every bug report, fix, feature, pull request review or takeover, release build and router install in this repository.
 ---
 
-# Router change
+# Measure twice, cut once
 
 EasyWRT runs on the box that gives a home its internet. Green tests have missed real bugs here many times, so every step below asks for proof from the thing itself.
 
@@ -33,7 +33,21 @@ Follow the steps in order. Contributors finish at step 6. Steps 7 and 8 are for 
 - Look for the same fault elsewhere. A wrong counter in the live graph can also be wrong in history, monthly usage and per-device rates.
 - See how similar projects solve it. Copy code only under its license, with credit.
 - Don't ask people to switch off a router feature so that our numbers fit. If a value can't be right, say so on the page instead of showing it as a fact.
-- Follow the simplicity rules in [AGENTS.md](../../../AGENTS.md). A new dependency, stored setting or service needs agreement first.
+- A new dependency, stored setting or service needs agreement first.
+
+### Stop: is this over-engineered?
+
+Be pragmatic. Answer these before you write code, and again before you open the pull request. If one answer is wrong, cut the change down first. This blocks the pull request like a failing test does.
+
+- **Would a home user run into this?** If not, leave it out, even when a reviewer suggests it. Security, data loss and lockouts always count.
+- **Does something already do it?** Look in the panel, OpenWrt and the installed packages first.
+- **Is the size in proportion?** One counter, one label or one wrong message shouldn't need hundreds of lines. If it does, stop and ask.
+- **Does every new layer, option, cache, lock, retry or helper fix a problem you have seen?** "Might be useful later" isn't a reason.
+- **Can it fall back simply?** When something is unclear, keep today's behavior instead of handling every variant.
+
+Example: reading one hardware counter took more than 400 lines in the first version, with maps of all devices and lists of bad ports. Following the default route down to one port, and using the old counter when anything is unclear, does the job in about a quarter of that.
+
+Pragmatic doesn't mean careless. Never cut input checks, permissions, backups, error messages or the test that proves the fix.
 
 ## 3. Build it
 
