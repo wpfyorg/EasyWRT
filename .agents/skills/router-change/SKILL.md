@@ -1,0 +1,127 @@
+---
+name: router-change
+description: How to diagnose, fix, cross-check, review, merge and deploy a change to EasyWRT. Use for every bug report, fix, feature, pull request review or takeover, release build and router install in this repository.
+---
+
+# Router change
+
+EasyWRT runs on the box that gives a home its internet. Green tests have missed real bugs here many times, so every step below asks for proof from the thing itself.
+
+Follow the steps in order. A docs-only change needs steps 3, 6 and 7. Skip another step only if it can't apply, and say so in the pull request.
+
+## Safety first
+
+- **Use a spare router.** Don't test on a router someone depends on. Read-only checks are fine there if its owner agrees.
+- **Ask the owner before** you install, restart networking or the firewall, or change a setting on a router in use. A yes covers that one action, not the next one.
+- **Keep private data out** of commits, pull requests, screenshots and logs: addresses, MACs, device names, SSIDs, tokens, passwords. Read a password inside a command; never print it.
+- **Give risky tests an automatic undo.** Before a WAN, LAN, firewall or SSH test, start a script on the router that restores the old config after a few minutes. Start it with `setsid`, or from cron or procd: a job started over SSH can die with the connection.
+- **Don't overwrite work.** Check `git status` first, use your own branch or worktree, and never force-push.
+
+## 1. Reproduce and measure
+
+1. Write down what the person saw, on which page, and since when.
+2. Check the state of the router: EasyWRT and OpenWrt versions, target, and the settings in the [edge case list](#edge-cases).
+3. If it worked before, find what changed. Compare config files and their dates with an older backup. Don't assume the last release did it, and don't rule it out.
+4. Compare the page with an independent source. For a wrong number, create a known amount of traffic and read every counter on the way.
+
+   Example: a 50 MB download moved the kernel's WAN counter by 0.6 MB and the switch port's counter by 57 MB. That showed the cause in one test.
+5. State the cause only when a measurement shows it. Until then call it a guess.
+
+## 2. Decide on the smallest fix
+
+- Read the code from the page to the backend to the system file. Fix the layer that is wrong.
+- Look for the same fault elsewhere. A wrong counter in the live graph can also be wrong in history, monthly usage and per-device rates.
+- See how similar projects solve it. Copy code only under its license, with credit.
+- Don't ask people to switch off a router feature so that our numbers fit. If a value can't be right, say so on the page instead of showing it as a fact.
+- Follow the simplicity rules in [AGENTS.md](../../../AGENTS.md). A new dependency, stored setting or service needs agreement first.
+
+## 3. Build it
+
+- One problem per pull request, one logical change per commit.
+- Write a test that fails without the fix. Run it once against the old code to be sure.
+- Never delete or weaken a test to get a green run. If a test is wrong, explain why in the commit.
+- For visible changes, follow the UI rules in AGENTS.md and look at the page yourself at 1280 and 390 px: normal, empty, loading, error and read-only.
+
+## 4. Test it
+
+- Run the [tests](../../../docs/testing.md) for what you touched. Run independent parts side by side.
+- **A skipped test is not a pass.** Without `ucode` many Python tests skip themselves. Read the count.
+- CI must be green on the exact commit you merge. It also runs more than one ucode version.
+- Test on a real router if the change touches the network, firewall, DNS, counters, packages, services, boot, or timing. Do the real action: save the rule, then try to open the blocked site from a device. "The config was written" proves nothing.
+- Restart the router for real and check again.
+- Write down what you didn't test.
+
+## 5. Cross-check
+
+- Someone or something other than the author reviews the diff. An automated reviewer is fine.
+- Check every finding against the code. Fix what a home user can hit. Answer the rest with a reason.
+- Check reports of success too, including your own: read the diff, count the tests, look at the picture, repeat the key measurement. Don't pass on a claim you didn't check.
+- After fixes, read the new diff. Fixes bring new bugs, so go back to step 4 for what changed.
+
+## 6. Merge
+
+Merge only when all of this is true:
+
+- CI is green on the current head and there is no conflict with `main`.
+- Every review thread is answered and resolved.
+- The pull request says what was tested, where, and what wasn't.
+- Anything it depends on is merged.
+
+When you take over someone's pull request, keep their commits, merge `main` into the branch, and check that nothing from `main` got lost: `git diff origin/main` should show only this feature. Read the code before you approve CI for a fork.
+
+## 7. Release and install
+
+1. Build the packages from the merged `main`, not from a working folder.
+2. Upgrade a spare router from **the version people run now**, with real old settings on it. Try a feature switched on and one switched off.
+3. Compare before and after: settings, services, permissions, firewall rules, packages. Explain every difference.
+4. Restart. Then go back to the old version and forward again. Old settings must still work each time.
+5. Open every page once and look for errors.
+6. Ask the owner. Make a full backup and copy it off the router, together with the old packages.
+7. Check the checksum after the upload. Run the install detached from SSH, so a lost connection can't stop it halfway.
+8. Compare before and after again, check the internet, and read the log.
+9. Tell the owner what changed, where the backup is, and what is still open.
+
+## Edge cases
+
+Go through this list for every change. Each line is a bug we had or nearly shipped.
+
+**Traffic and counters**
+- Test with offloading **off**, **software** and **hardware**. Hardware-offloaded traffic bypasses `/sys/class/net/*/statistics`, and connection tracking reports it late or wrongly.
+- Counters restart at zero after a reboot and can wrap. A change of source must not draw a spike.
+- The WAN can be a switch port, a VLAN, PPPoE on top of a port, Wi-Fi or a modem. Names differ on every model.
+- Check that numbers are possible. Internet usage can't exceed what the WAN port moved, and an average of 1 or 2 bytes per packet means the counters are broken.
+
+**DNS and blocking**
+- AdGuard Home can answer clients directly or sit behind dnsmasq. Behind it, every query comes from the router, so per-device rules can't work.
+- Use IDs from the real AdGuard Home catalog. An unknown ID blocks nothing and gives no error.
+- Test IPv4 and IPv6 answers. Leave entries that the user made by hand alone.
+- Never say "blocked" when the last update failed.
+
+**Upgrades and stored data**
+- Old settings, switched-off features, a setting for a network that no longer exists, a half-finished save, a downgrade and a second upgrade.
+- A failed import must not lock the page or count as an empty config.
+- After a reboot without a USB drive, local history is empty. Don't let it replace a fuller copy elsewhere.
+- A newer, emptier or shorter list isn't always the right one. Check before you overwrite.
+
+**Time and power**
+- The clock is wrong right after boot and can jump. Schedules can pass midnight.
+- Power can fail during any write: write to a temporary file, then rename.
+- Flash wears out and RAM is small. Don't write every few seconds.
+
+**Running on OpenWrt**
+- Commands you know may be missing, for example `timeout`, `diff` or some `tar` options. Check with `command -v` on a release image.
+- `rpcd` answers one call at a time and web server slots are few. One slow call freezes every page.
+- A helper service can hang. The page must still open, without old numbers shown as live.
+- In ucode, functions must be declared before use, and exported functions end with `};`.
+- Support APK and OPKG. The base install must work when the package feed can't be reached.
+
+**People and access**
+- Read-only accounts see no active buttons, and the backend refuses them too.
+- Nobody may lock out themselves, the last admin or their own device.
+- Two tabs open, a double click, a slow answer that arrives after a newer one.
+
+If you find a new kind of bug, add a line here in the same pull request.
+
+## Report
+
+Keep it short and plain: what was wrong, what the measurement showed, what changed, what you tested with results, what you didn't test, and what the owner must decide. Don't call something done while a step is open.
