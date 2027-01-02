@@ -380,6 +380,24 @@ esac
         self.assertFalse(status['passphrase'])
         passfile.write_text(passphrase)
         passfile.chmod(0o600)
+        # The first missing step is shown in order: pair, encryption, passphrase.
+        (etc / 'history.json').write_text(json.dumps({'enabled': True, 'days': 30}))
+        (etc / 'history.json').chmod(0o600)
+        passfile.unlink()
+        conf.unlink()
+        status = action('history_status')
+        self.assertEqual(status['state'], 'not_paired')
+        self.assertFalse(status['paired'])
+        self.assertFalse(status['passphrase'])
+        conf.write_text(json.dumps({'provider': 'easywrt', 'token': token}))
+        conf.chmod(0o600)
+        self.assertEqual(action('history_settings', {'enabled': True, 'days': 30}).get('error'),
+                         'needs_passphrase')
+        status = action('history_status')
+        self.assertEqual(status['state'], 'needs_passphrase')
+        passfile.write_text(passphrase)
+        passfile.chmod(0o600)
+        (etc / 'history.json').unlink()
         # Missing or old OpenSSL cannot be turned on and never uploads.
         old = base / 'old-openssl'
         old.write_text('#!/bin/sh\nif [ "$1" = version ]; then echo "OpenSSL 1.1.1 11 Sep 2018"; exit 0; fi\nexit 1\n')

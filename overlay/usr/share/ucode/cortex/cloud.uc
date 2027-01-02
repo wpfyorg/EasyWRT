@@ -1749,12 +1749,14 @@ export function history_status() {
 	let avail = backup_available();
 	let reason = backup_reason();
 	let c = load_config();
+	let paired = !!(c && c.provider == 'easywrt' && type(c.token) == 'string' && length(c.token));
 	let job = history_job_read();
 	let state = 'off';
 	if (st.enabled) {
 		if (job && job.running && job.op == 'restore') state = 'restoring';
-		else if (!pass) state = 'needs_passphrase';
+		else if (!paired) state = 'not_paired';
 		else if (!avail) state = 'needs_encryption';
+		else if (!pass) state = 'needs_passphrase';
 		else if (st.last_error == 'not_available') state = 'unavailable';
 		else if (st.last_error) state = 'failing';
 		else state = 'on';
@@ -1766,7 +1768,7 @@ export function history_status() {
 		passphrase: pass,
 		backup_available: avail,
 		backup_reason: reason,
-		paired: !!(c && c.provider == 'easywrt' && type(c.token) == 'string' && length(c.token)),
+		paired: paired,
 		last_attempt: st.last_attempt || 0,
 		last_ok: st.last_ok || 0,
 		last_error: st.last_error || null,
@@ -2165,12 +2167,10 @@ function history_set(args) {
 			else {
 				let nextDays = days == null ? st.days : days;
 				if (enabled) {
-					if (!passphrase_load()) result = { error: 'needs_passphrase' };
+					let c = load_config();
+					if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) result = { error: 'not_paired' };
 					else if (!backup_available()) result = { error: 'needs_encryption' };
-					else {
-						let c = load_config();
-						if (!c || c.provider != 'easywrt' || type(c.token) != 'string' || !length(c.token)) result = { error: 'not_paired' };
-					}
+					else if (!passphrase_load()) result = { error: 'needs_passphrase' };
 				}
 				if (!result) {
 					if (nextDays != st.days) {

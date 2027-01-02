@@ -206,6 +206,7 @@ const modules = {
       return { profile: 'adguardhome', running: true, enabled: true, available: true, managed: true, saved: true, stats: protection.stats };
     if (object === 'easywrt.protection' && method === 'snapshot') return protection;
     if (object === 'easywrt.storage' && method === 'status') return { mode: 'ram', collecting: true, volumes: [] };
+    if (object === 'easywrt.cloud' && method === 'history_status') return cloudHistory;
     if (object === 'easywrt.activity' && method === 'snapshot') return activity;
     if (object === 'easywrt.timeline' && method === 'events') return { events: timelineEvents, persistent: false, truncated: false };
     if (object === 'easywrt.logs') return { ok: true, text: events + '\n' + extraEvents };
