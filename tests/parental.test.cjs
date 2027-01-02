@@ -545,7 +545,7 @@ test('Allow skips schedules but keeps always-on list rules blocking', async () =
   });
   const h = setup({ status: baseStatus({ model, allows: { 'person:sita': 1767655800 } }) });
   await h.mount();
-  assert.match(h.text(), /Sita is blocked by a rule\./);
+  assert.match(h.text(), /Sita: Games after school blocked by a rule\./);
   assert.doesNotMatch(h.text(), /Everything is allowed right now/);
   let chip = [ ...h.find('tbody').querySelectorAll('.u-chip') ].find((c) => c.textContent.includes('Blocked now'));
   assert.ok(chip);
@@ -704,7 +704,7 @@ test('person status counts device rules but treats whole-network rules as neutra
   const devRow = [ ...devH.find('tbody').querySelectorAll('tr') ].find((tr) => tr.textContent.includes('Sita'));
   assert.ok(devRow);
   assert.match(devRow.textContent, /Blocked now/);
-  assert.match(devH.text(), /Sita is blocked by Tablet block\./);
+  assert.match(devH.text(), /Sita: internet blocked by the rule Tablet block\./);
 
   const netModel = sampleModel({ people: [ person ], rules: [ netRule ] });
   const netH = setup({ status: baseStatus({ model: netModel, networks: twoNets }) });
@@ -878,4 +878,39 @@ test('failed enforcement shows Not working instead of Blocked now or Blocking', 
     assert.doesNotMatch(h.find('tbody').textContent, /Blocking/);
     assert.match(h.find('tbody').textContent, /Not working:/);
   }
+});
+test('failed saves show the backend blocker reason and the Firewall link for offloading', async () => {
+  const blocker = { code: 'offload', message: 'Turn off software flow offloading in Firewall settings before using parental controls.' };
+  const h = setup({
+    status: baseStatus({ model: sampleModel({ enabled: false }), enabled: false }),
+    review: async (config) => ({ ok: false, blockers: [ blocker ], notices: [], draft: config })
+  });
+  await h.mount();
+  const master = h.find('.ew-parental-switch input');
+  master.checked = true;
+  h.fire(master, 'change');
+  await tick(25);
+  assert.match(h.text(), /Turn off software flow offloading in Firewall settings before using parental controls\./);
+  assert.doesNotMatch(h.text(), /The router could not finish the change\. Nothing was saved\./);
+  const link = [ ...h.find('.ew-parental-alert').querySelectorAll('a') ].find((a) => /Firewall settings/.test(a.textContent));
+  assert.ok(link);
+  assert.equal(link.getAttribute('href'), '/admin/network/firewall/zones');
+
+  await h.click('Edit Ram');
+  await h.click('Save person', h.drawer);
+  const err = [ ...h.drawer.querySelectorAll('.ew-parental-formerr') ].pop();
+  assert.match(err.textContent, /Turn off software flow offloading in Firewall settings before using parental controls\./);
+  assert.ok([ ...err.querySelectorAll('a') ].some((a) => a.getAttribute('href') === '/admin/network/firewall/zones'));
+});
+
+test('a person and a rule with the same name stay clear', async () => {
+  const model = sampleModel({
+    people: [ { id: 'test', name: 'Test', macs: [ '02:00:00:00:00:07' ] } ],
+    rules: [ { id: 'r_test', name: 'Test', who: 'person', person: 'test', macs: [], network: '',
+      what: 'internet', lists: [], always: true, days: [], start: '', end: '', enabled: true } ]
+  });
+  const h = setup({ status: baseStatus({ model }) });
+  await h.mount();
+  assert.match(h.text(), /Test: internet blocked by the rule Test\./);
+  assert.doesNotMatch(h.text(), /Test is blocked by Test\./);
 });

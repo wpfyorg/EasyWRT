@@ -1,7 +1,7 @@
 {
 	"easywrt-cloud": {
 		"description": "Manage optional cloud DNS history uploads and EasyWRT Cloud",
-		"read": { "ubus": { "easywrt.cloud": [ "status", "summary", "history_status" ] } },
-		"write": { "ubus": { "easywrt.cloud": [ "connect", "disconnect", "scope", "interval", "history", "usage", "pair_start", "pair_poll", "options", "backup_hour", "set_passphrase", "backup_now", "backups", "restore", "backup_install", "backup_install_status", "history_settings", "history_delete", "history_restore" ] } }
+		"read": { "ubus": { "easywrt.cloud": [ "status", "summary", "throughput", "history_status" ] } },
+		"write": { "ubus": { "easywrt.cloud": [ "connect", "disconnect", "scope", "interval", "history", "usage", "throughput_opt", "pair_start", "pair_poll", "options", "backup_hour", "set_passphrase", "backup_now", "backups", "restore", "backup_install", "backup_install_status", "history_settings", "history_delete", "history_restore" ] } }
 	}
 }

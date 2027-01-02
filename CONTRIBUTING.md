@@ -12,7 +12,7 @@ Reports are public. Remove IP and MAC addresses, device names, SSIDs, serial num
 
 Submit original EasyWRT code under [GPL-2.0-only](LICENSE.md#original-easywrt-code). For changes to an upstream component, follow its existing license.
 
-1. Read [AGENTS.md](AGENTS.md). For interface changes, read the [UI checklist](docs/ui-smells.md) and [UI patterns](docs/ui-patterns.md) too.
+1. Follow [the measure-twice steps](.agents/skills/measure-twice/SKILL.md), from finding the cause to checking the edge cases. They apply to everyone, with or without a coding agent. Read [AGENTS.md](AGENTS.md) too. For interface changes, read the [UI checklist](docs/ui-smells.md) and [UI patterns](docs/ui-patterns.md) too.
 2. Keep the pull request to one problem. If you need a new dependency or a change to stored settings, discuss it first.
 3. Work in `overlay/` for files that ship on the router. Keep the existing LuCI login and permission checks. Check for the feature you need rather than assuming a router model supports it.
 4. Reproduce the problem and add a small regression test where practical. Run the relevant [tests](docs/testing.md). Rebuild the overlay before testing package contents:
@@ -36,6 +36,8 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `typ
 - Mark a breaking change with `!`, such as `feat(storage)!: ...`, and explain what people must do in a `BREAKING CHANGE:` footer.
 
 ### Pull requests
+
+Open every pull request as a draft. You mark it ready for review yourself once CI is green, every review comment is answered and all conditions on this page are met, not before. Maintainers merge and release.
 
 Give the pull request a title in the same format and fill in the [template](.github/pull_request_template.md). Explain why the change is needed and how the logic works; don't just list files.
 

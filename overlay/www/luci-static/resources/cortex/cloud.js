@@ -15,6 +15,7 @@ const history = rpc.declare({ object: 'easywrt.cloud', method: 'history', params
 const pairStart = rpc.declare({ object: 'easywrt.cloud', method: 'pair_start', nobatch: true });
 const pairPoll = rpc.declare({ object: 'easywrt.cloud', method: 'pair_poll', nobatch: true });
 const setOptions = rpc.declare({ object: 'easywrt.cloud', method: 'options', params: ['checkin', 'dns', 'devices', 'backups'], nobatch: true });
+const setThroughput = rpc.declare({ object: 'easywrt.cloud', method: 'throughput_opt', params: ['enabled'], nobatch: true });
 const setBackupHour = rpc.declare({ object: 'easywrt.cloud', method: 'backup_hour', params: ['hour'], nobatch: true });
 const setPassphrase = rpc.declare({ object: 'easywrt.cloud', method: 'set_passphrase', params: ['passphrase'], nobatch: true });
 const backupNow = rpc.declare({ object: 'easywrt.cloud', method: 'backup_now', nobatch: true });
@@ -464,8 +465,8 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 			]),
 			note(info.passphrase ? _('A backup passphrase is saved on this router. It is not included in backups.') : _('Set a passphrase to encrypt backups before they leave the router.'))
 		);
-		if (backupsOn) {
-			if (Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
+		if (backupsOn || !info.passphrase) {
+			if (backupsOn && Number.isInteger(info.backup_hour) && info.backup_hour >= 0 && info.backup_hour <= 23) {
 				const minute = String(Number.isInteger(info.backup_minute) ? info.backup_minute : 0).padStart(2, '0');
 				const zone = typeof info.timezone === 'string' && info.timezone ? info.timezone : _('router time');
 				const select = E('select', { change: () => {
@@ -510,14 +511,15 @@ function easywrtConnected(state, info, privacy, commit, retry, h) {
 				);
 				actions.append(savePass);
 			}
-			if (info.passphrase) {
+			if (backupsOn && info.passphrase) {
 				if (!backupBody.includes(actions)) backupBody.push(actions);
 				actions.append(button(_('Back up now'), () => commit(() => backupNow(),
 					_('Creating and uploading an encrypted backup…'),
 					_('Could not upload the backup. Check the passphrase and connection.')), primary));
-			} else {
+			} else if (backupsOn) {
 				backupBody.push(note(_('Set a passphrase before uploading backups.')));
 			}
+			if (!backupsOn) backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		} else {
 			backupBody.push(note(_('Turn on Encrypted backups to upload settings backups.')));
 		}
@@ -594,6 +596,7 @@ function cloud(state, info, commit, retry, h) {
 	const root = el('div', 'ew-stack', []);
 	const connected = state.mode === 'cloud';
 	const currentProvider = info.provider === 'turso' ? 'turso' : info.provider === 'easywrt' ? 'easywrt' : 'cloudflare';
+	const requestedProvider = (() => { try { return new URLSearchParams(window.location.search).get('provider'); } catch { return null; } })();
 	const currentName = providerName(currentProvider);
 	const currentInterval = validInterval(info.interval) ? Number(info.interval) : 30;
 	const previous = connected && info.scope !== 'totals' ? 'domains' : 'totals';
@@ -615,6 +618,7 @@ function cloud(state, info, commit, retry, h) {
 		}));
 	}
 	if (connected && currentProvider === 'easywrt') return easywrtConnected(state, info, privacy, commit, retry, h);
+	if (connected) root.classList.add('ew-cloud');
 	const intervalOptions = intervals.map(n => E('option', { value: n }, [minutes(n)]));
 	if (connected || info.configured) {
 		const disconnectLabel = connected ? _('Disconnect %s').format(currentName) : _('Remove token');
@@ -646,6 +650,33 @@ function cloud(state, info, commit, retry, h) {
 			root.append(el('label', 'ew-field', [_('Upload every'), select]));
 			root.append(privacy);
 		}
+		if (connected && currentProvider === 'cloudflare' && info.configured) {
+			const tpInput = E('input', {
+				type: 'checkbox', class: 'u-toggle', role: 'switch',
+				checked: info.throughput ? '' : null,
+				change: () => {
+					tpInput.disabled = true;
+					commit(() => setThroughput(tpInput.checked), _('Saving throughput backup setting…'),
+						_('Could not save the throughput backup setting. Check the router and try again.'));
+				}
+			});
+			const tpBody = [
+				el('div', 'ew-cloud-row', [
+					el('div', 'ew-cloud-text', [
+						E('label', { class: 'u-fcheck u-ftoggle' }, [
+							E('span', {}, [
+								E('strong', {}, [_('Back up 1D throughput history')]),
+								E('span', { class: 'u-fhelp' }, [_('Save interface names and 5-minute average receive and transmit rates so the 1D chart can be restored after a restart.')])
+							]),
+							tpInput
+						])
+					])
+				])
+			];
+			if (info.throughput && info.throughputUpgrade)
+				tpBody.push(warn(_('Your Cloudflare Worker needs the throughput table update before 1D history can sync. Update the Worker database schema and redeploy, then wait for the next sync.')));
+			root.append(set.box(_('Throughput backup'), 'history', tpBody));
+		}
 		if (info.configured && info.curl) root.append(cloudHistory(h));
 		return root;
 	}
@@ -657,7 +688,7 @@ function cloud(state, info, commit, retry, h) {
 		return root;
 	}
 
-	let providerValue = currentProvider;
+	let providerValue = !connected && !info.configured && [ 'cloudflare', 'turso', 'easywrt' ].includes(requestedProvider) ? requestedProvider : currentProvider;
 	const providerGroup = E('div', { class: 'ew-scope', role: 'radiogroup', 'aria-label': _('Provider') }, [E('h4', {}, [_('Provider')])]);
 	for (const [value, title, hint] of [
 		['cloudflare', _('Cloudflare'), _('Worker with D1 and R2')],
@@ -695,6 +726,8 @@ function cloud(state, info, commit, retry, h) {
 			href: turso ? data.repoUrl('/blob/main/docs/storage.md#turso') : data.repoUrl('/blob/main/cloudflare/README.md#operator-setup'),
 			target: '_blank', rel: 'noopener noreferrer'
 		}, [turso ? _('How to set up Turso') : _('How to set up Cloudflare')]));
+		if (!turso)
+			fields.append(note(_('Optional interface names and 5-minute average receive and transmit rates can be enabled after connecting to restore the 1D chart across restarts.')));
 		invalidAddress = E('span', { class: 'ew-error', role: 'alert' });
 		invalidToken = E('span', { class: 'ew-error', role: 'alert' });
 		token = E('input', { type: 'password', autocomplete: 'off', spellcheck: 'false' });

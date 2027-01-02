@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 
 const DAY = 86400;
 const MAX_BYTES = 600000;
+const MAX_THROUGHPUT_ROWS = 500;
+const DEVICE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$/;
 // Reserved non-host key distinguishes zero totals from legacy empty maps in D1.
 const TOTALS_MARKER = '{"scope":"totals"}';
 const encoder = new TextEncoder();
@@ -116,6 +118,54 @@ async function usageGet(url, db) {
   return reply(200, { period, ...row });
 }
 
+async function throughputPut(request, db) {
+  let data;
+  try {
+    const text = await request.text();
+    if (text.length > MAX_BYTES) return reply(413);
+    data = JSON.parse(text);
+  } catch { return reply(400); }
+  const { dev, rows } = data ?? {};
+  const time = now();
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      Object.keys(data).length !== 2 || typeof dev !== 'string' || !DEVICE.test(dev) ||
+      !Array.isArray(rows) || rows.length > MAX_THROUGHPUT_ROWS) return reply(400);
+  const values = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 3) return reply(400);
+    const [ts, rx, tx] = row;
+    if (!Number.isSafeInteger(ts) || ts < time - 31 * DAY || ts > time + 300 ||
+        typeof rx !== 'number' || !Number.isFinite(rx) || rx < 0 ||
+        typeof tx !== 'number' || !Number.isFinite(tx) || tx < 0) return reply(400);
+    values.push([dev, ts, rx, tx]);
+  }
+  if (values.length) {
+    await db.batch(values.map((row) =>
+      db.prepare(`INSERT INTO throughput(dev, ts, rx, tx) VALUES (?, ?, ?, ?)
+        ON CONFLICT(dev, ts) DO UPDATE SET rx=excluded.rx, tx=excluded.tx`).bind(...row)));
+  }
+  return reply(200, { ok: true, count: values.length });
+}
+
+async function throughputGet(url, db) {
+  const dev = url.searchParams.get('dev') ?? '';
+  if (!DEVICE.test(dev)) return reply(400);
+  const time = now();
+  const parse = (value, fallback) => {
+    if (value == null) return fallback;
+    if (!/^\d+$/.test(value)) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) ? n : null;
+  };
+  const since = parse(url.searchParams.get('since'), time - DAY);
+  const until = parse(url.searchParams.get('until'), time);
+  if (since == null || until == null) return reply(400);
+  const rows = await db.prepare(`SELECT ts, rx, tx FROM throughput
+    WHERE dev = ? AND ts >= ? AND ts <= ? ORDER BY ts ASC LIMIT 1000`)
+    .bind(dev, since, until).all();
+  return reply(200, { dev, rows: (rows.results || []).map((r) => [r.ts, r.rx, r.tx]) });
+}
+
 async function route(request, env) {
   const url = new URL(request.url);
   if (url.protocol !== 'https:') return reply(403);
@@ -130,6 +180,8 @@ async function route(request, env) {
     case 'GET /v1/history': return history(url, DB);
     case 'PUT /v1/usage': return usagePut(request, DB);
     case 'GET /v1/usage': return usageGet(url, DB);
+    case 'PUT /v1/throughput': return throughputPut(request, DB);
+    case 'GET /v1/throughput': return throughputGet(url, DB);
     default: return reply(404);
   }
 }
@@ -163,6 +215,11 @@ async function archive({ DB, ARCHIVE }) {
   }
   await DB.prepare('DELETE FROM snapshots WHERE archived=1 AND at < ?').bind(time - 365 * DAY).run();
   await DB.prepare('DELETE FROM usage WHERE at < ?').bind(time - 400 * DAY).run();
+  try {
+    await DB.prepare('DELETE FROM throughput WHERE ts < ?').bind(time - 31 * DAY).run();
+  } catch (err) {
+    if (!String(err).includes('no such table')) throw err;
+  }
 }
 
 // Remove expired R2 archive objects, bounded per scheduled run.

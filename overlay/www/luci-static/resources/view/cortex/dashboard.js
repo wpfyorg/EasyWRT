@@ -135,6 +135,8 @@ const liveHistory = rpc.declare({ object: 'cortex.live', method: 'history', para
 const sampleLive = rpc.declare({ object: 'cortex.live', method: 'sample', reject: true });
 /* cloud add-on: this period's usage from earlier boots */
 const cloudUsage = rpc.declare({ object: 'easywrt.cloud', method: 'usage', reject: true });
+/* cloud add-on: 5-minute throughput backup for gaps after a reboot */
+const cloudThroughput = rpc.declare({ object: 'easywrt.cloud', method: 'throughput', params: [ 'dev', 'since', 'until' ], nobatch: true, reject: true });
 const counter = (v) => (typeof v == 'number' || (typeof v == 'string' && /^\d+$/.test(v))) &&
 	Number.isSafeInteger(+v) && +v >= 0;
 const validPair = (c) => Array.isArray(c) && counter(c[0]) && counter(c[1]);
@@ -1418,6 +1420,40 @@ return view.extend({
 		return { times: rows.map((r) => r[0] * 1000), cols: [ rows.map((r) => rate(r, 1)), rows.map((r) => rate(r, 2)) ] };
 	},
 
+	/* Fill null local buckets from the Cloudflare 5-minute backup on the same time grid. */
+	async cloudGapFill(source, times, avg, request) {
+		const since = Math.floor(times[0] / 1000);
+		const until = Math.ceil(times[times.length - 1] / 1000);
+		const res = await Promise.resolve().then(() => cloudThroughput(source.name, since, until)).catch(() => null);
+		if (res && typeof res === 'object' && (res.error === 'not_configured' || res.error === 'disabled')) {
+			if (request === this.historyRequest) this.cloudNoThroughput = true;
+			return;
+		}
+		const rows = Array.isArray(res?.rows) ? res.rows : Array.isArray(res) ? res : null;
+		if (!rows?.length) return;
+		const by = new Map();
+		for (const row of rows) {
+			if (!Array.isArray(row) || row.length < 3) continue;
+			const [ ts, rx, tx ] = row;
+			if (!Number.isFinite(ts) || !Number.isFinite(rx) || !Number.isFinite(tx) || rx < 0 || tx < 0) continue;
+			by.set(ts, [ rx, tx ]);
+		}
+		if (!by.size) return;
+		const order = source.facing ? [ 1, 0 ] : [ 0, 1 ];
+		for (let s = 0; s < order.length; s++) {
+			const col = order[s];
+			const series = avg[s];
+			if (!Array.isArray(series)) continue;
+			for (let i = 0; i < times.length; i++) {
+				if (series[i] != null) continue;
+				const row = by.get(Math.round(times[i] / 1000));
+				if (!row) continue;
+				const value = row[col];
+				if (Number.isFinite(value) && value >= 0) series[i] = value * 8;
+			}
+		}
+	},
+
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
@@ -1463,7 +1499,7 @@ return view.extend({
 
 		if (!this.historyMod) return Promise.resolve();
 		const file = data.rrdPath(host, source.name);
-		const portSeries = this.chartView == 'internet' && this.snap.offload && this.snap.usage && range != '1h' ? this.portHistory(range) : null;
+		const portSeries = this.chartView == 'internet' && this.snap.offload && this.snap.usage?.since && range != '1h' ? this.portHistory(range) : null;
 		const rrdP = Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]);
 		const sourceP = portSeries ? Promise.all([ rrdP, portSeries ]).then(([[ old, , lat ], port]) => {
 			const cut = (+this.snap.usage.since || 0) * 1000, rows = [];
@@ -1473,7 +1509,7 @@ return view.extend({
 			const merged = { times: rows.map((r) => r[0]), cols: [ rows.map((r) => r[1]), rows.map((r) => r[2]) ] };
 			return [ merged, merged, lat ];
 		}) : rrdP;
-		return sourceP.then(([ average, maximum, lat ]) => {
+		return sourceP.then(async ([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)
 				return;
 			const current = metric == 'peak' ? maximum : average;
@@ -1486,10 +1522,23 @@ return view.extend({
 				}));
 			};
 			const avg = valuesFor(average), peak = valuesFor(maximum);
-			const values = metric == 'peak' ? peak : avg;
 			const latv = this.alignLat(times, lat);
+			const countValid = (series) => series.filter((v) => v != null).length;
+			const gapBeforeLast = (series) => {
+				let last = -1;
+				for (let i = 0; i < series.length; i++) if (series[i] != null) last = i;
+				for (let i = 0; i < last; i++) if (series[i] == null) return true;
+				return false;
+			};
+			const hasGaps = avg.some((series) => countValid(series) < 3 || gapBeforeLast(series));
+			if (times.length && hasGaps && range === '1d' && !this.cloudNoThroughput && this.cloudUse?.error !== 'not_configured') {
+				await this.cloudGapFill(source, times, avg, request);
+				if (request !== this.historyRequest)
+					return;
+			}
+			const values = metric == 'peak' ? peak : avg;
 
-			const samples = values[0].filter((v) => v != null).length;
+			const samples = countValid(values[0]);
 			this.liveFallback = samples < 3;
 			this.historyNote.hidden = !this.liveFallback;
 			if (this.liveFallback) {

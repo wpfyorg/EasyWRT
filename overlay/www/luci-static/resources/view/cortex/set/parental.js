@@ -127,15 +127,40 @@ async function routeWritable() {
 		return false;
 	}
 }
-function errorText(r) {
+const FIREWALL_SETTINGS_URL = 'admin/network/firewall/zones';
+
+function saveError(r) {
 	const code = r && (r.error || r.code);
-	if (!code) return ERROR_TEXT.exception;
+	let text = '', outCode = code || '';
 	if (r && (r.rollback === 'failed' || r.rollback === 'unverified'))
-		return _('The change failed and the router could not confirm the previous settings. Check the settings before continuing.');
-	const msg = r && (r.message || r.detail);
-	if (typeof msg === 'string' && msg && !ERROR_TEXT[code])
-		return msg;
-	return ERROR_TEXT[code] || _('Something went wrong. Nothing was changed.');
+		text = _('The change failed and the router could not confirm the previous settings. Check the settings before continuing.');
+	else {
+		const blocker = r && Array.isArray(r.blockers) ? r.blockers[0] : null;
+		const blockerMsg = blocker && (blocker.message || blocker.detail || blocker.reason);
+		if (typeof blockerMsg === 'string' && blockerMsg) {
+			text = blockerMsg;
+			outCode = (blocker.code || blocker.reason) || outCode;
+		} else if (!code) text = ERROR_TEXT.exception;
+		else {
+			const msg = r && (r.message || r.detail);
+			text = (typeof msg === 'string' && msg && !ERROR_TEXT[code]) ? msg :
+				(ERROR_TEXT[code] || _('Something went wrong. Nothing was changed.'));
+		}
+	}
+	const e = new Error(text);
+	e.code = outCode;
+	return e;
+}
+
+function errorText(r) {
+	return saveError(r).message;
+}
+
+function errorNode(msg, code) {
+	const node = E('span', {}, [ msg || ERROR_TEXT.exception ]);
+	if (code === 'offload')
+		node.append(' ', E('a', { href: L.url(FIREWALL_SETTINGS_URL) }, [ _('Open Firewall settings') ]));
+	return node;
 }
 
 function statusChip(t, cls, icon) {
@@ -253,6 +278,7 @@ return view.extend({
 			writable: writable !== false,
 			tab: 'people',
 			error: '',
+			errorCode: '',
 			info: '',
 			startFresh: false
 		};
@@ -482,7 +508,9 @@ return view.extend({
 				if (working) {
 					const bad = enforcementProblem();
 					if (bad) return _('%s is not blocked: %s').format(p.name, bad);
-					return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
+					const what = working.what === 'internet' ? _('internet') : whatPhrase(working);
+					return working.name ? _('%s: %s blocked by the rule %s.').format(p.name, what, working.name) :
+						_('%s: %s blocked by a rule.').format(p.name, what);
 				}
 				if (active.length && !failing) failing = p.name;
 			}
@@ -500,8 +528,9 @@ return view.extend({
 			return _('Everything is allowed right now.');
 		}
 
-		function showError(msg) {
+		function showError(msg, code) {
 			state.error = msg || '';
+			state.errorCode = code || '';
 			state.info = '';
 			paint();
 		}
@@ -514,7 +543,7 @@ return view.extend({
 			} catch {
 				throw new Error(errorText(null));
 			}
-			if (!r || r.ok !== true) throw new Error(errorText(r));
+			if (!r || r.ok !== true) throw saveError(r);
 			const notes = []
 				.concat(r.notices || [], r.warnings || [], r.blockers || [])
 				.map(textOf).filter(Boolean);
@@ -528,10 +557,11 @@ return view.extend({
 			} catch {
 				throw new Error(errorText(null));
 			}
-			if (!res || res.ok !== true) throw new Error(errorText(res));
+			if (!res || res.ok !== true) throw saveError(res);
 			state.status = res;
 			state.startFresh = false;
 			state.error = '';
+			state.errorCode = '';
 			state.info = opts2.info || '';
 			return true;
 		}
@@ -605,14 +635,15 @@ return view.extend({
 						const res = isPause
 							? await callPause('person:' + p.id, minutes, true, callerIp())
 							: await callAllow('person:' + p.id, minutes, true, callerIp());
-						if (!res || res.ok !== true) throw new Error(errorText(res));
+						if (!res || res.ok !== true) throw saveError(res);
 						state.status = res;
 						state.error = '';
+						state.errorCode = '';
 						state.info = '';
 						finish(true);
 						paint();
 					} catch (e) {
-						err.textContent = e.message || errorText(null);
+						err.replaceChildren(errorNode(e && e.message, e && e.code));
 						ok.disabled = false; cancel.disabled = false;
 					}
 				} }, [ isPause ? _('Pause now') : _('Allow now') ]);
@@ -629,13 +660,14 @@ return view.extend({
 		async function resumeTarget(target) {
 			try {
 				const res = await callResume(target, true);
-				if (!res || res.ok !== true) throw new Error(errorText(res));
+				if (!res || res.ok !== true) throw saveError(res);
 				state.status = res;
 				state.error = '';
+				state.errorCode = '';
 				state.info = '';
 				paint();
 			} catch (e) {
-				showError(e.message || errorText(null));
+				showError(e.message || errorText(null), e.code);
 			}
 		}
 
@@ -802,7 +834,7 @@ return view.extend({
 					paint();
 				} catch (e) {
 					busy = false; save.disabled = false; cancel.disabled = false;
-					err.textContent = e.message || errorText(null);
+					err.replaceChildren(errorNode(e && e.message, e && e.code));
 				}
 			} }, [ _('Save person') ]);
 
@@ -835,7 +867,7 @@ return view.extend({
 								paint();
 							} catch (e) {
 								busy = false; save.disabled = false; cancel.disabled = false;
-								err.textContent = e.message || errorText(null);
+								err.replaceChildren(errorNode(e && e.message, e && e.code));
 							}
 						} }, [ _('Remove person') ]) : ''
 					]),
@@ -955,7 +987,7 @@ return view.extend({
 					if (onSaved) onSaved(draft.id);
 				} catch (e) {
 					busy = false; save.disabled = false; cancel.disabled = false;
-					err.textContent = e.message || errorText(null);
+					err.replaceChildren(errorNode(e && e.message, e && e.code));
 				}
 			} }, [ _('Save list') ]);
 
@@ -989,7 +1021,7 @@ return view.extend({
 								paint();
 							} catch (e) {
 								busy = false; save.disabled = false; cancel.disabled = false;
-								err.textContent = e.message || errorText(null);
+								err.replaceChildren(errorNode(e && e.message, e && e.code));
 							}
 						} }, [ _('Delete list') ]) : ''
 					]),
@@ -1260,7 +1292,7 @@ return view.extend({
 						paint();
 					} catch (e) {
 						busy = false; next.disabled = false; back.disabled = false;
-						err.textContent = e.message || errorText(null);
+						err.replaceChildren(errorNode(e && e.message, e && e.code));
 					}
 				} }, [ step < 4 ? _('Next') : _('Save rule') ]);
 				dom.content(body, [
@@ -1283,7 +1315,7 @@ return view.extend({
 									paint();
 								} catch (e) {
 									busy = false; next.disabled = false; back.disabled = false;
-									err.textContent = e.message || errorText(null);
+									err.replaceChildren(errorNode(e && e.message, e && e.code));
 								}
 							} }, [ _('Delete rule') ]) : ''
 						]),
@@ -1309,7 +1341,7 @@ return view.extend({
 				if (ok) paint();
 				else paint();
 			} catch (e) {
-				showError(e.message || errorText(null));
+				showError(e.message || errorText(null), e.code);
 			}
 		}
 
@@ -1322,7 +1354,7 @@ return view.extend({
 				if (ok) paint();
 				else paint();
 			} catch (e) {
-				showError(e.message || errorText(null));
+				showError(e.message || errorText(null), e.code);
 			}
 		}
 
@@ -1439,7 +1471,7 @@ return view.extend({
 						try {
 							const done = await saveConfig(config, config.enabled);
 							if (done) paint();
-						} catch (e) { showError(e.message || errorText(null)); }
+						} catch (e) { showError(e.message || errorText(null), e.code); }
 					} }, [ data.icon('trash-2') ]) : ''
 				]), 'ew-parental-col-actions' ]
 			], rules(), null, _('No rules yet.'));
@@ -1472,7 +1504,7 @@ return view.extend({
 				'type': 'button', 'role': 'tab', 'id': 'ew-parental-tab-' + id, 'aria-controls': 'ew-parental-panel-' + id,
 				'aria-selected': String(state.tab === id), 'tabindex': state.tab === id ? 0 : -1,
 				'class': 'ew-parental-tab' + (state.tab === id ? ' on' : ''),
-				'click': () => { state.tab = id; state.error = ''; state.info = ''; paint(); },
+				'click': () => { state.tab = id; state.error = ''; state.errorCode = ''; state.info = ''; paint(); },
 				'keydown': (ev) => {
 					const idx = tabs.findIndex((t) => t[0] === id);
 					let n = -1;
@@ -1513,7 +1545,7 @@ return view.extend({
 				out.push(E('div', { 'class': 'ew-parental-foot' }, [ E('button', { 'type': 'button', 'class': 'btn', 'click': () => loadAll() }, [ _('Try again') ]) ]));
 				return out;
 			}
-			if (state.error) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ state.error ]));
+			if (state.error) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ errorNode(state.error, state.errorCode) ]));
 			if (state.info) out.push(E('div', { 'class': 'u-sinfo', 'role': 'status' }, [ state.info ]));
 			if (s.failed) out.push(E('div', { 'class': 'u-sinfo warn ew-parental-alert', 'role': 'alert' }, [ _('Could not refresh the settings. ') + (textOf(s.failed) || '') ]));
 			const notes = []
@@ -1544,6 +1576,7 @@ return view.extend({
 						state.writable ? E('button', { 'type': 'button', 'class': 'btn primary', 'click': () => {
 							state.startFresh = true;
 							state.error = '';
+							state.errorCode = '';
 							state.info = '';
 							paint();
 						} }, [ _('Start with new rules') ]) : ''
@@ -1570,6 +1603,7 @@ return view.extend({
 				const s = await callStatus();
 				state.status = s;
 				state.error = '';
+				state.errorCode = '';
 				paint();
 			} catch {
 				showError(errorText(null));
