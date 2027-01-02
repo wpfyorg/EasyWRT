@@ -15,17 +15,18 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
     pre-upgrade) : ;;
     # OPKG also calls postinst configure on upgrade. Never enable a retained profile.
     install|upgrade)
-        rc=0
         rm -f "$ROOT/etc/easywrt-parental/dns-removed"
         if [ -x "$init" ] && "$init" enabled; then
-            "$init" reload || rc=$?
+            # A package script that fails makes the whole install look failed.
+            "$init" reload ||
+                echo "EasyWRT: Parental Controls rules could not be applied. Open Parental Controls to see why." >&2
         elif [ -x "$ROOT/usr/libexec/easywrt-parental" ]; then
             if ! "$ROOT/usr/libexec/easywrt-parental" reconcile >/dev/null 2>&1; then
                 echo "EasyWRT: Parental controls could not be imported. Open Parental Controls to fix it or start with new rules." >&2
             fi
         fi
         reload_luci
-        exit "$rc"
+        exit 0
         ;;
     remove)
         rc=0

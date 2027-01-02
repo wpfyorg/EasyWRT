@@ -423,7 +423,8 @@ class ReloadOnlyHookTest(ModuleHookBase):
                         'case "$1" in enabled) exit 0;; reload) exit 1;; esac\n')
         init.chmod(0o755)
         result = self.run_hook('parental', 'upgrade', env)
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('rules could not be applied', result.stderr)
         self.assertIn('easywrt-parental reload', self.read_log(log, 'init.log'))
         self.assertIn('reload', self.read_log(log, 'rpcd.log'))
 
