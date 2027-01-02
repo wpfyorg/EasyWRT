@@ -87,7 +87,7 @@ function gen(c) {
 
 function box(title, body, extra, cls) {
 	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
-		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
+		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [].concat(title)), extra || '' ]) : ''
 	].concat(body));
 }
 

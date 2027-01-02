@@ -259,6 +259,14 @@ test('Top Devices widget toggles Data and Live Speed in the existing card', () =
   });
 });
 
+test('Top Devices says Approximate in its title with hardware offloading', () => {
+  withClientEnv(() => {
+    const v = { snap: { radios: [], clients: [], offload: true }, widgets: tag('div') };
+    widgets.draw(v);
+    assert.equal(v.widgets.querySelector('.u-dtop.clients header > span').textContent, 'Top Devices · Approximate');
+  });
+});
+
 test('Top Devices shows empty, unavailable, measuring and idle states', () => {
   withClientEnv(() => {
     const render = (extra, clients) => {

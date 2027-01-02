@@ -506,8 +506,8 @@ return view.extend({
 				render: (c) => c.ipaddrs?.[0] ? two(c.ipaddrs[0], staticIp(c) ? _('Static IP') : '') : null },
 			{ key: 'uplink', w: 150, title: _('Uplink'), value: (c) => uplink(c, this.snap).join(' '), render: (c) => two(...uplink(c, this.snap)) },
 			{ key: 'signal', w: 96, title: _('Signal'), value: (c) => c.wireless ? c.signal : null, render: (c) => signalCell(c) },
-			{ key: 'live', w: 232, title: approx ? _('Live Rate (Approximate)') : _('Live Rate'), tip: approx ? approxTip : null, phone: true, cls: 'u-c-live', value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
-			{ key: 'total', w: 110, title: approx ? _('Total Traffic (Approximate)') : _('Total Traffic'), tip: approx ? approxTip : _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
+			{ key: 'live', w: 232, title: _('Live Rate'), tip: approx ? approxTip : null, phone: true, cls: 'u-c-live', value: (c) => this.rates[c.mac]?.slice(-1)[0].reduce((a, b) => a + b), render: (c) => this.liveCell(c) },
+			{ key: 'total', w: 110, title: _('Total Traffic'), tip: approx ? approxTip : _('Traffic in the current bandwidth monitor period, not the last 24 hours.'),
 				value: (c) => (c.rx_bytes != null) ? (c.rx_bytes || 0) + (c.tx_bytes || 0) : null,
 				render: (c) => c.rx_bytes != null ? two(arrow(data.fmtBytes(c.tx_bytes || 0), 'u-up', '↑'), arrow(data.fmtBytes(c.rx_bytes || 0), 'u-down', '↓')) : this.usageCell(c) },
 			{ key: 'vendor', w: 82, title: _('Vendor'), hidden: true },
@@ -864,7 +864,7 @@ return view.extend({
 		this.table.update(shown, q || Object.keys(this.filters).length || pick[0] != 'all');
 
 		const ll = (this.snap.llonly || []).length;
-		dom.content(this.offloadNote, this.snap.offload === true ? [ _('Approximate: hardware offloading reports traffic late and sometimes twice.') ] : []);
+		dom.content(this.offloadNote, this.snap.offload === true ? [ _('Live Rate and Total Traffic are approximate: hardware offloading reports traffic late and sometimes twice.') ] : []);
 
 		dom.content(this.note, ll ? [
 			this.showLL
