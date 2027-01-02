@@ -2083,6 +2083,20 @@ class ParentalDnsTest(unittest.TestCase):
         by = {c['name']: c for c in srv.clients}
         self.assertEqual(by['easywrt-parental:r1']['blocked_services'], [])
 
+    def test_user_exception_rule_is_not_treated_as_managed(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        exception = "@@||example.com^$client='easywrt-parental:kid'"
+        srv.user_rules = [exception]
+        self.apply(self.one_kid())
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn(exception, srv.user_rules)
+        self.apply(self.dns_draft([], enabled=False))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn(exception, srv.user_rules)
+
     def test_block_lists_cleanup_on_allow_and_remove(self):
         srv = self.fake_adguard()
         self.write_leases(['02:00:00:00:00:01'])

@@ -130,6 +130,8 @@ async function routeWritable() {
 function errorText(r) {
 	const code = r && (r.error || r.code);
 	if (!code) return ERROR_TEXT.exception;
+	if (r && (r.rollback === 'failed' || r.rollback === 'unverified'))
+		return _('The change failed and the router could not confirm the previous settings. Check the settings before continuing.');
 	const msg = r && (r.message || r.detail);
 	if (typeof msg === 'string' && msg && !ERROR_TEXT[code])
 		return msg;
@@ -1089,6 +1091,7 @@ return view.extend({
 						f.text(_('Your lists'), E('div', {}, [
 							E('p', { 'class': 'u-muted' }, [ _('No block lists yet.') ]),
 							E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => {
+								if (f) copyStep(2, f.values(), false);
 								openListDrawer(null, (id) => {
 									if (draft.lists.indexOf(id) < 0) draft.lists.push(id);
 									openRuleDrawer(draft, 2);
@@ -1103,6 +1106,7 @@ return view.extend({
 						});
 						f.text(_('Need another list?'), E('div', {}, [
 							E('button', { 'type': 'button', 'class': 'btn sm', 'click': () => {
+								if (f) copyStep(2, f.values(), false);
 								openListDrawer(null, (id) => {
 									if (draft.lists.indexOf(id) < 0) draft.lists.push(id);
 									openRuleDrawer(draft, 2);

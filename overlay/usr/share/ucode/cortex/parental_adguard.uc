@@ -969,7 +969,7 @@ export function probe(opts) {
 };
 
 function is_managed_rule(rule) {
-	return type(rule) == 'string' && match(rule, /\$client='easywrt-parental:[A-Za-z0-9:_-]*'$/) != null;
+	return type(rule) == 'string' && match(rule, /^\|\|[^$]+\^\$client='easywrt-parental:[A-Za-z0-9:_-]*'$/) != null;
 };
 
 function desired_domain_rules(members) {

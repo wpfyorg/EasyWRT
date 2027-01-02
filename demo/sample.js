@@ -221,7 +221,7 @@ const parental = {
   networks: [ { name: 'lan', device: 'br-lan' }, { name: 'kids', device: 'br-lan.20' } ],
   pauses: {}, allows: {}, paused: [], active: [], active_networks: [],
   runtime: { last_ok: now - 20, last_error: null, active: [], generation: 'demo', updated: now - 20 },
-  dns: { wanted: 'running', applied: true, state: 'running', error: null, message: '', installed: true, paired: true, available: true, conflicts: [] },
+  dns: { wanted: 'running', applied: true, state: 'ok', error: null, message: '', installed: true, paired: true, available: true, conflicts: [] },
   offload: { software: false, hardware: false, live: false, active: false },
   blockers: [], warnings: [], notices: [], table: { exists: true, owned: true, error: null }, cron: { present: true },
   migration: { needed: false, ok: true, blockers: [], notes: [] },
