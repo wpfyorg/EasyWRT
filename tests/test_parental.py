@@ -777,6 +777,158 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertTrue(r['still_paused'])
 
+    def test_legacy_pause_only_profile_stays_paused_and_is_otherwise_inactive(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config profile 'other'\n"
+            "\toption name 'Other'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:02'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        rules = st['model']['rules']
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            self.assertFalse(rule['enabled'], rule)
+            self.assertTrue(rule['always'], rule)
+        kid_rule = next(rule for rule in rules if 'aa:bb:cc:dd:ee:01' in rule['macs'])
+        other_rule = next(rule for rule in rules if 'aa:bb:cc:dd:ee:02' in rule['macs'])
+        self.assertEqual(st['model']['pauses'], {'rule:' + kid_rule['id']: st['model']['pauses'].get('rule:' + kid_rule['id'])})
+        self.assertNotIn('rule:' + other_rule['id'], st['model']['pauses'])
+        self.assertEqual([x['profile'] for x in st['active']], ['rule:' + kid_rule['id']])
+        self.assertIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
+        self.assertNotIn('aa:bb:cc:dd:ee:02', self.fx.table_text())
+        r = self.fx.run('resume', {'target': 'rule:' + kid_rule['id'], 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['paused'], [])
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
+
+    def test_legacy_pause_and_allow_map_only_to_their_own_profile(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config profile 'kid_2'\n"
+            "\toption name 'Kid Two'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:02'\n"
+            "config window 'w'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+            "config window 'w_2'\n"
+            "\toption profile 'kid_2'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        exp = int(time.time()) + 3600
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': exp}, 'allows': {'kid_2': exp}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertEqual(sorted(st['model']['pauses']), ['rule:r_w'])
+        self.assertEqual(sorted(st['model']['allows']), ['rule:r_w_2'])
+
+    def test_recover_settles_interrupted_transaction_before_legacy_import(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        txdir = self.fx.root / 'etc/easywrt/transactions'
+        txdir.mkdir(parents=True, exist_ok=True)
+        txdir.chmod(0o700)
+        (txdir / 'parental.json').write_text(json.dumps({
+            'generation': gen, 'after': 'b' * 64, 'had_people': False,
+            'had_runtime': False, 'boot': True}))
+        (txdir / 'parental.json').chmod(0o600)
+        r = self.fx.run('recover')
+        self.assertTrue(r['ok'], r)
+        self.assertFalse((txdir / 'parental.json').exists())
+        self.assertIsNone(self.fx.run('status')['migration'])
+        self.assertIn('config rule "r_w1"', self.fx.people_path.read_text())
+
+    def test_saving_after_removing_person_or_rule_drops_their_pauses_and_allows(self):
+        draft = self.fx.draft(rules=[self.rule(id='r_kids', person='p_kids'),
+                                     self.rule(id='r_teen', person='p_teen')])
+        draft['people'] = [{'id': 'p_kids', 'name': 'Kids', 'macs': ['aa:bb:cc:dd:ee:01']},
+                           {'id': 'p_teen', 'name': 'Teen', 'macs': ['aa:bb:cc:dd:ee:02']}]
+        self.fx.apply_draft(draft)
+        self.assertTrue(self.pause('person:p_kids')['ok'])
+        self.assertTrue(self.pause('person:p_teen')['ok'])
+        self.assertTrue(self.fx.run('allow', {'target': 'rule:r_kids', 'minutes': 60, 'confirm': True})['ok'])
+        self.assertTrue(self.fx.run('allow', {'target': 'rule:r_teen', 'minutes': 60, 'confirm': True})['ok'])
+        new = copy.deepcopy(draft)
+        new['people'] = [new['people'][0]]
+        new['rules'] = [new['rules'][0]]
+        r = self.fx.apply_draft(new)
+        self.assertTrue(r['ok'], r)
+        saved = self.fx.run('status')['model']
+        self.assertEqual(list(saved['pauses']), ['person:p_kids'])
+        self.assertNotIn('person:p_teen', saved['pause_set'])
+        self.assertEqual(list(saved['allows']), ['rule:r_kids'])
+
     def test_legacy_devices_profile_keeps_its_network(self):
         legacy = (
             "config policy 'main'\n"

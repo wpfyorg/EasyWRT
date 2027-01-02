@@ -535,7 +535,11 @@ function legacy_to_model(legacy) {
 		people: [], lists: [], rules: [], pauses: {}, allows: {}, pause_set: {},
 		pause_boot: {}, pause_uptime: {}
 	};
-	let ruleIds = {};
+	let ruleIds = {}, targets = {};
+	let addTarget = function(pid, rid) {
+		if (!targets[pid]) targets[pid] = [];
+		push(targets[pid], rid);
+	};
 	let profiles = legacy?.profiles ?? [];
 	let profileKind = {}, personIds = {}, seenMac = {};
 	for (let p in profiles) {
@@ -575,6 +579,7 @@ function legacy_to_model(legacy) {
 			push(out.lists, { id: lid, name: 'DNS ' + p.dns, builtin: p.dns, preset: '', apps: [], domains: [] });
 			let rid = unique_id(fit_id('r_', id, '_all'), ruleIds);
 			ruleIds[rid] = true;
+			addTarget(id, rid);
 			let rf = ruleFields(kind, scope, p, macs);
 			push(out.rules, { id: rid, name: name, who: rf.who, person: rf.person, macs: rf.macs,
 				network: rf.network, what: 'lists', lists: [ lid ],
@@ -590,12 +595,27 @@ function legacy_to_model(legacy) {
 		let rf = ruleFields(kind, scope, p, macs);
 		let rid = unique_id(fit_id('r_', clean_model_id(w.id), ''), ruleIds);
 		ruleIds[rid] = true;
+		addTarget(pid, rid);
 		push(out.rules, { id: rid, name: p.name ?? '', who: rf.who, person: rf.person, macs: rf.macs,
 			network: rf.network, what: 'internet', lists: [],
 			always: false, days: clean_days(w.days), start: w.start ?? '', end: w.end ?? '',
 			enabled: w.enabled !== false });
 	}
-	return out;
+	/* Keep a stable target for profiles that only ever had the Pause button. */
+	for (let p in profiles) {
+		let id = clean_model_id(p.id), kind = profileKind[id];
+		if (!kind || kind == 'person' || (targets[id] && length(targets[id]))) continue;
+		let scope = p.scope ?? 'network';
+		let macs = clean_mac_list(p.macs ?? p.mac);
+		let rf = ruleFields(kind, scope, p, macs);
+		let rid = unique_id(fit_id('r_', id, '_pause'), ruleIds);
+		ruleIds[rid] = true;
+		addTarget(id, rid);
+		push(out.rules, { id: rid, name: type(p.name) == 'string' ? trim(p.name) : '', who: rf.who,
+			person: rf.person, macs: rf.macs, network: rf.network, what: 'internet', lists: [],
+			always: true, days: [], start: '', end: '', enabled: false });
+	}
+	return { model: out, targets: targets };
 };
 
 function list_level(l) {
@@ -1428,10 +1448,10 @@ function migrate_legacy_preview(parsed) {
 	for (let m in shared)
 		push(notes, { code: 'shared_device', mac: m,
 			message: 'A device was in more than one profile; it stays blocked by all of them.' });
-	let model = legacy_to_model(val.config);
-	let mv = validate_model(model, [], { active: false }, val.config.enabled, true);
+	let built = legacy_to_model(val.config);
+	let mv = validate_model(built.model, [], { active: false }, val.config.enabled, true);
 	if (!mv.ok) return { ok: false, blockers: mv.blockers, notes: notes };
-	return { ok: true, model: mv.config, blockers: [], notes: notes };
+	return { ok: true, model: mv.config, targets: built.targets, blockers: [], notes: notes };
 };
 
 function load_context() {
@@ -2560,17 +2580,10 @@ function import_legacy(ctx, opts) {
 		let pid = fit_id('p_', clean, '');
 		if (filter(val.config.people ?? [], (x) => x.id == pid)[0])
 			addExp(dest, 'person:' + pid, exp);
-		let prof = filter(parsed.profiles ?? [], (x) => clean_model_id(x.id) == clean)[0];
-		if (!prof) return;
-		for (let w in (parsed.windows ?? [])) {
-			if (clean_model_id(w.profile) != clean) continue;
-			let rid = fit_id('r_', clean_model_id(w.id), '');
-			for (let r in (val.config.rules ?? []))
-				if (r.id == rid || (length(r.id) > length(rid) && substr(r.id, 0, length(rid)) == rid && substr(r.id, length(rid), 1) == '_')) addExp(dest, 'rule:' + r.id, exp);
+		for (let rid in (mp.targets?.[clean] ?? [])) {
+			if (filter(val.config.rules ?? [], (x) => x.id == rid)[0])
+				addExp(dest, 'rule:' + rid, exp);
 		}
-		let drid = fit_id('r_', clean, '_all');
-		for (let r in (val.config.rules ?? []))
-			if (r.id == drid || (length(r.id) > length(drid) && substr(r.id, 0, length(drid)) == drid && substr(r.id, length(drid), 1) == '_')) addExp(dest, 'rule:' + r.id, exp);
 	};
 	let pauses = {}, allows = {};
 	for (let t, e in (rt.pauses ?? {})) mapTarget(t, e, pauses);
@@ -2615,11 +2628,22 @@ function prepare_save_config(config, oldParsed) {
 	if (!(config?.schema == 2 && type(config.rules) == 'array' && type(config.people) == 'array')) return null;
 	let model = clone_doc(config);
 	if (oldParsed?.schema == 2) {
-		model.pauses = clone_doc(oldParsed.pauses ?? {});
-		model.allows = clone_doc(oldParsed.allows ?? {});
-		model.pause_set = clone_doc(oldParsed.pause_set ?? {});
-		model.pause_boot = clone_doc(oldParsed.pause_boot ?? {});
-		model.pause_uptime = clone_doc(oldParsed.pause_uptime ?? {});
+		let exists = function(target) {
+			let t = '' + target;
+			if (match(t, /^person:/)) return filter(model.people ?? [], (p) => p.id == replace(t, /^person:/, ''))[0] != null;
+			if (match(t, /^rule:/)) return filter(model.rules ?? [], (r) => r.id == replace(t, /^rule:/, ''))[0] != null;
+			return false;
+		};
+		let copy = function(src) {
+			let out = {};
+			for (let k, v in (src ?? {})) if (exists(k)) out[k] = clone_doc(v);
+			return out;
+		};
+		model.pauses = copy(oldParsed.pauses);
+		model.allows = copy(oldParsed.allows);
+		model.pause_set = copy(oldParsed.pause_set);
+		model.pause_boot = copy(oldParsed.pause_boot);
+		model.pause_uptime = copy(oldParsed.pause_uptime);
 	} else {
 		model.pauses = model.pauses ?? {};
 		model.allows = model.allows ?? {};
@@ -2769,14 +2793,12 @@ export function allow(args) { return override(args, 'allow'); };
 
 export function recover() {
 	return locked(function() {
-		let tx = read_tx('parental'), gen = current_generation();
+		let tx = read_tx('parental'), gen = current_generation(), settled = false;
 		let st = read_state();
 		if (tx && gen === tx.after && gen !== st?.generation) {
 			let rb = rollback_files(tx);
 			if (!rb.ok) return rb;
-			if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };
-			if (tx.snapshot) delete_snapshot('parental', tx.snapshot);
-			tx = null;
+			settled = true;
 		}
 		if (!config_owned()) return { ok: false, error: 'drift' };
 		let ctx = load_context();
@@ -2794,7 +2816,21 @@ export function recover() {
 			}
 			return state_response(true);
 		}
+		if (tx && settled) {
+			if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+			if (tx.snapshot) delete_snapshot('parental', tx.snapshot);
+		}
 		let parsed = ctx.parsed;
+		if (tx && !settled && ctx.mode == 'legacy') {
+			let rb = rollback_files(tx);
+			if (!rb.ok) return rb;
+			if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };
+			if (tx.snapshot) delete_snapshot('parental', tx.snapshot);
+			tx = null;
+			ctx = load_context();
+			if (ctx.drift_extra === true) return { ok: false, error: 'drift' };
+			parsed = ctx.parsed;
+		}
 		let boot = system([ INIT, 'enabled' ]) == 0;
 		if (!tx && parsed.enabled && !boot)
 			return { ok: false, error: 'not_enabled' };
