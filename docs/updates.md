@@ -2,13 +2,13 @@
 
 **Settings → Management → Updates** updates the EasyWRT web interface package (`luci-theme-easywrt`) without flashing OpenWrt firmware. Firmware updates remain separate under **Devices** and the router's OpenWrt pages.
 
-**For r40**, use the [SSH installer](../README.md#install-or-upgrade). The signed feed remains on r26.
+**For r40**, routers on r28 can update in-app from **Settings → Management → Updates**. Older releases (r23, r24, r26 and bundled r19) need the [SSH installer](../README.md#install-or-upgrade).
 
-**From r28 to r40:** use the r40 [SSH installer](../README.md#install-or-upgrade) to receive modules introduced after r28, including Parental Controls and Admins. The signed feed omits new modules while a listed older set does not know them.
+**From r28 to r40:** select **Check now**, then **Update now** to install r40. The signed feed omits Parental Controls and Admins from this transition because r28 updaters reject unknown module IDs; install them from **Settings → Add-ons** after updating. The [SSH installer](../README.md#install-or-upgrade) installs the full set directly.
 
-**Modular r23 and r24:** select **Check now**, then **Update now** to install r26. Only installed modules are upgraded. Install Network Analytics separately in Add-ons if wanted.
+**Modular r23, r24 and r26:** use the r40 [SSH installer](../README.md#install-or-upgrade). The signed feed now lists r28 and r40 only.
 
-**Bundled r19:** use the [SSH installer](../README.md#install-or-upgrade). The old updater can display r26, but it cannot install multiple packages. The feed deliberately excludes bundled versions as rollback sources so that the old updater blocks the unsafe upgrade. Private r25 builds also need the installer.
+**Bundled r19:** use the [SSH installer](../README.md#install-or-upgrade). The old updater cannot install multiple packages. The feed deliberately excludes bundled versions as rollback sources so that the old updater blocks the unsafe upgrade. Private r25 builds also need the installer.
 
 ## What you see
 
@@ -60,7 +60,7 @@ The public key shipped with r19 has `usign` fingerprint `eec189a3eaed1d82`. Keep
 There are now two public paths, and they are not interchangeable:
 
 - **Installer (r40):** the SSH installer and the offline archives install the complete 22-package modular set, including `easywrt-pilot-catalog`. Supported starting points are a fresh install, the published bundled r19 (rollback stage preserved under `/tmp` until reboot), an existing complete split r23–r27 install and an r28 install with core and catalog; other versions and incomplete sets stop. Add-on install/remove actions verify the signed catalog with `usign` against `/etc/easywrt/addons.pub`; without a valid catalog they stay disabled.
-- **Signed in-app feed:** publish the individual APK and IPK files named by each signed set as assets on that version’s GitHub release. Archives alone are not enough. Use the exact files from the verified archives, including the catalogs. r23 and r24 reject unfamiliar module IDs, so this transition feed omits analytics. Before offering a later upgrade to r26 users, publish a full r26 rollback set including analytics and retire the older transition sets. Notifications joins the feed in the same way: updaters before r28 reject its ID, so any feed that lists an older set omits `easywrt-addon-notify`, and routers with it installed cannot update from that feed.
+- **Signed in-app feed:** publish the individual APK and IPK files named by each signed set as assets on that version’s GitHub release. Archives alone are not enough. Use the exact files from the verified archives, including the catalogs. The current feed lists r28 and r40 sets so r28 routers can update to r40. It omits Parental Controls and Admins from the transition set because r28 updaters reject unknown module IDs; install them from Add-ons after updating. Older split sets (r23, r24 and r26) are no longer listed and need the SSH installer.
 
 For split installations, the in-app updater requires signed matching package sets for both the running and target releases, stages every artifact, records a recovery journal across interruption and rolls back the whole set on failure. The staged helper shipped in the r28 archives (`stage-install.sh` at the archive root, with the individual packages and `SHA256SUMS`) preflights, stages and applies or rolls back a compatible set; preflight guards reject missing, duplicate, unsafe or low-space sets before mutation. For bundled migration it requires the full set, refuses the pre-cortex 1.0.0 layout, records the bundled rollback package, snapshots targeted managed EasyWRT configuration and pre-existing sidecars, preserves service enabled/running state for previously installed managed services, and journals the transaction so an interrupted apply or rollback recovers preserved state; ambiguous or conflicting sidecars are preserved for explicit recovery rather than deleted. Direct native downgrades are unguarded. These paths are host/unit tested and the split updater smoke passes for APK and OPKG, but real OpenWrt `procd`/`ubus` detached execution and real OPKG `lockf` contention remain pending guest validation.
 

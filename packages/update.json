@@ -1,915 +1,764 @@
 {
   "schema": 1,
-  "latest": "1.1.0-r26",
+  "latest": "1.1.0-r40",
   "releases": {
-    "1.1.0-r23": {
+    "1.1.0-r28": {
       "apk": {
-        "file": "luci-theme-easywrt-1.1.0-r23.apk",
-        "sha256": "feca7a8180e8ad3bf0e5ae590a7e6e898687e307ec2e4d65da7461f7d538c127",
-        "size": 831837
+        "file": "luci-theme-easywrt-1.1.0-r28.apk",
+        "sha256": "3da39f73b6ccbb395d78fc2bd40599df9e7e264a47994b64d82de1d9765c4d83",
+        "size": 1133091
       },
       "ipk": {
-        "file": "luci-theme-easywrt_1.1.0-r23_all.ipk",
-        "sha256": "96b7eb50f50b3092fc524c3bc7528f5d85309d3ba1d0f7dccc63543b578ee3ba",
-        "size": 834993
+        "file": "luci-theme-easywrt_1.1.0-r28_all.ipk",
+        "sha256": "6380637037cfae0f39290b3dba30a61aa961f8cae4831be65842f6213b2857ab",
+        "size": 1136175
       }
     },
-    "1.1.0-r24": {
+    "1.1.0-r40": {
       "apk": {
-        "file": "luci-theme-easywrt-1.1.0-r24.apk",
-        "sha256": "f32be52db3209e40ea050efc9e816c1748f22177b5cf7c32b5947728460dd63a",
-        "size": 831876
+        "file": "luci-theme-easywrt-1.1.0-r40.apk",
+        "sha256": "9f9629b26d41bb32e6d496a9ad9d1595ab532d601af104592eb7104cb911503e",
+        "size": 1248297
       },
       "ipk": {
-        "file": "luci-theme-easywrt_1.1.0-r24_all.ipk",
-        "sha256": "bd99438a8ff9da8eeb3f09e964d5b3f4a4ba5d25bbbbe42fbef8dd273de89a42",
-        "size": 835028
-      }
-    },
-    "1.1.0-r26": {
-      "apk": {
-        "file": "luci-theme-easywrt-1.1.0-r26.apk",
-        "sha256": "b19dbf4ac804d4943ee1603105f64ce283ba73ba7aee356ac7fe729b1517e6d3",
-        "size": 870556
-      },
-      "ipk": {
-        "file": "luci-theme-easywrt_1.1.0-r26_all.ipk",
-        "sha256": "2852ae8544d4444b44447a2c93fb95a2689ccaad5cca76dbc360453c82b3bd0b",
-        "size": 874172
+        "file": "luci-theme-easywrt_1.1.0-r40_all.ipk",
+        "sha256": "e4993af1728004fd3e5e4c1cf6731d331fe62de01142fd393baba66565566b4e",
+        "size": 1241749
       }
     }
   },
-  "changelog": "# Changelog\n\nThese are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.\n\n## [1.1.0-r26](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r26) — 2026-12-25\n\n- Hardware shows local and enrolled AP telemetry alongside port controls. Timeline brings router events together. Insights adds live connections and optional local regional accounting. Persistent event collection and regional sampling start off.\n- Wi-Fi settings now work without Channel AI. Reinstalling DNS Activity resumes an active collector only when its saved source still matches.\n\n### Installer and modular packages\n\n- The public SSH installer moves from r19 to r26. It installs the full modular set of 17 EasyWRT packages (core plus Wi-Fi, Multi AP, Speed Test, AdGuard Home, uSteer, Traffic, Latency, Client ID, Channel AI, DNS Activity, History, Analytics, Cloud, Storage, SQM and the signed add-on catalog). Optional system packages are separate; `EASYWRT_FULL=1` is unchanged.\n- Release assets are `easywrt-1.1.0-r26-apk.tar.gz` and `easywrt-1.1.0-r26-ipk.tar.gz`, plus `SHA256SUMS` and `install.sh`. Each archive holds `stage-install.sh`, the 17 package files and `SHA256SUMS` at its root, for offline staging and rollback; the tagged raw `install.sh` is the online entry point.\n- Supported starting points: a fresh install, the published bundled r19 (its rollback package is preserved in a stage under `/tmp` until reboot), and an existing complete split r23–r25 install. Other versions and incomplete split sets stop without installing r26.\n- Modular r23 and r24: use **Settings → Management → Updates** to update the installed set. Network Analytics remains optional in Add-ons.\n- Bundled r19: use the SSH installer to migrate. The old in-app updater cannot safely install a modular release.\n\n## [1.1.0-r19](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r19) — 2026-12-22\n\n### Updates\n\n- **Settings → Management → Updates** shows the installed and latest version, the changelog and a manual **Check now** button. Automatic checks are optional and run every 6 hours.\n- A notification appears in the header when a newer signed release is available. EasyWRT only installs when you choose **Update now** and confirm it.\n- EasyWRT verifies the signed release information and downloads both versions before making changes. If the new version fails to start, EasyWRT tries to restore the previous version without needing an internet connection.\n- Updating EasyWRT does not flash OpenWrt firmware.\n\n**Upgrading from r18 or earlier?** Use the [SSH installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r19/README.md#install-or-upgrade) once. Future updates will be available from the web interface.\n\n## [1.1.0-r18](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) — 2026-12-22\n\n### Access points and Wi-Fi\n\n- Add an access point by IP address or pick it from the connected devices list. You no longer need to copy SSH keys back and forth.\n- Open **Devices** to see who’s connected to each access point, spot weak signals and check radio channels, wired ports and uptime. You can also ping an access point, read its logs or restart it.\n- Set up a Wi-Fi network once and send it to one access point or a group. Review the changes before applying them. EasyWRT backs up each access point’s Wi-Fi settings first so you can restore them if needed.\n- **Wi-Fi Optimization** brings band steering and Channel AI together. You can review channel suggestions across paired access points and choose which changes to apply.\n- Check for OpenWrt updates in **Devices**. Firmware updates are a separate permission, so managing Wi-Fi doesn’t give the controller permission to upgrade an access point.\n\n**Already paired?** Your current permissions stay the same. For the new reports and controls, go to **Settings → Access Points → Manage**, choose the permissions you want and select **Get command**. Run the command over SSH on each access point, not on the main router. Applying Wi-Fi changes may briefly disconnect clients.\n\n### Around the router\n\n- The dashboard shows the last five minutes of traffic as soon as you open it, including on mobile.\n- AdGuard Home setup and statistics are easier to follow. When you disconnect it, EasyWRT waits for the service to stop.\n- **Log Storage** shows where logs will go before you save, adds safeguards for USB drives and walks you through Cloudflare setup.\n- **Management** lets you set the router password on the page. Router settings and system controls now fit smaller screens.\n\n## [1.1.0-r17](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) — 2026-12-20\n\n- Internet Latency now uses bundled Google, Microsoft and Cloudflare icons for known targets, even without a cached favicon.\n- Restored opted-in device images in client views, with a fallback when the image fails. Topology can show recognized brands without a model number.\n- Added a [read-only demo](https://easywrt-demo.bricksgenius.com/) covering all 22 EasyWRT screens, with simulated traffic, CPU, memory, latency and speed tests. The demo is separate from the router packages.\n\n## [1.1.0-r16](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r16) — 2026-12-20\n\n- Updated live dashboard throughput and the five-minute graph to refresh once every second across both live streaming and polling, keeping graph samples aligned with the numbers.\n- Simplified **DNS and Wi-Fi** into three expandable task-based sections with plain-language explanations and explicit review before applying changes.\n- Improved **AdGuard Home** connection handling to separate unfinished setup from login errors, support router-owned private HTTP addresses, use saved credentials automatically, offer router-managed pairing behind confirmation and hide stats when disconnected.\n- Added the full 41-screenshot feature gallery and updated project licensing (`GPL-2.0-only` for original EasyWRT code) and contribution docs.\n\n## [1.1.0-r15](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r15) — 2026-12-20\n\n- Added dashboard protection controls, AdGuard Home pairing, block details, list management and per-client filtering controls.\n- Added guided USB setup and optional Cloudflare history. Cloudflare replaces manual uploads. Existing manual upload settings do not enable automatic transfers.\n- Made WAN priorities, VPN routes and policy rule actions visible. Corrected live traffic readings and excluded router-generated DNS requests from app rankings.\n- Simplified the event log, storage settings, client filters and port controls. Added screenshots, setup guides and test instructions.\n\n## [1.1.0-r6](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r6) — 2026-12-20\n\nAdded OpenWrt AP adoption, client associations and Ethernet port monitoring. Improved device and app recognition, added DNS activity and log storage, and added update review from Devices.\n\n## [1.1.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r1) — 2026-12-20\n\nPorted the Cortex dashboard, topology, clients, ports, insights, Wi-Fi, Internet, policies and router services. Kept existing LuCI applications accessible from EasyWRT.\n\n## [1.0.0-r3](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r3) — 2026-12-20\n\nAdded IPK packages for OPKG alongside APK. The installer now sets up Bootstrap when missing and tries a checksum-verified mirror before GitHub Releases. Removal restores the previous supported theme.\n\n## [1.0.0-r2](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r2) — 2026-12-20\n\nReplaced board and release checks with LuCI and persistent-storage checks. Added upgrades from r1 and fixed an early APK feature check that could interrupt navigation.\n\n## [1.0.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r1) — 2026-12-18\n\nFirst APK test build for the Jio AX6000 JIDU6J01 already running OpenWrt 25.12.6. Tested in an ARM64 VM, not on physical hardware at release.\n",
+  "changelog": "# Changelog\n\nThese are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.\n\n## [1.1.0-r40](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r40) — 2027-01-02\n\n- **Parental Controls and Admins** are optional add-ons installed from **Settings → Add-ons**. Parental Controls adds people, devices, schedules, DNS filter levels and pause controls; it needs hardware offloading off. Admins adds role-based access, SSH keys and session audit.\n- **Traffic and usage:** hardware-offloaded traffic now appears in the live dashboard graph and router totals. Per-device usage is labelled approximate when offloading is on. `ethtool` is only requested for hardware-offloaded routers, from **Settings → Management**. Saved traffic totals survive a service restart and upgrade. Cloud History can back up 5-minute throughput and fill gaps in the 1D chart.\n- **Settings safety:** applying changes no longer picks up unfinished edits from another page, and saving an editor refuses when the same section changed in another tab. Messages now say when other changes are waiting.\n- **Phones and pages:** tables stack as cards without losing sorting, long log lines wrap, the menu button no longer covers LuCI tabs, and first-time pages and empty states are clearer.\n- **Installer:** this release contains 22 packages (up from 20). The installer upgrades from r28 as well as fresh installs, bundled r19 and complete split r23–r27 sets. Installing an add-on also installs the OpenWrt packages it needs, and a failed Parental Controls rule reload now warns instead of marking the whole package install failed. The signed in-app feed remains on r26.\n- **Other additions:** Wake-on-LAN, roaming history and device pictures; Smart Queues CAKE controls and Automatic speed; WireGuard VPN client import with kill switch; speed test server choice and latency under load; Wi-Fi QR sharing; saved configuration snapshot restore; longer timeline history; analytics retention limits; and clearer EasyWRT Cloud setup.\n\n## [1.1.0-r28](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r28) — 2026-12-29\n\n- **VPN Server** adds WireGuard servers for remote devices, installed from **Settings → Add-ons**. It needs `luci-proto-wireguard` and `wireguard-tools` (install from Feature dependencies, then reboot). Client configs and QR codes are shown once at creation because the router does not keep client private keys. Clients join the firewall zone you pick (default LAN), and EasyWRT adds a WAN rule named `Allow-WireGuard-<name>` that stays off while the server is disabled. The tunnel is IPv4-only so client IPv6 is blocked, and the page warns if your WAN address is private or behind CGNAT.\n- **WAN Failover** adds IPv4 failover, moving to a backup Internet connection when the main one fails and back when it recovers. It protects routes it did not create and reports setup failures. Install it from **Settings → Add-ons**.\n- **Notifications** send selected router events to one webhook you choose: Internet restored, access point offline (needs Multi AP), new device, or failed update. It is off by default and needs `curl` plus CA certificates. HTTPS is required except for plain HTTP on your own network, and tokens are stored root-only. The same event sends at most once every 15 minutes; up to 32 undelivered messages wait in RAM for a day (lost on reboot) and are dropped after eight rejections. **Send test** uses saved settings even while off.\n- **Wi-Fi** adds a one-step Guest Network preset, shows access point client bands and live channels, fixes 6 GHz and auto-channel band handling, and improves apply and rollback (pinned AP host, safer automatic rollback, and remote client kick). **WAN settings** add an optional Dynamic DNS editor that keeps provider credentials separate for each WAN.\n- **AdGuard Home** adds per-client blocked services. **Policy Table** lets you edit policy-based routes, shows live firewall hit counters (with a toggle), lists read-only active UPnP leases, adds device and network selectors, and explains why a zone pair cannot be blocked by default. On **Clients**, **Block** now ends the device's open connections, alongside presence and DHCP lease fixes.\n- The dashboard can upload data usage to the cloud and show earlier segments after a restart. **DNS Activity** shows uploaded Cloudflare history after a restart. **Topology** shows batman-adv mesh uplinks, **Timeline** shows when access points stop and resume reporting, and **Hardware** shows temporary storage, swap, and CPU and memory use by service.\n- **Guided setup** is now full screen, lets you edit the router name, time zone and password, offers missing OpenWrt packages for installed plugins, and handles the Wi-Fi step and stale tabs more reliably. Many reliability fixes across AP polling and rollback, firewall, policy routing, Dynamic DNS, storage and cloud sync, client identification, Timeline and auto-channel selection.\n- **Installer and Add-ons:** fresh installs add the core theme and catalog first and ask which optional plugins to install (`EASYWRT_PLUGINS=...`; `EASYWRT_FULL=1` remains as a legacy option). The installer stops before downloading when `/tmp` has less than 16 MB free and takes over a stale lock whose owner died. History setup starts `collectd` and checks for samples. Installing an add-on from **Settings → Add-ons** also installs the OpenWrt packages it needs; add-ons required by another installed add-on cannot be removed, and the page reports any add-on whose required add-on was removed outside EasyWRT.\n- Use the SSH installer for fresh installs, bundled r19 or complete modular r23–r27 sets. This release has 20 packages (up from 17); VPN Server, WAN Failover and Notifications are installed from **Settings → Add-ons**. Packages are unsigned, with checksums pinned in the installer. The signed in-app feed remains on r26. This release does not flash firmware.\n\n## [1.1.0-r27](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r27) — 2026-12-26\n\n- **Log Storage** adds Turso alongside Cloudflare, with 1–60 minute upload intervals, early uploads after 2,000 queries, a 4 MB RAM queue, and history ranges up to 1 year. Cloud retention is 365 days.\n- Faster panel startup and Insights loading. Mobile traffic tables fit smaller screens. Insights shows local service icons, country flags and app rankings where matching data is available.\n- Timeline and Topology show historical device states, including changes after clock adjustments. Improved AP placement, roaming rates and device identification. Some repeated DHCP and wired/Wi-Fi events can still appear.\n- Hardware adds live performance readings and port activity. Downloads are green and uploads blue.\n- Use the SSH installer for fresh installations, bundled r19 or complete modular r23–r26 sets. The signed in-app feed remains on r26. This release does not flash firmware.\n\n## [1.1.0-r26](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r26) — 2026-12-25\n\n- Hardware shows local and enrolled AP telemetry alongside port controls. Timeline brings router events together. Insights adds live connections and optional local regional accounting. Persistent event collection and regional sampling start off.\n- Wi-Fi settings now work without Channel AI. Reinstalling DNS Activity resumes an active collector only when its saved source still matches.\n\n### Installer and modular packages\n\n- The public SSH installer moves from r19 to r26. It installs the full modular set of 17 EasyWRT packages (core plus Wi-Fi, Multi AP, Speed Test, AdGuard Home, uSteer, Traffic, Latency, Client ID, Channel AI, DNS Activity, History, Analytics, Cloud, Storage, SQM and the signed add-on catalog). Optional system packages are separate; `EASYWRT_FULL=1` is unchanged.\n- Release assets are `easywrt-1.1.0-r26-apk.tar.gz` and `easywrt-1.1.0-r26-ipk.tar.gz`, plus `SHA256SUMS` and `install.sh`. Each archive holds `stage-install.sh`, the 17 package files and `SHA256SUMS` at its root, for offline staging and rollback; the tagged raw `install.sh` is the online entry point.\n- Supported starting points: a fresh install, the published bundled r19 (its rollback package is preserved in a stage under `/tmp` until reboot), and an existing complete split r23–r25 install. Other versions and incomplete split sets stop without installing r26.\n- Modular r23 and r24: use **Settings → Management → Updates** to update the installed set. Network Analytics remains optional in Add-ons.\n- Bundled r19: use the SSH installer to migrate. The old in-app updater cannot safely install a modular release.\n\n## [1.1.0-r19](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r19) — 2026-12-22\n\n### Updates\n\n- **Settings → Management → Updates** shows the installed and latest version, the changelog and a manual **Check now** button. Automatic checks are optional and run every 6 hours.\n- A notification appears in the header when a newer signed release is available. EasyWRT only installs when you choose **Update now** and confirm it.\n- EasyWRT verifies the signed release information and downloads both versions before making changes. If the new version fails to start, EasyWRT tries to restore the previous version without needing an internet connection.\n- Updating EasyWRT does not flash OpenWrt firmware.\n\n**Upgrading from r18 or earlier?** Use the [SSH installer](https://github.com/wpfyorg/EasyWRT/blob/v1.1.0-r19/README.md#install-or-upgrade) once. Future updates will be available from the web interface.\n\n## [1.1.0-r18](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r18) — 2026-12-22\n\n### Access points and Wi-Fi\n\n- Add an access point by IP address or pick it from the connected devices list. You no longer need to copy SSH keys back and forth.\n- Open **Devices** to see who’s connected to each access point, spot weak signals and check radio channels, wired ports and uptime. You can also ping an access point, read its logs or restart it.\n- Set up a Wi-Fi network once and send it to one access point or a group. Review the changes before applying them. EasyWRT backs up each access point’s Wi-Fi settings first so you can restore them if needed.\n- **Wi-Fi Optimization** brings band steering and Channel AI together. You can review channel suggestions across paired access points and choose which changes to apply.\n- Check for OpenWrt updates in **Devices**. Firmware updates are a separate permission, so managing Wi-Fi doesn’t give the controller permission to upgrade an access point.\n\n**Already paired?** Your current permissions stay the same. For the new reports and controls, go to **Settings → Access Points → Manage**, choose the permissions you want and select **Get command**. Run the command over SSH on each access point, not on the main router. Applying Wi-Fi changes may briefly disconnect clients.\n\n### Around the router\n\n- The dashboard shows the last five minutes of traffic as soon as you open it, including on mobile.\n- AdGuard Home setup and statistics are easier to follow. When you disconnect it, EasyWRT waits for the service to stop.\n- **Log Storage** shows where logs will go before you save, adds safeguards for USB drives and walks you through Cloudflare setup.\n- **Management** lets you set the router password on the page. Router settings and system controls now fit smaller screens.\n\n## [1.1.0-r17](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r17) — 2026-12-20\n\n- Internet Latency now uses bundled Google, Microsoft and Cloudflare icons for known targets, even without a cached favicon.\n- Restored opted-in device images in client views, with a fallback when the image fails. Topology can show recognized brands without a model number.\n- Added a [read-only demo](https://easywrt-demo.bricksgenius.com/) covering all 22 EasyWRT screens, with simulated traffic, CPU, memory, latency and speed tests. The demo is separate from the router packages.\n\n## [1.1.0-r16](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r16) — 2026-12-20\n\n- Updated live dashboard throughput and the five-minute graph to refresh once every second across both live streaming and polling, keeping graph samples aligned with the numbers.\n- Simplified **DNS and Wi-Fi** into three expandable task-based sections with plain-language explanations and explicit review before applying changes.\n- Improved **AdGuard Home** connection handling to separate unfinished setup from login errors, support router-owned private HTTP addresses, use saved credentials automatically, offer router-managed pairing behind confirmation and hide stats when disconnected.\n- Added the full 41-screenshot feature gallery and updated project licensing (`GPL-2.0-only` for original EasyWRT code) and contribution docs.\n\n## [1.1.0-r15](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r15) — 2026-12-20\n\n- Added dashboard protection controls, AdGuard Home pairing, block details, list management and per-client filtering controls.\n- Added guided USB setup and optional Cloudflare history. Cloudflare replaces manual uploads. Existing manual upload settings do not enable automatic transfers.\n- Made WAN priorities, VPN routes and policy rule actions visible. Corrected live traffic readings and excluded router-generated DNS requests from app rankings.\n- Simplified the event log, storage settings, client filters and port controls. Added screenshots, setup guides and test instructions.\n\n## [1.1.0-r6](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r6) — 2026-12-20\n\nAdded OpenWrt AP adoption, client associations and Ethernet port monitoring. Improved device and app recognition, added DNS activity and log storage, and added update review from Devices.\n\n## [1.1.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r1) — 2026-12-20\n\nPorted the Cortex dashboard, topology, clients, ports, insights, Wi-Fi, Internet, policies and router services. Kept existing LuCI applications accessible from EasyWRT.\n\n## [1.0.0-r3](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r3) — 2026-12-20\n\nAdded IPK packages for OPKG alongside APK. The installer now sets up Bootstrap when missing and tries a checksum-verified mirror before GitHub Releases. Removal restores the previous supported theme.\n\n## [1.0.0-r2](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r2) — 2026-12-20\n\nReplaced board and release checks with LuCI and persistent-storage checks. Added upgrades from r1 and fixed an early APK feature check that could interrupt navigation.\n\n## [1.0.0-r1](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.0.0-r1) — 2026-12-18\n\nFirst APK test build for the Jio AX6000 JIDU6J01 already running OpenWrt 25.12.6. Tested in an ARM64 VM, not on physical hardware at release.\n",
   "sets": {
-    "1.1.0-r23": {
+    "1.1.0-r28": {
       "wifi": {
         "package": "easywrt-wifi",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-wifi-1.1.0-r23.apk",
-          "sha256": "2c72bc29a4d6fcb7d73697eed16f85e1b2b7254829bf669f1686f58821ce4667",
-          "size": 33792,
+          "file": "easywrt-wifi-1.1.0-r28.apk",
+          "sha256": "d2bf4d31a58086816faa8cb58f28ceac6d231d91b9e7c1e84eab926aa7521335",
+          "size": 36065,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-wifi_1.1.0-r23_all.ipk",
-          "sha256": "cc318b70876bc04219cd11e630a27d7bd12a7c8f63f69194a80c0a40782f4c72",
-          "size": 34082,
+          "file": "easywrt-wifi_1.1.0-r28_all.ipk",
+          "sha256": "acd7412f7c6eefaeef7f510ebf0c106c75388bf736fb1c0f7aa5265e9e933a5b",
+          "size": 36382,
           "arch": "all"
         }
       },
       "multiap": {
         "package": "easywrt-multiap",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-multiap-1.1.0-r23.apk",
-          "sha256": "44253e75344ff6c48204bd4bce9fd8dcddb49c8c04d2d9297279435722fdd227",
-          "size": 26916,
+          "file": "easywrt-multiap-1.1.0-r28.apk",
+          "sha256": "bf377820b6dce451764b837ae6b41edd76a6f3298b6d1f524d0ccb53610bda8e",
+          "size": 36020,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-multiap_1.1.0-r23_all.ipk",
-          "sha256": "38d707b440b82c5a8a4eeb981561ac3af7988e3c8e1a334424949c0d68b2f4f3",
-          "size": 27319,
+          "file": "easywrt-multiap_1.1.0-r28_all.ipk",
+          "sha256": "f914794a5ca2d808c608d26ad6b42c288bfcd157aaa5a59ded0b7d83870023e2",
+          "size": 36260,
           "arch": "all"
         }
       },
       "speedtest": {
         "package": "easywrt-addon-speedtest",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-speedtest-1.1.0-r23.apk",
-          "sha256": "9e523b2aa6c4eb9095e54278f6099507921237b7304e3a174cc8543048682655",
-          "size": 18232,
+          "file": "easywrt-addon-speedtest-1.1.0-r28.apk",
+          "sha256": "bc6ab61fa2ade0821791ab212dfbec8ff6c88a245134715b5e296199149c93db",
+          "size": 18722,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-speedtest_1.1.0-r23_all.ipk",
-          "sha256": "f14f16eb46f2c62cc27c798f40237c21cd830b049e18d4c24fa9288065cec34a",
-          "size": 18496,
+          "file": "easywrt-addon-speedtest_1.1.0-r28_all.ipk",
+          "sha256": "ea6ab497b96231958636c41406d77ef201f712cc686769577086699e481f489d",
+          "size": 18984,
           "arch": "all"
         }
       },
       "adguard": {
         "package": "easywrt-addon-adguard",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-adguard-1.1.0-r23.apk",
-          "sha256": "1e0345a9dee5629f6ccd526bfcf90055de54517be43beae90cf49cb814bd2184",
-          "size": 53094,
+          "file": "easywrt-addon-adguard-1.1.0-r28.apk",
+          "sha256": "2d420a0c114937290f47d23e570b391a962c414852504a7744d7d468e648d41d",
+          "size": 55674,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-adguard_1.1.0-r23_all.ipk",
-          "sha256": "335e6ab9452fe2489f7822cffa649d6611cecbcbc076564119db70eaf8f7215d",
-          "size": 53562,
+          "file": "easywrt-addon-adguard_1.1.0-r28_all.ipk",
+          "sha256": "f4e6eb935a909ffdf49af551033e55957286ff32d34f674ce4d1b7965d227329",
+          "size": 56094,
           "arch": "all"
         }
       },
       "usteer": {
         "package": "easywrt-addon-usteer",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-addon-usteer-1.1.0-r23.apk",
-          "sha256": "ad2b6d7ca3eae7c5ef12bf443b0474bcbb8288a6f61b9724df593f9aca656031",
+          "file": "easywrt-addon-usteer-1.1.0-r28.apk",
+          "sha256": "aecc9cd109d430d0283b76989a628c8f7cf69344565ea7ab85d7f818d4f1560f",
           "size": 30539,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-usteer_1.1.0-r23_all.ipk",
-          "sha256": "89b2bcccbf3cce737f7321bc54fd05195a3471d1f235a9c5c031c0244508686e",
-          "size": 30811,
+          "file": "easywrt-addon-usteer_1.1.0-r28_all.ipk",
+          "sha256": "45c51c071b2197c1e26c3ce879ba9357ac0fd9d921db17accbcbac8288f22437",
+          "size": 30808,
           "arch": "all"
         }
       },
       "catalog": {
         "package": "easywrt-pilot-catalog",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-pilot-catalog-1.1.0-r23.apk",
-          "sha256": "ce81f611eb1588a0b97d3a1e6cc69d07cab0091132b14e425fcc2359cc78b174",
-          "size": 2523628,
+          "file": "easywrt-pilot-catalog-1.1.0-r28.apk",
+          "sha256": "077c0e2147ee32f1dbe79978d86da73682fb2749ce9431a4f9bfa0655b2922c7",
+          "size": 4324439,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-pilot-catalog_1.1.0-r23_all.ipk",
-          "sha256": "d9535fd4645b2637a5bc568ac0672d25a3a7f82d8285e30d0e776e9b4a83372e",
-          "size": 2525483,
+          "file": "easywrt-pilot-catalog_1.1.0-r28_all.ipk",
+          "sha256": "6c5a1399b2e3a5e31cefc61950d2bd5d925af8bb01760823e6ffde16e018826e",
+          "size": 4327170,
           "arch": "all"
         }
       },
       "traffic": {
         "package": "easywrt-addon-traffic",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-traffic-1.1.0-r23.apk",
-          "sha256": "c829f6f0430db374bb6ebdce4e06778bf643e5c2a55361eb13f4bfc600bd10fc",
-          "size": 10000,
+          "file": "easywrt-addon-traffic-1.1.0-r28.apk",
+          "sha256": "3dacf8adf656c1f51ca15afd5ff87f35e9c83305c61c5a685d9d57bfacb37bc9",
+          "size": 11866,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-traffic_1.1.0-r23_all.ipk",
-          "sha256": "1fba4fc5cac68c63ede4b5b9ab4d05d79fd3ded223087b2a9bc66b66080f32e8",
-          "size": 10447,
+          "file": "easywrt-addon-traffic_1.1.0-r28_all.ipk",
+          "sha256": "29d421228004714383518ebad5e4b60ee64a3abe23c3c699c910a9a419c8921c",
+          "size": 12284,
           "arch": "all"
         }
       },
       "latency": {
         "package": "easywrt-addon-latency",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-latency-1.1.0-r23.apk",
-          "sha256": "18525ffae46788ab4c67bc889ab553d37c36163db140e6b608471e83d97d9204",
-          "size": 30328,
+          "file": "easywrt-addon-latency-1.1.0-r28.apk",
+          "sha256": "61dc6dae1a86392e4cd3ba95e95f982479f5073645a78d1e3cc5a3191da4f5a4",
+          "size": 30635,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-latency_1.1.0-r23_all.ipk",
-          "sha256": "ca3e26b917164152784d66d9012fcfccec01186c8e96b71c4b61fa1578902f4c",
-          "size": 30586,
+          "file": "easywrt-addon-latency_1.1.0-r28_all.ipk",
+          "sha256": "b86dd047b7efa8f6e1a6489d6b9bcefe07d418e4c1ca579ff5d184fcd7ec9191",
+          "size": 30924,
           "arch": "all"
         }
       },
       "clientid": {
         "package": "easywrt-addon-clientid",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-clientid-1.1.0-r23.apk",
-          "sha256": "6ab7e8d96e08c12b4ad9132af5a5a2092efa811e0d06160f0b5c21834d498463",
-          "size": 49772,
+          "file": "easywrt-addon-clientid-1.1.0-r28.apk",
+          "sha256": "22c9d0d3a2041877b1cbd679e366a60082c7ab301f17c7f9cd7393043dccb828",
+          "size": 525827,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-clientid_1.1.0-r23_all.ipk",
-          "sha256": "c2468a1460586b5c02f9f20d20cb8bafedcba6fe676036818b40de448e798cd8",
-          "size": 49936,
+          "file": "easywrt-addon-clientid_1.1.0-r28_all.ipk",
+          "sha256": "ad4e6ef85110ea5b235df9e10e49b4a1603953f8f997663127197c12710aa9b4",
+          "size": 526465,
           "arch": "all"
         }
       },
       "chanai": {
         "package": "easywrt-addon-chanai",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-addon-chanai-1.1.0-r23.apk",
-          "sha256": "4c60f3ffc6a66b3a14166b29d0a06882864f4412408d20e05d1329cc987282ca",
-          "size": 55812,
+          "file": "easywrt-addon-chanai-1.1.0-r28.apk",
+          "sha256": "937d05052c72aa262e320a057157f89cb5fafaae2e269b1380cb2abdd32ed7d8",
+          "size": 56019,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-chanai_1.1.0-r23_all.ipk",
-          "sha256": "a91c93940dfea1bf821347f9b880ffac7a9d6d0e8f366a66b4920803abd33c14",
-          "size": 56058,
+          "file": "easywrt-addon-chanai_1.1.0-r28_all.ipk",
+          "sha256": "b64662eace9fbe6c66434ebbbb5251e74a4fd2249fa77e778f8d79f0b2589fb2",
+          "size": 56265,
           "arch": "all"
         }
       },
       "dns-activity": {
         "package": "easywrt-addon-dns-activity",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-dns-activity-1.1.0-r23.apk",
-          "sha256": "7734dbd4922f5888d214dc19375b3d3f51849caf3d064e74743f67137cb8834d",
-          "size": 75528,
+          "file": "easywrt-addon-dns-activity-1.1.0-r28.apk",
+          "sha256": "c9091bd3f6b07cd2c0a206c8e282a3311dd18437cebd3dabefa6e21c69b100a6",
+          "size": 79305,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-dns-activity_1.1.0-r23_all.ipk",
-          "sha256": "382562036f9369f57a63c9f2d6f29c12aa37df648ff9207a5ebe02489bb96ef6",
-          "size": 75731,
+          "file": "easywrt-addon-dns-activity_1.1.0-r28_all.ipk",
+          "sha256": "3f443d697a0820c0ad719dd59ec591d15ce3efadf5b4b297ab19235c6ead2c2f",
+          "size": 79584,
           "arch": "all"
         }
       },
       "history": {
         "package": "easywrt-addon-history",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-history-1.1.0-r23.apk",
-          "sha256": "a5c2b4396ed231ee234627e870084c3935c26e336c5d927637d5059ac250adf0",
-          "size": 3237,
+          "file": "easywrt-addon-history-1.1.0-r28.apk",
+          "sha256": "1ba2e83d65399628afa99617fa75f6fcebf7e50ce8f59ba2987ea16bb4d9f1d2",
+          "size": 3288,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-history_1.1.0-r23_all.ipk",
-          "sha256": "258508fcf2afe5b342fe6aced58c9b32df455e41ccd8ccceac5d84290abb1d0f",
-          "size": 3570,
+          "file": "easywrt-addon-history_1.1.0-r28_all.ipk",
+          "sha256": "48c1bf56e65c6273d2a2ece7ec0505ce7b7989fe74f043b96a6fda5ada7ae020",
+          "size": 3625,
+          "arch": "all"
+        }
+      },
+      "analytics": {
+        "package": "easywrt-addon-analytics",
+        "version": "1.1.0-r28",
+        "depends": [
+          "luci-theme-easywrt"
+        ],
+        "apk": {
+          "file": "easywrt-addon-analytics-1.1.0-r28.apk",
+          "sha256": "8bd7cfbd7888e8331a2b4ea921a0853437f8f5df10d9c4dfa0beb81a0692b3dc",
+          "size": 50129,
+          "arch": "all"
+        },
+        "ipk": {
+          "file": "easywrt-addon-analytics_1.1.0-r28_all.ipk",
+          "sha256": "a5fb870f1cdc0a4b6b542ebec7171549a94c3fe5364bf802f371538b363d989d",
+          "size": 50518,
           "arch": "all"
         }
       },
       "cloud": {
         "package": "easywrt-addon-cloud",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-addon-storage"
         ],
         "apk": {
-          "file": "easywrt-addon-cloud-1.1.0-r23.apk",
-          "sha256": "5037124cd6fda015f0066dfa55048af5a0631ab67d659d5988fbf559ba15f2e3",
-          "size": 9848,
+          "file": "easywrt-addon-cloud-1.1.0-r28.apk",
+          "sha256": "e061d0d7561fa2bf8186eff0b3724415e8187150925ae305281fe55d4befc4bb",
+          "size": 15966,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-cloud_1.1.0-r23_all.ipk",
-          "sha256": "919a7bcde88cf049534517240feeb70c6758ae545b92cd973137da6f3166eaa5",
-          "size": 10067,
+          "file": "easywrt-addon-cloud_1.1.0-r28_all.ipk",
+          "sha256": "c9f213ea2ace45809b022b5d7450080ab3f3d5c2ee2f1c977c30a8284b0086f0",
+          "size": 16133,
           "arch": "all"
         }
       },
       "storage": {
         "package": "easywrt-addon-storage",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-storage-1.1.0-r23.apk",
-          "sha256": "d0385d32c9e02065fc1b7cd1c6bea7292bf4ef1ff076da83494347504bf198ac",
-          "size": 22917,
+          "file": "easywrt-addon-storage-1.1.0-r28.apk",
+          "sha256": "cca65503b6418b34fa36731953a8cba70814e9e27dd079eece0562c399596356",
+          "size": 23816,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-storage_1.1.0-r23_all.ipk",
-          "sha256": "c2d03e5a08431a83c3eca4ffbb1f875527a20598ae85408b29323c4e57de242e",
-          "size": 23010,
+          "file": "easywrt-addon-storage_1.1.0-r28_all.ipk",
+          "sha256": "d6ff59252c3d3a3a898c1a7b1a195f2efaa91a3a9baac461b07d598d0e4554be",
+          "size": 23916,
           "arch": "all"
         }
       },
       "sqm": {
         "package": "easywrt-addon-sqm",
-        "version": "1.1.0-r23",
+        "version": "1.1.0-r28",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-sqm-1.1.0-r23.apk",
-          "sha256": "4de0002cab68d6b2a85abea235961ae2a7450f93c485265f7d047912125beee2",
-          "size": 4711,
+          "file": "easywrt-addon-sqm-1.1.0-r28.apk",
+          "sha256": "d6dff9a5e3d0d9a92ddb339fd9d54b4eb46260b62f4dc62e6e851407f5284ee3",
+          "size": 4764,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-sqm_1.1.0-r23_all.ipk",
-          "sha256": "3eca3debd4c95d96c43b0a8b67953f5fc4be31a844d6563de9f719dd88e68106",
-          "size": 5047,
+          "file": "easywrt-addon-sqm_1.1.0-r28_all.ipk",
+          "sha256": "70fea3fa2753a0fd84dfae3c8fd71f9320511a07d5ba94d86c08b3f0ca4626a2",
+          "size": 5101,
+          "arch": "all"
+        }
+      },
+      "vpn": {
+        "package": "easywrt-addon-vpn",
+        "version": "1.1.0-r28",
+        "depends": [
+          "luci-theme-easywrt"
+        ],
+        "apk": {
+          "file": "easywrt-addon-vpn-1.1.0-r28.apk",
+          "sha256": "2c819f608cb12e1a4f5a34f7e5b818eb32bb8df2ff08f1d4dab9e60413c3a5e1",
+          "size": 10815,
+          "arch": "all"
+        },
+        "ipk": {
+          "file": "easywrt-addon-vpn_1.1.0-r28_all.ipk",
+          "sha256": "0b91968efe3549cfc6ab2fbd86ce141df47f30dc66061ab890704843bee8122d",
+          "size": 11085,
+          "arch": "all"
+        }
+      },
+      "multiwan": {
+        "package": "easywrt-addon-multiwan",
+        "version": "1.1.0-r28",
+        "depends": [
+          "luci-theme-easywrt"
+        ],
+        "apk": {
+          "file": "easywrt-addon-multiwan-1.1.0-r28.apk",
+          "sha256": "6220466a9a9c630e6df3851034e77aa461bba201066f8dccfa3e6c63d266c325",
+          "size": 20723,
+          "arch": "all"
+        },
+        "ipk": {
+          "file": "easywrt-addon-multiwan_1.1.0-r28_all.ipk",
+          "sha256": "54fdadc3b350946dd93d54f620e502fb64049639aa487a68837a38739ffb978c",
+          "size": 21008,
+          "arch": "all"
+        }
+      },
+      "notify": {
+        "package": "easywrt-addon-notify",
+        "version": "1.1.0-r28",
+        "depends": [
+          "luci-theme-easywrt"
+        ],
+        "apk": {
+          "file": "easywrt-addon-notify-1.1.0-r28.apk",
+          "sha256": "99ca69aa4943b9d4d2608df3c337bcb1b5c06419f61a0369d9ca81cd5a1ebf87",
+          "size": 12420,
+          "arch": "all"
+        },
+        "ipk": {
+          "file": "easywrt-addon-notify_1.1.0-r28_all.ipk",
+          "sha256": "5e07e0f0bf300a67f52ee8efdaea06edc16344dbf6ec76cf05f37b78dfbdcb1e",
+          "size": 12623,
           "arch": "all"
         }
       }
     },
-    "1.1.0-r24": {
+    "1.1.0-r40": {
       "wifi": {
         "package": "easywrt-wifi",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-wifi-1.1.0-r24.apk",
-          "sha256": "4351f241e9cd8edb1f014e0ae7f9b246792f883364cc77b3d1d80fb99ae090a6",
-          "size": 33786,
+          "file": "easywrt-wifi-1.1.0-r40.apk",
+          "sha256": "2cb721d02504e193748221e431d96f5abe5014644c336150e46061ab66dc9f19",
+          "size": 50915,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-wifi_1.1.0-r24_all.ipk",
-          "sha256": "7baed36aadb7b375e53eccee1c208c11e6d84014736cef9725e8c6d2c8353097",
-          "size": 34082,
+          "file": "easywrt-wifi_1.1.0-r40_all.ipk",
+          "sha256": "a3082d423fd69d5f848c8f5eab6e4e4aef8dab3840bec450054383880160b0c1",
+          "size": 51287,
           "arch": "all"
         }
       },
       "multiap": {
         "package": "easywrt-multiap",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-multiap-1.1.0-r24.apk",
-          "sha256": "255d910cd4d953c9e83762f498862247845bf5343ba76972be84e4128b9e4326",
-          "size": 27742,
+          "file": "easywrt-multiap-1.1.0-r40.apk",
+          "sha256": "84234e91beb52ddb5630e97915bd9723fff94f39f34827a1394f90f2c0a074de",
+          "size": 38000,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-multiap_1.1.0-r24_all.ipk",
-          "sha256": "70266970e7ef6ebfeb0b5afd91a9b5c70069238997876ee539a8215c7a1a1014",
-          "size": 28058,
+          "file": "easywrt-multiap_1.1.0-r40_all.ipk",
+          "sha256": "adce4f51a4533a7e92eab58c7d35e3df7ba5462d9df663122b08bbb9678a110d",
+          "size": 38383,
           "arch": "all"
         }
       },
       "speedtest": {
         "package": "easywrt-addon-speedtest",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-speedtest-1.1.0-r24.apk",
-          "sha256": "31776090ed5878e4fd4724c4dd95952ccd32c2b51bfee08e48bf682a0fdf3276",
-          "size": 18228,
+          "file": "easywrt-addon-speedtest-1.1.0-r40.apk",
+          "sha256": "e9fca174444154d0d42d2cb7299870565e56cae49caa940768a3b602611c6475",
+          "size": 21792,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-speedtest_1.1.0-r24_all.ipk",
-          "sha256": "01624cbcd0c8a889412ff82fcc71ff23efb70d62ede5428908bb345dce8dddf4",
-          "size": 18496,
+          "file": "easywrt-addon-speedtest_1.1.0-r40_all.ipk",
+          "sha256": "03fb269ba03b7ba52c5c3cf7f484f0b47cb21ceb40a174c9c7c46e8806df577a",
+          "size": 22036,
           "arch": "all"
         }
       },
       "adguard": {
         "package": "easywrt-addon-adguard",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-adguard-1.1.0-r24.apk",
-          "sha256": "84949a436e8010f707b9975fa90699a210e5fe2dd35e1e1434f350044c97f6d5",
-          "size": 53092,
+          "file": "easywrt-addon-adguard-1.1.0-r40.apk",
+          "sha256": "825592d6081b03dc6418ca96f3edcabafe516ed95108b6f0bae667c482dce7ce",
+          "size": 57735,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-adguard_1.1.0-r24_all.ipk",
-          "sha256": "caaf5d09aa6ed8922617a8bb039fdf39756cb4149fa254415d58cc76b3d34623",
-          "size": 53561,
+          "file": "easywrt-addon-adguard_1.1.0-r40_all.ipk",
+          "sha256": "af6f25846d097b9854ea4b6eb2b63da9ae4001977c931bf9f6a8c7b31483a500",
+          "size": 58192,
           "arch": "all"
         }
       },
       "usteer": {
         "package": "easywrt-addon-usteer",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-addon-usteer-1.1.0-r24.apk",
-          "sha256": "2257e904f7ef5df97dfced7273d47adf0748918df34645ccc8e02200d4ca16bc",
-          "size": 30538,
+          "file": "easywrt-addon-usteer-1.1.0-r40.apk",
+          "sha256": "b2c18eb534f4c49f629ca74f3a48f339f0a51cea65bf3b58b8c94377bc9ea54e",
+          "size": 30960,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-usteer_1.1.0-r24_all.ipk",
-          "sha256": "df4c441db0d05b3ca6e24988a4e587edea9e95a28b69249dfb5239a81d385033",
-          "size": 30811,
+          "file": "easywrt-addon-usteer_1.1.0-r40_all.ipk",
+          "sha256": "2465b87df8229b6f778776388b02eafa87b74645254ec78b023e4e60cd95639c",
+          "size": 31213,
           "arch": "all"
         }
       },
       "catalog": {
         "package": "easywrt-pilot-catalog",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-pilot-catalog-1.1.0-r24.apk",
-          "sha256": "ae09f9dbe9c0d63b1dbe07ce85267ec345d83994d16f1742cbfa04c6c414d927",
-          "size": 2529494,
+          "file": "easywrt-pilot-catalog-1.1.0-r40.apk",
+          "sha256": "969eb0c5c5774521af0c091c91dcc6adc2b24aa8f4ce4a86498064ea424c1a10",
+          "size": 5112899,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-pilot-catalog_1.1.0-r24_all.ipk",
-          "sha256": "3f5f48ad9818e97850edd7bf6c730bd73b5e72c9751ef853bc443a6aa85f0064",
-          "size": 2531359,
+          "file": "easywrt-pilot-catalog_1.1.0-r40_all.ipk",
+          "sha256": "4f4dd0897615aeb9dd76517708806612b9072eb9ba49bd139ec618d2d4037132",
+          "size": 5116380,
           "arch": "all"
         }
       },
       "traffic": {
         "package": "easywrt-addon-traffic",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-traffic-1.1.0-r24.apk",
-          "sha256": "0a612a18c36829eeb9f95a69aa663941d4c5d19d662bb86ac1c7c189a4ca6053",
-          "size": 11453,
+          "file": "easywrt-addon-traffic-1.1.0-r40.apk",
+          "sha256": "8ac018c934d6abdb8f012996a0dc266a478bfc2c0104cfa20f1544bc5103a177",
+          "size": 15873,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-traffic_1.1.0-r24_all.ipk",
-          "sha256": "0313d9a07170a70e14880f0d0f86fb56d91de0ee1efa2581eb2d84c0863f950c",
-          "size": 11861,
+          "file": "easywrt-addon-traffic_1.1.0-r40_all.ipk",
+          "sha256": "680605b1ca3396df28741b047951bb3ae60d0b0d57c2caeb087805dd2abc803b",
+          "size": 16386,
           "arch": "all"
         }
       },
       "latency": {
         "package": "easywrt-addon-latency",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-latency-1.1.0-r24.apk",
-          "sha256": "fc2991ac86ed9c4e64e64e8582c01d59fad157295461d112ad54480c1e4d23fd",
-          "size": 30330,
+          "file": "easywrt-addon-latency-1.1.0-r40.apk",
+          "sha256": "92836b80f215fde67c05c888129a0328f59efd209060fbcf6ffbef938d0184d2",
+          "size": 31109,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-latency_1.1.0-r24_all.ipk",
-          "sha256": "9e5e59a6f2409ab37f1da5d9dd8c019b6704f8952da26c329cd9ee38ab1c4ad1",
-          "size": 30586,
+          "file": "easywrt-addon-latency_1.1.0-r40_all.ipk",
+          "sha256": "fa87ad5579fecb694195e0c1d1539bda859b71006cc68d785340027ed761dfed",
+          "size": 31422,
           "arch": "all"
         }
       },
       "clientid": {
         "package": "easywrt-addon-clientid",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-clientid-1.1.0-r24.apk",
-          "sha256": "1c899f5b5e1a3b07190ebd229eb2933d631440d8bb2a3c9cd16c2a885f8e7511",
-          "size": 49773,
+          "file": "easywrt-addon-clientid-1.1.0-r40.apk",
+          "sha256": "0a76533189bf0aca321e8335aa8a9f822148c568cbe601740e2604d81dbb5f2b",
+          "size": 527901,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-clientid_1.1.0-r24_all.ipk",
-          "sha256": "d6ad4a44cb8823da6354036d80b9172257c45f101b5d4e150a8a6cda7dc6575f",
-          "size": 49937,
+          "file": "easywrt-addon-clientid_1.1.0-r40_all.ipk",
+          "sha256": "32097077f05e031c4dbac4626ac26dab7cc8bca3f0e7df5e87ad0b1d0502e2d1",
+          "size": 528557,
           "arch": "all"
         }
       },
       "chanai": {
         "package": "easywrt-addon-chanai",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-wifi"
         ],
         "apk": {
-          "file": "easywrt-addon-chanai-1.1.0-r24.apk",
-          "sha256": "bbf8cdf7add0f0ff26a6433cd6cb1a85391b55e4e18087c4320afd07166be884",
-          "size": 55811,
+          "file": "easywrt-addon-chanai-1.1.0-r40.apk",
+          "sha256": "3b3ef9607d42cdb059d2e577f837718bc45f45dbf4cb0db1ffc16dd873735d4e",
+          "size": 56952,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-chanai_1.1.0-r24_all.ipk",
-          "sha256": "1112ac27feef099add6deb442bb149f3c8a264a2b5580904b8c7f0e9cafc479a",
-          "size": 56059,
+          "file": "easywrt-addon-chanai_1.1.0-r40_all.ipk",
+          "sha256": "8d1f5092c014c50ea767ef802bcb144d093388877ba9ce7ce302783383f79202",
+          "size": 57190,
           "arch": "all"
         }
       },
       "dns-activity": {
         "package": "easywrt-addon-dns-activity",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-dns-activity-1.1.0-r24.apk",
-          "sha256": "e919b39f9ea69dce9a66a4ec1238450126ae68c95462ed20ea9bd82490bcc46c",
-          "size": 75529,
+          "file": "easywrt-addon-dns-activity-1.1.0-r40.apk",
+          "sha256": "63e2f2b657b8da2ca28ea9a3b907281ea40c4784b2c252ecf75f242d8c9b2498",
+          "size": 79993,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-dns-activity_1.1.0-r24_all.ipk",
-          "sha256": "07ae1828030729865616a75ae4b7c5d094a0d7ebd2fe4e74c6f5338ee5eecc57",
-          "size": 75731,
+          "file": "easywrt-addon-dns-activity_1.1.0-r40_all.ipk",
+          "sha256": "c44e91cf857e855f9d48203a1f68c9f3ca708f45c0bfc507d7e886d553dfa0f0",
+          "size": 80285,
           "arch": "all"
         }
       },
       "history": {
         "package": "easywrt-addon-history",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-history-1.1.0-r24.apk",
-          "sha256": "3115f6a5a7eba8774e0969d78446741b6309b4448dc52eaf55b7834b5de56b56",
-          "size": 3237,
+          "file": "easywrt-addon-history-1.1.0-r40.apk",
+          "sha256": "2b37d604d09d7d148d912608f8d2d8b3ef6af085d92923dfb11b3036876e4c19",
+          "size": 6176,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-history_1.1.0-r24_all.ipk",
-          "sha256": "c6d584dfc8c7ea6e0c90de05c31b3497723be70affdfb6fe909f29ae5dabf773",
-          "size": 3577,
+          "file": "easywrt-addon-history_1.1.0-r40_all.ipk",
+          "sha256": "e6b3459074a8abc8bc221d7e5bd5bda0360aeca2047064c5166d609532aebdb9",
+          "size": 6396,
+          "arch": "all"
+        }
+      },
+      "analytics": {
+        "package": "easywrt-addon-analytics",
+        "version": "1.1.0-r40",
+        "depends": [
+          "luci-theme-easywrt"
+        ],
+        "apk": {
+          "file": "easywrt-addon-analytics-1.1.0-r40.apk",
+          "sha256": "1bbb50bfd56db28475ca466c8ad90f0ad26afbca005485aaad80a645726bc530",
+          "size": 74783,
+          "arch": "all"
+        },
+        "ipk": {
+          "file": "easywrt-addon-analytics_1.1.0-r40_all.ipk",
+          "sha256": "41a2b955419a612be62d987db605225f948851e82bc57beb7a26052d9822d6b8",
+          "size": 75067,
           "arch": "all"
         }
       },
       "cloud": {
         "package": "easywrt-addon-cloud",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt",
           "easywrt-addon-storage"
         ],
         "apk": {
-          "file": "easywrt-addon-cloud-1.1.0-r24.apk",
-          "sha256": "c41bc309f4ae3226f360a898b5a5cd0979a7ecb561f38ddc143643c89b166628",
-          "size": 9849,
+          "file": "easywrt-addon-cloud-1.1.0-r40.apk",
+          "sha256": "d77e642c0c2bea85b65531fe172b0c5dad84f2f535c1c264fa72f474cd8ec2df",
+          "size": 49899,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-cloud_1.1.0-r24_all.ipk",
-          "sha256": "857d869908252b568e2ad47c64331072f541878460f83811f90b4bd66f6ae364",
-          "size": 10067,
+          "file": "easywrt-addon-cloud_1.1.0-r40_all.ipk",
+          "sha256": "da98d155d2d68739f094566014d0ed603f5088a4030364bd3dcc2a48cb9884b8",
+          "size": 50301,
           "arch": "all"
         }
       },
       "storage": {
         "package": "easywrt-addon-storage",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-storage-1.1.0-r24.apk",
-          "sha256": "3fd5f31813491ec25b2fcd3d932623f09e410717c45787288d7ee8aac02bc017",
-          "size": 23605,
+          "file": "easywrt-addon-storage-1.1.0-r40.apk",
+          "sha256": "0b76c09f92ff779e05da732bb4368991c8109c744add7693c85bc4d22d75ca9f",
+          "size": 30203,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-storage_1.1.0-r24_all.ipk",
-          "sha256": "37eed9d3d6e3474a56bbf6022b0e5a1c18e3d801f7d7de10c8d6411dcbb05029",
-          "size": 23701,
+          "file": "easywrt-addon-storage_1.1.0-r40_all.ipk",
+          "sha256": "f537d3f22cb5932e17739a5a1ea549129aebf3ba6298030fbaff6843bec234b6",
+          "size": 30301,
           "arch": "all"
         }
       },
       "sqm": {
         "package": "easywrt-addon-sqm",
-        "version": "1.1.0-r24",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-sqm-1.1.0-r24.apk",
-          "sha256": "1c0af8d32e90077a95634a9e31a33b2355883f93f27aea242e458438f787d757",
-          "size": 4709,
+          "file": "easywrt-addon-sqm-1.1.0-r40.apk",
+          "sha256": "f82a8df2ff3e705dced6a4d5140fd6688f2fe82b4058cb93890258349184a0fd",
+          "size": 80106,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-sqm_1.1.0-r24_all.ipk",
-          "sha256": "890fb9052b3951fa19ecb4e81940a0ae18278dabb9cded783ac83623ec154694",
-          "size": 5048,
+          "file": "easywrt-addon-sqm_1.1.0-r40_all.ipk",
+          "sha256": "892b2ac3146be1ecfb019724ba0bd64cb8d6d9dadf0e2793547f11102273cfdb",
+          "size": 80289,
           "arch": "all"
         }
-      }
-    },
-    "1.1.0-r26": {
-      "wifi": {
-        "package": "easywrt-wifi",
-        "version": "1.1.0-r26",
+      },
+      "vpn": {
+        "package": "easywrt-addon-vpn",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-wifi-1.1.0-r26.apk",
-          "sha256": "5ba9f48cee57ad13deb26b4e042070df80ada12c48002b4c5a21611032c20b7a",
-          "size": 33957,
+          "file": "easywrt-addon-vpn-1.1.0-r40.apk",
+          "sha256": "132cd0a65da4e4217a3dfbf3247d3658175269586685a8b6848a4aaa80290ed0",
+          "size": 20559,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-wifi_1.1.0-r26_all.ipk",
-          "sha256": "49eccd9060a6fdea755e132d05cfcf57eb2b978ad37fc14c97e5f8bda024be91",
-          "size": 34259,
+          "file": "easywrt-addon-vpn_1.1.0-r40_all.ipk",
+          "sha256": "dfed520604c8014bbce9b9bffee7668ba78874c2342a565de0b56562c637b73a",
+          "size": 20903,
           "arch": "all"
         }
       },
-      "multiap": {
-        "package": "easywrt-multiap",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt",
-          "easywrt-wifi"
-        ],
-        "apk": {
-          "file": "easywrt-multiap-1.1.0-r26.apk",
-          "sha256": "f4fdc684bc5a04d4b80d393eede870145f7260049d48be330a16af9a9dbca35e",
-          "size": 30484,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-multiap_1.1.0-r26_all.ipk",
-          "sha256": "e29672fc678a05e821ab48e1579eacfa5db3207352f7bb0702fa929fdc1f314e",
-          "size": 30857,
-          "arch": "all"
-        }
-      },
-      "speedtest": {
-        "package": "easywrt-addon-speedtest",
-        "version": "1.1.0-r26",
+      "multiwan": {
+        "package": "easywrt-addon-multiwan",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-speedtest-1.1.0-r26.apk",
-          "sha256": "fb648540c26d9662dbce5aa748da3e59c8b67a8b9ebe1d3cc65e8bf169c9f794",
-          "size": 18232,
+          "file": "easywrt-addon-multiwan-1.1.0-r40.apk",
+          "sha256": "71137803b0390ecee043036c5298ee8674ba3d8564334e854400e76d54d96d7b",
+          "size": 20846,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-speedtest_1.1.0-r26_all.ipk",
-          "sha256": "0c4a0710bad48959ecf0d40f7936f716ba63374d24d6bbbf984b95c30ad12c6c",
-          "size": 18502,
+          "file": "easywrt-addon-multiwan_1.1.0-r40_all.ipk",
+          "sha256": "7e01caa3321b92301be5c4220afefdc55881649bae60129039ecc4f74eac5899",
+          "size": 21115,
           "arch": "all"
         }
       },
-      "adguard": {
-        "package": "easywrt-addon-adguard",
-        "version": "1.1.0-r26",
+      "notify": {
+        "package": "easywrt-addon-notify",
+        "version": "1.1.0-r40",
         "depends": [
           "luci-theme-easywrt"
         ],
         "apk": {
-          "file": "easywrt-addon-adguard-1.1.0-r26.apk",
-          "sha256": "3fca122e37cdf9b963f279506dbc08cb89d1d29832965a092eb14f93dfd12b75",
-          "size": 53095,
+          "file": "easywrt-addon-notify-1.1.0-r40.apk",
+          "sha256": "c6a1eff7ed694a46b657446bbf994a5c398d30c4e7976bf2419b49c384a7270a",
+          "size": 12744,
           "arch": "all"
         },
         "ipk": {
-          "file": "easywrt-addon-adguard_1.1.0-r26_all.ipk",
-          "sha256": "f1ba26dd81277b9272fba7bb491b1ec67354ec335fc9832672f3cb09f6d0f5cc",
-          "size": 53566,
-          "arch": "all"
-        }
-      },
-      "usteer": {
-        "package": "easywrt-addon-usteer",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt",
-          "easywrt-wifi"
-        ],
-        "apk": {
-          "file": "easywrt-addon-usteer-1.1.0-r26.apk",
-          "sha256": "3aeeb107138b683ddaa6e4e9615cc78e84f48430672c92763871e6855b83e63a",
-          "size": 30540,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-usteer_1.1.0-r26_all.ipk",
-          "sha256": "2523649b7aec091c2477081ec2ef03e6de791d496cdef3ed3a5d166a6f5e3400",
-          "size": 30807,
-          "arch": "all"
-        }
-      },
-      "catalog": {
-        "package": "easywrt-pilot-catalog",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-pilot-catalog-1.1.0-r26.apk",
-          "sha256": "79d21222e3ece42fb7129ec3ef025698a94c6e5d21add10739bc7e45f9a570a5",
-          "size": 2692760,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-pilot-catalog_1.1.0-r26_all.ipk",
-          "sha256": "9144cf9cfe3660c6f7ec8b0385200419a5bf60cabfb35ae1cedfb76db91ca54a",
-          "size": 2694773,
-          "arch": "all"
-        }
-      },
-      "traffic": {
-        "package": "easywrt-addon-traffic",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-traffic-1.1.0-r26.apk",
-          "sha256": "b6ce45ab98c8d6271376022fcea11c6b5a8f210b66bb4124d2236f4614b0f921",
-          "size": 11540,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-traffic_1.1.0-r26_all.ipk",
-          "sha256": "99612304c671fd5173dc3a3edc1677808ee81fa86f4fb80cdf4e708f7a8e0f44",
-          "size": 11945,
-          "arch": "all"
-        }
-      },
-      "latency": {
-        "package": "easywrt-addon-latency",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-latency-1.1.0-r26.apk",
-          "sha256": "6c0a17433e447ee7ec9f20e7281949294cfb6e9bccf6da52f07c1141723a79dd",
-          "size": 30327,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-latency_1.1.0-r26_all.ipk",
-          "sha256": "3bd52f56c22cdd635b26051e73611718d9566bc4eabe0edc5d470a57c8ee3656",
-          "size": 30586,
-          "arch": "all"
-        }
-      },
-      "clientid": {
-        "package": "easywrt-addon-clientid",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-clientid-1.1.0-r26.apk",
-          "sha256": "7a4297bfc5650094aa5bae297c99af3157245f30acf8415cd61c10a1ea09b421",
-          "size": 49771,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-clientid_1.1.0-r26_all.ipk",
-          "sha256": "84c85841fb991ae92aed537fedc5ce443f4212fe91e253b1d6b3be43f9a36ede",
-          "size": 49938,
-          "arch": "all"
-        }
-      },
-      "chanai": {
-        "package": "easywrt-addon-chanai",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt",
-          "easywrt-wifi"
-        ],
-        "apk": {
-          "file": "easywrt-addon-chanai-1.1.0-r26.apk",
-          "sha256": "03d6cf6f52bc32962fb2ec723d02fbe8d2412bfbbff2cd4b2cee77f8a49b1e69",
-          "size": 55811,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-chanai_1.1.0-r26_all.ipk",
-          "sha256": "6f095816451363afed9d2c5596ec36f593eb820bfe5df39a862b70cda98502b2",
-          "size": 56059,
-          "arch": "all"
-        }
-      },
-      "dns-activity": {
-        "package": "easywrt-addon-dns-activity",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-dns-activity-1.1.0-r26.apk",
-          "sha256": "0107c8dbf19459d0c851ff8a95219b22937dd6470bca90c9c0fa5e59eabb188b",
-          "size": 75739,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-dns-activity_1.1.0-r26_all.ipk",
-          "sha256": "c9d07e53743f5e52a87e13fe0eff1132e59bc1ee303cac66eaaf43549a35d78a",
-          "size": 75894,
-          "arch": "all"
-        }
-      },
-      "history": {
-        "package": "easywrt-addon-history",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-history-1.1.0-r26.apk",
-          "sha256": "d5c476c843a5626f5d500926771fd16bfef49b6583596c0fc184d1ee71cf2948",
-          "size": 3234,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-history_1.1.0-r26_all.ipk",
-          "sha256": "bce03867bf5451a79da68c59f77fe9b3f9725668bd3323bd9b382f43576a6afa",
-          "size": 3573,
-          "arch": "all"
-        }
-      },
-      "cloud": {
-        "package": "easywrt-addon-cloud",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt",
-          "easywrt-addon-storage"
-        ],
-        "apk": {
-          "file": "easywrt-addon-cloud-1.1.0-r26.apk",
-          "sha256": "2c325aa799a450b0756a081d37131d3c63989beb625b67fdb40aa986c99bb92d",
-          "size": 9846,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-cloud_1.1.0-r26_all.ipk",
-          "sha256": "35c4c601de420fd8afc9ecf050d67f42c754e29ba74b611e3e0129bc1562c4c2",
-          "size": 10067,
-          "arch": "all"
-        }
-      },
-      "storage": {
-        "package": "easywrt-addon-storage",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-storage-1.1.0-r26.apk",
-          "sha256": "62d21a547ae996baf4c49af0380f7799c143cac7112066420bb34684be3381a4",
-          "size": 23695,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-storage_1.1.0-r26_all.ipk",
-          "sha256": "81f5aa56475fa705cf1cf318103c576e7b3b143133d0d057cba4b4dacd570072",
-          "size": 23794,
-          "arch": "all"
-        }
-      },
-      "sqm": {
-        "package": "easywrt-addon-sqm",
-        "version": "1.1.0-r26",
-        "depends": [
-          "luci-theme-easywrt"
-        ],
-        "apk": {
-          "file": "easywrt-addon-sqm-1.1.0-r26.apk",
-          "sha256": "90dfe4e3c95c054afdba1d8d99903df10cbae24f43ef5735cbd0f38b748ab528",
-          "size": 4711,
-          "arch": "all"
-        },
-        "ipk": {
-          "file": "easywrt-addon-sqm_1.1.0-r26_all.ipk",
-          "sha256": "932088ab52bbd71375ff96011ac842a3e9d81eb504d02bc0536ba55754c6ca41",
-          "size": 5048,
+          "file": "easywrt-addon-notify_1.1.0-r40_all.ipk",
+          "sha256": "ddc8411a4113efcad4a5e404fad14efeb1c4e113e09b4623d9394b78dbe738c9",
+          "size": 12945,
           "arch": "all"
         }
       }

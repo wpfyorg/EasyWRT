@@ -40,7 +40,7 @@ DNS collection is off by default. If you turn it on, EasyWRT reads an existing A
 
 ## Will it work on my router?
 
-**1.1.0-r40 is a testing release.** Your router needs to be running OpenWrt already. The installer adds the core interface and plugin catalog first; the r40 release contains 22 EasyWRT packages, and optional plugins are chosen in the installer menu or later. It won’t flash firmware. The [signed in-app feed](docs/updates.md) still offers r26. Bundled r19 must use the installer to preserve its features.
+**1.1.0-r40 is a testing release.** Your router needs to be running OpenWrt already. The installer adds the core interface and plugin catalog first; the r40 release contains 22 EasyWRT packages, and optional plugins are chosen in the installer menu or later. It won’t flash firmware. The [signed in-app feed](docs/updates.md) offers r40 to routers on r28; older releases need the installer. Bundled r19 must use the installer to preserve its features.
 
 The installer checks for writable storage and [the LuCI packages it needs](docs/installation.md#requirements-and-upgrades). It supports APK and OPKG. Wi-Fi and switch features depend on your hardware.
 
