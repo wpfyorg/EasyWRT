@@ -2,6 +2,15 @@
 
 These are published GitHub prereleases, newest first. Dates are UTC. Local test builds are not listed.
 
+## [1.1.0-r40](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r40) — 2027-01-02
+
+- **Parental Controls and Admins** are optional add-ons installed from **Settings → Add-ons**. Parental Controls adds people, devices, schedules, DNS filter levels and pause controls; it needs hardware offloading off. Admins adds role-based access, SSH keys and session audit.
+- **Traffic and usage:** hardware-offloaded traffic now appears in the live dashboard graph and router totals. Per-device usage is labelled approximate when offloading is on. `ethtool` is only requested for hardware-offloaded routers, from **Settings → Management**. Saved traffic totals survive a service restart and upgrade. Cloud History can back up 5-minute throughput and fill gaps in the 1D chart.
+- **Settings safety:** applying changes no longer picks up unfinished edits from another page, and saving an editor refuses when the same section changed in another tab. Messages now say when other changes are waiting.
+- **Phones and pages:** tables stack as cards without losing sorting, long log lines wrap, the menu button no longer covers LuCI tabs, and first-time pages and empty states are clearer.
+- **Installer:** this release contains 22 packages (up from 20). The installer upgrades from r28 as well as fresh installs, bundled r19 and complete split r23–r27 sets. Installing an add-on also installs the OpenWrt packages it needs, and a failed Parental Controls rule reload now warns instead of marking the whole package install failed. The signed in-app feed remains on r26.
+- **Other additions:** Wake-on-LAN, roaming history and device pictures; Smart Queues CAKE controls and Automatic speed; WireGuard VPN client import with kill switch; speed test server choice and latency under load; Wi-Fi QR sharing; saved configuration snapshot restore; longer timeline history; analytics retention limits; and clearer EasyWRT Cloud setup.
+
 ## [1.1.0-r28](https://github.com/wpfyorg/EasyWRT/releases/tag/v1.1.0-r28) — 2026-12-29
 
 - **VPN Server** adds WireGuard servers for remote devices, installed from **Settings → Add-ons**. It needs `luci-proto-wireguard` and `wireguard-tools` (install from Feature dependencies, then reboot). Client configs and QR codes are shown once at creation because the router does not keep client private keys. Clients join the firewall zone you pick (default LAN), and EasyWRT adds a WAN rule named `Allow-WireGuard-<name>` that stays off while the server is disabled. The tunnel is IPv4-only so client IPv6 is blocked, and the page warns if your WAN address is private or behind CGNAT.
