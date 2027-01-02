@@ -41,7 +41,7 @@ Follow the steps in order. A docs-only change needs steps 3, 5 and 6. Skip anoth
 
 Be pragmatic. Answer these before you write code, and again before you open the pull request. If one answer is wrong, cut the change down first. This blocks the pull request like a failing test does.
 
-- **Would a home user run into this?** If not, leave it out, even when a reviewer suggests it. Security, data loss and lockouts always count.
+- **Would a home user run into this?** If not, leave it out, even when a reviewer suggests it. Security, data loss and lockouts always count, and so do broken builds, tests and docs.
 - **Does something already do it?** Look in the panel, OpenWrt and the installed packages first.
 - **Is the size in proportion?** One counter, one label or one wrong message shouldn't need hundreds of lines. If it does, stop and ask.
 - **Does every new layer, option, cache, lock, retry or helper fix a problem you have seen?** "Might be useful later" isn't a reason.

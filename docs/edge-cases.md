@@ -85,7 +85,7 @@ You don't need to test all of it for every change. Pick the groups your change t
 ### Anonymous UCI sections
 
 - **What happens:** `@rule[3]` is a different rule after someone deletes `@rule[1]`.
-- **Check:** use the section's name from `uci.sections()`, never its position.
+- **Check:** use the section's name from `uci.sections()`, never its position. The automatic names (`cfg186e2a`) can change too when sections are added, deleted or moved, so load the config again and look the section up before you write to it later.
 
 ## Flash, RAM, power and time
 
