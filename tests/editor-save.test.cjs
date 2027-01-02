@@ -155,3 +155,49 @@ test('applying an editor refuses when another page has unsaved changes; Save for
   assert.equal(h.server.system.main.hostname, 'second');
   assert.match(h.msg(e.ed).textContent, /unsaved changes from another page/i);
 });
+test('an editor refuses to overwrite a section changed or removed in another tab; its own saves do not conflict', async () => {
+  const initial = { system: { main: { '.type': 'system', '.name': 'main', hostname: 'old' } } };
+  const h = setup(initial);
+  // An earlier Save for Later in this tab is already stored; reopening sees it, not a conflict.
+  const first = h.open(null, true);
+  const firstInput = h.input(first.ed);
+  firstInput.value = 'mine';
+  firstInput.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.button(first.ed, 'Save for Later').click();
+  await flush();
+  assert.equal(first.saves, 1);
+  assert.equal(h.server.system.main.hostname, 'mine');
+
+  const e = h.open([ 'system', 'main' ]);
+  const input = h.input(e.ed);
+  input.value = 'mine again';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.button(e.ed, 'Apply Changes').click();
+  await flush();
+  assert.equal(e.saves, 1, 'own earlier Save for Later changes are not a conflict');
+  assert.equal(h.calls.apply, 1);
+  assert.equal(h.server.system.main.hostname, 'mine again');
+
+  // Tab A changes the same section and saves it.
+  h.server.system.main.hostname = 'other tab';
+  input.value = 'stale tab';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  const before = h.writes.length;
+  h.button(e.ed, 'Apply Changes').click();
+  await flush();
+  assert.equal(e.saves, 1, 'the stale form saves nothing');
+  assert.equal(h.calls.apply, 1);
+  assert.equal(h.writes.length, before);
+  assert.equal(h.server.system.main.hostname, 'other tab');
+  assert.match(h.msg(e.ed).textContent, /changed somewhere else.*reopen/i);
+
+  // Another tab removes the section before this form saves.
+  delete h.server.system.main;
+  input.value = 'recreate';
+  input.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  h.button(e.ed, 'Apply Changes').click();
+  await flush();
+  assert.equal(e.saves, 1, 'a removed section is not saved or recreated');
+  assert.equal(h.server.system.main, undefined);
+  assert.equal(h.writes.length, before);
+});

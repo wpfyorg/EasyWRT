@@ -1085,7 +1085,7 @@ return view.extend({
 		/* B06/WF03: the editor is the 400 px drawer over the list, as on
 		   Networks; Save for Later joins Create once something is entered */
 		cui.drawer(g ? g.ssid : guest ? _('Create Guest Network') : _('Create WiFi Network'), (close) => set.editor({
-			creating: !g,
+			creating: !g, section: g ? g.ifaces.map((s) => [ 'wireless', s['.name'] ]) : null,
 			applyLabel: !g ? _('Create') : null,
 			note: guest ? _('Set up on this router only. Other access points need this network added separately.') : null,
 			form: f,
@@ -1365,7 +1365,7 @@ return view.extend({
 
 			const initial = f.values();
 			cui.drawer(`${_('Radio')} ${BAND[d.band] || name}`, (close) => set.editor({
-				form: f,
+				form: f, section: [ 'wireless', name ],
 				back: close,
 				saved: () => { close(); this.list(); },
 				save: (v) => {

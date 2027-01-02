@@ -501,10 +501,10 @@ return view.extend({
 		]);
 	},
 
-	host(s, title, f, save, remove) {
+	host(s, title, f, save, remove, config) {
 		if (!this.writable) return;
 		cui.drawer(title, (close) => set.editor({
-			title, creating: !s, applyLabel: !s ? _('Add') : null, form: f,
+			title, creating: !s, applyLabel: !s ? _('Add') : null, form: f, section: s ? [ config, s['.name'] ] : null,
 			back: () => { close(); this.list(); },
 			saved: () => { close(); this.list(); },
 			save, remove, removeLabel: _('Remove Policy')
@@ -524,7 +524,7 @@ return view.extend({
 
 			set.put('dhcp', sid, 'name', v.name);
 			set.put('dhcp', sid, 'ip', v.ip);
-		}, s ? () => uci.remove('dhcp', s['.name']) : null);
+		}, s ? () => uci.remove('dhcp', s['.name']) : null, 'dhcp');
 	},
 
 	/*
@@ -576,7 +576,7 @@ return view.extend({
 			put('src_ip', v.src_kind == 'ip' ? v.src_ip.split(/\s+/).filter(Boolean) : []);
 
 			if (!s) put('family', 'ipv4');
-		}, s ? () => uci.remove('firewall', s['.name']) : null);
+		}, s ? () => uci.remove('firewall', s['.name']) : null, 'firewall');
 	},
 
 	/*
@@ -679,7 +679,7 @@ return view.extend({
 			}
 
 			if (v.action == 'unicast') put('lookup', v.lookup == '+' ? v.table : v.lookup);
-		}, s ? () => uci.remove('network', s['.name']) : null);
+		}, s ? () => uci.remove('network', s['.name']) : null, 'network');
 	},
 
 	handleSave: null,

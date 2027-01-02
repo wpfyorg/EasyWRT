@@ -155,7 +155,7 @@ return view.extend({
 			const done = () => { close(); this.draw(); };
 
 			return set.editor({
-				title, form: f, creating: !s,
+				title, form: f, creating: !s, section: s ? [ 'network', s['.name'] ] : null,
 				note: used ? _('Existing clients keep the port, public address and DNS server they were created with. Create them again if you change these.') : null,
 				applyLabel: s ? null : _('Create'),
 				back: done, saved: done,
@@ -239,7 +239,7 @@ return view.extend({
 			const done = () => { close(); this.draw(); };
 
 			return set.editor({
-				title, form: f,
+				title, form: f, section: [ 'network', p['.name'] ],
 				note: _('If the device lost its configuration, remove this client and create it again.'),
 				back: done, saved: done,
 				save: async (v) => {
@@ -364,7 +364,7 @@ return view.extend({
 			const done = () => { close(); this.draw(); };
 
 			return set.editor({
-				title, form: f, creating: !s,
+				title, form: f, creating: !s, section: s ? [ 'network', s['.name'] ] : null,
 				applyLabel: s ? null : _('Create'),
 				back: done, saved: done,
 				save: (v) => {

@@ -104,6 +104,7 @@ return view.extend({
 
 		cui.drawer(s ? s.name : _('Create New Object'), (close) => set.editor({
 			title: s ? s.name : _('Create New Object'), creating: !s, applyLabel: !s ? _('Add') : null, form: f,
+			section: s ? [ 'firewall', s['.name'] ] : null,
 			back: () => { close(); this.list(); },
 			saved: () => { close(); this.list(); },
 			save: (v) => {

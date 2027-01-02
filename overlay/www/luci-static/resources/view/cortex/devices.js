@@ -1352,6 +1352,8 @@ return view.extend({
 
 		const ed = set.editor({
 			flat: true,
+			section: [ [ 'system', sys['.name'] ], ...(rad?.devs || []).map((d) => [ 'wireless', d['.name'] ]),
+				...(devsec ? [ [ 'network', devsec['.name'] ] ] : []) ],
 			form: f,
 			back: () => { uci.unload([ 'system', 'network', 'wireless' ]); this.panel.draw(); },
 			save: (v) => {
