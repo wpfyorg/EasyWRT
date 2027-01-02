@@ -3,11 +3,8 @@ import base64
 import copy
 import fcntl
 import hashlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
-from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
@@ -15,6 +12,8 @@ import tempfile
 import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / 'overlay'
@@ -74,6 +73,15 @@ def validate(text, apply=False):
     if 'iifname @net_ifaces counter drop' not in table or 'oifname @net_ifaces counter drop' not in table:
         print('Error: missing rules', file=sys.stderr)
         return 1
+    for line in table.splitlines():
+        line = line.strip()
+        if line.startswith('elements = {'):
+            inner = line[len('elements = {'):].rstrip(' }')
+            entries = [e.strip() for e in inner.split(',') if e.strip()]
+            keys = [e.split(' timeout ')[0] for e in entries]
+            if len(keys) != len(set(keys)):
+                print('Error: duplicate set element', file=sys.stderr)
+                return 1
     if apply:
         if flag('PARENTAL_TEST_FAIL_APPLY'):
             print('Error: synthetic apply failure', file=sys.stderr)
@@ -130,6 +138,9 @@ class Fixture:
         (self.etc / 'crontabs').mkdir(parents=True)
         (self.root / 'var/lock').mkdir(parents=True)
         (self.root / 'tmp').mkdir(parents=True)
+        boot = self.root / 'proc/sys/kernel/random/boot_id'
+        boot.parent.mkdir(parents=True)
+        boot.write_text('test-boot\n')
         self.nft_state = self.root / 'nft-state.txt'
         self.nft_log = self.root / 'nft-log.txt'
         self.cron_log = self.root / 'cron-log.txt'
@@ -174,8 +185,8 @@ class Fixture:
         ag = (OVERLAY / 'usr/share/ucode/cortex/parental_adguard.uc').read_text()
         for old in ['/etc/adguardhome/adguardhome.yaml', '/etc/easywrt-protection',
                     '/usr/bin/AdGuardHome', '/etc/init.d/adguardhome',
-                    '/etc/config/dhcp', '/sbin/ip', '/tmp/dhcp.leases',
-                    '/tmp/odhcpd.leases', '/var/lib/odhcpd/dhcp.leases', '/tmp/hosts/odhcpd']:
+                    '/etc/config/dhcp', '/sbin/ip', '/tmp/dhcp.leases',  # noqa: S108
+                    '/tmp/odhcpd.leases', '/var/lib/odhcpd/dhcp.leases', '/tmp/hosts/odhcpd']:  # noqa: S108
             ag = ag.replace(old, str(self.root) + old)
         ag = ag.replace('const skip_perm = opts.skip_perm_check === true;',
                         'const skip_perm = opts.skip_perm_check !== false;')
@@ -215,18 +226,20 @@ class Fixture:
         repl = {
             '/etc/init.d/easywrt-parental': str(init),
             '/etc/config/easywrt_parental': str(self.etc / 'config/easywrt_parental'),
+            '/etc/config/easywrt_people': str(self.etc / 'config/easywrt_people'),
             '/etc/config/network': str(self.etc / 'config/network'),
             '/etc/config/firewall': str(self.etc / 'config/firewall'),
             '/etc/easywrt-parental': str(self.etc / 'easywrt-parental'),
-            '/tmp/easywrt-parental': str(self.root / 'tmp/easywrt-parental'),
+            '/tmp/easywrt-parental': str(self.root / 'tmp/easywrt-parental'),  # noqa: S108
             '/usr/libexec/easywrt-parental': str(self.root / 'usr/libexec/easywrt-parental'),
             '/etc/crontabs/root': str(self.crontab_target),
             '/etc/init.d/cron': str(self.root / 'fake-cron'),
             '/var/lock/cortex-crontab.lock': str(self.root / 'var/lock/cortex-crontab.lock'),
             '/sys/class/net': str(self.root / 'sys/class/net'),
             '/etc/easywrt-aps': str(self.root / 'etc/easywrt-aps'),
-            '/tmp/easywrt-aps': str(self.root / 'tmp/easywrt-aps'),
+            '/tmp/easywrt-aps': str(self.root / 'tmp/easywrt-aps'),  # noqa: S108
             '/proc/net/arp': str(self.root / 'proc/net/arp'),
+            '/proc/sys/kernel/random/boot_id': str(self.root / 'proc/sys/kernel/random/boot_id'),
         }
         for old, new in repl.items():
             src = src.replace(old, new)
@@ -265,6 +278,7 @@ else if (op == 'review') r = p.review(args[0]);
 else if (op == 'apply') r = p.apply(args[0]);
 else if (op == 'pause') r = p.pause(args[0]);
 else if (op == 'resume') r = p.resume(args[0]);
+else if (op == 'allow') r = p.allow(args[0]);
 else if (op == 'disable') r = p.disable(args[0]);
 else if (op == 'recover') r = p.recover();
 else if (op == 'reconcile') r = p.reconcile();
@@ -273,7 +287,8 @@ else if (op == 'stop') r = p.stop();
 else if (op == 'validate') r = p.validate_config(args[0], args[1], args[2], args[3]);
 else if (op == 'render_config') r = p.render_config(args[0]);
 else if (op == 'parse_config') r = p.parse_config_text(args[0]);
-else if (op == 'evaluate') r = p.evaluate(args[0], args[1], args[2]);
+else if (op == 'evaluate') r = p.evaluate(args[0], args[1], args[2], args[3]);
+else if (op == 'evaluate_model') r = p.evaluate_model(args[0], args[1], args[2], args[3]);
 else if (op == 'memberships') r = p.device_memberships(args[0], args[1], args[2], args[3]);
 else if (op == 'render_table') r = p.render_table(args[0]);
 else if (op == 'build_batch') r = p.build_batch(args[0], args[1]);
@@ -283,7 +298,6 @@ else if (op == 'read_offload') r = p.read_offload();
 else if (op == 'read_networks') r = p.read_networks();
 else if (op == 'cron_line') r = p.cron_line();
 else if (op == 'normalize_mac') r = p.normalize_mac(args[0]);
-else if (op == 'is_private_mac') r = p.is_private_mac(args[0]);
 else if (op == 'router_macs') r = p.router_macs(args[0]);
 else if (op == 'enrolled_ap_macs') r = p.enrolled_ap_macs(args[0], args[1]);
 else if (op == 'arp_mac_for_ip') r = p.arp_mac_for_ip(args[0], args[1]);
@@ -291,6 +305,7 @@ else if (op == 'check_protected_macs') r = p.check_protected_macs(args[0], args[
 else if (op == 'lockout_blockers') r = p.lockout_blockers(args[0], args[1]);
 else if (op == 'dns_sync') r = p.dns_sync(args[0]);
 else if (op == 'dns_cleanup') r = p.dns_cleanup(args[0]);
+else if (op == 'dns_profiles') r = p.dns_profiles(args[0]);
 else { print('{"error":"op"}\n'); exit(1); }
 print(sprintf('%J\n', r));
 """)
@@ -312,7 +327,7 @@ config interface 'guest'
 
     def write_firewall(self, sw='0', hw='0'):
         (self.etc / 'config/firewall').write_text(
-            "config defaults\n\toption syn_flood '1'\n\toption flow_offloading '%s'\n\toption flow_offloading_hw '%s'\n" % (sw, hw))
+            f"config defaults\n\toption syn_flood '1'\n\toption flow_offloading '{sw}'\n\toption flow_offloading_hw '{hw}'\n")
 
     def env(self, **extra):
         env = os.environ.copy()
@@ -345,6 +360,10 @@ config interface 'guest'
         return self.etc / 'config/easywrt_parental'
 
     @property
+    def people_path(self):
+        return self.etc / 'config/easywrt_people'
+
+    @property
     def state_dir(self):
         return self.etc / 'easywrt-parental'
 
@@ -352,14 +371,19 @@ config interface 'guest'
     def runtime_path(self):
         return self.root / 'tmp/easywrt-parental/state.json'
 
-    def draft(self, enabled=True, network='kids', windows=None, name='Kids Wi-Fi'):
+    def draft(self, enabled=True, name='Kids', macs=None, rules=None, lists=None):
+        macs = macs if macs is not None else ['aa:bb:cc:dd:ee:01']
         return {
+            'schema': 2,
             'enabled': enabled,
-            'profiles': [{'id': network, 'name': name, 'network': network}],
-            'windows': windows if windows is not None else [
-                {'id': 'school', 'profile': network, 'days': ['mon', 'tue'],
+            'people': [{'id': 'p_kids', 'name': name, 'macs': macs}],
+            'lists': lists if lists is not None else [],
+            'rules': rules if rules is not None else [
+                {'id': 'r_school', 'name': name, 'who': 'person', 'person': 'p_kids',
+                 'what': 'internet', 'always': False, 'days': ['mon', 'tue'],
                  'start': '22:00', 'end': '07:00', 'enabled': True}
-            ]
+            ],
+            'pauses': {}, 'allows': {}, 'pause_set': {}, 'pause_boot': {}, 'pause_uptime': {}
         }
 
     def apply_draft(self, draft=None, enabled=None):
@@ -384,6 +408,27 @@ NETWORKS = [{'name': 'lan', 'device': 'br-lan'},
 OFF = {'software': False, 'hardware': False, 'active': False}
 
 
+def model(rules=None, people=None, lists=None, enabled=True):
+    return {'schema': 2, 'enabled': enabled, 'people': people or [], 'lists': lists or [],
+            'rules': rules or [], 'pauses': {}, 'allows': {}, 'pause_set': {},
+            'pause_boot': {}, 'pause_uptime': {}}
+
+
+def net_rule(id='r_net', network='kids', always=True, **kw):
+    r = {'id': id, 'name': 'Network', 'who': 'network', 'network': network,
+         'what': 'internet', 'always': always, 'enabled': True}
+    r.update(kw)
+    return r
+
+
+def sched(id='r_school', who='person', person='p_kids', network='', macs=None,
+          days=None, start='22:00', end='07:00', enabled=True, what='internet', lists=None):
+    return {'id': id, 'name': 'Rule', 'who': who, 'person': person, 'network': network,
+            'macs': macs or [], 'what': what, 'lists': lists or [], 'always': False,
+            'days': ['mon', 'tue'] if days is None else days, 'start': start, 'end': end,
+            'enabled': enabled}
+
+
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ParentalPureTest(unittest.TestCase):
     def setUp(self):
@@ -395,59 +440,69 @@ class ParentalPureTest(unittest.TestCase):
         draft = self.fx.draft()
         val = self.fx.run('validate', draft, NETWORKS, OFF, True)
         self.assertTrue(val['ok'], val)
-        self.assertEqual(val['config']['windows'][0]['start'], '22:00')
+        self.assertEqual(val['config']['rules'][0]['start'], '22:00')
         text = self.fx.run('render_config', val['config'])
-        self.assertIn('config policy \'main\'', text)
-        self.assertIn('option enabled \'1\'', text)
+        self.assertIn('config person "p_kids"', text)
+        self.assertIn('config rule "r_school"', text)
         parsed = self.fx.run('parse_config', text)
         self.assertTrue(parsed['enabled'])
-        self.assertEqual(parsed['profiles'][0]['network'], 'kids')
-        self.assertEqual(parsed['windows'][0]['days'], ['mon', 'tue'])
+        self.assertEqual(parsed['people'][0]['macs'], ['aa:bb:cc:dd:ee:01'])
+        self.assertEqual(parsed['rules'][0]['days'], ['mon', 'tue'])
 
     def test_rejects_line_breaks_in_config_fields(self):
         def breaks(value):
             return [value + '\nx', value + '\n', '\n' + value]
-        for v in breaks('kids'):
+        for v in breaks('p1'):
             draft = self.fx.draft()
-            draft['profiles'][0]['id'] = v
+            draft['people'][0]['id'] = v
             r = self.fx.run('validate', draft, NETWORKS, OFF, True)
-            self.assertIn('profile_id', [b['code'] for b in r['blockers']])
-        for v in breaks('kids'):
-            draft = self.fx.draft()
-            draft['profiles'][0]['network'] = v
-            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
-            self.assertIn('network_required', [b['code'] for b in r['blockers']])
+            self.assertIn('person_id', [b['code'] for b in r['blockers']])
         for v in breaks('02:00:00:00:00:21'):
             draft = self.fx.draft()
-            draft['profiles'][0]['scope'] = 'devices'
-            draft['profiles'][0]['macs'] = [v]
+            draft['people'][0]['macs'] = [v]
             r = self.fx.run('validate', draft, NETWORKS, OFF, True)
             self.assertIn('device', [b['code'] for b in r['blockers']])
-        for v in breaks('school'):
-            draft = self.fx.draft(windows=[{'id': v, 'profile': 'kids', 'days': ['mon'],
-                                            'start': '22:00', 'end': '07:00'}])
+        for v in breaks('r1'):
+            draft = self.fx.draft()
+            draft['rules'][0]['id'] = v
             r = self.fx.run('validate', draft, NETWORKS, OFF, True)
-            self.assertIn('window_id', [b['code'] for b in r['blockers']])
+            self.assertIn('rule_id', [b['code'] for b in r['blockers']])
+        for v in breaks('kids'):
+            draft = self.fx.draft()
+            draft['rules'][0] = net_rule(network=v)
+            r = self.fx.run('validate', draft, NETWORKS, OFF, True)
+            self.assertIn('network_required', [b['code'] for b in r['blockers']])
 
-    def test_rejects_bad_windows_networks_and_device_scope(self):
-        bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '22:00'}])
-        r = self.fx.run('validate', bad, NETWORKS, OFF, True)
-        self.assertIn('equal_endpoints', [b['code'] for b in r['blockers']])
-        bad = self.fx.draft(windows=[{'profile': 'kids', 'days': [], 'start': '22:00', 'end': '07:00'}])
-        self.assertIn('window_days', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-        bad = self.fx.draft(windows=[{'profile': 'kids', 'days': ['mon'], 'start': '25:00', 'end': '07:00'}])
-        self.assertIn('window_time', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-        bad = self.fx.draft(network='nope')
+    def test_rejects_bad_rules_lists_and_networks(self):
+        bad = self.fx.draft()
+        bad['rules'][0].update(start='22:00', end='22:00')
+        self.assertIn('equal_endpoints', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft()
+        bad['rules'][0]['days'] = []
+        self.assertIn('rule_days', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft()
+        bad['rules'][0]['start'] = '25:00'
+        self.assertIn('rule_time', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft()
+        bad['rules'][0] = net_rule(network='nope')
         self.assertIn('unknown_network', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
         bad = self.fx.draft()
-        bad['profiles'][0]['macs'] = ['02:00:00:00:00:21']
-        self.assertIn('scope', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad['people'][0]['macs'] = ['02:00:00:00:00:21\n']
+        self.assertIn('device', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
         bad = self.fx.draft()
-        bad['profiles'].append({'id': 'kids2', 'name': 'Other', 'network': 'kids'})
-        self.assertIn('duplicate_network', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-        bad = self.fx.draft(windows=[{'id': 'w%d' % i, 'profile': 'kids', 'days': ['mon'],
-                                       'start': '22:00', 'end': '07:00'} for i in range(9)])
-        self.assertIn('too_many_windows', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad['rules'].append({'id': 'r_bad', 'name': 'Bad', 'who': 'network', 'network': 'kids',
+                             'what': 'lists', 'lists': ['b1'], 'always': True})
+        bad['lists'] = [{'id': 'b1', 'name': 'L', 'builtin': 'kids'}]
+        self.assertIn('network_what', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft(lists=[{'id': 'b1', 'name': 'L', 'builtin': 'kids'}])
+        bad['rules'][0].update(what='lists', lists=['b1'])
+        bad['rules'] = [bad['rules'][0], sched(id='r2')]
+        self.assertTrue(self.fx.run('validate', bad, NETWORKS, OFF, True)['ok'])
+        bad['lists'] = [{'id': 'b1', 'name': 'L', 'builtin': 'kids', 'preset': 'social'}]
+        self.assertIn('list_kind', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = self.fx.draft()
+        bad['people'] = [{'id': 'p%d' % i, 'name': 'P', 'macs': ['02:00:00:00:00:%02x' % i]} for i in range(33)]
+        self.assertIn('too_many_people', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
 
     def test_rejects_offload_only_when_enabled(self):
         off = {'software': True, 'hardware': False, 'active': True}
@@ -458,14 +513,12 @@ class ParentalPureTest(unittest.TestCase):
 
     def test_window_evaluation_overnight_and_weekday(self):
         w = {'profile': 'kids', 'days': ['mon', 'tue'], 'start': '22:00', 'end': '07:00', 'enabled': True}
-        # 2026-01-05 is Monday. 22:30 UTC = 1767652200
         mon2230 = 1767652200
         self.assertTrue(self.fx.run('window_active', w, mon2230))
-        self.assertFalse(self.fx.run('window_active', w, mon2230 - 31 * 60))  # 21:59 Monday
-        self.assertTrue(self.fx.run('window_active', w, mon2230 + 8 * 3600))  # Tue 06:30
-        self.assertFalse(self.fx.run('window_active', w, mon2230 + 8 * 3600 + 1800))  # Tue 07:00
-        self.assertFalse(self.fx.run('window_active', w, mon2230 + 48 * 3600))  # Wed 22:30
-        # Sunday 22:00 start carries into Monday morning.
+        self.assertFalse(self.fx.run('window_active', w, mon2230 - 31 * 60))
+        self.assertTrue(self.fx.run('window_active', w, mon2230 + 8 * 3600))
+        self.assertFalse(self.fx.run('window_active', w, mon2230 + 8 * 3600 + 1800))
+        self.assertFalse(self.fx.run('window_active', w, mon2230 + 48 * 3600))
         sun2200 = mon2230 - 24 * 3600
         w2 = {'profile': 'kids', 'days': ['sun'], 'start': '22:00', 'end': '07:00', 'enabled': True}
         self.assertTrue(self.fx.run('window_active', w2, sun2200))
@@ -473,24 +526,27 @@ class ParentalPureTest(unittest.TestCase):
         self.assertFalse(self.fx.run('window_active', w2, sun2200 + 9 * 3600))
 
     def test_precedence_and_membership_timeouts(self):
-        cfg = {'enabled': True,
-               'profiles': [{'id': 'kids', 'name': 'Kids', 'network': 'kids'}],
-               'windows': [{'id': 's', 'profile': 'kids', 'days': ['mon'], 'start': '22:00', 'end': '07:00', 'enabled': True}]}
+        cfg = model(people=[{'id': 'p_kids', 'name': 'Kids', 'macs': ['aa:bb:cc:dd:ee:01']}],
+                    rules=[sched()])
         now = 1767652200
-        states = self.fx.run('evaluate', cfg, now, {'kids': now + 600})
+        states = self.fx.run('evaluate', cfg, now, {'person:p_kids': now + 600})
         self.assertEqual(states[0]['reasons'], ['manual', 'schedule'])
-        m = self.fx.run('memberships', cfg, NETWORKS, now, {'kids': now + 30})
-        self.assertEqual(m[0]['device'], 'br-lan.20')
-        self.assertEqual(m[0]['timeout'], 180)  # schedule keeps the membership refreshed
-        m = self.fx.run('memberships', cfg, NETWORKS, now, {'kids': now + 600})
+        m = self.fx.run('memberships', cfg, NETWORKS, now, {'person:p_kids': now + 30})
+        self.assertEqual(sorted(x['device'] for x in m), ['br-lan', 'br-lan.20', 'br-lan.30'])
         self.assertEqual(m[0]['timeout'], 180)
-        m = self.fx.run('memberships', cfg, NETWORKS, now, {'kids': now - 1})
-        self.assertEqual(m[0]['timeout'], 180)  # schedule still active
-        manual_only = {'enabled': True, 'profiles': cfg['profiles'], 'windows': []}
-        m = self.fx.run('memberships', manual_only, NETWORKS, now, {'kids': now + 30})
+        m = self.fx.run('memberships', cfg, NETWORKS, now, {'person:p_kids': now + 600})
+        self.assertEqual(m[0]['timeout'], 180)
+        m = self.fx.run('memberships', cfg, NETWORKS, now, {'person:p_kids': now - 1})
+        self.assertEqual(m[0]['timeout'], 180)
+        manual_only = model(people=cfg['people'], rules=[])
+        m = self.fx.run('memberships', manual_only, NETWORKS, now, {'person:p_kids': now + 30})
         self.assertEqual(m[0]['timeout'], 30)
-        m = self.fx.run('memberships', manual_only, NETWORKS, now, {'kids': now + 600})
+        m = self.fx.run('memberships', manual_only, NETWORKS, now, {'person:p_kids': now + 600})
         self.assertEqual(m[0]['timeout'], 180)
+        # Allow skips a schedule but never a manual pause.
+        cfg['pauses'] = {'person:p_kids': now + 600}
+        self.assertEqual(self.fx.run('evaluate', cfg, now, cfg['pauses'], {'person:p_kids': now + 60})[0]['reasons'], ['manual'])
+        self.assertEqual(self.fx.run('evaluate', cfg, now, {}, {'person:p_kids': now + 60}), [])
 
     def test_nft_rendering_and_ownership(self):
         table = self.fx.run('render_table', [{'device': 'br-lan.20', 'timeout': 180}])
@@ -521,60 +577,47 @@ class ParentalPureTest(unittest.TestCase):
         self.assertIn('[ -x ', line)
         self.assertIn(' cron >/dev/null 2>&1 # easywrt-parental', line)
 
-
     def test_person_scope_validation_render_and_memberships(self):
-        person = {'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                  'macs': ['02:00:00:00:00:aa']}
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [person]
+        person = {'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa']}
+        draft = model(people=[person], rules=[net_rule(id='r_net', network='kids')])
         val = self.fx.run('validate', draft, NETWORKS, OFF, True)
         self.assertTrue(val['ok'], val)
         text = self.fx.run('render_config', val['config'])
-        self.assertIn('option scope "person"', text)
-        self.assertNotIn('option network', text)
+        self.assertIn('config person "alice"', text)
         parsed = self.fx.run('parse_config', text)
-        self.assertEqual(parsed['profiles'][0]['network'], '')
-        self.assertEqual(parsed['profiles'][0]['scope'], 'person')
-        self.assertEqual([m.lower() for m in parsed['profiles'][0]['macs']], ['02:00:00:00:00:aa'])
+        self.assertEqual(parsed['people'][0]['id'], 'alice')
+        self.assertEqual(parsed['people'][0]['macs'], ['02:00:00:00:00:aa'])
 
-        bad = self.fx.draft(windows=[])
-        bad['profiles'] = [dict(person, network='kids')]
-        self.assertIn('scope', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-        bad = self.fx.draft(windows=[])
-        bad['profiles'] = [dict(person, macs=[])]
-        self.assertIn('scope', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-        bad = self.fx.draft(windows=[])
-        bad['profiles'] = [dict(person), {'id': 'bob', 'name': 'Bob', 'network': 'kids',
-                                          'scope': 'devices', 'macs': ['02:00:00:00:00:aa']}]
+        bad = model(people=[dict(person, macs=[])])
+        self.assertIn('person_devices', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = model(people=[dict(person), {'id': 'bob', 'name': 'Bob', 'macs': ['02:00:00:00:00:aa']}])
         self.assertIn('device', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
-
-        overlap = self.fx.draft(windows=[])
-        overlap['profiles'] = [
-            {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
-            dict(person),
-        ]
-        self.assertTrue(self.fx.run('validate', overlap, NETWORKS, OFF, True)['ok'])
-        bad = self.fx.draft(windows=[])
-        bad['profiles'] = [
-            {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
-            {'id': 'bob', 'name': 'Bob', 'network': 'kids', 'scope': 'devices',
-             'macs': ['02:00:00:00:00:bb']},
-        ]
-        self.assertIn('duplicate_network', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
+        bad = model(people=[dict(person)], rules=[{'id': 'r1', 'name': 'R', 'who': 'person', 'person': 'missing',
+                                                   'what': 'internet', 'always': True}])
+        self.assertIn('rule_person', [b['code'] for b in self.fx.run('validate', bad, NETWORKS, OFF, True)['blockers']])
 
         now = 1767652200
-        cfg = {'enabled': True, 'profiles': [dict(person, network='')], 'windows': []}
-        states = self.fx.run('evaluate', cfg, now, {'alice': now + 600})
+        cfg = model(people=[person], rules=[])
+        states = self.fx.run('evaluate', cfg, now, {'person:alice': now + 600})
         self.assertEqual(states[0]['scope'], 'person')
-        m = self.fx.run('memberships', cfg, NETWORKS, now, {'alice': now + 600})
+        m = self.fx.run('memberships', cfg, NETWORKS, now, {'person:alice': now + 600})
         self.assertEqual(sorted(x['device'] for x in m), ['br-lan', 'br-lan.20', 'br-lan.30'])
         for x in m:
             self.assertEqual(x['macs'], ['02:00:00:00:00:aa'])
-        combined = m + self.fx.run('memberships', self.fx.draft(windows=[]), NETWORKS, now, {'kids': now + 600})
+        combined = m + self.fx.run('memberships', self.fx.draft(), NETWORKS, now, {'person:p_kids': now + 600})
         table = self.fx.run('render_table', combined)
-        self.assertIn('"br-lan.20" timeout', table)
         self.assertIn('"br-lan.20" . 02:00:00:00:00:aa timeout', table)
         self.assertIn('"br-lan" . 02:00:00:00:00:aa timeout', table)
+
+    def test_list_rule_never_blocks_firewall_or_internet(self):
+        cfg = model(people=[{'id': 'p1', 'name': 'Kid', 'macs': ['02:00:00:00:00:aa']}],
+                    lists=[{'id': 'b1', 'name': 'Apps', 'builtin': '', 'preset': 'social',
+                            'apps': ['tiktok'], 'domains': ['example.com']}],
+                    rules=[{'id': 'r_list', 'name': 'Lists', 'who': 'person', 'person': 'p1',
+                            'what': 'lists', 'lists': ['b1'], 'always': True, 'enabled': True}])
+        now = 1767652200
+        self.assertEqual(self.fx.run('evaluate', cfg, now, {}), [])
+        self.assertEqual(self.fx.run('memberships', cfg, NETWORKS, now, {}), [])
 
     def test_device_identity_helpers_read_real_files(self):
         root = self.fx.root
@@ -587,10 +630,6 @@ class ParentalPureTest(unittest.TestCase):
                          ['02:00:00:00:00:02', 'aa:bb:cc:dd:ee:01'])
         self.assertEqual(self.fx.run('normalize_mac', 'AA:BB:CC:DD:EE:01'), 'aa:bb:cc:dd:ee:01')
         self.assertIsNone(self.fx.run('normalize_mac', 'ff:00:00:00:00:00'))
-        self.assertTrue(self.fx.run('is_private_mac', '02:00:00:00:00:01'))
-        self.assertFalse(self.fx.run('is_private_mac', '00:11:22:33:44:55'))
-        self.assertFalse(self.fx.run('is_private_mac', 'bad'))
-
         aps = root / 'aps'
         cache = root / 'apscache'
         (aps / '102233445567').mkdir(parents=True)
@@ -604,7 +643,6 @@ class ParentalPureTest(unittest.TestCase):
         got = self.fx.run('enrolled_ap_macs', str(aps), str(cache))
         self.assertEqual(got, ['10:22:33:44:55:66', '10:22:33:44:55:67',
                                '10:22:33:44:55:77', '10:22:33:44:55:88'])
-
         arp = root / 'arp'
         arp.write_text(
             'IP address       HW type     Flags       HW address            Mask     Device\n'
@@ -615,27 +653,22 @@ class ParentalPureTest(unittest.TestCase):
         self.assertEqual(self.fx.run('arp_mac_for_ip', '192.168.1.50', str(arp)), '02:00:00:00:00:99')
         self.assertIsNone(self.fx.run('arp_mac_for_ip', '192.168.1.51', str(arp)))
         self.assertIsNone(self.fx.run('arp_mac_for_ip', '192.168.1.52', str(arp)))
-
         base_opts = {'sys_net_dir': str(sysdir), 'aps_dir': str(aps), 'aps_cache_dir': str(cache)}
         r = self.fx.run('check_protected_macs', ['aa:bb:cc:dd:ee:01'], base_opts)
         self.assertTrue(r['protected'])
         self.assertEqual(r['kind'], 'router')
-        self.assertIn('aa:bb:cc:dd:ee:01', r['reason'])
         r = self.fx.run('check_protected_macs', ['10:22:33:44:55:66'], base_opts)
         self.assertEqual(r['kind'], 'ap')
-        self.assertIn('10:22:33:44:55:66', r['reason'])
         r = self.fx.run('check_protected_macs', ['02:00:00:00:00:99'],
                         dict(base_opts, caller_ip='192.168.1.50', arp_path=str(arp)))
         self.assertEqual(r['kind'], 'caller')
-        self.assertIn('02:00:00:00:00:99', r['reason'])
-        blockers = self.fx.run('lockout_blockers', {'profiles': [
-            {'id': 'alice', 'scope': 'person', 'macs': ['aa:bb:cc:dd:ee:01']},
-            {'id': 'bob', 'scope': 'devices', 'network': 'kids', 'macs': ['10:22:33:44:55:66']},
-            {'id': 'kids', 'scope': 'network', 'network': 'kids', 'macs': []},
-        ]}, base_opts)
+        blockers = self.fx.run('lockout_blockers', model(
+            people=[{'id': 'alice', 'name': 'Alice', 'macs': ['aa:bb:cc:dd:ee:01']}],
+            rules=[{'id': 'bob', 'name': 'Bob', 'who': 'devices', 'network': 'kids',
+                    'macs': ['10:22:33:44:55:66'], 'what': 'internet', 'always': True},
+                   net_rule(id='kids', network='kids')]), base_opts)
         self.assertEqual([b['code'] for b in blockers], ['protected_device', 'protected_device'])
         self.assertEqual([b['mac'] for b in blockers], ['aa:bb:cc:dd:ee:01', '10:22:33:44:55:66'])
-
 
 @unittest.skipUnless(BINS, 'requires local ucode with fs.so')
 class ParentalRuntimeTest(unittest.TestCase):
@@ -643,6 +676,21 @@ class ParentalRuntimeTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.fx = Fixture(tmp.name, self.addCleanup)
+
+    def rule(self, id='r_school', who='person', person='p_kids', what='internet', network='',
+             macs=None, lists=None, always=False, days=None, start='22:00', end='07:00', enabled=True):
+        r = {'id': id, 'name': id, 'who': who, 'what': what, 'always': always,
+             'days': days if days is not None else ['mon', 'tue'], 'start': start, 'end': end, 'enabled': enabled}
+        if who == 'person': r['person'] = person
+        elif who == 'network': r['network'] = network
+        elif who == 'devices':
+            r['macs'] = macs or []
+            if network: r['network'] = network
+        if what == 'lists': r['lists'] = lists or []
+        return r
+
+    def pause(self, target='person:p_kids', minutes=60, **kw):
+        return self.fx.run('pause', dict(target=target, minutes=minutes, confirm=True, **kw))
 
     def test_review_apply_creates_private_config_table_and_cron(self):
         rev = self.fx.run('review', {'config': self.fx.draft(), 'enabled': True})
@@ -660,23 +708,24 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['enabled'])
         self.assertTrue(r['table']['exists'] and r['table']['owned'])
         self.assertTrue(r['cron']['present'])
-        self.assertEqual(stat.S_IMODE(self.fx.config_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.fx.people_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.fx.state_dir.stat().st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE((self.fx.state_dir / 'state.json').stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.fx.state_dir / 'model-state.json').stat().st_mode), 0o600)
         self.assertIn('start', (self.fx.root / 'fake-init.log').read_text().splitlines())
         self.assertFalse((self.fx.root / 'fake-init.start-locked').exists())
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
         self.assertIn('# easywrt-parental', self.fx.cron_text())
         st = self.fx.run('status')
         self.assertTrue(st['enabled'])
-        self.assertEqual(st['config']['profiles'][0]['id'], 'kids')
+        self.assertEqual(st['model']['people'][0]['id'], 'p_kids')
 
     def test_device_groups_are_scoped_and_never_escalate_to_a_whole_network(self):
-        draft = self.fx.draft(windows=[])
-        profile = draft['profiles'][0]
-        profile.update(scope='devices', macs=['02:00:00:00:00:AB', '02:00:00:00:00:cd'])
+        draft = self.fx.draft(rules=[self.rule(who='devices', network='kids',
+                                               macs=['02:00:00:00:00:AB', '02:00:00:00:00:cd'],
+                                               always=True)])
+        draft['people'] = []
         self.fx.apply_draft(draft)
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        r = self.pause('rule:r_school')
         self.assertTrue(r['ok'], r)
         table = self.fx.table_text()
         self.assertIn('"br-lan.20" . 02:00:00:00:00:ab timeout', table)
@@ -684,7 +733,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIn('ether saddr @client_macs counter drop', table)
         for bad in ([], ['ff:00:00:00:00:00'], ['00:00:00:00:00:00'], ['malformed'],
                     ['02:00:00:00:00:cd', '02:00:00:00:00:CD']):
-            profile['macs'] = bad
+            draft['rules'][0]['macs'] = bad
             self.assertFalse(self.fx.run('review', {'config': draft, 'enabled': True})['ok'])
 
     def test_external_change_and_foreign_rule_are_never_overwritten(self):
@@ -694,50 +743,495 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.fx.nft_state.write_text(extra)
         self.assertFalse(self.fx.run('reconcile')['ok'])
         self.assertEqual(self.fx.table_text(), extra)
-        self.fx.config_path.write_text('# Changed outside EasyWRT\n')
+        self.fx.people_path.write_text('# Changed outside EasyWRT\n')
         self.assertFalse(self.fx.run('review', {'config': self.fx.draft(), 'enabled': True})['ok'])
         self.assertFalse(self.fx.run('disable', {'confirm': True})['ok'])
         self.assertFalse(self.fx.run('recover')['ok'])
-        self.assertEqual(self.fx.config_path.read_text(), '# Changed outside EasyWRT\n')
+        self.assertEqual(self.fx.people_path.read_text(), '# Changed outside EasyWRT\n')
 
     def test_temporary_access_ends_on_pause(self):
-        self.fx.apply_draft()
-        args = {'profile': 'kids', 'minutes': 15, 'confirm': True}
-        allowed = self.fx.run('resume', args)
-        self.assertIn('kids', allowed['allows'])
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        allowed = self.fx.run('allow', {'target': 'person:p_kids', 'minutes': 15, 'confirm': True})
+        self.assertTrue(allowed['ok'], allowed)
+        self.assertIn('person:p_kids', allowed['allows'])
         self.assertFalse(allowed['still_paused'])
-        paused = self.fx.run('pause', args)
-        self.assertNotIn('kids', paused['allows'])
+        paused = self.pause()
+        self.assertNotIn('person:p_kids', paused['allows'])
         self.assertTrue(paused['still_paused'])
+        # Allow never lifts a manual pause.
+        allowed = self.fx.run('allow', {'target': 'person:p_kids', 'minutes': 15, 'confirm': True})
+        self.assertTrue(allowed['ok'], allowed)
+        self.assertTrue(allowed['still_paused'])
+        r = self.fx.run('resume', {'target': 'person:p_kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['paused'], [])
+
+    def test_resume_keeps_still_paused_when_a_schedule_is_active(self):
+        draft = self.fx.draft(rules=[{
+            'id': 'r_now', 'name': 'Now', 'who': 'person', 'person': 'p_kids',
+            'what': 'internet', 'always': True, 'enabled': True}])
+        self.fx.apply_draft(draft)
+        r = self.pause()
+        self.assertTrue(r['ok'], r)
+        r = self.fx.run('resume', {'target': 'person:p_kids', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['still_paused'])
+
+    def test_legacy_pause_only_profile_stays_paused_and_is_otherwise_inactive(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config profile 'other'\n"
+            "\toption name 'Other'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:02'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        rules = st['model']['rules']
+        self.assertEqual(len(rules), 2)
+        for rule in rules:
+            self.assertFalse(rule['enabled'], rule)
+            self.assertTrue(rule['always'], rule)
+        kid_rule = next(rule for rule in rules if 'aa:bb:cc:dd:ee:01' in rule['macs'])
+        other_rule = next(rule for rule in rules if 'aa:bb:cc:dd:ee:02' in rule['macs'])
+        self.assertEqual(st['model']['pauses'], {'rule:' + kid_rule['id']: st['model']['pauses'].get('rule:' + kid_rule['id'])})
+        self.assertNotIn('rule:' + other_rule['id'], st['model']['pauses'])
+        self.assertEqual([x['profile'] for x in st['active']], ['rule:' + kid_rule['id']])
+        self.assertIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
+        self.assertNotIn('aa:bb:cc:dd:ee:02', self.fx.table_text())
+        r = self.fx.run('resume', {'target': 'rule:' + kid_rule['id'], 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(r['paused'], [])
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
+
+    def test_legacy_pause_and_allow_map_only_to_their_own_profile(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config profile 'kid_2'\n"
+            "\toption name 'Kid Two'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:02'\n"
+            "config window 'w'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+            "config window 'w_2'\n"
+            "\toption profile 'kid_2'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        exp = int(time.time()) + 3600
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': exp}, 'allows': {'kid_2': exp}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertEqual(sorted(st['model']['pauses']), ['rule:r_w'])
+        self.assertEqual(sorted(st['model']['allows']), ['rule:r_w_2'])
+
+    def test_recover_settles_interrupted_transaction_before_legacy_import(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        txdir = self.fx.root / 'etc/easywrt/transactions'
+        txdir.mkdir(parents=True, exist_ok=True)
+        txdir.chmod(0o700)
+        (txdir / 'parental.json').write_text(json.dumps({
+            'generation': gen, 'after': 'b' * 64, 'had_people': False,
+            'had_runtime': False, 'boot': True}))
+        (txdir / 'parental.json').chmod(0o600)
+        r = self.fx.run('recover')
+        self.assertTrue(r['ok'], r)
+        self.assertFalse((txdir / 'parental.json').exists())
+        self.assertIsNone(self.fx.run('status')['migration'])
+        self.assertIn('config rule "r_w1"', self.fx.people_path.read_text())
+
+    def test_saving_after_removing_person_or_rule_drops_their_pauses_and_allows(self):
+        draft = self.fx.draft(rules=[self.rule(id='r_kids', person='p_kids'),
+                                     self.rule(id='r_teen', person='p_teen')])
+        draft['people'] = [{'id': 'p_kids', 'name': 'Kids', 'macs': ['aa:bb:cc:dd:ee:01']},
+                           {'id': 'p_teen', 'name': 'Teen', 'macs': ['aa:bb:cc:dd:ee:02']}]
+        self.fx.apply_draft(draft)
+        self.assertTrue(self.pause('person:p_kids')['ok'])
+        self.assertTrue(self.pause('person:p_teen')['ok'])
+        self.assertTrue(self.fx.run('allow', {'target': 'rule:r_kids', 'minutes': 60, 'confirm': True})['ok'])
+        self.assertTrue(self.fx.run('allow', {'target': 'rule:r_teen', 'minutes': 60, 'confirm': True})['ok'])
+        new = copy.deepcopy(draft)
+        new['people'] = [new['people'][0]]
+        new['rules'] = [new['rules'][0]]
+        r = self.fx.apply_draft(new)
+        self.assertTrue(r['ok'], r)
+        saved = self.fx.run('status')['model']
+        self.assertEqual(list(saved['pauses']), ['person:p_kids'])
+        self.assertNotIn('person:p_teen', saved['pause_set'])
+        self.assertEqual(list(saved['allows']), ['rule:r_kids'])
+
+    def test_switched_off_legacy_config_imports_and_stays_off(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(r['enabled'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertFalse(st['enabled'])
+        self.assertFalse(st['model']['enabled'])
+        self.assertEqual(len(st['model']['rules']), 1)
+        self.assertFalse((self.fx.root / 'fake-init.on').exists())
+        self.assertIsNone(self.fx.table_text())
+        self.assertNotIn('# easywrt-parental', self.fx.cron_text())
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+
+    def test_legacy_person_pause_maps_only_to_the_person_target(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption scope 'person'\n"
+            "\toption dns 'kids'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertEqual(list(st['model']['pauses']), ['person:p_kid'])
+        self.assertNotIn('rule:r_kid_all', st['model']['pauses'])
+        r = self.fx.run('resume', {'target': 'person:p_kid', 'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(self.fx.run('status')['model']['pauses'], {})
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text() or '')
+
+    def test_upgrade_leaves_legacy_state_for_downgrade_and_keeps_model_state(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        old_state = json.dumps({'schema': 1, 'generation': gen, 'enabled': True, 'updated': 1})
+        (self.fx.state_dir / 'state.json').write_text(old_state)
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        self.assertEqual((self.fx.state_dir / 'state.json').read_text(), old_state)
+        model_state = self.fx.state_dir / 'model-state.json'
+        self.assertTrue(model_state.exists())
+        self.assertEqual(stat.S_IMODE(model_state.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(model_state.read_text())['generation'],
+                         hashlib.sha256(self.fx.people_path.read_bytes()).hexdigest())
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        # Simulate an old version editing its legacy config after downgrade.
+        legacy2 = legacy.replace("option name 'Kid'", "option name 'Kid old'")
+        self.fx.config_path.write_text(legacy2)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(legacy2.encode()).hexdigest(),
+            'enabled': True, 'updated': 2}))
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'])
+        self.assertEqual(st['model']['rules'][0]['name'], 'Kid')
+        self.assertTrue(self.fx.run('reconcile')['ok'])
+        st = self.fx.run('status')
+        self.assertFalse(st['drift'])
+        self.assertEqual(st['model']['rules'][0]['name'], 'Kid')
+
+    def test_disable_imports_a_legacy_policy_as_disabled(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        r = self.fx.run('disable', {'confirm': True})
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(r['enabled'])
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertFalse(st['enabled'])
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        self.assertIsNone(self.fx.table_text())
+        self.assertFalse((self.fx.root / 'fake-init.on').exists())
+
+    def test_start_with_new_rules_saves_enabled_model_over_legacy(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        old_state = json.dumps({'schema': 1, 'generation': gen, 'enabled': True, 'updated': 1})
+        (self.fx.state_dir / 'state.json').write_text(old_state)
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        draft = self.fx.draft()
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        refused = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                        'fingerprint': rev['fingerprint']})
+        self.assertFalse(refused['ok'])
+        self.assertEqual(refused['error'], 'v2_config')
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                  'fingerprint': rev['fingerprint'], 'replace_legacy': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['enabled'])
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertEqual(st['model']['people'][0]['id'], 'p_kids')
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        self.assertEqual((self.fx.state_dir / 'state.json').read_text(), old_state)
+        self.assertIn('table inet easywrt_parental', self.fx.table_text())
+
+    def test_legacy_devices_profile_keeps_its_network(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': hashlib.sha256(legacy.encode()).hexdigest(),
+            'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        st = self.fx.run('status')
+        self.assertTrue(st['migration']['needed'])
+        self.assertTrue(st['migration']['ok'], st['migration'])
+        self.assertIn('devices_network_kept', [n['code'] for n in st['migration']['notes']])
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        rule = st['model']['rules'][0]
+        self.assertEqual(rule['who'], 'devices')
+        self.assertEqual(rule['network'], 'kids')
+        self.assertEqual(rule['macs'], ['aa:bb:cc:dd:ee:01'])
+
+    def test_missing_legacy_network_does_not_stop_the_import(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'bad'\n"
+            "\toption name 'Bad'\n"
+            "\toption network 'gone'\n"
+            "\toption scope 'network'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w_bad'\n"
+            "\toption profile 'bad'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+            "config window 'w_kid'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        (self.fx.state_dir / 'state.json').write_text(json.dumps({
+            'schema': 1, 'generation': gen, 'enabled': True, 'updated': int(time.time())}))
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        self.fx.runtime_path.parent.mkdir(parents=True, exist_ok=True)
+        self.fx.runtime_path.parent.chmod(0o700)
+        self.fx.runtime_path.write_text(json.dumps({
+            'schema': 1, 'pauses': {'kid': int(time.time()) + 3600}, 'allows': {}}))
+        self.fx.runtime_path.chmod(0o600)
+        r = self.fx.run('reconcile')
+        self.assertTrue(r['ok'], r)
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertEqual(len(st['model']['rules']), 2)
+        self.assertIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
 
     def test_manual_pause_and_resume(self):
-        self.fx.apply_draft(self.fx.draft(windows=[]))
-        bad = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': False})
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        bad = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 60, 'confirm': False})
         self.assertEqual(bad['error'], 'confirm')
-        bad = self.fx.run('pause', {'profile': 'kids', 'minutes': 0, 'confirm': True})
+        bad = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 0, 'confirm': True})
         self.assertEqual(bad['error'], 'minutes')
-        bad = self.fx.run('pause', {'profile': 'missing', 'minutes': 60, 'confirm': True})
+        bad = self.fx.run('pause', {'target': 'person:missing', 'minutes': 60, 'confirm': True})
         self.assertEqual(bad['error'], 'not_found')
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        r = self.pause()
         self.assertTrue(r['ok'], r)
-        self.assertIn('kids', r['paused'])
-        self.assertIn('"br-lan.20" timeout', self.fx.table_text())
-        rt = json.loads(self.fx.runtime_path.read_text())
-        self.assertIn('kids', rt['pauses'])
+        self.assertIn('person:p_kids', r['paused'])
+        self.assertIn('"br-lan.20" . aa:bb:cc:dd:ee:01 timeout', self.fx.table_text())
+        self.assertIn('person:p_kids', self.fx.run('status')['model']['pauses'])
         self.assertEqual(stat.S_IMODE(self.fx.runtime_path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.fx.runtime_path.parent.stat().st_mode), 0o700)
-        r = self.fx.run('resume', {'profile': 'kids', 'confirm': False})
+        r = self.fx.run('resume', {'target': 'person:p_kids', 'confirm': False})
         self.assertEqual(r['error'], 'confirm')
-        r = self.fx.run('resume', {'profile': 'kids', 'confirm': True})
+        r = self.fx.run('resume', {'target': 'person:p_kids', 'confirm': True})
         self.assertTrue(r['ok'], r)
         self.assertEqual(r['paused'], [])
         self.assertFalse(r['still_paused'])
-        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
 
     def test_disable_keeps_config_and_cleans_owned_state(self):
         self.fx.apply_draft()
-        self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.pause()
         bad = self.fx.run('disable', {'confirm': False})
         self.assertEqual(bad['error'], 'confirm')
         r = self.fx.run('disable', {'confirm': True})
@@ -745,10 +1239,10 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['enabled'])
         self.assertIsNone(self.fx.table_text())
         self.assertNotIn('# easywrt-parental', self.fx.cron_text())
-        self.assertTrue(self.fx.config_path.exists())
-        self.assertIn('option enabled \'0\'', self.fx.config_path.read_text())
-        self.assertIn('config profile "kids"', self.fx.config_path.read_text())
-        self.assertIn('config window "school"', self.fx.config_path.read_text())
+        self.assertTrue(self.fx.people_path.exists())
+        self.assertIn("option enabled '0'", self.fx.people_path.read_text())
+        self.assertIn('config person "p_kids"', self.fx.people_path.read_text())
+        self.assertIn('config rule "r_school"', self.fx.people_path.read_text())
         self.assertFalse(self.fx.runtime_path.exists())
         self.assertFalse((self.fx.root / 'fake-init.on').exists())
 
@@ -758,15 +1252,13 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertIsNone(self.fx.table_text())
         self.assertNotIn('# easywrt-parental', self.fx.cron_text())
-        self.assertTrue(self.fx.config_path.exists())
-        # Failure path: cron write fails and nft delete fails.
+        self.assertTrue(self.fx.people_path.exists())
         self.fx.apply_draft()
         self.fx.write_module(crontab_install=self.fx.fail_crontab)
         res = self.fx.run_helper('stop', env={'PARENTAL_TEST_FAIL_DELETE': '1'})
         self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
-        # Owned table is still there because deletion failed; config retained.
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
-        self.assertTrue(self.fx.config_path.exists())
+        self.assertTrue(self.fx.people_path.exists())
 
     def test_inactive_reinstall_needs_a_new_review(self):
         self.fx.apply_draft()
@@ -774,7 +1266,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         (self.fx.root / 'fake-init.on').unlink()
         self.assertFalse(self.fx.run('status')['boot'])
         self.assertFalse(self.fx.run('recover')['ok'])
-        self.assertFalse(self.fx.run('pause', {'profile': 'kids', 'minutes': 30, 'confirm': True})['ok'])
+        self.assertFalse(self.pause(minutes=30)['ok'])
         self.fx.run('reconcile')
         self.assertIsNone(self.fx.table_text())
         self.assertTrue(self.fx.apply_draft()['ok'])
@@ -789,8 +1281,7 @@ class ParentalRuntimeTest(unittest.TestCase):
                                   'confirm': True, 'fingerprint': rev['fingerprint']})
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'offload')
-        self.assertFalse(self.fx.config_path.exists())
-        # Create valid state, then turn on offload; reconcile must quiesce the owned table.
+        self.assertFalse(self.fx.people_path.exists())
         self.fx.write_firewall(sw='0')
         self.fx.apply_draft()
         self.assertIsNotNone(self.fx.table_text())
@@ -799,17 +1290,12 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'offload')
         self.assertIsNone(self.fx.table_text())
-        self.assertTrue(self.fx.config_path.exists())
+        self.assertTrue(self.fx.people_path.exists())
 
     def test_reconcile_retries_when_a_network_device_is_missing(self):
-        draft = {
-            'enabled': True,
-            'profiles': [
-                {'id': 'kids', 'name': 'Kids', 'network': 'kids'},
-                {'id': 'guest', 'name': 'Guest', 'network': 'guest'},
-            ],
-            'windows': []
-        }
+        draft = self.fx.draft(rules=[self.rule(id='rk', who='network', network='kids'),
+                                     self.rule(id='rg', who='network', network='guest')])
+        draft['people'] = []
         self.assertTrue(self.fx.apply_draft(draft)['ok'])
         self.assertTrue(self.fx.run('stop')['ok'])
         (self.fx.etc / 'config/network').write_text(
@@ -821,7 +1307,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertTrue(r['ok'], r)
         self.assertTrue(r['enabled'])
         self.assertIn('# easywrt-parental', self.fx.cron_text())
-        r = self.fx.run('pause', {'profile': 'guest', 'minutes': 60, 'confirm': True})
+        r = self.pause('rule:rg')
         self.assertTrue(r['ok'], r)
         self.assertIn('"br-lan.30" timeout', self.fx.table_text())
         self.assertNotIn('"br-lan.20"', self.fx.table_text())
@@ -857,7 +1343,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'collision')
         self.assertEqual(self.fx.table_text(), foreign)
-        self.assertFalse(self.fx.config_path.exists())
+        self.assertFalse(self.fx.people_path.exists())
         r = self.fx.run('stop')
         self.assertFalse(r['ok'])
         self.assertIn('collision', r['failures'])
@@ -865,13 +1351,10 @@ class ParentalRuntimeTest(unittest.TestCase):
 
     def test_invalid_batch_rolls_back_config_and_keeps_old_table(self):
         self.fx.apply_draft()
-        old_config = self.fx.config_path.read_text()
+        self.pause()
+        old_config = self.fx.people_path.read_text()
         old_table = self.fx.table_text()
-        # Pause first so the old table has a membership.
-        self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
-        old_table = self.fx.table_text()
-        draft = self.fx.draft(windows=[{'id': 'new', 'profile': 'kids', 'days': ['sat'],
-                                        'start': '10:00', 'end': '11:00', 'enabled': True}])
+        draft = self.fx.draft(rules=[self.rule(id='r_new', days=['sat'], start='10:00', end='11:00')])
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertTrue(rev['ok'], rev)
         r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
@@ -880,18 +1363,17 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'nft_validate')
         self.assertEqual(r['rollback'], 'restored')
-        self.assertEqual(self.fx.config_path.read_text(), old_config)
+        self.assertEqual(self.fx.people_path.read_text(), old_config)
         self.assertEqual(self.fx.table_text(), old_table)
 
     def test_failed_pause_restores_previous_runtime_and_table(self):
-        self.fx.apply_draft(self.fx.draft(windows=[]))
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True},
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.fx.run('pause', {'target': 'person:p_kids', 'minutes': 60, 'confirm': True},
                         env={'PARENTAL_TEST_FAIL_VALIDATE': '1'})
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'nft_validate')
-        rt = json.loads(self.fx.runtime_path.read_text())
-        self.assertNotIn('kids', rt['pauses'])
-        self.assertNotIn('"br-lan.20"', self.fx.table_text())
+        self.assertNotIn('person:p_kids', self.fx.run('status')['model']['pauses'])
+        self.assertNotIn('aa:bb:cc:dd:ee:01', self.fx.table_text())
 
     def test_recover_rebuilds_after_manual_deletion(self):
         self.fx.apply_draft()
@@ -908,11 +1390,11 @@ class ParentalRuntimeTest(unittest.TestCase):
         module = self.fx.mod / 'parental.uc'
         source = module.read_text()
         self.assertTrue(self.fx.apply_draft()['ok'])
-        old = self.fx.config_path.read_text()
-        draft = self.fx.draft(windows=[], name='Children')
+        old = self.fx.people_path.read_text()
+        draft = self.fx.draft(name='Children')
         cuts = {
             'let error = null;\n\tif (current_generation() !== gen': 'old',
-            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": 'old',
+            "let result = model.enabled ? reconcile_model(model, { sync: 'always' }) : cleanup_disabled();": 'old',
             "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": 'new',
         }
         for line, kept in cuts.items():
@@ -931,16 +1413,16 @@ class ParentalRuntimeTest(unittest.TestCase):
                 status = self.fx.run('status')
                 self.assertFalse(status['recovery'])
                 self.assertTrue(status['enabled'] and status['table']['exists'] and status['cron']['present'])
-                self.assertEqual(self.fx.config_path.read_text() == old, kept == 'old')
+                self.assertEqual(self.fx.people_path.read_text() == old, kept == 'old')
                 self.assertTrue(self.fx.apply_draft(self.fx.draft())['ok'], 'saving works again')
-                self.assertEqual(self.fx.config_path.read_text(), old)
+                self.assertEqual(self.fx.people_path.read_text(), old)
 
     def test_turning_unchanged_controls_back_on_survives_a_power_loss(self):
         module = self.fx.mod / 'parental.uc'
         source = module.read_text()
         self.assertTrue(self.fx.apply_draft()['ok'])
         for line, on in {
-            "let result = config.enabled ? reconcile_inner(config, { reset: true, sync: 'always' })": False,
+            "let result = model.enabled ? reconcile_model(model, { sync: 'always' }) : cleanup_disabled();": False,
             "if (!finish_tx('parental').ok) return { ok: false, error: 'recovery' };\n\tif (snap.id)": True,
         }.items():
             with self.subTest(on=on):
@@ -962,14 +1444,14 @@ class ParentalRuntimeTest(unittest.TestCase):
         st = self.fx.run('status')
         self.assertFalse(st['present'])
         self.assertFalse(st['enabled'])
-        self.assertEqual(st['config']['profiles'], [])
+        self.assertEqual(st['model']['people'], [])
         r = self.fx.run('disable', {'confirm': True})
         self.assertTrue(r['ok'])
         r = self.fx.run('stop')
         self.assertTrue(r['ok'])
         r = self.fx.run('recover')
         self.assertTrue(r['ok'])
-        self.assertFalse(self.fx.config_path.exists())
+        self.assertFalse(self.fx.people_path.exists())
 
     def test_init_and_helper_are_executable_and_stop_returns_status(self):
         helper = OVERLAY / 'usr/libexec/easywrt-parental'
@@ -983,18 +1465,18 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_failed_stop_preserves_active_pause_runtime_and_cron(self):
-        self.fx.apply_draft(self.fx.draft(windows=[]))
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.pause()
         self.assertTrue(r['ok'], r)
-        before = self.fx.runtime_path.read_text()
+        before = self.fx.people_path.read_text()
         res = self.fx.run_helper('stop', env={'PARENTAL_TEST_FAIL_DELETE': '1'})
         self.assertNotEqual(res.returncode, 0)
-        self.assertEqual(self.fx.runtime_path.read_text(), before)
+        self.assertEqual(self.fx.people_path.read_text(), before)
         self.assertIn('# easywrt-parental', self.fx.cron_text())
         self.assertIn('table inet easywrt_parental', self.fx.table_text())
 
     def test_removal_lock_blocks_parental_changes_until_released(self):
-        self.fx.apply_draft(self.fx.draft(windows=[]))
+        self.fx.apply_draft(self.fx.draft(rules=[]))
         runtime = self.fx.root / 'tmp/easywrt-parental'
         runtime.mkdir(parents=True, exist_ok=True)
         runtime.chmod(0o700)
@@ -1002,7 +1484,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            r = self.fx.run('pause', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+            r = self.pause(minutes=30)
             self.assertFalse(r['ok'])
             self.assertEqual(r['error'], 'lock')
             r = self.fx.run('reconcile')
@@ -1010,7 +1492,7 @@ class ParentalRuntimeTest(unittest.TestCase):
             self.assertEqual(r['error'], 'lock')
         finally:
             os.close(fd)
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 30, 'confirm': True})
+        r = self.pause(minutes=30)
         self.assertTrue(r['ok'], r)
 
     def test_runtime_remaining_time_does_not_increase_on_backward_clock_step(self):
@@ -1018,8 +1500,8 @@ class ParentalRuntimeTest(unittest.TestCase):
         (self.fx.root / 'clock-wall').write_text(str(wall))
         (self.fx.root / 'clock-mono').write_text(str(mono))
         self.fx.write_module(fake_clock=True)
-        self.fx.apply_draft(self.fx.draft(windows=[]))
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.pause()
         self.assertTrue(r['ok'], r)
         env = {
             'PARENTAL_TEST_STEP_CLOCK_FILE': str(self.fx.root / 'clock-wall'),
@@ -1028,17 +1510,32 @@ class ParentalRuntimeTest(unittest.TestCase):
         r = self.fx.run('reconcile', env=env)
         self.assertTrue(r['ok'], r)
         st = self.fx.run('status')
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['person:p_kids'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
+
+    def test_runtime_remaining_time_falls_after_backward_clock_step(self):
+        wall, mono = 2000000000, 1000
+        (self.fx.root / 'clock-wall').write_text(str(wall))
+        (self.fx.root / 'clock-mono').write_text(str(mono))
+        self.fx.write_module(fake_clock=True)
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.pause()
+        self.assertTrue(r['ok'], r)
+        (self.fx.root / 'clock-wall').write_text(str(wall - 3600))
+        (self.fx.root / 'clock-mono').write_text(str(mono + 600))
+        st = self.fx.run('status')
+        left = st['pauses']['person:p_kids'] - st['time']
+        self.assertLessEqual(left, 3000)
+        self.assertGreater(left, 2900)
 
     def test_runtime_failure_branch_does_not_extend_pause_on_backward_clock(self):
         wall, mono = 2000000000, 1000
         (self.fx.root / 'clock-wall').write_text(str(wall))
         (self.fx.root / 'clock-mono').write_text(str(mono))
         self.fx.write_module(fake_clock=True)
-        self.fx.apply_draft(self.fx.draft(windows=[]))
-        r = self.fx.run('pause', {'profile': 'kids', 'minutes': 60, 'confirm': True})
+        self.fx.apply_draft(self.fx.draft(rules=[]))
+        r = self.pause()
         self.assertTrue(r['ok'], r)
         env = {
             'PARENTAL_TEST_STEP_CLOCK_FILE': str(self.fx.root / 'clock-wall'),
@@ -1048,7 +1545,7 @@ class ParentalRuntimeTest(unittest.TestCase):
         r = self.fx.run('reconcile', env=env)
         self.assertEqual(r['error'], 'nft_apply')
         st = self.fx.run('status')
-        left = st['pauses']['kids'] - st['time']
+        left = st['pauses']['person:p_kids'] - st['time']
         self.assertLessEqual(left, 3600)
         self.assertGreater(left, 3500)
 
@@ -1061,15 +1558,14 @@ class ParentalRuntimeTest(unittest.TestCase):
         (aps / 'enabled').write_text('1')
 
     def test_person_blocks_on_every_network_and_follows_a_new_network(self):
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                              'macs': ['02:00:00:00:00:aa']}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa']}]
         self.fx.apply_draft(draft)
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        r = self.pause('person:alice')
         self.assertTrue(r['ok'], r)
         table = self.fx.table_text()
         for dev in ('br-lan', 'br-lan.20', 'br-lan.30'):
-            self.assertIn('"%s" . 02:00:00:00:00:aa timeout' % dev, table)
+            self.assertIn(f'"{dev}" . 02:00:00:00:00:aa timeout', table)
         with open(self.fx.etc / 'config/network', 'a') as f:
             f.write("\nconfig interface 'iot'\n\toption device 'br-lan.40'\n")
         r = self.fx.run('reconcile')
@@ -1078,21 +1574,19 @@ class ParentalRuntimeTest(unittest.TestCase):
 
     def test_lockout_refuses_router_ap_and_reports_unknown_caller(self):
         self._write_protected_fixture()
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                              'macs': ['aa:bb:cc:dd:ee:01']}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': ['aa:bb:cc:dd:ee:01']}]
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertFalse(rev['ok'])
         self.assertEqual(rev['blockers'][0]['code'], 'protected_device')
         self.assertIn('aa:bb:cc:dd:ee:01', rev['blockers'][0]['message'])
-        draft['profiles'] = [{'id': 'bob', 'name': 'Bob', 'network': 'kids', 'scope': 'devices',
-                              'macs': ['10:22:33:44:55:66']}]
+        draft['people'] = []
+        draft['rules'] = [self.rule(who='devices', network='kids', macs=['10:22:33:44:55:66'], always=True)]
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertFalse(rev['ok'])
         self.assertIn('10:22:33:44:55:66', rev['blockers'][0]['message'])
-
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                              'macs': ['02:00:00:00:00:aa']}]
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa']}]
+        draft['rules'] = []
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertTrue(rev['ok'], rev)
         self.assertIn('caller_unknown', [n['code'] for n in rev['notices']])
@@ -1108,9 +1602,8 @@ class ParentalRuntimeTest(unittest.TestCase):
             'IP address       HW type     Flags       HW address            Mask     Device\n'
             '192.168.1.50     0x1         0x2         02:00:00:00:00:aa     *        br-lan\n'
             '192.168.1.51     0x1         0x2         02:00:00:00:00:bb     *        br-lan\n')
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                              'macs': ['02:00:00:00:00:aa']}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa']}]
         for ip in ('192.168.1.50', '::ffff:192.168.1.50'):
             rev = self.fx.run('review', {'config': draft, 'enabled': True, 'caller_ip': ip})
             self.assertFalse(rev['ok'])
@@ -1122,33 +1615,32 @@ class ParentalRuntimeTest(unittest.TestCase):
         r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
                                   'fingerprint': rev['fingerprint'], 'caller_ip': '192.168.1.51'})
         self.assertTrue(r['ok'], r)
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.50'})
+        r = self.fx.run('pause', {'target': 'person:alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.50'})
         self.assertEqual(r['error'], 'protected_device')
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.51'})
+        r = self.fx.run('pause', {'target': 'person:alice', 'minutes': 60, 'confirm': True, 'caller_ip': '192.168.1.51'})
         self.assertTrue(r['ok'], r)
 
     def test_person_on_two_networks_with_one_interface_is_added_once(self):
         with open(self.fx.etc / 'config/network', 'a') as f:
             f.write("\nconfig interface 'lan_alias'\n\toption device 'br-lan'\n")
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person',
-                              'macs': ['02:00:00:00:00:aa']}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa']}]
         self.fx.apply_draft(draft)
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        r = self.pause('person:alice')
         self.assertTrue(r['ok'], r)
         self.assertEqual(self.fx.table_text().count('"br-lan" . 02:00:00:00:00:aa timeout'), 1)
 
     def test_saved_protected_profile_warns_but_still_enforces(self):
         self._write_protected_fixture()
         normal = '02:00:00:00:00:aa'
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [{'id': 'alice', 'name': 'Alice', 'scope': 'person', 'macs': [normal]}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [{'id': 'alice', 'name': 'Alice', 'macs': [normal]}]
         self.fx.apply_draft(draft)
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        r = self.pause('person:alice')
         self.assertTrue(r['ok'], r)
-        text = self.fx.config_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
-        self.fx.config_path.write_text(text)
-        state_path = self.fx.state_dir / 'state.json'
+        text = self.fx.people_path.read_text().replace(normal, 'aa:bb:cc:dd:ee:01')
+        self.fx.people_path.write_text(text)
+        state_path = self.fx.state_dir / 'model-state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
         state_path.write_text(json.dumps(state))
@@ -1161,38 +1653,37 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIn('aa:bb:cc:dd:ee:01', st['warnings'][0]['message'])
         self.assertIn('Its restrictions still apply', st['warnings'][0]['message'])
         self.assertNotIn('Cannot block', st['warnings'][0]['message'])
-        r = self.fx.run('pause', {'profile': 'alice', 'minutes': 60, 'confirm': True})
+        r = self.pause('person:alice')
         self.assertFalse(r['ok'])
         self.assertEqual(r['error'], 'protected_device')
 
     def test_several_saved_protected_profiles_can_be_cleaned_one_by_one(self):
         self._write_protected_fixture()
         one, two = 'aa:bb:cc:dd:ee:01', '10:22:33:44:55:66'
-        draft = self.fx.draft(windows=[])
-        draft['profiles'] = [
-            {'id': 'alice', 'name': 'Alice', 'scope': 'person', 'macs': ['02:00:00:00:00:aa', '02:00:00:00:00:01']},
-            {'id': 'bob', 'name': 'Bob', 'scope': 'person', 'macs': ['02:00:00:00:00:bb', '02:00:00:00:00:02']}]
+        draft = self.fx.draft(rules=[])
+        draft['people'] = [
+            {'id': 'alice', 'name': 'Alice', 'macs': ['02:00:00:00:00:aa', '02:00:00:00:00:01']},
+            {'id': 'bob', 'name': 'Bob', 'macs': ['02:00:00:00:00:bb', '02:00:00:00:00:02']}]
         self.fx.apply_draft(draft)
-        text = self.fx.config_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
-        self.fx.config_path.write_text(text)
-        state_path = self.fx.state_dir / 'state.json'
+        text = self.fx.people_path.read_text().replace('02:00:00:00:00:01', one).replace('02:00:00:00:00:02', two)
+        self.fx.people_path.write_text(text)
+        state_path = self.fx.state_dir / 'model-state.json'
         state = json.loads(state_path.read_text())
         state['generation'] = hashlib.sha256(text.encode()).hexdigest()
         state_path.write_text(json.dumps(state))
-        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa']
-        draft['profiles'][1]['macs'] = ['02:00:00:00:00:bb', two]
+        draft['people'][0]['macs'] = ['02:00:00:00:00:aa']
+        draft['people'][1]['macs'] = ['02:00:00:00:00:bb', two]
         self.fx.apply_draft(draft)
         self.assertEqual([w['mac'] for w in self.fx.run('status')['warnings']], [two])
-        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa', one]
+        draft['people'][0]['macs'] = ['02:00:00:00:00:aa', one]
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertEqual([b.get('mac') for b in rev['blockers']], [one])
         self.assertTrue(self.fx.run('disable', {'confirm': True})['ok'])
         warning = self.fx.run('status')['warnings'][0]['message']
         self.assertNotIn('still apply', warning)
-        draft['profiles'][0]['macs'] = ['02:00:00:00:00:aa']
+        draft['people'][0]['macs'] = ['02:00:00:00:00:aa']
         rev = self.fx.run('review', {'config': draft, 'enabled': True})
         self.assertEqual([b.get('mac') for b in rev['blockers']], [two])
-
 
 class FakeAdGuardHandler(BaseHTTPRequestHandler):
     def _auth(self):
@@ -1226,6 +1717,12 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             if self.server.catalog is None:
                 return self._reply(404, {})
             return self._reply(200, self.server.catalog)
+        if self.path == '/control/filtering/status':
+            if self.server.filtering_status == 'null':
+                return self._reply(200, None)
+            if isinstance(self.server.filtering_status, dict):
+                return self._reply(200, copy.deepcopy(self.server.filtering_status))
+            return self._reply(200, {'user_rules': copy.deepcopy(self.server.user_rules)})
         return self._reply(404, {})
 
     def do_POST(self):
@@ -1265,6 +1762,9 @@ class FakeAdGuardHandler(BaseHTTPRequestHandler):
             before = len(self.server.clients)
             self.server.clients = [c for c in self.server.clients if c['name'] != body.get('name')]
             return self._reply(200 if len(self.server.clients) < before else 400, {})
+        if self.path == '/control/filtering/set_rules':
+            self.server.user_rules = copy.deepcopy(body.get('rules') or [])
+            return self._reply(200)
         return self._reply(404, {})
 
     def log_message(self, *args):
@@ -1279,6 +1779,8 @@ class FakeAdGuardServer(HTTPServer):
         self.clients = []
         self.catalog = {'blocked_services': [
             {'id': 'tiktok'}, {'id': 'instagram'}, {'id': 'discord'}, {'id': 'roblox'}]}
+        self.user_rules = []
+        self.filtering_status = 'normal'
         self.delay = 0
         self.requests = []
         self.fail_names = set()
@@ -1324,7 +1826,17 @@ class ParentalDnsTest(unittest.TestCase):
         return srv
 
     def dns_draft(self, profiles, enabled=True):
-        return {'enabled': enabled, 'profiles': profiles, 'windows': []}
+        lists, rules = [], []
+        for p in profiles:
+            level = p.get('dns', '')
+            if not level or level == 'off':
+                continue
+            lid = 'l_' + p['id']
+            lists.append({'id': lid, 'name': level, 'builtin': level})
+            rules.append({'id': p['id'], 'name': p.get('name', ''), 'who': 'devices',
+                          'macs': p.get('macs', []), 'what': 'lists', 'lists': [lid],
+                          'always': True, 'enabled': True})
+        return {'schema': 2, 'enabled': enabled, 'people': [], 'lists': lists, 'rules': rules}
 
     def apply(self, draft):
         rev = self.fx.run('review', {'config': draft, 'enabled': draft['enabled']})
@@ -1335,33 +1847,32 @@ class ParentalDnsTest(unittest.TestCase):
         return r
 
     def test_dns_validation_and_render(self):
-        old = {'id': 'kids', 'name': 'Kids Wi-Fi', 'network': 'kids', 'scope': 'network', 'macs': []}
+        def model(level, who='devices'):
+            r = {'id': 'r1', 'name': 'R', 'who': who, 'what': 'lists', 'lists': ['l1'],
+                 'always': True, 'enabled': True}
+            if who == 'devices':
+                r['macs'] = ['02:00:00:00:00:01']
+            if who == 'network':
+                r['network'] = 'kids'
+            return {'schema': 2, 'enabled': True, 'people': [], 'rules': [r],
+                    'lists': [{'id': 'l1', 'name': 'DNS', 'builtin': level}]}
         nets = [{'name': 'kids', 'device': 'br-lan.20'}]
-        r = self.fx.run('validate', {'enabled': True, 'profiles': [old], 'windows': []}, nets, None, True)
-        self.assertTrue(r['ok'], r)
-        self.assertNotIn('option dns', self.fx.run('render_config', {'enabled': True, 'profiles': [old], 'windows': []}))
+        for level in ('standard', 'kids', 'strict'):
+            r = self.fx.run('validate', model(level), nets, None, True)
+            self.assertTrue(r['ok'], (level, r))
+            out = self.fx.run('render_config', r['config'])
+            self.assertIn(f'\toption builtin "{level}"', out)
+        r = self.fx.run('validate', model('ultra'), nets, None, True)
+        self.assertFalse(r['ok'])
+        self.assertIn('list_builtin', [b['code'] for b in r['blockers']])
+        r = self.fx.run('validate', model('kids', 'network'), nets, None, True)
+        self.assertFalse(r['ok'])
+        self.assertIn('network_what', [b['code'] for b in r['blockers']])
         parsed = self.fx.run('parse_config', "config profile 'p1'\n\toption name 'Old'\n\toption network 'kids'\n")
         self.assertEqual(parsed['profiles'][0]['dns'], '')
-        for scope, level in [('devices', 'standard'), ('person', 'kids'), ('devices', 'strict')]:
-            prof = {'id': 'p1', 'name': 'P', 'network': '' if scope == 'person' else 'kids',
-                    'scope': scope, 'macs': ['02:00:00:00:00:01'], 'dns': level}
-            r = self.fx.run('validate', {'enabled': True, 'profiles': [prof], 'windows': []}, nets, None, True)
-            self.assertTrue(r['ok'], (scope, level, r))
-            out = self.fx.run('render_config', {'enabled': True, 'profiles': [prof], 'windows': []})
-            self.assertIn(f'\toption dns "{level}"', out)
-        off = {'id': 'p1', 'name': 'P', 'network': 'kids', 'scope': 'devices',
-               'macs': ['02:00:00:00:00:01'], 'dns': 'off'}
-        r = self.fx.run('validate', {'enabled': True, 'profiles': [off], 'windows': []}, nets, None, True)
-        self.assertTrue(r['ok'], r)
-        self.assertNotIn('option dns', self.fx.run('render_config', r['config']))
-        for prof, code in [
-            ({'id': 'p1', 'name': 'P', 'network': 'kids', 'scope': 'devices',
-              'macs': ['02:00:00:00:00:01'], 'dns': 'ultra'}, 'dns_level'),
-            ({'id': 'p1', 'name': 'P', 'network': 'kids', 'scope': 'network', 'macs': [], 'dns': 'kids'}, 'dns_scope')
-        ]:
-            r = self.fx.run('validate', {'enabled': True, 'profiles': [prof], 'windows': []}, nets, None, True)
-            self.assertFalse(r['ok'])
-            self.assertIn(code, [b['code'] for b in r['blockers']])
+        for raw, level in (('Kids', 'kids'), (' STRICT ', 'strict'), ('OFF', ''), ('off', ''), ('ultra', 'ultra')):
+            text = f"config profile 'p1'\n\toption name 'P'\n\toption dns '{raw}'\n"
+            self.assertEqual(self.fx.run('parse_config', text)['profiles'][0]['dns'], level)
 
     def test_sync_levels_preserves_foreign_and_cleanup(self):
         srv = self.fake_adguard()
@@ -1503,11 +2014,6 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertIsNone(self.fx.run('status')['dns']['message'])
         self.assertTrue(self.fx.run('dns_cleanup', {})['ok'])
 
-    def test_levels_in_a_hand_edited_config_are_normalised(self):
-        for raw, level in (('Kids', 'kids'), (' STRICT ', 'strict'), ('OFF', ''), ('off', ''), ('ultra', 'ultra')):
-            text = f"config profile 'p1'\n\toption name 'P'\n\toption dns '{raw}'\n"
-            self.assertEqual(self.fx.run('parse_config', text)['profiles'][0]['dns'], level)
-
     def test_unreachable_adguard_leaves_nothing_to_clean_up(self):
         srv = self.fake_adguard()
         srv.shutdown()
@@ -1518,6 +2024,136 @@ class ParentalDnsTest(unittest.TestCase):
         self.apply(self.dns_draft([], enabled=False))
         self.assertTrue(self.fx.run('dns_sync', {})['ok'])
         self.assertIsNone(self.fx.run('status')['dns']['message'])
+
+    def test_block_lists_services_domains_and_foreign_untouched(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        srv.clients = [{'name': 'My Laptop', 'ids': ['02:00:00:00:00:99'],
+                        'filtering_enabled': False, 'use_global_blocked_services': False,
+                        'blocked_services': ['youtube']}]
+        srv.user_rules = ["||keep.example^$client='My Laptop'"]
+        draft = {
+            'schema': 2, 'enabled': True, 'people': [],
+            'lists': [
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok', 'instagram', 'discord', 'roblox']},
+                {'id': 'l_apps', 'name': 'Apps', 'preset': 'manual', 'apps': ['roblox', 'not_in_catalog']},
+                {'id': 'l_dom', 'name': 'Domains', 'preset': 'manual', 'domains': ['example.com', 'games.example.org']}
+            ],
+            'rules': [
+                {'id': 'r1', 'name': 'Kid', 'who': 'devices',
+                 'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                 'lists': ['l_social', 'l_apps', 'l_dom'], 'always': True, 'enabled': True}
+            ]
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['My Laptop']['blocked_services'], ['youtube'])
+        self.assertFalse(by['My Laptop']['use_global_blocked_services'])
+        kid = by['easywrt-parental:r1']
+        self.assertFalse(kid['use_global_blocked_services'])
+        self.assertEqual(set(kid['blocked_services']), {'tiktok', 'instagram', 'discord', 'roblox'})
+        self.assertNotIn('not_in_catalog', kid['blocked_services'])
+        self.assertEqual(srv.user_rules, [
+            "||keep.example^$client='My Laptop'",
+            "||example.com^$client='easywrt-parental:r1'",
+            "||games.example.org^$client='easywrt-parental:r1'"
+        ])
+
+    def test_preset_list_only_blocks_its_saved_apps(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        draft = {
+            'schema': 2, 'enabled': True, 'people': [],
+            'lists': [{'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok']}],
+            'rules': [{'id': 'r1', 'name': 'Kid', 'who': 'devices',
+                       'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                       'lists': ['l_social'], 'always': True, 'enabled': True}]
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:r1']['blocked_services'], ['tiktok'])
+        draft['lists'][0]['apps'] = []
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertEqual(by['easywrt-parental:r1']['blocked_services'], [])
+
+    def test_user_exception_rule_is_not_treated_as_managed(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        exception = "@@||example.com^$client='easywrt-parental:kid'"
+        srv.user_rules = [exception]
+        self.apply(self.one_kid())
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn(exception, srv.user_rules)
+        self.apply(self.dns_draft([], enabled=False))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn(exception, srv.user_rules)
+
+    def test_block_lists_cleanup_on_allow_and_remove(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        srv.user_rules = ["||keep.example^$client='My Laptop'"]
+        now = time.gmtime()
+        start_min = (now.tm_hour * 60 + now.tm_min - 60) % (24 * 60)
+        end_min = (now.tm_hour * 60 + now.tm_min + 60) % (24 * 60)
+        days = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
+        def sched_draft(allows=None, rules=True):
+            return {
+                'schema': 2, 'enabled': True, 'people': [],
+                'lists': [
+                    {'id': 'l_social', 'name': 'Social', 'preset': 'social'},
+                    {'id': 'l_dom', 'name': 'Domains', 'preset': 'manual', 'domains': ['example.com']}
+                ] if rules else [],
+                'rules': [
+                    {'id': 'r_sched', 'name': 'Scheduled', 'who': 'devices',
+                     'macs': ['02:00:00:00:00:01'], 'what': 'lists',
+                     'lists': ['l_social', 'l_dom'], 'always': False,
+                     'days': days,
+                     'start': f'{start_min // 60:02d}:{start_min % 60:02d}',
+                     'end': f'{end_min // 60:02d}:{end_min % 60:02d}',
+                     'enabled': True}
+                ] if rules else [],
+                'allows': allows or {}
+            }
+        self.apply(sched_draft())
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        by = {c['name']: c for c in srv.clients}
+        self.assertIn('easywrt-parental:r_sched', by)
+        self.assertIn("||example.com^$client='easywrt-parental:r_sched'", srv.user_rules)
+        # Allowing the scheduled rule removes its client and domain rules.
+        a = self.fx.run('allow', {'target': 'rule:r_sched', 'minutes': 60, 'confirm': True})
+        self.assertTrue(a.get('ok'), a)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.assertEqual(srv.user_rules, ["||keep.example^$client='My Laptop'"])
+        # Resume brings it back; removing the rule/list cleans up again.
+        a = self.fx.run('resume', {'target': 'rule:r_sched', 'confirm': True})
+        self.assertTrue(a.get('ok'), a)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.apply(sched_draft(rules=False))
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        self.assertNotIn('easywrt-parental:r_sched', [c['name'] for c in srv.clients])
+        self.assertEqual(srv.user_rules, ["||keep.example^$client='My Laptop'"])
+        # AdGuard down: sync reports failure and keeps the saved rule.
+        srv.shutdown()
+        srv.server_close()
+        self.apply(sched_draft())
+        r = self.fx.run('dns_sync', {})
+        self.assertFalse(r['ok'])
+        self.assertIn(r['error'], ('offline', 'response'))
 
     def one_kid(self):
         return self.dns_draft([
@@ -1624,9 +2260,9 @@ class ParentalDnsTest(unittest.TestCase):
         srv = self.fake_adguard()
         self.write_leases(['02:00:00:00:00:01'])
         self.write_neigh(['192.168.1.10 dev br-lan.30 lladdr 02:00:00:00:00:02 REACHABLE'])
-        draft = self.one_kid()
-        draft['profiles'].append({'id': 'teen', 'name': 'Teen', 'network': '', 'scope': 'person',
-                                  'macs': ['02:00:00:00:00:02'], 'dns': 'standard'})
+        draft = self.dns_draft([
+            {'id': 'kid', 'name': 'Kid', 'macs': ['02:00:00:00:00:01'], 'dns': 'kids'},
+            {'id': 'teen', 'name': 'Teen', 'macs': ['02:00:00:00:00:02'], 'dns': 'standard'}])
         self.apply(draft)
         r = self.fx.run('dns_sync', {})
         self.assertTrue(r['ok'], r)
@@ -1656,7 +2292,7 @@ class ParentalDnsTest(unittest.TestCase):
         state = self.fx.root / 'tmp/easywrt-parental/dns.json'
         state.parent.chmod(0o700)
         state.write_text(json.dumps({'schema': 1, 'state': 'ok', 'wanted': True,
-            'synced': True, 'generation': hashlib.sha256(self.fx.config_path.read_bytes()).hexdigest(),
+            'synced': True, 'generation': hashlib.sha256(self.fx.people_path.read_bytes()).hexdigest(),
             'last_attempt': int(time.time()), 'updated': int(time.time())}))
         state.chmod(0o600)
         log.write_text('')
@@ -1769,13 +2405,53 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertEqual(by['easywrt-parental:kid']['ids'],
                          ['02:00:00:00:00:02', '192.168.20.9'])
 
+    def test_overlapping_dns_rules_put_each_mac_in_one_client_with_union(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
+        draft = {
+            'schema': 2, 'enabled': True,
+            'people': [{'id': 'p_kid', 'name': 'Kid', 'macs': ['02:00:00:00:00:01']}],
+            'lists': [
+                {'id': 'l_kids', 'name': 'Kids', 'builtin': 'kids'},
+                {'id': 'l_social', 'name': 'Social', 'preset': 'social', 'apps': ['tiktok']},
+            ],
+            'rules': [
+                {'id': 'r_person', 'name': 'Person', 'who': 'person', 'person': 'p_kid',
+                 'what': 'lists', 'lists': ['l_kids'], 'always': True, 'enabled': True},
+                {'id': 'r_devices', 'name': 'Devices', 'who': 'devices',
+                 'macs': ['02:00:00:00:00:01', '02:00:00:00:00:02'],
+                 'what': 'lists', 'lists': ['l_social'], 'always': True, 'enabled': True},
+            ],
+            'pauses': {}, 'allows': {}, 'pause_set': {}, 'pause_boot': {}, 'pause_uptime': {},
+        }
+        self.apply(draft)
+        r = self.fx.run('dns_sync', {})
+        self.assertTrue(r['ok'], r)
+        clients = [c for c in srv.clients if c['name'].startswith('easywrt-parental:')]
+        self.assertEqual(len(clients), 2)
+        mac_counts = {}
+        for c in clients:
+            for mid in c['ids']:
+                if mid.startswith('02:00:00:00:00:'):
+                    mac_counts[mid] = mac_counts.get(mid, 0) + 1
+        self.assertEqual(mac_counts, {'02:00:00:00:00:01': 1, '02:00:00:00:00:02': 1})
+        by_mac = {}
+        for c in clients:
+            for mid in c['ids']:
+                if mid.startswith('02:00:00:00:00:'):
+                    by_mac[mid] = c
+        self.assertIn('tiktok', by_mac['02:00:00:00:00:01']['blocked_services'])
+        self.assertIn('tiktok', by_mac['02:00:00:00:00:02']['blocked_services'])
+        self.assertTrue(by_mac['02:00:00:00:00:01']['parental_enabled'])
+        self.assertFalse(by_mac['02:00:00:00:00:02']['parental_enabled'])
+
     def test_one_failed_client_does_not_stop_the_others(self):
         srv = self.fake_adguard()
         self.write_leases(['02:00:00:00:00:01', '02:00:00:00:00:02'])
         srv.fail_names = {'easywrt-parental:bad'}
         draft = self.dns_draft([
             {'id': 'bad', 'name': 'Bad', 'network': 'kids', 'scope': 'devices',
-             'macs': ['02:00:00:00:00:01'], 'dns': 'kids'},
+             'macs': ['02:00:00:00:00:01'], 'dns': 'strict'},
             {'id': 'good', 'name': 'Good', 'network': 'kids', 'scope': 'devices',
              'macs': ['02:00:00:00:00:02'], 'dns': 'kids'},
         ])
@@ -1897,12 +2573,32 @@ class ParentalDnsTest(unittest.TestCase):
         self.assertEqual([c['name'] for c in srv.clients], [])
 
         # Applying again clears the removal marker and resumes syncing.
-        draft['profiles'][0]['dns'] = 'strict'
+        draft['lists'][0]['builtin'] = 'strict'
         self.apply(draft)
         self.assertFalse(marker.exists())
         r = self.fx.run('dns_sync', {})
         self.assertTrue(r['ok'], r)
         self.assertIn('easywrt-parental:kid', [c['name'] for c in srv.clients])
+
+
+    def test_cleanup_fails_when_filtering_status_is_incomplete(self):
+        srv = self.fake_adguard()
+        self.write_leases(['02:00:00:00:00:01'])
+        self.apply(self.one_kid())
+        self.assertTrue(self.fx.run('dns_sync', {})['ok'])
+        marker = self.fx.root / 'etc/easywrt-parental/dns-clients'
+        self.assertTrue(marker.exists())
+        for bad in ('null', {}, {'user_rules': None}):
+            with self.subTest(bad=bad):
+                srv.filtering_status = bad
+                r = self.fx.run('dns_cleanup', {})
+                self.assertFalse(r['ok'], r)
+                self.assertTrue(marker.exists())
+        srv.filtering_status = 'normal'
+        r = self.fx.run('dns_cleanup', {})
+        self.assertTrue(r['ok'], r)
+        self.assertFalse(marker.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

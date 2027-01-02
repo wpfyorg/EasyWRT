@@ -18,6 +18,7 @@
 					"apply",
 					"pause",
 					"resume",
+					"allow",
 					"disable",
 					"recover"
 				]

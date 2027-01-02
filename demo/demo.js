@@ -159,18 +159,46 @@ const modules = {
           throw new Error('Parental controls are unavailable');
         }
         if (location.hash === '#empty') return { ...parental, present: false, enabled: false,
-          config: { profiles: [], windows: [] }, active: [], paused: [], pauses: {}, allows: {}, active_networks: [],
-          runtime: { ...parental.runtime, active: [], last_error: null }, table: { exists: false, owned: false, error: null },
-          cron: { present: false }, checked: false };
+          model: { schema: 2, enabled: false, people: [], lists: [], rules: [], pauses: {}, allows: {}, pause_set: {}, pause_boot: {}, pause_uptime: {} },
+          pauses: {}, allows: {}, paused: [], active: [], active_networks: [], checked: false };
+        if (location.hash === '#noadguard') return { ...parental,
+          dns: { ...parental.dns, wanted: 'stopped', applied: false, state: 'absent', installed: false, paired: false, available: false, message: 'AdGuard Home is not installed' } };
         return parental;
       }
       if (method === 'review') {
-        const config = mac || { profiles: [], windows: [] };
+        const config = mac || { schema: 2 };
         const enabled = range === true || range === 1 || range === '1';
-        return { ok: true, blockers: [], fingerprint: 'demo'.repeat(16), generation: 'demo',
-          draft: { enabled, profiles: config.profiles || [], windows: config.windows || [] },
-          changes: { was_present: true, was_enabled: parental.enabled, will_enabled: enabled,
-            profiles: (config.profiles || []).length, windows: (config.windows || []).length } };
+        return { ok: true, blockers: [], notices: [], warnings: [], fingerprint: 'demo'.repeat(16), generation: 'demo',
+          draft: { enabled, people: config.people || [], lists: config.lists || [], rules: config.rules || [] } };
+      }
+      if (method === 'apply') {
+        const config = mac || parental.model;
+        parental.model = { ...parental.model, ...config, enabled: range === true || range === 1 || range === '1' };
+        parental.enabled = parental.model.enabled;
+        parental.pauses = { ...(config.pauses || {}) };
+        parental.allows = { ...(config.allows || {}) };
+        return parental;
+      }
+      if (method === 'pause' || method === 'allow' || method === 'resume') {
+        const target = String(mac || '');
+        const t = Math.floor(Date.now() / 1000);
+        parental.pauses = { ...(parental.pauses || {}) };
+        parental.allows = { ...(parental.allows || {}) };
+        if (method === 'resume') {
+          delete parental.pauses[target];
+          delete parental.allows[target];
+        }
+        else if (method === 'allow') {
+          delete parental.allows[target];
+          parental.allows[target] = t + 60 * 60;
+        }
+        else {
+          delete parental.allows[target];
+          parental.pauses[target] = t + 60 * 60;
+        }
+        parental.model.pauses = { ...parental.pauses };
+        parental.model.allows = { ...parental.allows };
+        return { ...parental, ok: true };
       }
       return { ok: false, error: 'Read-only demo' };
     }
