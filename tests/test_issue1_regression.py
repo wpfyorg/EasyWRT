@@ -29,7 +29,7 @@ PROTECTION = SHARE / 'rpcd/ucode/easywrt-protection.uc'
 EASYWRT = SHARE / 'rpcd/ucode/easywrt.uc'
 
 EXPECTED_FEATURES = {
-    'live': ['ucode-mod-uloop'],
+    'live': ['ucode-mod-uloop', 'ethtool'],
     'clients': ['ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest'],
     'activity': ['nlbwmon', 'luci-app-nlbwmon'],
     'history': ['luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool'],
@@ -358,6 +358,7 @@ class DependencyReportFixture:
         self.bcrypt_marker = tmp / 'bcrypt-ok'
         self.stat = tmp / 'stat'
         self.curl = tmp / 'curl'
+        self.ethtool = tmp / 'ethtool'
         self.nlbwmon = tmp / 'nlbwmon'
         self.rrdtool = tmp / 'rrdtool'
         self.nlbwmon_action = tmp / 'nlbwmon-action'
@@ -373,6 +374,8 @@ class DependencyReportFixture:
             '/usr/bin/stat': self.stat,
             '/bin/stat': self.stat,
             '/usr/bin/curl': self.curl,
+            '/usr/sbin/ethtool': self.ethtool,
+            '/sbin/ethtool': self.ethtool,
             '/usr/sbin/nlbwmon': self.nlbwmon,
             '/usr/libexec/nlbwmon-action': self.nlbwmon_action,
             '/etc/config/luci_statistics': self.luci_statistics,
@@ -404,7 +407,7 @@ print(sprintf('%J', __exported['easywrt'].dependencies.call({ args: {} })));
                 path.unlink()
 
     def set_present(self, names):
-        for path in (self.python, self.bcrypt_marker, self.stat, self.curl,
+        for path in (self.python, self.bcrypt_marker, self.stat, self.curl, self.ethtool,
                      self.nlbwmon, self.rrdtool, self.nlbwmon_action,
                      self.luci_statistics, self.collectd_interface,
                      self.collectd_rrdtool):
@@ -421,7 +424,7 @@ print(sprintf('%J', __exported['easywrt'].dependencies.call({ args: {} })));
         if 'coreutils-stat' in names:
             self.stat.write_text('#!/bin/sh\nexit 0\n')
             self.stat.chmod(0o755)
-        for name, path in (('curl', self.curl), ('nlbwmon', self.nlbwmon),
+        for name, path in (('curl', self.curl), ('ethtool', self.ethtool), ('nlbwmon', self.nlbwmon),
                            ('rrdtool1', self.rrdtool)):
             if name in names:
                 path.write_text('#!/bin/sh\nexit 0\n')
@@ -448,7 +451,7 @@ class DependencyReportTest(unittest.TestCase):
         'activity', 'history',
     )
     NON_MODULE_PACKAGES = (
-        'curl', 'python3-light', 'python3-bcrypt', 'coreutils-stat',
+        'curl', 'ethtool', 'python3-light', 'python3-bcrypt', 'coreutils-stat',
         'nlbwmon', 'luci-app-nlbwmon', 'luci-app-statistics', 'rrdtool1',
         'collectd-mod-interface', 'collectd-mod-rrdtool',
     )

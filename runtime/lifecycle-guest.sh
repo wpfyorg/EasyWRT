@@ -1134,7 +1134,7 @@ import { readfile } from 'fs';
 let report = null;
 try { report = json(readfile(ARGV[0]) ?? ''); } catch (e) {}
 let allowed = {
-	live: [ 'ucode-mod-uloop' ],
+	live: [ 'ucode-mod-uloop', 'ethtool' ],
 	clients: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ],
 	activity: [ 'nlbwmon', 'luci-app-nlbwmon' ],
 	history: [ 'luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool' ],

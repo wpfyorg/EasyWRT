@@ -668,3 +668,398 @@ test('Top Devices Live Speed does not start a second read while one is slow', as
   await first;
   assert.equal(d.clientRateFetch, null);
 });
+
+test('offload warning shows only on the live graph', () => {
+  const d = liveMock();
+  d.offloadNote = { hidden: true, textContent: '' };
+  d.range = 'live';
+  d.offloadWarn = true;
+  d.showOffloadNote();
+  assert.equal(d.offloadNote.hidden, false);
+  assert.match(d.offloadNote.textContent, /ethtool/);
+  d.range = '1d';
+  d.showOffloadNote();
+  assert.equal(d.offloadNote.hidden, true);
+});
+
+function liveBuilds() {
+  const path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  return [ process.env.UCODE_BUILD || '.work/ctest25', '.work/ctest' ]
+    .map(b => path.join(root, b))
+    .filter(d => fs.existsSync(path.join(d, 'ucode')) && fs.existsSync(path.join(d, 'fs.so')));
+}
+const liveSkip = liveBuilds().length ? false : 'requires local ucode build with fs.so';
+
+function liveTestEnv({ ethtool = true } = {}) {
+  const os = require('node:os'), path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  const builds = liveBuilds();
+  assert.ok(builds.length, 'requires local ucode build with fs.so');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-live-'));
+  const net = path.join(tmp, 'net');
+  fs.mkdirSync(net);
+  const firewall = path.join(tmp, 'firewall');
+  const clock = path.join(tmp, 'clock');
+  const hwout = path.join(tmp, 'ethtool.out');
+  const hwlog = path.join(tmp, 'ethtool.log');
+  const route4 = path.join(tmp, 'route4');
+  const route6 = path.join(tmp, 'route6');
+  fs.writeFileSync(firewall, '');
+  fs.writeFileSync(clock, '0');
+  fs.writeFileSync(hwout, '');
+  fs.writeFileSync(hwlog, '');
+  fs.writeFileSync(route4, '');
+  fs.writeFileSync(route6, '');
+  fs.writeFileSync(path.join(tmp, 'uci.uc'), `import * as fs from 'fs';
+export function cursor() {
+  return { foreach: function(pkg, type, cb) {
+    if (pkg != 'firewall' || type != 'defaults') return;
+    let o = {};
+    for (let raw in split(fs.readfile(${JSON.stringify(firewall)}) ?? '', '\\n')) {
+      let m = match(trim(raw), /^option\\s+(\\S+)\\s+(.+)$/);
+      if (!m) continue;
+      let v = trim(m[2]), q = substr(v, 0, 1);
+      if (q == "'" || q == '"') { let r = substr(v, 1), e = index(r, q); v = e >= 0 ? substr(r, 0, e) : r; }
+      o[m[1]] = v;
+    }
+    cb(o);
+  } };
+}
+`);
+  const ethtoolPath = path.join(tmp, 'ethtool');
+  if (ethtool) {
+    fs.writeFileSync(ethtoolPath, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${hwlog}'\ncat '${hwout}'\n`);
+    fs.chmodSync(ethtoolPath, 0o755);
+  }
+  const missingTool = path.join(tmp, 'no-ethtool');
+  const env = {
+    tmp, net, firewall, clock, hwout, hwlog, route4, route6, ethtoolPath, missingTool,
+    dev(name) {
+      const dir = path.join(net, name);
+      fs.mkdirSync(path.join(dir, 'statistics'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'statistics/rx_bytes'), '0');
+      fs.writeFileSync(path.join(dir, 'statistics/tx_bytes'), '0');
+      return dir;
+    },
+    dsaPort(name, conduit = 'eth0') {
+      env.dev(conduit);
+      const dir = env.dev(name);
+      fs.writeFileSync(path.join(dir, 'phys_switch_id'), 'mt7530\n');
+      fs.symlinkSync(`../${conduit}`, path.join(dir, `lower_${conduit}`), 'dir');
+    },
+    upper(name, lower) {
+      const dir = env.dev(name);
+      fs.symlinkSync(`../${lower}`, path.join(dir, `lower_${lower}`), 'dir');
+      fs.symlinkSync(`../${name}`, path.join(net, lower, `upper_${name}`), 'dir');
+    },
+    bridge(port, br = 'br-lan') {
+      const b = env.dev(br);
+      fs.mkdirSync(path.join(b, 'bridge'));
+      fs.symlinkSync(`../${br}`, path.join(net, port, 'master'), 'dir');
+    },
+    driver(name, driver) {
+      const device = path.join(net, name, 'device');
+      fs.mkdirSync(device, { recursive: true });
+      fs.symlinkSync(`/drivers/${driver}`, path.join(device, 'driver'), 'dir');
+    },
+    run(body) {
+      const path = require('node:path');
+      const prelude = `
+function set_sw(dev, rx, tx) {
+  fs.writefile(SYS_NET + '/' + dev + '/statistics/rx_bytes', '' + rx);
+  fs.writefile(SYS_NET + '/' + dev + '/statistics/tx_bytes', '' + tx);
+}
+function set_hw(text) { fs.writefile(${JSON.stringify(hwout)}, text); }
+function set_clock(ms) { fs.writefile(${JSON.stringify(clock)}, '' + ms); }
+function set_fw(flow, hwOn) { fs.writefile(${JSON.stringify(firewall)}, "config defaults\\n\\toption flow_offloading '" + flow + "'\\n\\toption flow_offloading_hw '" + hwOn + "'\\n"); }
+function set_route(dev) { fs.writefile(ROUTE4, "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\\n" + dev + " 00000000 00000000 0003 0 0 0 00000000 0 0 0\\n"); }
+function ethtool_calls() {
+  let n = 0;
+  for (let l in split(fs.readfile(${JSON.stringify(hwlog)}) ?? '', '\\n'))
+    if (length(trim(l))) n++;
+  return n;
+}
+`;
+      let src = fs.readFileSync(path.join(root, 'overlay/usr/sbin/cortex-live'), 'utf8');
+      src = src.replace("import * as ubus from 'ubus';", '').replace("import * as uloop from 'uloop';", '');
+      src = src.replace("const SYS_NET = '/sys/class/net', ETHTOOL = '/usr/sbin/ethtool', ETHTOOL_ALT = '/sbin/ethtool';",
+        `const SYS_NET = ${JSON.stringify(net)}, ETHTOOL = ${JSON.stringify(ethtoolPath)}, ETHTOOL_ALT = ${JSON.stringify(missingTool)};`);
+      src = src.replace("const ROUTE4 = '/proc/net/route', ROUTE6 = '/proc/net/ipv6_route', CHECK_MS = 60000;",
+        `const ROUTE4 = ${JSON.stringify(route4)}, ROUTE6 = ${JSON.stringify(route6)}, CHECK_MS = 60000;`);
+      src = src.replace(/function now_ms\(\) \{[^}]*\}/,
+        `function now_ms() {\n\treturn +trim(fs.readfile(${JSON.stringify(clock)}) ?? '0');\n}`);
+      src = src.slice(0, src.indexOf('uloop.init();')) + prelude + "let RESULT;\n" + body + "\nprint(sprintf('%J', RESULT));\n";
+      const script = path.join(tmp, 'live.uc');
+      fs.writeFileSync(script, src);
+      const res = require('node:child_process').spawnSync(
+        path.join(builds[0], 'ucode'),
+        [ '-L', path.join(builds[0], '*.so'), '-L', path.join(tmp, '*.uc'), script ],
+        { encoding: 'utf8', timeout: 10000 });
+      if (res.status !== 0)
+        throw new Error(`cortex-live test failed: ${res.stderr}\n${res.stdout}`);
+      const lines = res.stdout.trim().split('\n');
+      return JSON.parse(lines[lines.length - 1]);
+    },
+    cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); }
+  };
+  return env;
+}
+
+test('cortex-live uses DSA port hardware counters while hardware offloading is on', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     rx_bytes: 1000\\n     tx_bytes: 200\\n     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250);
+set_hw('     rx_bytes: 1100\\n     tx_bytes: 250\\n     RxBytes: 52000\\n     TxBytes: 63000\\n');
+let b = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [50000, 60000]);
+    assert.deepEqual(r.b, [52000, 63000]);
+    assert.equal(r.calls, 2);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live keeps software counters when hardware offloading is off', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('0', '0'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250);
+let b = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [1000, 200]);
+    assert.deepEqual(r.b, [1100, 250]);
+    assert.equal(r.calls, 0);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live changes source without a spike or negative rate', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('0', '0'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250);
+let b = sample();
+set_clock(63000); set_fw('1', '1'); set_sw('wan', 1200, 300);
+set_hw('     RxBytes: 54000\\n     TxBytes: 66000\\n');
+let c = sample();
+set_clock(65000); set_sw('wan', 1300, 350);
+set_hw('     RxBytes: 56000\\n     TxBytes: 69000\\n');
+let d = sample();
+set_clock(126000); set_fw('0', '0'); set_sw('wan', 1400, 400);
+let f = sample();
+set_clock(128000); set_sw('wan', 1500, 450);
+let g = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, d: d.d.wan, f: f.d.wan, g: g.d.wan };
+`);
+    assert.deepEqual(r.a, [1000, 200]);
+    assert.deepEqual(r.b, [1100, 250]);
+    assert.deepEqual(r.c, r.b, 'switch to hardware keeps the previous total');
+    assert.deepEqual(r.d, [3100, 3250]);
+    assert.deepEqual(r.f, r.d, 'switch back to software keeps the previous total');
+    assert.deepEqual(r.g, [3200, 3300]);
+    const seq = [r.a, r.b, r.c, r.d, r.f, r.g];
+    for (let i = 1; i < seq.length; i++) {
+      assert.ok(seq[i][0] >= seq[i - 1][0] && seq[i][1] >= seq[i - 1][1], 'no negative delta');
+      assert.ok(seq[i][0] - seq[i - 1][0] <= 5000 && seq[i][1] - seq[i - 1][1] <= 5000, 'no false spike');
+    }
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live falls back to software when ethtool is missing and warns', { skip: liveSkip }, () => {
+  const e = liveTestEnv({ ethtool: false });
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250);
+let b = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, warn: a.warn, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [1000, 200]);
+    assert.deepEqual(r.b, [1100, 250]);
+    assert.equal(r.warn, 'no-ethtool');
+    assert.equal(r.calls, 0);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live ignores unknown stat names until the next check', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     rx_bytes: 1000\\n     tx_bytes: 200\\n     SomeOther: 1\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250);
+let b = sample();
+set_clock(62000); set_sw('wan', 1200, 300);
+let c = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, calls: ethtool_calls(), warn: a.warn };
+`);
+    assert.deepEqual(r.a, [1000, 200]);
+    assert.deepEqual(r.b, [1100, 250]);
+    assert.equal(r.calls, 2, 'not asked again until the next minute');
+    assert.equal(r.warn, null);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live maps a PPPoE upper on the port only when it is the sole upper', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    e.upper('pppoe-wan', 'wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('pppoe-wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_sw('pppoe-wan', 900, 150);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1010, 210); set_sw('pppoe-wan', 910, 160);
+set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+let b = sample();
+RESULT = { a: a.d.wan, ap: a.d['pppoe-wan'], b: b.d['pppoe-wan'], calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [50000, 60000]);
+    assert.deepEqual(r.ap, [50000, 60000]);
+    assert.deepEqual(r.b, [52000, 63000]);
+    assert.equal(r.calls, 2, 'one ethtool call per sample for both devices');
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live keeps software counters when the port is in a bridge', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    e.upper('pppoe-wan', 'wan');
+    e.bridge('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('pppoe-wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_sw('pppoe-wan', 900, 150);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+RESULT = { w: a.d.wan, p: a.d['pppoe-wan'], calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.w, [1000, 200]);
+    assert.deepEqual(r.p, [900, 150]);
+    assert.equal(r.calls, 0);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live rejects hardware counters that stand still while software moves', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1200, 300);
+let b = sample();
+set_clock(5000); set_sw('wan', 1400, 400);
+let c = sample();
+set_clock(7000); set_sw('wan', 1600, 500);
+let d = sample();
+set_clock(9000); set_sw('wan', 1800, 600);
+let f = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, d: d.d.wan, f: f.d.wan, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [50000, 60000]);
+    assert.deepEqual(r.b, r.a, 'one mismatch does not fall back');
+    assert.deepEqual(r.c, r.a, 'second mismatch keeps the previous total on fallback');
+    assert.deepEqual(r.d, [50200, 60100]);
+    assert.deepEqual(r.f, [50400, 60200]);
+    assert.equal(r.calls, 3, 'stopped asking after the standstill');
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live reads mtk_soc_eth hardware counters without a DSA port', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dev('eth1');
+    e.driver('eth1', 'mtk_soc_eth');
+    const r = e.run(`
+set_fw('1', '1'); set_route('eth1'); set_clock(1000);
+set_sw('eth1', 1000, 200);
+set_hw('     rx_bytes: 50000\\n     tx_bytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('eth1', 1100, 250);
+set_hw('     rx_bytes: 52000\\n     tx_bytes: 63000\\n');
+let b = sample();
+RESULT = { a: a.d.eth1, b: b.d.eth1, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [50000, 60000]);
+    assert.deepEqual(r.b, [52000, 63000]);
+    assert.equal(r.calls, 2);
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live does not use rx_bytes from other drivers or as DSA stats', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dev('eth2');
+    e.driver('eth2', 'other_driver');
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('eth2'); set_clock(1000);
+set_sw('eth2', 1000, 200); set_sw('wan', 1000, 200);
+set_hw('     rx_bytes: 50000\\n     tx_bytes: 60000\\n');
+let a = sample();
+RESULT = { e: a.d.eth2, w: a.d.wan, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.e, [1000, 200]);
+    assert.deepEqual(r.w, [1000, 200]);
+    assert.equal(r.calls, 0, 'only the route device chain is probed');
+  } finally { e.cleanup(); }
+});
+
+test('cortex-live does not fall back for one packet between software and hardware reads', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200);
+set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1000, 200);
+set_hw('     RxBytes: 51000\\n     TxBytes: 61000\\n');
+let b = sample();
+set_clock(5000); set_sw('wan', 1100, 250);
+set_hw('     RxBytes: 51000\\n     TxBytes: 61000\\n');
+let c = sample();
+set_clock(7000); set_sw('wan', 1100, 250);
+set_hw('     RxBytes: 51000\\n     TxBytes: 61000\\n');
+let d = sample();
+set_clock(9000); set_sw('wan', 1200, 300);
+set_hw('     RxBytes: 53000\\n     TxBytes: 63000\\n');
+let f = sample();
+RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, d: d.d.wan, f: f.d.wan, calls: ethtool_calls() };
+`);
+    assert.deepEqual(r.a, [50000, 60000]);
+    assert.deepEqual(r.b, [51000, 61000]);
+    assert.deepEqual(r.c, [51000, 61000]);
+    assert.deepEqual(r.d, [51000, 61000]);
+    assert.deepEqual(r.f, [53000, 63000]);
+    assert.equal(r.calls, 5);
+  } finally { e.cleanup(); }
+});

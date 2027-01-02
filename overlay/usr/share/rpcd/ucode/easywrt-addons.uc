@@ -72,7 +72,7 @@ const FEED_OPKG = '/etc/opkg/distfeeds.conf';
 const RPCD_INIT = '/etc/init.d/rpcd';
 const HISTORY_HOOK = '/etc/hotplug.d/iface/95-easywrt-history';
 const FEATURES = {
-	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop' ] },
+	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop', 'ethtool' ] },
 	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
 	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
 	sqm: { name: 'Smart Queues', packages: [ 'sqm-scripts' ] },

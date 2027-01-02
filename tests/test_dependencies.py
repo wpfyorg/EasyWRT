@@ -15,6 +15,8 @@ BINS = sorted(p for p in (ROOT / '.work').glob('ctest*/ucode')
 PATHS = [
     '/usr/share/rpcd/ucode/easywrt-protection.uc',
     '/usr/bin/curl',
+    '/usr/sbin/ethtool',
+    '/sbin/ethtool',
     '/usr/bin/python3',
     '/usr/bin/stat',
     '/bin/stat',
@@ -101,6 +103,7 @@ class DependenciesTest(unittest.TestCase):
         self.add('/usr/sbin/nft', True)
         self.add('/usr/share/rpcd/ucode/easywrt-parental.uc')
         self.add('/usr/bin/curl', True)
+        self.add('/usr/sbin/ethtool', True)
         self.add('/usr/sbin/nlbwmon', True)
         self.add('/usr/libexec/nlbwmon-action', True)
         self.add('/etc/config/luci_statistics')

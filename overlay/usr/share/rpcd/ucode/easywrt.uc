@@ -3,7 +3,7 @@
 import { stat, readfile, access, popen } from 'fs';
 
 const features = {
-    live: ['ucode-mod-uloop'],
+    live: ['ucode-mod-uloop', 'ethtool'],
     clients: ['ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest'],
     activity: ['nlbwmon', 'luci-app-nlbwmon'],
     history: ['luci-app-statistics', 'rrdtool1', 'collectd-mod-interface', 'collectd-mod-rrdtool'],
@@ -89,6 +89,7 @@ function stat_ok() {
 function package_ok(name) {
     if (name in modules) return module_ok(modules[name]);
     if (name == 'curl') return executable('/usr/bin/curl');
+    if (name == 'ethtool') return executable('/usr/sbin/ethtool') || executable('/sbin/ethtool');
     if (name == 'python3-light') return executable('/usr/bin/python3');
     if (name == 'python3-bcrypt') return bcrypt_ok();
     if (name == 'coreutils-stat') return stat_ok();

@@ -1,111 +1,188 @@
 #!/usr/bin/ucode -S
 // Modified by EasyWRT on 2026-12-22; based on luci-cortex by dtechterminal.
-// cortex-live: live traffic counters for the Cortex dashboard, pushed to
-// the browser as server-sent events.
-//
-// Publishes the ubus object cortex.live. It samples every PERIOD ms
-// continuously and keeps the last 5 minutes in RAM. While at least one
-// client is subscribed (uhttpd forwards a subscription per browser tab from
-// GET /ubus/subscribe/cortex.live, after checking the session's ACL), it
-// sends a "rates" notification for each sample:
-//   { t: <router monotonic ms>, period: PERIOD, d: { <netdev>: [ rx_bytes, tx_bytes ], ... } }
-// The browser computes the rates from consecutive samples using t, so the
-// spacing is the router's, not the network's. "sample" returns one sample on
-// request (the polling fallback and tests use it), and "history" returns the
-// retained snapshots for two interface names.
-//
-// Licensed to the public under the Apache License 2.0.
-
+// Counter names adapted from lookout by Rohit Meshram (MIT; see
+// overlay/usr/share/easywrt/lookout-license.txt). Licensed Apache 2.0.
 'use strict';
 
 import * as ubus from 'ubus';
 import * as uloop from 'uloop';
-import { lsdir, readfile } from 'fs';
+import * as fs from 'fs';
+import { cursor } from 'uci';
 
 const PERIOD = 2000;
-const SPAN = 300000;
-const HISTORY_MAX = SPAN / PERIOD + 1; // one baseline for the first rate
+const SPAN = 300000, HISTORY_MAX = SPAN / PERIOD + 1;
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
+const SYS_NET = '/sys/class/net', ETHTOOL = '/usr/sbin/ethtool', ETHTOOL_ALT = '/sbin/ethtool';
+const ROUTE4 = '/proc/net/route', ROUTE6 = '/proc/net/ipv6_route', CHECK_MS = 60000;
+const NETDEV = /^[A-Za-z0-9._-]{1,15}$/;
+/* ethtool -S byte counter names confirmed in the kernel drivers. */
+const HW_NAMES = [ [ 'RxBytes', 'TxBytes' ], [ 'RxGoodByte', 'TxByte' ], [ 'RxOctets', 'TxOctets' ] ];
+const HW_DRIVERS = { mtk_soc_eth: [ 'rx_bytes', 'tx_bytes' ] };
 
-function now_ms() {
-	const c = clock(true);
-
-	return c[0] * 1000 + int(c[1] / 1000000);
+function now_ms() { const c = clock(true); return c[0] * 1000 + int(c[1] / 1000000); }
+function valid(n) { return type(n) == 'string' && match(n, NETDEV) != null; }
+function has(a, v) { for (let x in a) if (x == v) return true; return false; }
+function netdir(n) { return SYS_NET + '/' + n; }
+function entries(n) { return fs.lsdir(netdir(n)) ?? []; }
+function links(n, prefix) {
+	const out = [];
+	for (let e in entries(n))
+		if (substr(e, 0, length(prefix)) == prefix) push(out, substr(e, length(prefix)));
+	return out;
+}
+function driver(n) {
+	const l = fs.readlink(netdir(n) + '/device/driver');
+	if (type(l) != 'string') return null;
+	const p = split(l, '/');
+	return p[length(p) - 1] || null;
+}
+function route_dev() {
+	for (let line in split(fs.readfile(ROUTE4) ?? '', '\n')) {
+		const f = split(trim(line), /\s+/);
+		if (length(f) >= 8 && f[0] != 'lo' && f[1] == '00000000' && f[7] == '00000000') return f[0];
+	}
+	for (let line in split(fs.readfile(ROUTE6) ?? '', '\n')) {
+		const f = split(trim(line), /\s+/);
+		if (length(f) >= 10 && f[9] != 'lo' && f[0] == '00000000000000000000000000000000' && f[1] == '00') return f[9];
+	}
+	return null;
+}
+function offload_on() {
+	let d = null;
+	try { cursor().foreach('firewall', 'defaults', (s) => { if (!d) d = s; }); } catch (e) { return false; }
+	return d && d.flow_offloading == '1' && d.flow_offloading_hw == '1';
+}
+function ethtool_bin() {
+	for (let p in [ ETHTOOL, ETHTOOL_ALT ]) if (fs.access(p, 'x')) return p;
+	return null;
+}
+function read_hw(bin, port, kind) {
+	let p = null;
+	try { p = fs.popen([ bin, '-S', port ], 'r'); } catch (e) {}
+	if (!p) { try { p = fs.popen(bin + " -S '" + port + "' 2>/dev/null", 'r'); } catch (e) {} }
+	if (!p) return null;
+	let out = '';
+	try { out = p.read('all') ?? ''; } catch (e) {}
+	if (p.close() != 0) return null;
+	const v = {};
+	for (let l in split(out, '\n')) {
+		const m = match(l, /^\s*([A-Za-z0-9_]+):\s*([0-9]+)\s*$/);
+		if (m) v[m[1]] = +m[2];
+	}
+	for (let pair in (kind == 'mtk' ? [ HW_DRIVERS.mtk_soc_eth ] : HW_NAMES))
+		if (v[pair[0]] != null && v[pair[1]] != null) return [ v[pair[0]], v[pair[1]] ];
+	return null;
+}
+function find_hw() {
+	if (!offload_on()) return null;
+	const bin = ethtool_bin();
+	if (!bin) return { bin: null };
+	let dev = route_dev();
+	if (!valid(dev)) return null;
+	const path = [], seen = {};
+	let port = null, kind = null;
+	while (valid(dev) && !seen[dev]) {
+		seen[dev] = true;
+		const ent = entries(dev), lows = links(dev, 'lower_');
+		if (match(dev, /^br-/) || has(ent, 'bridge') || has(ent, 'master') || length(lows) > 1) return null;
+		push(path, dev);
+		const phys = trim(fs.readfile(netdir(dev) + '/phys_switch_id') ?? '');
+		if (length(phys) && length(lows) == 1) { port = dev; kind = 'dsa'; break; }
+		if (driver(dev) == 'mtk_soc_eth') { port = dev; kind = 'mtk'; break; }
+		if (length(lows) == 1) { dev = lows[0]; continue; }
+		break;
+	}
+	if (!port) return null;
+	for (let i = length(path) - 1; i > 0; i--) {
+		const us = links(path[i], 'upper_');
+		if (length(us) != 1 || us[0] != path[i - 1]) return null;
+	}
+	if (length(path) == 1 && length(links(port, 'upper_'))) return null;
+	return { bin, port, kind, map: path };
 }
 
+const hw = { at: -1e15, cfg: null, prev: null, stall: 0 };
+const prev = {};
+
 function sample() {
-	const d = {};
-
-	for (let n in lsdir('/sys/class/net') ?? []) {
-		if (match(n, SKIP))
-			continue;
-
-		const rx = readfile(`/sys/class/net/${n}/statistics/rx_bytes`);
-		const tx = readfile(`/sys/class/net/${n}/statistics/tx_bytes`);
-
-		if (rx != null && tx != null)
-			d[n] = [ +rx, +tx ];
+	const t = now_ms(), sw = {};
+	for (let n in fs.lsdir(SYS_NET) ?? []) {
+		if (match(n, SKIP) || !valid(n)) continue;
+		const rx = fs.readfile(netdir(n) + '/statistics/rx_bytes');
+		const tx = fs.readfile(netdir(n) + '/statistics/tx_bytes');
+		if (rx != null && tx != null) sw[n] = [ +trim(rx), +trim(tx) ];
 	}
-
-	return { t: now_ms(), period: PERIOD, d };
+	if (t - hw.at >= CHECK_MS) {
+		hw.at = t; hw.cfg = find_hw(); hw.prev = null; hw.stall = 0;
+	}
+	const cfg = hw.cfg;
+	let raw = null;
+	if (cfg && cfg.bin && cfg.port) {
+		raw = read_hw(cfg.bin, cfg.port, cfg.kind);
+		if (!raw) cfg.port = null;
+		else {
+			const swp = sw[cfg.port], p = hw.prev;
+			if (p && swp && raw[0] == p.hw[0] && raw[1] == p.hw[1] &&
+			    (swp[0] > p.sw[0] || swp[1] > p.sw[1])) {
+				hw.stall++;
+				if (hw.stall >= 2) { cfg.port = null; raw = null; }
+				else hw.prev = { hw: raw, sw: swp };
+			} else {
+				hw.stall = 0;
+				hw.prev = { hw: raw, sw: swp ?? [ 0, 0 ] };
+			}
+		}
+	}
+	const d = {};
+	for (let n in sw) {
+		const src = raw && has(cfg.map, n) ? 'hw:' + cfg.port : 'sw';
+		const r = src == 'sw' ? sw[n] : raw;
+		let st = prev[n];
+		if (!st || st.src != src) {
+			if (st) { st.off[0] = st.out[0] - r[0]; st.off[1] = st.out[1] - r[1]; st.src = src; }
+			else st = { src, off: [ 0, 0 ], raw: r, out: r };
+			prev[n] = st;
+		} else if (r[0] < st.raw[0] || r[1] < st.raw[1]) st.off = [ 0, 0 ];
+		let ox = r[0] + st.off[0], ot = r[1] + st.off[1];
+		if (ox < 0) ox = 0;
+		if (ot < 0) ot = 0;
+		const out = [ ox, ot ];
+		st.raw = r; st.out = out; d[n] = out;
+	}
+	for (let n in keys(prev)) if (!(n in sw)) delete prev[n];
+	const res = { t, period: PERIOD, d };
+	if (cfg && !cfg.bin) res.warn = 'no-ethtool';
+	return res;
 }
 
 uloop.init();
-
 const conn = ubus.connect();
-
-if (!conn)
-	die('cortex-live: no ubus connection');
-
+if (!conn) die('cortex-live: no ubus connection');
 let obj, timer = null, next = 0;
 const snapshots = [];
-
 function tick() {
 	const s = sample();
-
 	push(snapshots, s);
 	while (length(snapshots) > HISTORY_MAX || (length(snapshots) > 1 && snapshots[1].t <= s.t - SPAN))
 		shift(snapshots);
-
-	if (obj.subscribed())
-		obj.notify('rates', s);
-
-	/* keep the period steady: aim at the next multiple, never closer than 50 ms */
+	if (obj.subscribed()) obj.notify('rates', s);
 	next += PERIOD;
 	const n = now_ms();
-
-	if (next < n + 50)
-		next = n + PERIOD;
-
+	if (next < n + 50) next = n + PERIOD;
 	timer.set(next - n);
 }
-
-// uhttpd adds the session to browser calls; ucode rejects undeclared fields.
 obj = conn.publish('cortex.live', {
-	sample: {
-		args: { ubus_rpc_session: '' },
-		call: function(req) {
-			return sample();
-		}
-	},
+	sample: { args: { ubus_rpc_session: '' }, call: function(req) { return sample(); } },
 	history: {
 		args: { uplink: '', source: '', ubus_rpc_session: '' },
 		call: function(req) {
-			const uplink = req.args?.uplink ?? '';
-			const source = req.args?.source ?? '';
-			const rows = [];
-
-			for (let s in snapshots)
-				push(rows, [ s.t, s.d[uplink] ?? null, s.d[source] ?? null ]);
-
+			const uplink = req.args?.uplink ?? '', source = req.args?.source ?? '', rows = [];
+			for (let s in snapshots) push(rows, [ s.t, s.d[uplink] ?? null, s.d[source] ?? null ]);
 			return { t: now_ms(), rows };
 		}
 	}
 });
-
-if (!obj)
-	die(`cortex-live: publish failed: ${ubus.error()}`);
-
+if (!obj) die(`cortex-live: publish failed: ${ubus.error()}`);
 next = now_ms();
 timer = uloop.timer(0, tick);
 uloop.run();
