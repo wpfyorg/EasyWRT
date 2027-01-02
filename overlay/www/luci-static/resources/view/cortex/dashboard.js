@@ -331,6 +331,7 @@ return view.extend({
 			this.lpanel.open(_('Internet Latency'), [ { id: 'lat', icon: 'globe', label: _('Internet Latency'), render: () => this.latency.node } ], 'lat');
 		} }) : null;
 		this.widgets = E('div', { 'class': 'u-dgrid' });
+		this.topDevMode = this.topDevMode === 'live' ? 'live' : 'data';
 
 		this.chart = chart.create({
 			title: _('Throughput'),
@@ -479,11 +480,13 @@ return view.extend({
 			window.clearTimeout(this.liveTimer);
 			/* A hidden tab creates a gap, not a failed counter read. */
 			this.missing();
-			if (document.hidden)
+			if (document.hidden) {
 				this.stopStream();
-			else {
+				this.stopClientRates();
+			} else {
 				this.openStream();
 				this.glide();
+				this.syncClientRates();
 			}
 		});
 		this.openStream();
@@ -1150,6 +1153,96 @@ return view.extend({
 		this.usageEl = next;
 	},
 
+	/* Live Speed in Top Devices polls client rates every 2 s; Data mode does not. */
+	topDevModeChanged(mode) {
+		this.liveRatesFailed = false;
+		this.liveRatesFailures = 0;
+		if (mode === 'live') this.syncClientRates();
+		else this.stopClientRates();
+	},
+
+	clientRatesEnabled() {
+		return this.topDevMode === 'live' &&
+			!(typeof document !== 'undefined' && document.hidden) &&
+			!(this.shown && this.root && this.root.isConnected === false) &&
+			this.trafficAvailable !== false &&
+			!(this.nlbwMissing?.length) &&
+			(typeof dashw.layout !== 'function' || dashw.layout(this).includes('clients'));
+	},
+
+	syncClientRates() {
+		if (this.clientRatesEnabled()) this.startClientRates();
+		else this.stopClientRates();
+	},
+
+	startClientRates() {
+		if (this.clientRatePoll || !this.clientRatesEnabled()) return;
+		this.clientRatePoll = data.poll(() => this.fetchClientRates(), 2);
+		this.fetchClientRates();
+	},
+
+	stopClientRates() {
+		if (this.clientRatePoll && typeof this.clientRatePoll.stop === 'function') this.clientRatePoll.stop();
+		this.clientRatePoll = null;
+	},
+
+	clientRatesFailed() {
+		if (!this.clientRatesEnabled()) {
+			this.stopClientRates();
+			return;
+		}
+		this.liveRatesFailures = (this.liveRatesFailures || 0) + 1;
+		if (this.liveRatesFailures < 2) {
+			this.liveRatesFailed = false;
+			return;
+		}
+		this.liveRatesFailed = true;
+		if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
+	},
+
+	fetchClientRates() {
+		if (this.clientRateFetch) return this.clientRateFetch;
+		if (!this.clientRatesEnabled()) {
+			this.stopClientRates();
+			return Promise.resolve();
+		}
+		const run = Promise.resolve()
+			.then(() => typeof data.liveRates === 'function' ? data.liveRates() : null)
+			.then((lite) => {
+				if (!this.clientRatesEnabled()) {
+					this.stopClientRates();
+					return;
+				}
+				if (!lite || !lite.rates) {
+					this.clientRatesFailed();
+					return;
+				}
+				this.liveRatesFailures = 0;
+				this.liveRatesFailed = false;
+				const rates = {};
+				Object.keys(lite.rates).forEach((mac) => { rates[String(mac).toUpperCase()] = lite.rates[mac]; });
+				(this.snap?.clients || []).forEach((c) => {
+					if (!c.mac) return;
+					const r = rates[String(c.mac).toUpperCase()];
+					if (!r) {
+						if (c.online) {
+							c.down = 0;
+							c.up = 0;
+							c.activity = 0;
+						}
+						return;
+					}
+					c.down = r.down ?? null;
+					c.up = r.up ?? null;
+					c.activity = r.activity ?? (c.down != null || c.up != null ? (c.down || 0) + (c.up || 0) : null);
+				});
+				if (typeof dashw.updateClients === 'function') dashw.updateClients(this);
+			})
+			.catch(() => this.clientRatesFailed());
+		this.clientRateFetch = run.finally(() => { this.clientRateFetch = null; });
+		return this.clientRateFetch;
+	},
+
 	async reviewFeatureInstall() {
 		const mod = this.nlbwMod;
 		if (!mod || this.managementWritable === false || this.installBlocked || this.install?.busy) return;
@@ -1548,6 +1641,7 @@ return view.extend({
 		]);
 
 		dashw.draw(this);
+		this.syncClientRates();
 	},
 
 	/* the uplink's global IPv6: its own address, else its dynamic _6 companion, else the router's

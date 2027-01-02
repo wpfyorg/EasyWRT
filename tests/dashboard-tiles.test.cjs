@@ -185,3 +185,201 @@ test('protection card keeps status and dependency warning without DNS activity',
   assert.match(dependency.textContent, /ucode-mod-socket/);
   assert.match(dependency.textContent, /Configured on/);
 });
+
+function makeCap(items, active, onchange) {
+  const group = tag('div', { class: 'u-cap', role: 'group' });
+  items.forEach((it) => {
+    const button = tag('button', { type: 'button', class: it.id == active ? 'active' : '', 'aria-pressed': String(it.id == active), click: () => {
+      Array.from(group.children).forEach((b, i) => {
+        const selected = items[i].id == it.id;
+        b.classList.toggle('active', selected);
+        b.setAttribute('aria-pressed', String(selected));
+      });
+      onchange(it.id);
+    } }, [ it.label ]);
+    group.append(button);
+  });
+  return group;
+}
+
+function withClientEnv(fn) {
+  const saved = { cap: env.cui.cap, client: env.cui.client, store: env.cui.store, fmtBytes: env.data.fmtBytes, fmtRate: env.data.fmtRate };
+  env.cui.cap = makeCap;
+  env.cui.client = c => tag('span', { class: 'u-client-glyph' }, [ c.display || c.mac || '' ]);
+  env.cui.store = () => ['clients'];
+  env.data.fmtBytes = n => `${n} B`;
+  env.data.fmtRate = n => `${n} bps`;
+  try { return fn(); } finally {
+    Object.assign(env.cui, { cap: saved.cap, client: saved.client, store: saved.store });
+    env.data.fmtBytes = saved.fmtBytes;
+    env.data.fmtRate = saved.fmtRate;
+  }
+}
+
+test('Top Devices widget toggles Data and Live Speed in the existing card', () => {
+  withClientEnv(() => {
+    const modes = [];
+    const v = {
+      topDevModeChanged: (mode) => modes.push(mode),
+      snap: { radios: [], clients: [
+        { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, kind: 'laptop', rx_bytes: 100, tx_bytes: 50, down: 8, up: 2 },
+        { mac: 'AA:00:00:00:00:02', display: 'Beta', online: true, kind: 'phone', rx_bytes: 20, tx_bytes: 30, down: 100, up: 50 },
+        { mac: 'AA:00:00:00:00:03', display: 'Offline', online: false, kind: 'tv', rx_bytes: 999, tx_bytes: 999, down: 999, up: 999 }
+      ] },
+      widgets: tag('div')
+    };
+    widgets.draw(v);
+    const cards = v.widgets.querySelectorAll('.u-dtop.clients');
+    assert.equal(cards.length, 1);
+    const card = cards[0];
+    const cap = card.querySelector('header .u-cap');
+    assert.ok(cap);
+    assert.equal(cap.getAttribute('aria-label'), 'Top Devices mode');
+    const [ dataBtn, liveBtn ] = [ ...cap.querySelectorAll('button') ];
+    assert.equal(dataBtn.textContent, 'Data');
+    assert.equal(liveBtn.textContent, 'Live Speed');
+    assert.equal(dataBtn.classList.contains('active'), true);
+    assert.equal(dataBtn.getAttribute('aria-pressed'), 'true');
+    const names = () => [ ...card.querySelectorAll('.u-tile-l') ].map(x => x.textContent);
+    const stats = () => [ ...card.querySelectorAll('.u-tile-stat') ].map(x => x.textContent);
+    assert.deepEqual(names(), ['Alpha', 'Beta']);
+    assert.deepEqual(stats(), ['150 B', '50 B']);
+    assert.equal(card.querySelector('.u-tile-i').getAttribute('href'), 'admin/clients#client=AA:00:00:00:00:01');
+    assert.equal(card.querySelector('.u-tile-i').getAttribute('data-mac'), 'AA:00:00:00:00:01');
+
+    liveBtn.click();
+    assert.equal(v.topDevMode, 'live');
+    assert.deepEqual(modes, ['live']);
+    assert.equal(liveBtn.classList.contains('active'), true);
+    assert.equal(liveBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(dataBtn.classList.contains('active'), false);
+    assert.deepEqual(names(), ['Beta', 'Alpha']);
+    assert.deepEqual(stats(), ['150 bps', '10 bps']);
+    assert.equal(v.widgets.querySelectorAll('.u-dtop.clients').length, 1);
+  });
+});
+
+test('Top Devices shows empty, unavailable, measuring and idle states', () => {
+  withClientEnv(() => {
+    const render = (extra, clients) => {
+      const v = { snap: { radios: [], clients: clients || [] }, widgets: tag('div'), ...extra };
+      widgets.draw(v);
+      return v.widgets.querySelector('.u-dtop.clients');
+    };
+    assert.match(render({ topDevMode: 'data' }, []).textContent, /No Active Clients/);
+    assert.match(render({ topDevMode: 'live' }, []).textContent, /No Active Clients/);
+    const online = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: null, up: null }];
+    assert.match(render({ topDevMode: 'live', trafficAvailable: false }, online).textContent, /Traffic usage reporting is not installed/);
+    assert.match(render({ topDevMode: 'live', nlbwMissing: [ 'nlbwmon' ] }, online).textContent, /Traffic usage reporting is not installed/);
+    assert.match(render({ topDevMode: 'live', trafficAvailable: true }, online).textContent, /Measuring live speed…/);
+    const idle = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: 0, up: 0 }];
+    const idleCard = render({ topDevMode: 'live', trafficAvailable: true }, idle);
+    assert.equal(idleCard.querySelectorAll('.u-tile-i').length, 1);
+    assert.equal(idleCard.querySelector('.u-tile-stat').textContent, '0 bps');
+    const noMac = [{ display: 'Mystery', online: true, rx_bytes: 10, tx_bytes: 5 }];
+    const card = render({ topDevMode: 'data' }, noMac);
+    const tile = card.querySelector('.u-tile-i');
+    assert.equal(tile.getAttribute('href'), 'admin/clients');
+    assert.equal(tile.getAttribute('data-mac'), null);
+  });
+});
+
+test('Top Devices keeps tile focus and skips unchanged DOM updates', () => {
+  withClientEnv(() => {
+    const client = { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, kind: 'laptop', rx_bytes: 100, tx_bytes: 50, down: 10, up: 5 };
+    const v = { topDevMode: 'live', snap: { radios: [], clients: [ client ] }, widgets: tag('div') };
+    window.document.body.append(v.widgets);
+    widgets.draw(v);
+    const body = v.clientsBody;
+    const tile = body.querySelector('.u-tile-i');
+    tile.focus();
+    assert.equal(window.document.activeElement, tile);
+    const writes = [];
+    const original = env.dom.content;
+    env.dom.content = (node, children) => { writes.push(node); return original(node, children); };
+    try {
+      widgets.updateClients(v);
+      assert.equal(writes.length, 0);
+      assert.equal(body.querySelector('.u-tile-i'), tile);
+      client.rx_bytes = 200;
+      client.down = 20;
+      widgets.updateClients(v);
+      assert.equal(writes.length, 1);
+      const next = body.querySelector('.u-tile-i');
+      assert.notEqual(next, tile);
+      assert.equal(next.querySelector('.u-tile-stat').textContent, '25 bps');
+      assert.equal(window.document.activeElement, next);
+      assert.equal(window.document.activeElement.getAttribute('data-mac'), client.mac);
+      client.kind = 'phone';
+      widgets.updateClients(v);
+      assert.equal(writes.length, 2);
+    } finally { env.dom.content = original; v.widgets.remove(); }
+  });
+});
+
+test('Top Devices moves focus to the selected mode when a focused client leaves', () => {
+  withClientEnv(() => {
+    const client = { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, kind: 'laptop', rx_bytes: 100, tx_bytes: 50, down: 10, up: 5 };
+    const v = { topDevMode: 'live', snap: { radios: [], clients: [ client ] }, widgets: tag('div') };
+    window.document.body.append(v.widgets);
+    try {
+      widgets.draw(v);
+      const tile = v.clientsBody.querySelector('.u-tile-i');
+      tile.focus();
+      client.online = false;
+      widgets.updateClients(v);
+      const liveBtn = v.widgets.querySelector('[data-topdev-mode="live"]');
+      assert.equal(window.document.activeElement, liveBtn);
+      assert.equal(liveBtn.getAttribute('aria-pressed'), 'true');
+    } finally { v.widgets.remove(); }
+  });
+});
+
+test('Top Devices keeps toggle button focus across redraws', () => {
+  withClientEnv(() => {
+    const v = { snap: { radios: [], clients: [
+      { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, kind: 'laptop', rx_bytes: 100, tx_bytes: 50, down: 8, up: 2 }
+    ] }, widgets: tag('div') };
+    window.document.body.append(v.widgets);
+    try {
+      widgets.draw(v);
+      const liveBtn = [...v.widgets.querySelectorAll('.u-dtop.clients .u-cap button')].find(b => b.textContent === 'Live Speed');
+      liveBtn.focus();
+      assert.equal(window.document.activeElement, liveBtn);
+      widgets.draw(v);
+      const next = [...v.widgets.querySelectorAll('.u-dtop.clients .u-cap button')].find(b => b.textContent === 'Live Speed');
+      assert.notEqual(next, liveBtn);
+      assert.equal(window.document.activeElement, next);
+      assert.equal(next.getAttribute('data-topdev-mode'), 'live');
+    } finally { v.widgets.remove(); }
+  });
+});
+
+test('Top Devices shows live speed unavailable instead of stale rates', () => {
+  withClientEnv(() => {
+    const online = [{ mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, rx_bytes: 10, tx_bytes: 5, down: 800, up: 200 }];
+    const v = { topDevMode: 'live', trafficAvailable: true, liveRatesFailed: true, snap: { radios: [], clients: online }, widgets: tag('div') };
+    widgets.draw(v);
+    const card = v.widgets.querySelector('.u-dtop.clients');
+    assert.match(card.textContent, /Live speed unavailable/);
+    assert.equal(card.querySelectorAll('.u-tile-i').length, 0);
+  });
+});
+
+test('Top Devices notices a client kind change even when the vendor is set', () => {
+  withClientEnv(() => {
+    const client = { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, vendor: 'Acme', kind: 'laptop', rx_bytes: 10, tx_bytes: 5 };
+    const v = { topDevMode: 'data', snap: { radios: [], clients: [ client ] }, widgets: tag('div') };
+    widgets.draw(v);
+    const writes = [];
+    const original = env.dom.content;
+    env.dom.content = (node, children) => { writes.push(node); return original(node, children); };
+    try {
+      widgets.updateClients(v);
+      assert.equal(writes.length, 0);
+      client.kind = 'phone';
+      widgets.updateClients(v);
+      assert.equal(writes.length, 1);
+    } finally { env.dom.content = original; }
+  });
+});

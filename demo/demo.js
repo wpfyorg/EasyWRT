@@ -266,6 +266,14 @@ const modules = {
       const step = range === '1h' ? 30 : 720;
       return { host: target.host, points: target.spark.map(([, ms], i) => [now - (119 - i) * step, ms, ms - 1, ms + 3, 0]) };
     }
+    if (object === 'cortex.clientid' && method === 'list') {
+      const lite = mac === 1 || mac === true || mac === 'lite';
+      const now = Math.floor(Date.now() / 1000);
+      const rates = {};
+      for (const c of snap.clients) rates[c.mac] = { conns: 2, rx: c.rx_bytes, tx: c.tx_bytes, down: c.down, up: c.up, activity: c.activity };
+      if (lite) return { rates, token: 'demo', now };
+      return { clients: {}, rates, token: 'demo', now };
+    }
     if (object === 'cortex.clientid' && method === 'history') {
       const step = range === '1h' ? 60 : 1440;
       const start = now - step * 60, weight = 1 / (1 + Number(mac.slice(-1))) ** 2;
