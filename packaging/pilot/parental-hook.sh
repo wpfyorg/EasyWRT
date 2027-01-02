@@ -20,7 +20,9 @@ case "${EASYWRT_PILOT_ACTION:-${1:-}}" in
         if [ -x "$init" ] && "$init" enabled; then
             "$init" reload || rc=$?
         elif [ -x "$ROOT/usr/libexec/easywrt-parental" ]; then
-            "$ROOT/usr/libexec/easywrt-parental" reconcile || rc=$?
+            if ! "$ROOT/usr/libexec/easywrt-parental" reconcile >/dev/null 2>&1; then
+                echo "EasyWRT: Parental controls could not be imported. Open Parental Controls to fix it or start with new rules." >&2
+            fi
         fi
         reload_luci
         exit "$rc"

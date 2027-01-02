@@ -983,6 +983,7 @@ button.u-link.u-wiz-skip-sm { display: none; color: var(--u-t3) !important; font
 	.ew-parental-drawer-foot-r .btn { flex: 1 1 0; min-height: 42px; }
 	.ew-parental-drawer-foot-l .btn { width: 100%; min-height: 42px; }
 	.ew-parental-device, .ew-parental-app, .ew-parental-day { min-height: 44px; }
+	.ew-parental-chip-x { width: 44px; height: 44px; border-radius: 22px; }
 	.ew-parental-modal-actions .btn { flex: 1 1 0; min-height: 42px; }
 	.ew-parental-steps li { font-size: 10px; }
 }

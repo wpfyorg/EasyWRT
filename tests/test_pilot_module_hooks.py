@@ -445,6 +445,23 @@ class ReloadOnlyHookTest(ModuleHookBase):
         self.assertNotIn('easywrt-parental reload', self.read_log(log, 'init.log'))
         self.assertNotIn('easywrt-parental enable', self.read_log(log, 'init.log').splitlines())
 
+    def test_parental_disabled_service_warns_when_reconcile_fails(self):
+        root, log, env, _ = self.make_root('parental', init_names=('easywrt-parental',))
+        init = root / 'etc/init.d/easywrt-parental'
+        init.write_text('#!/bin/sh\n'
+                        'echo "easywrt-parental $*" >> "$PILOT_TEST_LOG/init.log"\n'
+                        'case "$1" in enabled) exit 1;; esac\n'
+                        'exit 0\n')
+        init.chmod(0o755)
+        helper = root / 'usr/libexec/easywrt-parental'
+        helper.write_text('#!/bin/sh\necho "helper $*" >> "$PILOT_TEST_LOG/helper.log"\nexit 1\n')
+        helper.chmod(0o755)
+        result = self.run_hook('parental', 'upgrade', env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Parental controls could not be imported', result.stderr)
+        self.assertEqual(self.read_log(log, 'helper.log').splitlines(), ['helper reconcile'])
+        self.assertIn('reload', self.read_log(log, 'rpcd.log'))
+
     def test_sqm_stops_service_and_restores_fixed_on_remove(self):
         root, log, env, base = self.make_root(
             'sqm', init_names=('easywrt-cake-autorate', 'sqm'))
