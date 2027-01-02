@@ -61,7 +61,7 @@ test('five-minute chart bounds samples, distinguishes peaks and resets per inter
 function liveMock(overrides = {}) {
   const env = {
     view: { extend: obj => obj }, rpc: { declare: () => async () => null },
-    dom: { content() {} }, _: s => s, E: () => ({}), cui: { store() {}, icon() {} },
+    dom: { content(n, kids) { if (n && kids) n.textContent = [].concat(kids).filter((k) => typeof k == 'string').join(''); } }, _: s => s, E: () => ({}), cui: { store() {}, icon() {} },
     data: { netLabel: s => s, fmtDuration: String }, ...overrides
   };
   const mod = Function(...Object.keys(env), code.replace('return view.extend({',
@@ -246,7 +246,7 @@ test('live five-minute chart renders without collectd and leaves gaps empty', as
 test('missing or sparse archives show live traffic until three samples are available', async () => {
   let archive = null, frame;
   const d = liveMock({ chart: { RANGES: { '1h': {} }, labels: () => [], rrd: async () => archive },
-    data: { rrdPath: () => 'wan' }, L: { resolveDefault: p => p } });
+    data: { rrdPath: () => 'wan', netLabel: (s) => s }, L: { resolveDefault: p => p } });
   Object.assign(d, { range: '1h', historyMod: {}, snap: { board: { hostname: 'router' } },
     metricMenu: { value: 'average' }, chartBody: {}, healthEl: {}, historyRequest: 0,
     chart: { legend: { children: [] }, update(f) { frame = f; } }, selectedKey: 'wan:false',
@@ -492,7 +492,7 @@ function historyMock({ range = '1d', facing = false, archive, cloud, cloudUse } 
       return async () => null;
     } },
     chart: { RANGES: { '1h': {}, '1d': {} }, labels: () => [], rrd: async () => archive },
-    data: { rrdPath: () => 'wan' },
+    data: { rrdPath: () => 'wan', netLabel: (s) => s },
     L: { resolveDefault: p => p }
   });
   d.dev = { name: 'wan', facing };
@@ -607,6 +607,20 @@ test('1D history remembers not_configured and disabled and skips later cloud RPC
     assert.equal(d.cloudNoThroughput, true);
     await d.history();
     assert.equal(called, 1);
+  }
+});
+
+test('port history follows the old graph, and only for the default uplink', async () => {
+  const hour = Math.floor(Date.now() / 3600000) * 3600000;
+  const times = [5, 4, 3, 2].map((h) => hour - h * 3600000);
+  const archive = { times, cols: [[1, 2, 3, 4], [5, 6, 7, 8]] };
+  for (const up of ['wan', 'wan2']) {
+    const { d, frame } = historyMock({ archive, cloud: async () => ({ dev: 'wan', rows: [] }) });
+    Object.assign(d, { chartView: 'internet', cloudNoThroughput: true });
+    Object.assign(d.snap, { offload: true, wans: [{ name: up, device: up, l3_device: up, up: true }], ports: [],
+      usage: { offload: true, since: hour / 1000 - 9000, days: {}, hb: [[hour / 1000 - 7200, 180000, 360000], [hour / 1000 - 3600, 360000, 720000]] } });
+    await d.history();
+    assert.deepEqual(frame().values[0].map(Math.round), up == 'wan' ? [8, 16, 24, 400, 800] : [8, 16, 24, 32], up);
   }
 });
 
@@ -812,7 +826,7 @@ test('Top Devices Live Speed does not start a second read while one is slow', as
 });
 
 test('offload warning shows only on the live graph', () => {
-  const d = liveMock();
+  const d = liveMock({ L: { url: (p) => p } });
   d.offloadNote = { hidden: true, textContent: '' };
   d.range = 'live';
   d.offloadWarn = true;
@@ -847,6 +861,8 @@ function liveTestEnv({ ethtool = true } = {}) {
   const hwlog = path.join(tmp, 'ethtool.log');
   const route4 = path.join(tmp, 'route4');
   const route6 = path.join(tmp, 'route6');
+  const usageFile = path.join(tmp, 'usage.json');
+  const portState = path.join(tmp, 'port.json');
   fs.writeFileSync(firewall, '');
   fs.writeFileSync(clock, '0');
   fs.writeFileSync(hwout, '');
@@ -929,6 +945,8 @@ function ethtool_calls() {
         `const SYS_NET = ${JSON.stringify(net)}, ETHTOOL = ${JSON.stringify(ethtoolPath)}, ETHTOOL_ALT = ${JSON.stringify(missingTool)};`);
       src = src.replace("const ROUTE4 = '/proc/net/route', ROUTE6 = '/proc/net/ipv6_route', CHECK_MS = 60000;",
         `const ROUTE4 = ${JSON.stringify(route4)}, ROUTE6 = ${JSON.stringify(route6)}, CHECK_MS = 60000;`);
+      src = src.replace("const USAGE_FILE = '/etc/easywrt/nlbwmon-port-usage.json', PORT_STATE = '/tmp/cortex-live-port';",
+        `const USAGE_FILE = ${JSON.stringify(usageFile)}, PORT_STATE = ${JSON.stringify(portState)};`);
       src = src.replace(/function now_ms\(\) \{[^}]*\}/,
         `function now_ms() {\n\treturn +trim(fs.readfile(${JSON.stringify(clock)}) ?? '0');\n}`);
       src = src.slice(0, src.indexOf('uloop.init();')) + prelude + "let RESULT;\n" + body + "\nprint(sprintf('%J', RESULT));\n";
@@ -1203,5 +1221,166 @@ RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, d: d.d.wan, f: f.d.wan, calls: et
     assert.deepEqual(r.d, [51000, 61000]);
     assert.deepEqual(r.f, [53000, 63000]);
     assert.equal(r.calls, 5);
+  } finally { e.cleanup(); }
+});
+
+
+test('cortex-live stores port totals, survives resets and exposes usage', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250); set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+let b = sample();
+set_clock(5000); set_sw('wan', 1200, 300); set_hw('     RxBytes: 1000\\n     TxBytes: 2000\\n');
+let c = sample();
+set_clock(7000); set_sw('wan', 1300, 350); set_hw('     RxBytes: 3000\\n     TxBytes: 5000\\n');
+let d = sample();
+save_usage(time());
+let u = json(fs.readfile(${JSON.stringify(e.tmp + '/usage.json')}) ?? 'null');
+RESULT = { offload: a.offload, days: u?.days, since: u?.since, port: json(fs.readfile(${JSON.stringify(e.tmp + '/port.json')}) ?? 'null') };
+`);
+    assert.equal(r.offload, true);
+    assert.ok(r.since > 0);
+    const days = Object.values(r.days);
+    const sum = days.reduce((n, v) => [ n[0] + v[0], n[1] + v[1] ], [ 0, 0 ]);
+    assert.deepEqual(sum, [4000, 6000]);
+    assert.equal(r.port.rx, 3000);
+  } finally { e.cleanup(); }
+});
+
+test('dashboard port totals, label and history use hardware offload usage', () => {
+  const d = liveMock({ data: { fmtBytes: String, netLabel: s => s, fmtDuration: String } });
+  const h = Math.floor(Date.now() / 3600000) * 3600;
+  const key = (ms) => { const t = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  d.snap = { offload: true, usage: { offload: true, since: Math.floor((today.getTime() - 3600000) / 1000), hb: [[h - 3600, 3600, 7200], [h, 7200, 14400]], days: { [key(today.getTime() - 86400000)]: [100, 200], [key(today.getTime())]: [300, 400] } } };
+  d.periodStart = today.getTime() - 86400000;
+  d.range = '1d'; d.metricMenu = { value: 'average' }; d.historyRequest = 0; d.chartView = 'internet'; d.historyMod = {};
+  d.selectedKey = ''; d.dev = { name: 'wan', facing: false }; d.chartDev = () => ({ name: 'wan', facing: false });
+  d.showOffloadNote = () => {};
+  const pt = d.portTotals();
+  assert.deepEqual([pt.rx, pt.tx], [400, 600]);
+  assert.equal(pt.incomplete, true);
+  assert.match(d.usageLabel({ info: {} }, d.periodStart, '/etc/easywrt/nlbwmon', Date.now(), true, null, pt.since), /Data Usage since/);
+  assert.ok(d.usageNode());
+  const series = d.portHistory('1d');
+  assert.ok(series.times.length >= 2);
+  const nowS = Math.floor(Date.now() / 1000), elapsed = Math.max(1, nowS - h);
+  assert.deepEqual(series.cols[0], [1, 7200 / elapsed]);
+  const monthly = d.portHistory('1w');
+  assert.equal(monthly.times[0], today.getTime() - 3600000, 'the first point starts with the counter');
+  assert.deepEqual(monthly.cols[0], [100 / 3600, 300 / Math.max(1, nowS - Math.floor(today.getTime() / 1000))]);
+});
+
+
+test('cortex-live saves on clock rollback and keeps hourly buckets sorted and unique', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+sample();
+set_clock(3000); set_sw('wan', 1100, 250); set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+sample();
+usage.flush = time() + 7200;
+const h = int(time() / 3600) * 3600;
+usage.hb = [[h + 7200, 9, 9], [h, 1, 1], [h, 2, 2]];
+set_clock(5000); set_sw('wan', 1200, 300); set_hw('     RxBytes: 54000\\n     TxBytes: 66000\\n');
+sample();
+let u = json(fs.readfile(${JSON.stringify(e.tmp + '/usage.json')}) ?? 'null');
+RESULT = { flush: u.flush, hb: u.hb, now: time() };
+`);
+    assert.ok(r.flush <= r.now, 'future flush timestamp was repaired');
+    const times = r.hb.map((x) => x[0]);
+    assert.deepEqual(times, [ ...new Set(times) ].sort((a, b) => a - b));
+    assert.ok(r.hb.every((x) => x[0] <= r.now));
+    assert.equal(r.hb.find((x) => x[0] === Math.floor(r.now / 3600) * 3600)[1] >= 2000, true);
+  } finally { e.cleanup(); }
+});
+
+
+test('cortex-live publishes every cortex.live method the pages and ACL use', { skip: liveSkip }, () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const root = path.resolve(__dirname, '..');
+  const builds = liveBuilds();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ew-live-pub-'));
+  try {
+    const out = path.join(tmp, 'published.json');
+    fs.writeFileSync(path.join(tmp, 'ubus.uc'), `import * as fs from 'fs';
+export function connect() {
+  return { publish: function(name, obj) {
+    let res = { name: name, methods: keys(obj) };
+    if (obj.usage) res.usage = obj.usage.call({ args: {} });
+    fs.writefile(${JSON.stringify(out)}, sprintf('%J', res));
+    return { subscribed: function() { return false; }, notify: function() {} };
+  } };
+}
+export function error() { return ''; }
+`);
+    fs.writeFileSync(path.join(tmp, 'uloop.uc'), `export function init() {}
+export function timer() { return { set: function() {} }; }
+export function run() {}
+export function end() {}
+export function signal() {}
+`);
+    fs.writeFileSync(path.join(tmp, 'uci.uc'), `export function cursor() { return { foreach: function() {} }; }\n`);
+    let src = fs.readFileSync(path.join(root, 'overlay/usr/sbin/cortex-live'), 'utf8');
+    src = src.replace("const USAGE_FILE = '/etc/easywrt/nlbwmon-port-usage.json', PORT_STATE = '/tmp/cortex-live-port';",
+      `const USAGE_FILE = ${JSON.stringify(path.join(tmp, 'usage.json'))}, PORT_STATE = ${JSON.stringify(path.join(tmp, 'port.json'))};`);
+    fs.writeFileSync(path.join(tmp, 'usage.json'), JSON.stringify({ since: 1700000000, hb: [], days: {} }));
+    const script = path.join(tmp, 'live.uc');
+    fs.writeFileSync(script, src);
+    const res = require('node:child_process').spawnSync(
+      path.join(builds[0], 'ucode'),
+      [ '-L', path.join(builds[0], '*.so'), '-L', path.join(tmp, '*.uc'), script ],
+      { encoding: 'utf8', timeout: 5000 });
+    assert.equal(res.status, 0, res.stderr);
+    const pub = JSON.parse(fs.readFileSync(out, 'utf8'));
+    const expected = new Set();
+    const scan = (file, re) => {
+      const text = fs.readFileSync(path.join(root, file), 'utf8');
+      for (const m of text.matchAll(re)) expected.add(m[1]);
+    };
+    scan('overlay/www/luci-static/resources/cortex/data.js', /object:\s*'cortex\.live',\s*method:\s*'([^']+)'/g);
+    scan('overlay/www/luci-static/resources/view/cortex/dashboard.js', /object:\s*'cortex\.live',\s*method:\s*'([^']+)'/g);
+    for (const f of ['luci-app-cortex.json', 'easywrt-monitoring.json']) {
+      const acl = JSON.parse(fs.readFileSync(path.join(root, 'overlay/usr/share/rpcd/acl.d', f), 'utf8'));
+      const entry = Object.values(acl)[0];
+      for (const m of entry.read.ubus['cortex.live'] || []) if (!m.startsWith(':')) expected.add(m);
+    }
+    assert.equal(pub.name, 'cortex.live');
+    for (const m of expected) assert.ok(pub.methods.includes(m), `published cortex.live.${m}`);
+    assert.deepEqual(Object.keys(pub.usage).sort(), [ 'days', 'hb', 'offload', 'since' ]);
+    assert.equal(pub.usage.since, 0, 'no readable port: the page keeps its normal total');
+    assert.equal('raw' in pub.usage || 'port' in pub.usage, false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('cortex-live starts a new baseline when the port changes', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+sample();
+set_clock(3000); set_sw('wan', 1100, 250); set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+sample();
+let before = 0; for (let k in keys(usage.days)) before += usage.days[k][0] + usage.days[k][1];
+add_usage([ 900000, 900000 ], time(), 'wan2');
+let mid = 0; for (let k in keys(usage.days)) mid += usage.days[k][0] + usage.days[k][1];
+add_usage([ 901000, 902000 ], time() + 1, 'wan2');
+save_usage(time());
+let after = 0; for (let k in keys(usage.days)) after += usage.days[k][0] + usage.days[k][1];
+RESULT = { before: before, mid: mid, after: after, port: usage.port };
+`);
+    assert.equal(r.mid, r.before, 'new port adds nothing');
+    assert.equal(r.after, r.mid + 3000, 'new port counts from its new baseline');
+    assert.equal(r.port, 'wan2');
   } finally { e.cleanup(); }
 });

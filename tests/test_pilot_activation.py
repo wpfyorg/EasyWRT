@@ -84,6 +84,18 @@ class PilotActivationTest(unittest.TestCase):
         self.assertFalse((root / 'tmp/luci-indexcache.1').exists())
         self.assertFalse((root / 'tmp/luci-modulecache/a').exists())
 
+    def test_upgrade_renews_live_service_links_only_when_enabled(self):
+        for state, expected in ((0, ['enabled', 'enable']), (1, ['enabled'])):
+            with self.subTest(state=state):
+                root, log, env = self.make_root()
+                live = root / 'etc/init.d/cortex-live'
+                live.write_text('#!/bin/sh\necho "$1" >> "$PILOT_TEST_LOG/live.log"\n'
+                                f'[ "$1" != enabled ] || exit {state}\n')
+                os.chmod(live, 0o755)
+                result = self.run_script('upgrade', env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((log / 'live.log').read_text().split(), expected)
+
     def test_menu_acl_migration_runs_before_defaults_and_is_removed(self):
         root, log, env = self.make_root()
         order = log / 'order.log'

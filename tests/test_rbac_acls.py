@@ -74,7 +74,7 @@ class RbacAclTest(unittest.TestCase):
         self.assertEqual(set(ubus['network.interface']), {'dump'})
         self.assertEqual(set(ubus['network.device']), {'status'})
         self.assertNotIn('network.wireless', ubus)
-        self.assertEqual(set(ubus['cortex.live']), {':subscribe', 'sample', 'history'})
+        self.assertEqual(set(ubus['cortex.live']), {':subscribe', 'sample', 'history', 'usage'})
         self.assertEqual(set(ubus['cortex.isp']), {'status', 'wans'})
         self.assertEqual(set(ubus['easywrt.sqm']), {'status'})
         self.assertEqual(

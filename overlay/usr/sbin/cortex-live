@@ -14,6 +14,7 @@ const SPAN = 300000, HISTORY_MAX = SPAN / PERIOD + 1;
 const SKIP = /^(lo|ifb[0-9]*|sit[0-9]*|ip6tnl[0-9]*|gre[0-9]*|gretap[0-9]*|erspan[0-9]*|ip6gre[0-9]*|teql[0-9]*)$/;
 const SYS_NET = '/sys/class/net', ETHTOOL = '/usr/sbin/ethtool', ETHTOOL_ALT = '/sbin/ethtool';
 const ROUTE4 = '/proc/net/route', ROUTE6 = '/proc/net/ipv6_route', CHECK_MS = 60000;
+const USAGE_FILE = '/etc/easywrt/nlbwmon-port-usage.json', PORT_STATE = '/tmp/cortex-live-port';
 const NETDEV = /^[A-Za-z0-9._-]{1,15}$/;
 /* ethtool -S byte counter names confirmed in the kernel drivers. */
 const HW_NAMES = [ [ 'RxBytes', 'TxBytes' ], [ 'RxGoodByte', 'TxByte' ], [ 'RxOctets', 'TxOctets' ] ];
@@ -101,8 +102,58 @@ function find_hw() {
 	return { bin, port, kind, map: path };
 }
 
-const hw = { at: -1e15, cfg: null, prev: null, stall: 0 };
+const hw = { at: -1e15, on: false, active: false, cfg: null, prev: null, stall: 0 };
 const prev = {};
+const boot = trim(fs.readfile('/proc/sys/kernel/random/boot_id') ?? '');
+const usage = { since: 0, hb: [], days: {}, raw: null, port: null, flush: 0, boot: boot };
+function norm_hb() {
+	const h = int(time() / 3600) * 3600, by = {}, out = [];
+	for (let x in usage.hb) {
+		if (type(x) != 'array' || x[0] > h) continue;
+		if (by[x[0]]) { by[x[0]][1] += +x[1] || 0; by[x[0]][2] += +x[2] || 0; }
+		else by[x[0]] = [ x[0], +x[1] || 0, +x[2] || 0 ];
+	}
+	for (let k in keys(by)) push(out, by[k]);
+	sort(out, (a, b) => a[0] - b[0]);
+	usage.hb = out;
+}
+try {
+	const u = json(fs.readfile(USAGE_FILE) ?? 'null');
+	if (type(u) == 'object' && u) {
+		usage.since = +u.since || 0; usage.hb = type(u.hb) == 'array' ? u.hb : [];
+		usage.days = type(u.days) == 'object' && u.days ? u.days : {};
+		usage.raw = type(u.raw) == 'array' ? u.raw : null; usage.port = type(u.port) == 'string' ? u.port : null; usage.flush = +u.flush || 0;
+		usage.boot = type(u.boot) == 'string' ? u.boot : '';
+	}
+} catch (e) {}
+norm_hb();
+hw.active = !!(usage.raw && usage.boot == boot);
+function day_key(sec) { const t = localtime(sec); return sprintf('%04d-%02d-%02d', t.year, t.mon, t.mday); }
+function save_usage(now) {
+	usage.flush = now; usage.boot = boot;
+	norm_hb();
+	while (length(usage.hb) > 24) shift(usage.hb);
+	const dk = keys(usage.days); sort(dk);
+	while (length(dk) > 40) { delete usage.days[dk[0]]; shift(dk); }
+	const tmp = USAGE_FILE + '.tmp';
+	if (fs.writefile(tmp, sprintf('%J', usage)) != null) fs.rename(tmp, USAGE_FILE);
+}
+function add_usage(raw, now, port) {
+	if (fs.writefile(PORT_STATE + '.tmp', sprintf('%J', { t: now, rx: raw[0], tx: raw[1], port: port })) != null)
+		fs.rename(PORT_STATE + '.tmp', PORT_STATE);
+	let drx = 0, dtx = 0;
+	const same = hw.active && usage.raw && usage.port == port;
+	if (same && raw[0] >= usage.raw[0] && raw[1] >= usage.raw[1]) { drx = raw[0] - usage.raw[0]; dtx = raw[1] - usage.raw[1]; }
+	hw.active = true;
+	usage.raw = [ raw[0], raw[1] ]; usage.port = port;
+	if (!drx && !dtx) return;
+	if (!usage.since) usage.since = now;
+	push(usage.hb, [ int(now / 3600) * 3600, drx, dtx ]);
+	norm_hb();
+	const k = day_key(now), d = usage.days[k] || [ 0, 0 ];
+	usage.days[k] = [ d[0] + drx, d[1] + dtx ];
+	if (!usage.flush || now - usage.flush >= 3600 || now < usage.flush) save_usage(now);
+}
 
 function sample() {
 	const t = now_ms(), sw = {};
@@ -113,7 +164,7 @@ function sample() {
 		if (rx != null && tx != null) sw[n] = [ +trim(rx), +trim(tx) ];
 	}
 	if (t - hw.at >= CHECK_MS) {
-		hw.at = t; hw.cfg = find_hw(); hw.prev = null; hw.stall = 0;
+		hw.at = t; hw.on = offload_on(); hw.cfg = find_hw(); hw.prev = null; hw.stall = 0;
 	}
 	const cfg = hw.cfg;
 	let raw = null;
@@ -133,6 +184,8 @@ function sample() {
 			}
 		}
 	}
+	if (raw && cfg && cfg.port) add_usage(raw, time(), cfg.port);
+	else { if (hw.active) fs.unlink(PORT_STATE); hw.active = false; }
 	const d = {};
 	for (let n in sw) {
 		const src = raw && has(cfg.map, n) ? 'hw:' + cfg.port : 'sw';
@@ -150,7 +203,7 @@ function sample() {
 		st.raw = r; st.out = out; d[n] = out;
 	}
 	for (let n in keys(prev)) if (!(n in sw)) delete prev[n];
-	const res = { t, period: PERIOD, d };
+	const res = { t, period: PERIOD, d, offload: hw.on === true };
 	if (cfg && !cfg.bin) res.warn = 'no-ethtool';
 	return res;
 }
@@ -173,6 +226,7 @@ function tick() {
 }
 obj = conn.publish('cortex.live', {
 	sample: { args: { ubus_rpc_session: '' }, call: function(req) { return sample(); } },
+	usage: { args: { ubus_rpc_session: '' }, call: function() { return { offload: hw.on === true, since: hw.active ? usage.since : 0, hb: usage.hb, days: usage.days }; } },
 	history: {
 		args: { uplink: '', source: '', ubus_rpc_session: '' },
 		call: function(req) {
@@ -185,4 +239,7 @@ obj = conn.publish('cortex.live', {
 if (!obj) die(`cortex-live: publish failed: ${ubus.error()}`);
 next = now_ms();
 timer = uloop.timer(0, tick);
+function stop() { if (usage.since) save_usage(time()); uloop.end(); }
+uloop.signal('TERM', stop);
+uloop.signal('INT', stop);
 uloop.run();

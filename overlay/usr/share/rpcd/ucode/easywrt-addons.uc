@@ -72,7 +72,7 @@ const FEED_OPKG = '/etc/opkg/distfeeds.conf';
 const RPCD_INIT = '/etc/init.d/rpcd';
 const HISTORY_HOOK = '/etc/hotplug.d/iface/95-easywrt-history';
 const FEATURES = {
-	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop', 'ethtool' ] },
+	live: { name: 'Live traffic', packages: [ 'ucode-mod-uloop' ] },
 	clients: { name: 'Client identification', packages: [ 'ucode-mod-socket', 'ucode-mod-uloop', 'ucode-mod-rtnl', 'ucode-mod-digest' ] },
 	activity: { name: 'Traffic activity', packages: [ 'nlbwmon', 'luci-app-nlbwmon' ] },
 	sqm: { name: 'Smart Queues', packages: [ 'sqm-scripts' ] },
@@ -85,7 +85,8 @@ const FEATURES = {
 	protection_pairing: { name: 'Protection account pairing', packages: [ 'python3-light', 'python3-bcrypt', 'coreutils-stat', 'curl' ] },
 	vpn: { name: 'VPN server', packages: [ 'luci-proto-wireguard', 'wireguard-tools' ] },
 	wifi_qr: { name: 'WiFi QR codes', packages: [ 'luci-lib-uqr' ] },
-	wol: { name: 'Wake-on-LAN', packages: [ 'etherwake' ] }
+	wol: { name: 'Wake-on-LAN', packages: [ 'etherwake' ] },
+	offload: { name: 'Hardware offloading speeds', packages: [ 'ethtool' ] }
 };
 const FEATURE_FOR_ADDON = {
 	traffic: 'activity', latency: 'measurements', speedtest: 'measurements',

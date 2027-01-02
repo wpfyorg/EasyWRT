@@ -5,6 +5,8 @@
 # server-sent events). Samples even without viewers.
 
 START=96
+# Runs on shutdown too, so the last port totals are saved.
+STOP=10
 USE_PROCD=1
 
 start_service() {

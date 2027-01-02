@@ -87,7 +87,7 @@ function gen(c) {
 
 function box(title, body, extra, cls) {
 	return E('section', { 'class': `u-box u-widget ${cls || ''}` }, [
-		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [ title ]), extra || '' ]) : ''
+		title ? E('header', { 'class': 'u-widget-h' }, [ E('span', {}, [].concat(title)), extra || '' ]) : ''
 	].concat(body));
 }
 
@@ -455,7 +455,8 @@ return baseclass.extend({
 			const body = E('div', { 'class': 'u-tiles' });
 			v.clientsBody = body;
 			v.clientsKey = null;
-			const card = box(title, [ body ], cap, 'u-w-half u-dtop clients');
+			const approx = v.snap?.offload === true ? E('span', { 'class': 'u-muted', 'data-tip': _('Hardware offloading reports traffic late and sometimes twice.') }, [ ' · ', _('Approximate') ]) : '';
+			const card = box(approx ? [ title, approx ] : title, [ body ], cap, 'u-w-half u-dtop clients');
 			this.updateClients(v);
 			return card;
 		}

@@ -19,7 +19,8 @@
 				"cortex.live": [
 					":subscribe",
 					"sample",
-					"history"
+					"history",
+					"usage"
 				],
 				"cortex.isp": [
 					"status",
