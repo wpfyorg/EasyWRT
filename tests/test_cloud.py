@@ -178,6 +178,7 @@ export function usage_extra() { return { error: 'not_ready' }; };
                 src = (ROOT / 'overlay/usr/share/rpcd/ucode/easywrt-cloud.uc').read_text()
                 src = src.replace("const TP_CACHE = '/tmp/easywrt-cloud-throughput-cache.json';",
                                   f"const TP_CACHE = '{cache}';")
+                src = src.replace('st.uid != 0', f'st.uid != {os.getuid()}')
                 (base / 'cloud.uc').write_text(src)
 
                 def run(expr):

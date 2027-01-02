@@ -65,7 +65,7 @@ Off by default. After connecting, enable **Back up 1D throughput history** under
 Apply the schema and redeploy the Worker before turning on throughput backup. For example:
 
 ```sh
-npx wrangler d1 execute <DB> --remote --file=cloudflare/schema.sql && npx wrangler deploy
+npx wrangler d1 execute <DB> --remote --file=schema.sql && npx wrangler deploy
 ```
 
 The router settings page shows a notice when the Worker is missing the new table (404, 500 or 503). It retries after an hour, and reconnecting is not needed.

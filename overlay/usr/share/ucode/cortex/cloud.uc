@@ -2905,6 +2905,8 @@ function throughput_sync_locked(c, now) {
 				if (ts > max_ts) max_ts = ts;
 			}
 			if (!length(rows)) continue;
+			let cur = load_config();
+			if (!cur || cur.provider != 'cloudflare' || cur.throughput !== true) break;
 			let res = cloud('throughput_put', { dev: f.dev, rows: rows });
 			if (res.ok) {
 				st.devs[f.dev] = max_ts;
@@ -2944,6 +2946,8 @@ function throughput_sync_locked(c, now) {
 				let first = f.path ? (exists(oldest, f.dev) ? oldest[f.dev] : rrd_oldest_valid(f.path, now)) : null;
 				if (f.path) oldest[f.dev] = first;
 				if (f.path && first != null && first <= now - DAY + 600) continue;
+				let cur = load_config();
+				if (!cur || cur.provider != 'cloudflare' || cur.throughput !== true) break;
 				let res = cloud('throughput_get', { dev: f.dev, since: now - DAY, until: now });
 				if (res && !res.error) {
 					base.devs[f.dev] = { fetched: now, rows: res.rows };

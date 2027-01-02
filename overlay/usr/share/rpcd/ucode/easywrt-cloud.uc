@@ -53,7 +53,7 @@ function throughput(req) {
 	let cache = null;
 	try {
 		let st = lstat(TP_CACHE);
-		if (st?.type != 'file' || (st.mode & 0o022) || st.size > 524288) return { error: 'not_ready' };
+		if (st?.type != 'file' || st.uid != 0 || (st.mode & 0o022) || st.size > 524288) return { error: 'not_ready' };
 		cache = json(readfile(TP_CACHE, 524288));
 	} catch (e) { cache = null; }
 	if (type(cache) != 'object' || type(cache.devs) != 'object') return { error: 'not_ready' };

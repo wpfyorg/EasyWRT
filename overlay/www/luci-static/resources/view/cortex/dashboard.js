@@ -1272,12 +1272,12 @@ return view.extend({
 	},
 
 	/* Fill null local buckets from the Cloudflare 5-minute backup on the same time grid. */
-	async cloudGapFill(source, times, avg) {
+	async cloudGapFill(source, times, avg, request) {
 		const since = Math.floor(times[0] / 1000);
 		const until = Math.ceil(times[times.length - 1] / 1000);
 		const res = await Promise.resolve().then(() => cloudThroughput(source.name, since, until)).catch(() => null);
 		if (res && typeof res === 'object' && (res.error === 'not_configured' || res.error === 'disabled')) {
-			this.cloudNoThroughput = true;
+			if (request === this.historyRequest) this.cloudNoThroughput = true;
 			return;
 		}
 		const rows = Array.isArray(res?.rows) ? res.rows : Array.isArray(res) ? res : null;
@@ -1372,7 +1372,7 @@ return view.extend({
 			};
 			const hasGaps = avg.some((series) => countValid(series) < 3 || gapBeforeLast(series));
 			if (times.length && hasGaps && range === '1d' && !this.cloudNoThroughput && this.cloudUse?.error !== 'not_configured') {
-				await this.cloudGapFill(source, times, avg);
+				await this.cloudGapFill(source, times, avg, request);
 				if (request !== this.historyRequest)
 					return;
 			}
