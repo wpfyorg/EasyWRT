@@ -7,14 +7,14 @@ description: How to diagnose, fix, cross-check, review, merge and deploy a chang
 
 EasyWRT runs on the box that gives a home its internet. Green tests have missed real bugs here many times, so every step below asks for proof from the thing itself.
 
-Follow the steps in order. A docs-only change needs steps 3, 6 and 7. Skip another step only if it can't apply, and say so in the pull request.
+Follow the steps in order. Step 7 applies only when you build a release or install on a router. A docs-only change needs steps 3, 5 and 6. Skip another step only if it can't apply, and say so in the pull request.
 
 ## Safety first
 
 - **Use a spare router.** Don't test on a router someone depends on. Read-only checks are fine there if its owner agrees.
 - **Ask the owner before** you install, restart networking or the firewall, or change a setting on a router in use. A yes covers that one action, not the next one.
 - **Keep private data out** of commits, pull requests, screenshots and logs: addresses, MACs, device names, SSIDs, tokens, passwords. Read a password inside a command; never print it.
-- **Give risky tests an automatic undo.** Before a WAN, LAN, firewall or SSH test, start a script on the router that restores the old config after a few minutes. Start it with `setsid`, or from cron or procd: a job started over SSH can die with the connection.
+- **Give risky tests an automatic undo.** Before a WAN, LAN, firewall or SSH test, start a script on the router that restores the old config after a few minutes and reloads the services that use it. Start it with `setsid`, or from cron or procd: a job started over SSH can die with the connection.
 - **Don't overwrite work.** Check `git status` first, use your own branch or worktree, and never force-push.
 
 ## 1. Reproduce and measure
@@ -105,7 +105,7 @@ Go through this list for every change. Each line is a bug we had or nearly shipp
 
 **Time and power**
 - The clock is wrong right after boot and can jump. Schedules can pass midnight.
-- Power can fail during any write: write to a temporary file, then rename.
+- Power can fail during any write: write to a temporary file, then rename. The rename prevents half a file, but the new data can still be lost until it is synced to flash.
 - Flash wears out and RAM is small. Don't write every few seconds.
 
 **Running on OpenWrt**
