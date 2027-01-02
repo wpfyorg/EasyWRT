@@ -11,7 +11,7 @@
 
 const callStatus = rpc.declare({ object: 'easywrt.parental', method: 'status', params: [], expect: {} });
 const callReview = rpc.declare({ object: 'easywrt.parental', method: 'review', params: [ 'config', 'enabled', 'caller_ip' ], expect: {} });
-const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip' ], expect: {} });
+const callApply = rpc.declare({ object: 'easywrt.parental', method: 'apply', params: [ 'config', 'enabled', 'confirm', 'fingerprint', 'caller_ip', 'replace_legacy' ], expect: {} });
 const callPause = rpc.declare({ object: 'easywrt.parental', method: 'pause', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
 const callResume = rpc.declare({ object: 'easywrt.parental', method: 'resume', params: [ 'target', 'confirm' ], expect: {} });
 const callAllow = rpc.declare({ object: 'easywrt.parental', method: 'allow', params: [ 'target', 'minutes', 'confirm', 'caller_ip' ], expect: {} });
@@ -531,12 +531,13 @@ return view.extend({
 			}
 			let res;
 			try {
-				res = await callApply(config, enabled === true, true, r.fingerprint, callerIp());
+				res = await callApply(config, enabled === true, true, r.fingerprint, callerIp(), state.startFresh === true);
 			} catch {
 				throw new Error(errorText(null));
 			}
 			if (!res || res.ok !== true) throw new Error(errorText(res));
 			state.status = res;
+			state.startFresh = false;
 			state.error = '';
 			state.info = opts2.info || '';
 			return true;

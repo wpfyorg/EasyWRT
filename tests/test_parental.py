@@ -1080,6 +1080,49 @@ class ParentalRuntimeTest(unittest.TestCase):
         self.assertIsNone(self.fx.table_text())
         self.assertFalse((self.fx.root / 'fake-init.on').exists())
 
+    def test_start_with_new_rules_saves_enabled_model_over_legacy(self):
+        legacy = (
+            "config policy 'main'\n"
+            "\toption enabled '1'\n"
+            "config profile 'kid'\n"
+            "\toption name 'Kid'\n"
+            "\toption network 'kids'\n"
+            "\toption scope 'devices'\n"
+            "\tlist mac 'aa:bb:cc:dd:ee:01'\n"
+            "config window 'w1'\n"
+            "\toption profile 'kid'\n"
+            "\toption start '22:00'\n"
+            "\toption end '07:00'\n"
+            "\tlist day 'mon'\n"
+        )
+        self.fx.config_path.write_text(legacy)
+        self.fx.config_path.chmod(0o600)
+        self.fx.state_dir.mkdir(parents=True, exist_ok=True)
+        self.fx.state_dir.chmod(0o700)
+        gen = hashlib.sha256(legacy.encode()).hexdigest()
+        old_state = json.dumps({'schema': 1, 'generation': gen, 'enabled': True, 'updated': 1})
+        (self.fx.state_dir / 'state.json').write_text(old_state)
+        (self.fx.state_dir / 'state.json').chmod(0o600)
+        (self.fx.root / 'fake-init.on').touch()
+        draft = self.fx.draft()
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        self.assertTrue(rev['ok'], rev)
+        refused = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                        'fingerprint': rev['fingerprint']})
+        self.assertFalse(refused['ok'])
+        self.assertEqual(refused['error'], 'v2_config')
+        rev = self.fx.run('review', {'config': draft, 'enabled': True})
+        r = self.fx.run('apply', {'config': draft, 'enabled': True, 'confirm': True,
+                                  'fingerprint': rev['fingerprint'], 'replace_legacy': True})
+        self.assertTrue(r['ok'], r)
+        self.assertTrue(r['enabled'])
+        st = self.fx.run('status')
+        self.assertIsNone(st['migration'])
+        self.assertEqual(st['model']['people'][0]['id'], 'p_kids')
+        self.assertEqual(self.fx.config_path.read_text(), legacy)
+        self.assertEqual((self.fx.state_dir / 'state.json').read_text(), old_state)
+        self.assertIn('table inet easywrt_parental', self.fx.table_text())
+
     def test_legacy_devices_profile_keeps_its_network(self):
         legacy = (
             "config policy 'main'\n"

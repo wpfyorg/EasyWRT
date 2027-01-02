@@ -2662,11 +2662,12 @@ function prepare_save_config(config, oldParsed) {
 	return model;
 };
 
-function save_policy(config, gen) {
+function save_policy(config, gen, opts) {
+	opts = opts ?? {};
 	let ctx = load_context();
 	let oldParsed = ctx.parsed;
 	let turningOff = config?.enabled === false;
-	if (ctx.mode == 'legacy' && oldParsed?.schema != 2) {
+	if (ctx.mode == 'legacy' && oldParsed?.schema != 2 && opts.replace_legacy !== true) {
 		if (!turningOff) return { ok: false, error: 'v2_config' };
 		let legacy = clone_doc(ctx);
 		legacy.parsed.enabled = false;
@@ -2690,7 +2691,7 @@ export function apply(args) {
 		notices = r.notices ?? [];
 		if (!r.ok) return { ok: false, error: r.blockers[0]?.code ?? 'hash', blockers: r.blockers };
 		if (r.fingerprint !== args.fingerprint) return { ok: false, error: 'stale' };
-		return save_policy(r.draft, r.generation);
+		return save_policy(r.draft, r.generation, { replace_legacy: args?.replace_legacy === true });
 	});
 	if (result.ok && result.enabled) system([ INIT, 'start' ]);
 	if (result.ok && length(notices)) result.notices = notices;

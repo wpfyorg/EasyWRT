@@ -107,11 +107,12 @@ return { 'easywrt.parental': {
 		}
 	},
 	apply: {
-		args: { config: {}, enabled: false, confirm: false, fingerprint: '', caller_ip: '' },
+		args: { config: {}, enabled: false, confirm: false, fingerprint: '', caller_ip: '', replace_legacy: false },
 		call: function(req) {
 			let a = args(req);
 			return parental.apply({ config: a.config, enabled: a.enabled,
-				confirm: a.confirm, fingerprint: a.fingerprint, caller_ip: a.caller_ip });
+				confirm: a.confirm, fingerprint: a.fingerprint, caller_ip: a.caller_ip,
+				replace_legacy: a.replace_legacy });
 		}
 	},
 	pause: {
