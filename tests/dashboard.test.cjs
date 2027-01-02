@@ -705,6 +705,8 @@ function liveTestEnv({ ethtool = true } = {}) {
   const hwlog = path.join(tmp, 'ethtool.log');
   const route4 = path.join(tmp, 'route4');
   const route6 = path.join(tmp, 'route6');
+  const usageFile = path.join(tmp, 'usage.json');
+  const portState = path.join(tmp, 'port.json');
   fs.writeFileSync(firewall, '');
   fs.writeFileSync(clock, '0');
   fs.writeFileSync(hwout, '');
@@ -787,6 +789,8 @@ function ethtool_calls() {
         `const SYS_NET = ${JSON.stringify(net)}, ETHTOOL = ${JSON.stringify(ethtoolPath)}, ETHTOOL_ALT = ${JSON.stringify(missingTool)};`);
       src = src.replace("const ROUTE4 = '/proc/net/route', ROUTE6 = '/proc/net/ipv6_route', CHECK_MS = 60000;",
         `const ROUTE4 = ${JSON.stringify(route4)}, ROUTE6 = ${JSON.stringify(route6)}, CHECK_MS = 60000;`);
+      src = src.replace("const USAGE_FILE = '/etc/easywrt/nlbwmon-port-usage.json', PORT_STATE = '/tmp/cortex-live-port';",
+        `const USAGE_FILE = ${JSON.stringify(usageFile)}, PORT_STATE = ${JSON.stringify(portState)};`);
       src = src.replace(/function now_ms\(\) \{[^}]*\}/,
         `function now_ms() {\n\treturn +trim(fs.readfile(${JSON.stringify(clock)}) ?? '0');\n}`);
       src = src.slice(0, src.indexOf('uloop.init();')) + prelude + "let RESULT;\n" + body + "\nprint(sprintf('%J', RESULT));\n";
@@ -1062,4 +1066,54 @@ RESULT = { a: a.d.wan, b: b.d.wan, c: c.d.wan, d: d.d.wan, f: f.d.wan, calls: et
     assert.deepEqual(r.f, [53000, 63000]);
     assert.equal(r.calls, 5);
   } finally { e.cleanup(); }
+});
+
+
+test('cortex-live stores port totals, survives resets and exposes usage', { skip: liveSkip }, () => {
+  const e = liveTestEnv();
+  try {
+    e.dsaPort('wan');
+    const r = e.run(`
+set_fw('1', '1'); set_route('wan'); set_clock(1000);
+set_sw('wan', 1000, 200); set_hw('     RxBytes: 50000\\n     TxBytes: 60000\\n');
+let a = sample();
+set_clock(3000); set_sw('wan', 1100, 250); set_hw('     RxBytes: 52000\\n     TxBytes: 63000\\n');
+let b = sample();
+set_clock(5000); set_sw('wan', 1200, 300); set_hw('     RxBytes: 1000\\n     TxBytes: 2000\\n');
+let c = sample();
+set_clock(7000); set_sw('wan', 1300, 350); set_hw('     RxBytes: 3000\\n     TxBytes: 5000\\n');
+let d = sample();
+save_usage(time());
+let u = json(fs.readfile(${JSON.stringify(e.tmp + '/usage.json')}) ?? 'null');
+RESULT = { offload: a.offload, days: u?.days, since: u?.since, port: json(fs.readfile(${JSON.stringify(e.tmp + '/port.json')}) ?? 'null') };
+`);
+    assert.equal(r.offload, true);
+    assert.ok(r.since > 0);
+    const days = Object.values(r.days);
+    const sum = days.reduce((n, v) => [ n[0] + v[0], n[1] + v[1] ], [ 0, 0 ]);
+    assert.deepEqual(sum, [4000, 6000]);
+    assert.equal(r.port.rx, 3000);
+  } finally { e.cleanup(); }
+});
+
+test('dashboard port totals, label and history use hardware offload usage', () => {
+  const d = liveMock({ data: { fmtBytes: String, netLabel: s => s, fmtDuration: String } });
+  const h = Math.floor(Date.now() / 3600000) * 3600;
+  const key = (ms) => { const t = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  d.snap = { offload: true, usage: { offload: true, since: Math.floor((today.getTime() - 3600000) / 1000), hb: [[h - 3600, 3600, 7200], [h, 7200, 14400]], days: { [key(today.getTime() - 86400000)]: [100, 200], [key(today.getTime())]: [300, 400] } } };
+  d.periodStart = today.getTime() - 86400000;
+  d.range = '1d'; d.metricMenu = { value: 'average' }; d.historyRequest = 0; d.chartView = 'internet'; d.historyMod = {};
+  d.selectedKey = ''; d.dev = { name: 'wan', facing: false }; d.chartDev = () => ({ name: 'wan', facing: false });
+  d.showOffloadNote = () => {};
+  const pt = d.portTotals();
+  assert.deepEqual([pt.rx, pt.tx], [400, 600]);
+  assert.equal(pt.incomplete, true);
+  assert.match(d.usageLabel({ info: {} }, d.periodStart, '/etc/easywrt/nlbwmon', Date.now(), true, null, pt.since), /Data Usage since/);
+  assert.ok(d.usageNode());
+  const series = d.portHistory('1d');
+  assert.ok(series.times.length >= 2);
+  assert.deepEqual(series.cols[0], [1, 2]);
+  const monthly = d.portHistory('1w');
+  assert.deepEqual(monthly.cols[0], [100 / 86400, 300 / 86400]);
 });

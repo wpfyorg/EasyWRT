@@ -178,7 +178,8 @@ function uplinkDev(s) {
 }
 
 /* a database kept in stock RAM paths starts again at every restart */
-function usageLabel(s, periodStart, nlbwDir, snapAt, monthly, cloudExtra) {
+function usageLabel(s, periodStart, nlbwDir, snapAt, monthly, cloudExtra, portSince) {
+	if (portSince) return _('Data Usage since %s').format(new Date(portSince).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
 	const since = periodStart ? new Date(periodStart).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : null;
 	const up = s.info?.uptime;
 	const bootAt = Number.isFinite(up) && up >= 0 ? snapAt - up * 1000 : null;
@@ -1115,7 +1116,21 @@ return view.extend({
 		return u.extra;
 	},
 
+	portTotals() {
+		const u = this.snap?.usage;
+		if (!this.snap?.offload || !u) return null;
+		const start = this.currentPeriod();
+		const key = (ms) => { const d = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+		const from = start ? key(start) : null;
+		let rx = 0, tx = 0;
+		Object.entries(u.days || {}).forEach(([ day, v ]) => { if (!from || day >= from) { rx += +v[0] || 0; tx += +v[1] || 0; } });
+		const since = (+u.since || 0) * 1000;
+		return { rx, tx, since, incomplete: !!(since && start && since > start + 60000) };
+	},
+
 	usageNode() {
+		const port = this.portTotals();
+		if (port) return E('span', { 'data-tip': port.incomplete ? _('Internet port traffic counted from %s.').format(new Date(port.since).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })) : _('Traffic through the internet port in the current bandwidth monitor period.') }, [ data.fmtBytes(port.rx + port.tx) ]);
 		if (!this.trafficAvailable || !this.nlbwMod) return '';
 		const s = this.snap;
 		const extra = this.cloudExtra();
@@ -1383,6 +1398,22 @@ return view.extend({
 		this.draw();
 	},
 
+	portHistory(range) {
+		const u = this.snap.usage, now = Date.now();
+		const key = (ms) => { const d = new Date(ms), pad = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+		let rows, step;
+		if (range == '1d') {
+			const from = Math.floor((now - 86400000) / 3600000) * 3600;
+			rows = (u.hb || []).filter((r) => r[0] >= from);
+			step = 3600;
+		} else {
+			const days = range == '1w' ? 7 : 30, from = key(now - days * 86400000);
+			rows = Object.entries(u.days || {}).filter(([ d ]) => d >= from).sort().map(([ d, v ]) => [ Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000), v[0], v[1] ]);
+			step = 86400;
+		}
+		return { times: rows.map((r) => r[0] * 1000), cols: [ rows.map((r) => r[1] / step), rows.map((r) => r[2] / step) ] };
+	},
+
 	/* Throughput history from collectd (RAM-backed, empty after a reboot). */
 	history() {
 		const host = this.snap.board?.hostname;
@@ -1428,7 +1459,10 @@ return view.extend({
 
 		if (!this.historyMod) return Promise.resolve();
 		const file = data.rrdPath(host, source.name);
-		return Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]).then(([ average, maximum, lat ]) => {
+		const portSeries = this.chartView == 'internet' && this.snap.offload && this.snap.usage && range != '1h' ? this.portHistory(range) : null;
+		const sourceP = portSeries ? Promise.resolve([ portSeries, portSeries, lr ? this.latHist(lr) : null ]) :
+			Promise.all([ chart.rrd(file, range), chart.rrd(file, range, 'MAX'), lr ? this.latHist(lr) : null ]);
+		return sourceP.then(([ average, maximum, lat ]) => {
 			if (request !== this.historyRequest)
 				return;
 			const current = metric == 'peak' ? maximum : average;
@@ -1593,7 +1627,7 @@ return view.extend({
 						ui ? this.ispEl : E('span', { 'class': 'u-bad' }, [ _('Offline') ]) ],
 					[ _('IPv4 Address'), this.addr(ip4, 4) ],
 					[ _('IPv6 Address'), this.addr(ip6, 6, true) ],
-					...(this.trafficAvailable ? [ [ usageLabel(s, this.currentPeriod(), this.nlbwDir, this.snapAt, this.monthly, this.cloudExtra()), this.usageEl = this.usageNode() ] ] : []),
+					...(this.trafficAvailable ? [ [ usageLabel(s, this.currentPeriod(), this.nlbwDir, this.snapAt, this.monthly, this.cloudExtra(), this.portTotals()?.incomplete ? this.portTotals().since : null), this.usageEl = this.usageNode() ] ] : []),
 					this.testing && this.speed ? [ _('Speed Test'), this.speed.values ] :
 						[ _('Throughput'), E('span', { 'data-tip': this.dev ? _('Current traffic on %s (%s), not your connection speed.').format(this.dev.name, this.dev.label) : null }, [ this.liveEl ]) ]
 				])),

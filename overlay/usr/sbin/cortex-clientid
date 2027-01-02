@@ -1177,7 +1177,18 @@ function refresh(mac) {
 const NLBW = '/usr/sbin/nlbw';
 const traffic = hist.create({ max_clients: 64 });
 const rate_state = {};
-let traffic_period = null, traffic_last = 0, traffic_proc = null;
+const raw_off = {};
+let traffic_period = null, traffic_last = 0, traffic_proc = null, port_seen = null;
+function port_limit(now) {
+	let p = null;
+	try { p = json(fs.readfile('/tmp/cortex-live-port') ?? 'null'); } catch (e) {}
+	if (!p || type(p.rx) != 'int' || type(p.tx) != 'int' || now - p.t > 10 || now < p.t) { port_seen = null; return null; }
+	let lim = null;
+	if (port_seen && p.rx >= port_seen.rx && p.tx >= port_seen.tx)
+		lim = [ p.rx - port_seen.rx + 65536, p.tx - port_seen.tx + 65536 ];
+	port_seen = { t: p.t, rx: p.rx, tx: p.tx };
+	return lim;
+}
 
 function store_traffic(period, txt) {
 	let d = null;
@@ -1194,7 +1205,16 @@ function store_traffic(period, txt) {
 		return;
 
 	const now = time();
-	const rows = map(d.data ?? [], (r) => [ normmac(r[col.mac]), r[col.rx_bytes], r[col.tx_bytes], col.conns != null ? r[col.conns] : null ]);
+	const lim = port_limit(now);
+	const rows = map(d.data ?? [], (r) => {
+		const mac = normmac(r[col.mac]), rx = +r[col.rx_bytes], tx = +r[col.tx_bytes];
+		let o = raw_off[mac];
+		if (!o) o = raw_off[mac] = { rx: 0, tx: 0, raw: null };
+		if (o.raw && (rx < o.raw[0] || tx < o.raw[1])) { o.rx = 0; o.tx = 0; }
+		if (o.raw && lim && (rx - o.raw[0] > lim[0] || tx - o.raw[1] > lim[1])) { o.rx += rx - o.raw[0]; o.tx += tx - o.raw[1]; }
+		if (rx == rx && tx == tx) o.raw = [ rx, tx ];
+		return [ mac, rx - o.rx, tx - o.tx, col.conns != null ? r[col.conns] : null ];
+	});
 
 	hist.sample(traffic, now, rows);
 

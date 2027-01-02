@@ -81,6 +81,7 @@ const callBoard = () => boardInfo().then((b) => ({
 const callInfo = rpc.declare({ object: 'system', method: 'info' });
 const callIfaces = rpc.declare({ object: 'network.interface', method: 'dump', expect: { 'interface': [] } });
 const callDevStatus = rpc.declare({ object: 'network.device', method: 'status', params: [ 'name' ] });
+const callLiveUsage = rpc.declare({ object: 'cortex.live', method: 'usage', expect: { '': {} } });
 const callDevices = rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } });
 /*
  * The radios, as LuCI's own views get them: luci-rpc getWirelessDevices
@@ -1210,8 +1211,9 @@ return baseclass.extend({
 			snapshotField('ports', () => sharedField('ports', 'ports', callPorts), polling, []),
 			snapshotField('netcfg', () => callUci('network'), polling, {}),
 			bandwidth && trafficOk ? identP.then((ident) => this.loadNlbwState(ident, bandwidth === 'collector')) : null,
-			identP
-		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident ]) => {
+			identP,
+			quiet(callLiveUsage(), null)
+		]).then(([ board, info, ifaces, devices, { radios, wifaces }, hints, leases, ports, netcfg, nlbwInfo, ident, usage ]) => {
 			if (identCurrent(ident) && Object.prototype.hasOwnProperty.call(ident, 'device_icons')) {
 				devIcons = ident.device_icons === true;
 				devIconsReady = ident.fp_ok === true;
@@ -1224,7 +1226,7 @@ return baseclass.extend({
 
 			return (same ? fdbGuess : quiet(this.loadFdb(bridges, fdbCache), {})).then((fdb) =>
 				this.build({ board, info, ifaces, devices, radios, wifaces, hints, leases, ports, fdb, netcfg,
-					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident,
+					nlbw: nlbwInfo?.map || null, nlbwState: nlbwInfo, ident, usage,
 					clientidAvailable: clientidOk }));
 		});
 	},
@@ -1622,6 +1624,7 @@ return baseclass.extend({
 			nlbwState: d.nlbwState || (d.nlbw ? { map: d.nlbw, state: 'ok', error: '' } : null),
 			identify: d.ident != null,
 			clientidAvailable: d.clientidAvailable === true,
+			offload: d.usage?.offload === true, usage: d.usage?.offload === true ? d.usage : null,
 			/* raw `uci get network` (session view): port VLAN profiles, cortex/vlanui.js */
 			netcfg: d.netcfg || {}
 		};
