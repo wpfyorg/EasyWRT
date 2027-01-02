@@ -811,6 +811,7 @@ return baseclass.extend({
 
 		return this.host(z ? m.label(name) : _('Create Zone'), {
 			title: z ? m.label(name) : _('Create Zone'),
+			section: z ? [ 'firewall', z['.name'] ] : null,
 			creating: !z,
 			applyLabel: !z ? _('Create') : null,
 			untilDirty: true,
@@ -993,6 +994,7 @@ return baseclass.extend({
 
 		return this.host(r ? (r.name || _('Firewall Policy')) : _('Create Policy'), {
 			title: r ? (r.name || _('Firewall Policy')) : _('Create Policy'),
+			section: r ? [ 'firewall', r['.name'] ] : null,
 			creating: !r,
 			applyLabel: !r ? _('Add Policy') : null,
 			note: !r ? _('New policies are added after the existing ones; fw4 checks them in order. Use Reorder to move one up.') : null,

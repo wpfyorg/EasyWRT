@@ -549,7 +549,7 @@ return view.extend({
 			let gone = false;	/* only a removal changes the list behind the drawer */
 
 			cui.drawer(data.netLabel(n), (close) => set.editor({
-				form: f,
+				form: f, section: [ 'network', n ],
 				back: () => { close(); if (gone) this.list(); },
 				saved: () => { close(); this.list(); },
 				save: (v) => this.save(n, v, before),
@@ -632,7 +632,7 @@ return view.extend({
 			   which picks the apply that keeps the router reachable */
 			if (u && rep) {
 				cui.drawer(_('WiFi Repeater'), (close) => set.editor({
-					form: f,
+					form: f, section: [ [ 'network', u.net ], [ 'wireless', u.sid ] ],
 					back: () => close(),
 					saved: () => { close(); this.list(); },
 					save: save
@@ -644,7 +644,7 @@ return view.extend({
 				let gone = false;
 
 				cui.drawer(data.netLabel(u.net), (close) => set.editor({
-					form: f,
+					form: f, section: [ [ 'network', u.net ], [ 'wireless', u.sid ] ],
 					back: () => { close(); if (gone) this.list(); },
 					saved: () => { close(); this.list(); },
 					save: save,

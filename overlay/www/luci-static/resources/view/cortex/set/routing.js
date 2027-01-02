@@ -215,6 +215,7 @@ return view.extend({
 
 		cui.drawer(s ? old : _('Create New Route'), (close) => set.editor({
 			title: s ? old : _('Create New Route'), creating: !s, applyLabel: !s ? _('Add') : null, form: f,
+			section: s ? [ 'network', s['.name'] ] : null,
 			back: () => { close(); this.list(); },
 			saved: () => { close(); this.list(); },
 			save: (v) => {

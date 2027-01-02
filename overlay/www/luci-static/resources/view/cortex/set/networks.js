@@ -830,6 +830,7 @@ return view.extend({
 		const panel = cui.drawer(n ? label(n) : _('Create New Network'), (close) => {
 			const ed = set.editor({
 				creating: !n,
+				section: n ? [ [ 'network', n ], [ 'network', brd?.['.name'] ], [ 'dhcp', d?.['.name'] ] ] : null,
 				form: f,
 				back: () => { close(); gone ? this.list() : history.replaceState(null, '', location.pathname); },
 				saved: () => { close(); this.list(); },

@@ -175,6 +175,8 @@ return baseclass.extend({
 
 		const draw = () => dom.content(root, set.editor({
 			flat: true,
+			section: [ [ 'network', m.bridge.sid ], ...uci.sections('network', 'bridge-vlan')
+				.filter((s) => s.device == m.bridge.name).map((s) => [ 'network', s['.name'] ]) ],
 			form: f,
 			back: () => this.drawPort(root, o),
 			save: (v) => {
