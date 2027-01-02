@@ -360,6 +360,33 @@ return view.extend({
 			return m['person:' + p.id] != null ? m['person:' + p.id] : m[p.id];
 		}
 
+		function networkUsable(name) {
+			if (!name) return false;
+			const nets = state.status.networks;
+			if (!Array.isArray(nets) || !nets.length) return true;
+			const n = nets.find((x) => x.name === name);
+			return !!(n && n.device);
+		}
+
+		function ruleAppliesToPerson(r, p) {
+			if (r.who === 'person') return r.person === p.id;
+			if (r.who === 'network') return networkUsable(r.network);
+			if (r.who === 'devices') {
+				const macs = (p.macs || []).map((m) => String(m).toLowerCase());
+				if (!(r.macs || []).some((m) => macs.indexOf(String(m).toLowerCase()) >= 0)) return false;
+				return !r.network || networkUsable(r.network);
+			}
+			return false;
+		}
+
+		function ruleAllowedNow(r, p) {
+			if (r.always) return false;
+			const s = state.status, t = now();
+			if (((s.allows || {})['rule:' + r.id] || 0) > t) return true;
+			if (r.who === 'person' && p && r.person === p.id && ((s.allows || {})['person:' + p.id] || 0) > t) return true;
+			return false;
+		}
+
 		function knownDevices() {
 			const map = {};
 			(state.leases || []).forEach((l) => {
@@ -384,7 +411,7 @@ return view.extend({
 			if (pv && pv > t) return statusChip(_('Paused until %s').format(untilLabel(pv, s)), 'warn', 'pause');
 			const av = allowOf(p);
 			const allowed = av && av > t;
-			const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
+			const active = rules().filter((r) => ruleAppliesToPerson(r, p) && ruleActive(r) && !ruleAllowedNow(r, p));
 			const r = active.find((x) => !ruleNeedsAdguard(x) || dnsReady());
 			if (r) {
 				const rem = ruleRemaining(r);
@@ -394,13 +421,14 @@ return view.extend({
 			}
 			if (active.length) return statusChip(_('Not working: %s').format(dnsProblem(_('needs AdGuard Home'))), 'warn', 'triangle-alert');
 			if (allowed) return statusChip(_('Allowed until %s').format(untilLabel(av, s)), 'ok', 'play');
-			const next = rules().find((x) => x.enabled !== false && x.who === 'person' && x.person === p.id && !x.always);
+			const next = rules().find((x) => x.enabled !== false && ruleAppliesToPerson(x, p) && !x.always);
 			if (next) return statusChip(_('Free · %s starts at %s').format(next.name || _('a rule'), next.start), 'off');
 			return statusChip(_('Free'), 'off');
 		}
 
 		function ruleChip(r) {
 			const s = state.status;
+			if (!s.enabled) return statusChip(_('Off'), 'off');
 			const t = now();
 			const pause = (s.pauses || {})['rule:' + r.id];
 			if (pause && pause > t) return statusChip(_('Paused'), 'warn', 'pause');
@@ -431,8 +459,8 @@ return view.extend({
 			}
 			let failing = '';
 			for (let i = 0; i < people().length; i++) {
-				const p = people()[i], av = allowOf(p), allowed = av && av > t;
-				const active = rules().filter((r) => r.who === 'person' && r.person === p.id && ruleActive(r) && (!allowed || r.always));
+				const p = people()[i];
+				const active = rules().filter((r) => ruleAppliesToPerson(r, p) && ruleActive(r) && !ruleAllowedNow(r, p));
 				const working = active.find((r) => !ruleNeedsAdguard(r) || dnsReady());
 				if (working) return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
 				if (active.length && !failing) failing = p.name;
@@ -538,7 +566,7 @@ return view.extend({
 				else if ((pauseOf(p) || 0) > now())
 					pv = _('%s is paused right now. Allow skips schedules only; Resume ends the pause.').format(p.name);
 				else
-					pv = _('%s\'s schedules are skipped for a while. Everything stays open until then.').format(p.name);
+					pv = _('%s\'s scheduled rules are skipped for a while. Always-on rules stay on.').format(p.name);
 				const cancel = E('button', { 'type': 'button', 'class': 'btn', 'click': () => finish(null) }, [ _('Cancel') ]);
 				const ok = E('button', { 'type': 'button', 'class': 'btn primary', 'click': async () => {
 					if (!f.validate()) return;
