@@ -107,6 +107,13 @@ function atomicWrite(base, name, data, max, before) {
 	return false;
 }
 
+// The recorder and the panel can both finish the same clear. A file the
+// other one deleted first is deleted all the same. Any other error, such as
+// a drive that stopped answering, is a failure.
+function gone(path) {
+	return !!fs.unlink(path) || fs.error() == 'No such file or directory';
+}
+
 // Router copy of history the approved drive has not received yet.
 function unsavedPath(key) {
 	return FLASH_DIR + '/unsaved-' + key + '.json';
@@ -324,7 +331,7 @@ export function removeRetention() {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, 64)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 };
 
 function fileSize(path, max) {
@@ -366,7 +373,7 @@ function unlinkPrivate(path, max) {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, max)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 }
 
 function clearRead() {
@@ -513,7 +520,7 @@ function removeClearMarker() {
 	let st = fs.lstat(path);
 	if (!st) return true;
 	if (!privateFile(st, CLEAR_MAX)) return false;
-	return !!fs.unlink(path);
+	return gone(path);
 }
 
 function driveClearRead() {
@@ -1335,6 +1342,43 @@ function inRam(key, st) {
 
 // While the drive cannot be saved to, copy RAM history to the router once a day
 // and on stop, so a reboot does not lose it. It belongs to the approved drive.
+export function mergeCloud(savedMap, mergers) {
+	let rec = recoverClear();
+	if (rec.error) return { error: rec.error };
+	let c = clearRead();
+	if (!c.ok || c.marker) return { error: 'pending' };
+	let usb = restore(mergers);
+	if (!usb || usb.ok !== true) return { error: usb?.error || 'restore' };
+	let result = { ok: true };
+	try {
+		if (changed()) return { error: 'changed' };
+		let t = target();
+		if (t.error) return { error: t.error };
+		for (let key in KEYS) {
+			if (type(savedMap) != 'object' || !savedMap || !exists(savedMap, key) || savedMap[key] == null) continue;
+			let cloud = savedMap[key];
+			let ram = read(key);
+			let fn = type(mergers) == 'object' && mergers ? mergers[key] : null;
+			let val;
+			if (ram == null) val = cloud;
+			else {
+				if (type(fn) != 'function') return { error: 'merge' };
+				val = fn(cloud, ram);
+				if (val == null) return { error: 'merge' };
+			}
+			if (!write(key, val)) return { error: 'write' };
+		}
+		if (t.fd) { t.fd.close(); t.fd = null; }
+		if (t.skipped) result = { ok: true, skipped: t.skipped };
+		else {
+			let cp = checkpoint(true);
+			if (cp && cp.error) result = { error: cp.error };
+			else if (cp && cp.skipped) result = { ok: true, skipped: cp.skipped };
+		}
+	} catch (e) { result = { error: 'storage' }; }
+	return result;
+};
+
 export function keepUnsaved(force) {
 	let c = clearRead();
 	if (!c.ok || (c.marker && !c.marker.ram)) return false;

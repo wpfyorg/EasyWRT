@@ -350,6 +350,11 @@ function configureLocked(args) {
 					    storeMod.removeRetention() !== true) restored = false;
 				}
 			} catch (e) { restored = false; }
+			let hstore = optional('cortex.historystore');
+			if (hstore && type(hstore.retentionChanged) == 'function') {
+				try { if (hstore.retentionChanged(old.days) !== true) restored = false; }
+				catch (e) { restored = false; }
+			}
 		}
 		if (sampler) { sampler.close(); sampler = null; }
 		if (!restored || (restart && !runService(old))) return { error: 'rollback' };
@@ -400,6 +405,12 @@ function configureLocked(args) {
 			try { ok = storeMod && type(storeMod.setRetention) == 'function' && storeMod.setRetention(next.days) === true; }
 			catch (e) { ok = false; }
 			if (!ok) return rollback('write', stopped);
+			let hstore = optional('cortex.historystore');
+			if (hstore && type(hstore.retentionChanged) == 'function') {
+				let hok = false;
+				try { hok = hstore.retentionChanged(next.days) === true; } catch (e) { hok = false; }
+				if (!hok) return rollback('write', stopped);
+			}
 			if (lowering) {
 				// Load saved history into RAM while the sampler is stopped, so
 				// history present only on flash is pruned too.
@@ -527,6 +538,12 @@ function clearLocked() {
 	let state = snapshot();
 	let mod = optional('cortex.analyticsstore');
 	if (!mod || type(mod.clear) != 'function') return { error: 'unavailable' };
+	let hstore = optional('cortex.historystore');
+	if (hstore && type(hstore.clearEpoch) == 'function') {
+		let bumped = false;
+		try { bumped = hstore.clearEpoch() === true; } catch (e) { bumped = false; }
+		if (!bumped) return { error: 'storage' };
+	}
 	let stop = active(state) || serviceRunning(), sampler = null, result = null;
 	try {
 		if (stop) {

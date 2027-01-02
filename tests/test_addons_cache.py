@@ -146,6 +146,27 @@ class PackageInventoryCacheTest(unittest.TestCase):
                 pkg = {p['id']: p for p in invs[4]['packages']}['speedtest']
                 self.assertFalse(pkg['installed'])
 
+    def test_change_in_the_second_of_the_read_is_seen_later(self):
+        self.fresh('apk')
+        texts = [self.db_text({'easywrt-addon-speedtest': version}) for version in ('1.1.0-r19', '1.1.0-r20')]
+        self.write_db(texts[0])
+        script = self.fx.tmp / 'addons-second.uc'
+        script.write_text(self.fx.source(f"""
+let texts = {json.dumps(texts)};
+function put(text) {{ writefile({json.dumps(str(self.db))}, text); writefile({json.dumps(str(self.output))}, text); }}
+function tick() {{ let t = time(); while (time() == t); }}
+let mgr = manager();
+tick();
+put(texts[0]);
+installed_pkg_map(mgr);
+put(texts[1]);
+tick();
+for (let p in build_inventory().packages) if (p.id == 'speedtest') print(p.version);
+"""))
+        result = subprocess.run([str(self.exe), '-L', str(self.exe.parent / '*.so'), str(script)],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.stdout, '1.1.0-r20', result.stderr)
+
     def test_catalog_signature_change_is_reverified_and_bad_one_rejected(self):
         self.fresh('apk')
         self.write_db(self.db_text({'luci-theme-easywrt': '1.1.0-r19'}))

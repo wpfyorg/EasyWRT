@@ -81,7 +81,6 @@ export const FLASH_GAP = 600;		/* at most one flash write per 10 min */
 export const RADAR_BAN = 1800;		/* radar on a channel: 30 min ban */
 export const RADAR_DECAY = 7 * 86400;
 export const CONFIRM_SAMPLES = 3;
-export const CONFIRM_SCANS = 2;
 export const SAMPLE_RING = 120;		/* 2 h of one-minute samples (status shows 60) */
 export const REQ_MAX_AGE = 120;		/* an older queued request is dropped, not run */
 export const ROLLBACK_RETRY = 30;	/* a switch-back waiting for a call: retry every 30 s */

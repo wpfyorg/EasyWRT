@@ -77,17 +77,18 @@ return view.extend({
 		};
 		if (!storageMod)
 			return E('div', { class: 'u-set ew-storage' }, [
-				E('header', { class: 'ew-head' }, [ E('h2', {}, [_('DNS history')]) ]),
+				E('header', { class: 'ew-head' }, [ E('h2', {}, [_('Storage & Cloud')]) ]),
 				E('p', { class: 'u-muted' }, [_('Log storage is not available on this router.')])
 			]);
 		const editor = cloudMode && !cloudPresent ? null : storageMod.editor(null, false, { readonly: !canEdit });
 		if (editor && !cloudPresent) hideCloudControls(editor);
 		return E('div', { class: 'u-set ew-storage' }, [
 			E('header', { class: 'ew-head' }, [
-				E('h2', {}, [_('DNS history')]),
+				E('h2', {}, [_('Storage & Cloud')]),
 				related('ew-related-top')
 			]),
 			canEdit ? '' : (typeof set.readOnlyNote == 'function' ? set.readOnlyNote() : ''),
+			cloudPresent && typeof storageMod.history == 'function' ? storageMod.history({ readonly: !canEdit }) : '',
 			editor || E('p', { class: 'u-muted' }, [
 				_('Cloud storage controls require the Cloud module. Existing storage settings are kept.'),
 				' ',

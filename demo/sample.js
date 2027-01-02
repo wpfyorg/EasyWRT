@@ -197,27 +197,34 @@ const inventory = {
 };
 
 const parentalClockDate = new Date(now * 1000);
-const parentalPause = now + 45 * 60;
 const parental = {
-  present: true, enabled: true, generation: 'demo', coverage: 'network_bidirectional_device_outbound',
-  config: {
-    profiles: [
-      { id: 'kids', name: 'Kids Wi-Fi', network: 'kids', scope: 'network', macs: [] },
-      { id: 'tablet', name: 'Kids tablet', network: 'lan', scope: 'devices', macs: [ snap.clients[6].mac ] }
+  ok: true, present: true, enabled: true, generation: 'demo',
+  model: {
+    schema: 2, enabled: true,
+    people: [
+      { id: 'ram', name: 'Ram', macs: [ snap.clients[0].mac, snap.clients[1].mac ] },
+      { id: 'maya', name: 'Maya', macs: [ snap.clients[2].mac ] }
     ],
-    windows: [
-      { id: 'school', profile: 'kids', days: [ 'mon', 'tue', 'wed', 'thu', 'fri' ], start: '21:00', end: '07:00', enabled: true },
-      { id: 'weekend', profile: 'kids', days: [ 'sat', 'sun' ], start: '22:30', end: '08:00', enabled: true },
-      { id: 'bedtime', profile: 'tablet', days: [ 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat' ], start: '20:00', end: '07:00', enabled: true }
-    ]
+    lists: [
+      { id: 'builtin-social', name: 'Social media', builtin: 'social', preset: '', apps: [], domains: [] },
+      { id: 'builtin-video', name: 'Video', builtin: 'video', preset: '', apps: [], domains: [] },
+      { id: 'games', name: 'Games after school', builtin: '', preset: 'gaming', apps: [ 'roblox', 'steam', 'epic-games', 'minecraft' ], domains: [ 'example-game.com' ] }
+    ],
+    rules: [
+      { id: 'school', name: 'school nights', who: 'person', person: 'ram', macs: [], network: '', what: 'internet', lists: [], always: false,
+        days: [ 'mon', 'tue', 'wed', 'thu', 'fri' ], start: '21:00', end: '07:00', enabled: true },
+      { id: 'social', name: '', who: 'person', person: 'maya', macs: [], network: '', what: 'lists', lists: [ 'builtin-social' ], always: true,
+        days: [], start: '', end: '', enabled: true }
+    ],
+    pauses: {}, allows: {}, pause_set: {}, pause_boot: {}, pause_uptime: {}
   },
   networks: [ { name: 'lan', device: 'br-lan' }, { name: 'kids', device: 'br-lan.20' } ],
-  active: [ { profile: 'kids', reasons: [ 'manual' ], manual_expires: parentalPause, schedule: false } ],
-  paused: [ 'kids' ], active_networks: [ { device: 'br-lan.20', profiles: [ 'kids' ], timeout: 2700 } ],
-  pauses: { kids: parentalPause }, allows: {},
-  runtime: { last_ok: now - 20, last_error: null, active: [ 'kids' ], generation: 'demo', updated: now - 20 },
+  pauses: {}, allows: {}, paused: [], active: [], active_networks: [],
+  runtime: { last_ok: now - 20, last_error: null, active: [], generation: 'demo', updated: now - 20 },
+  dns: { wanted: 'running', applied: true, state: 'ok', error: null, message: '', installed: true, paired: true, available: true, conflicts: [] },
   offload: { software: false, hardware: false, live: false, active: false },
-  blockers: [], table: { exists: true, owned: true, error: null }, cron: { present: true },
+  blockers: [], warnings: [], notices: [], table: { exists: true, owned: true, error: null }, cron: { present: true },
+  migration: { needed: false, ok: true, blockers: [], notes: [] },
   time: now, clock: { hour: parentalClockDate.getHours(), min: parentalClockDate.getMinutes(),
     wday: parentalClockDate.getDay(), mday: parentalClockDate.getDate(), mon: parentalClockDate.getMonth() + 1,
     year: parentalClockDate.getFullYear() },

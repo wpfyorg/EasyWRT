@@ -104,7 +104,7 @@ class RbacAclTest(unittest.TestCase):
             {'status', 'routes', 'lookup', 'flows', 'summary', 'geoip_status'},
         )
         self.assertEqual(set(ubus['easywrt.activity']), {'snapshot', 'uploaded'})
-        self.assertEqual(set(ubus['easywrt.cloud']), {'usage', 'summary'})
+        self.assertEqual(set(ubus['easywrt.cloud']), {'usage', 'summary', 'history_status'})
         self.assertNotIn('status', ubus['easywrt.cloud'])
         self.assertEqual(set(ubus['easywrt.logs']), {'events'})
         self.assertEqual(set(ubus['easywrt.wireless']), {'status'})
@@ -153,7 +153,7 @@ class RbacAclTest(unittest.TestCase):
             {'add', 'set', 'delete', 'order', 'rename', 'revert', 'apply', 'confirm'},
         )
         self.assertEqual(set(acl['read']['ubus']['cortex.wan']), {'certs'})
-        self.assertEqual(set(acl['write']['ubus']['cortex.wan']), {'mtu_probe'})
+        self.assertEqual(set(acl['write']['ubus']['cortex.wan']), {'mtu_probe', 'rollback_arm', 'rollback_confirm', 'rollback_status', 'rollback_undo'})
         self.assertEqual(
             set(acl['read']['ubus']['luci.ddns']),
             {'get_services_status', 'get_ddns_state', 'get_env'},
@@ -240,7 +240,7 @@ class RbacAclTest(unittest.TestCase):
         self.assertEqual(set(parental['read']['ubus']['luci-rpc']), {'getDHCPLeases'})
         self.assertEqual(
             set(parental['write']['ubus']['easywrt.parental']),
-            {'apply', 'pause', 'resume', 'disable', 'recover'},
+            {'apply', 'pause', 'resume', 'allow', 'disable', 'recover'},
         )
 
     def test_wifi_acl_grants_safe_wireless_status_for_data_helper(self):
