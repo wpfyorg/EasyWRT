@@ -114,7 +114,14 @@ function restoreFocus(doc, root, target) {
 	if (!target || !doc || !root || typeof root.querySelectorAll !== 'function') return;
 	const attr = target.type === 'mac' ? 'data-mac' : 'data-topdev-mode';
 	const el = Array.from(root.querySelectorAll(`[${attr}]`)).find((x) => x.getAttribute(attr) === target.value);
-	if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
+	if (el && typeof el.focus === 'function') {
+		el.focus({ preventScroll: true });
+		return;
+	}
+	if (target.type !== 'mac') return;
+	const card = root.closest ? root.closest('.u-dtop') : null;
+	const fallback = (card && card.querySelector('[data-topdev-mode].active')) || root.querySelector('[data-topdev-mode].active');
+	if (fallback && typeof fallback.focus === 'function') fallback.focus({ preventScroll: true });
 }
 
 return baseclass.extend({

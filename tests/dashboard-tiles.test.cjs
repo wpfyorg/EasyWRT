@@ -317,6 +317,24 @@ test('Top Devices keeps tile focus and skips unchanged DOM updates', () => {
   });
 });
 
+test('Top Devices moves focus to the selected mode when a focused client leaves', () => {
+  withClientEnv(() => {
+    const client = { mac: 'AA:00:00:00:00:01', display: 'Alpha', online: true, kind: 'laptop', rx_bytes: 100, tx_bytes: 50, down: 10, up: 5 };
+    const v = { topDevMode: 'live', snap: { radios: [], clients: [ client ] }, widgets: tag('div') };
+    window.document.body.append(v.widgets);
+    try {
+      widgets.draw(v);
+      const tile = v.clientsBody.querySelector('.u-tile-i');
+      tile.focus();
+      client.online = false;
+      widgets.updateClients(v);
+      const liveBtn = v.widgets.querySelector('[data-topdev-mode="live"]');
+      assert.equal(window.document.activeElement, liveBtn);
+      assert.equal(liveBtn.getAttribute('aria-pressed'), 'true');
+    } finally { v.widgets.remove(); }
+  });
+});
+
 test('Top Devices keeps toggle button focus across redraws', () => {
   withClientEnv(() => {
     const v = { snap: { radios: [], clients: [
