@@ -508,7 +508,9 @@ return view.extend({
 				if (working) {
 					const bad = enforcementProblem();
 					if (bad) return _('%s is not blocked: %s').format(p.name, bad);
-					return _('%s is blocked by %s.').format(p.name, working.name || _('a rule'));
+					const what = working.what === 'internet' ? _('internet') : whatPhrase(working);
+					return working.name ? _('%s: %s blocked by the rule %s.').format(p.name, what, working.name) :
+						_('%s: %s blocked by a rule.').format(p.name, what);
 				}
 				if (active.length && !failing) failing = p.name;
 			}
